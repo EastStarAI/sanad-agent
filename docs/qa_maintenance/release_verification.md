@@ -562,7 +562,13 @@ newest published Stable release.
 
 The workflow is read-only: `contents: read`, no secret, no Environment, no
 deployment, and no repository write. It runs after every `Prepare stable
-release` run, every 30 minutes on a schedule, and on demand.
+release` run, on demand, and — in the canonical `EastStarAI/sanad-agent`
+repository only — every 30 minutes on a schedule. The schedule is the one
+trigger a fork inherits without asking for it, and a fork publishes no Stable
+release, so every tick would stop at `resolve` before its owner changed
+anything; the job condition therefore skips `schedule` events outside the
+canonical repository while `workflow_run` and `workflow_dispatch` stay identical
+everywhere.
 
 ### Release window
 
