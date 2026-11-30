@@ -835,6 +835,10 @@
   "providerUsageRetry": "إعادة المحاولة",
   "providerUsageReconnect": "إعادة الربط",
   "providerUsageUpdateApiKey": "تحديث مفتاح API",
+  "askUserQuestionLabel": "السؤال:",
+  "askUserAnswerLabel": "إجابة المستخدم:",
+  "askUserNoAnswerProvided": "لم تُقدَّم إجابة.",
+  "askUserFailed": "تعذّر إكمال السؤال التوضيحي.",
   "providerUsageWindowSession": "الجلسة",
   "providerUsageWindowWeekly": "أسبوعي",
   "providerUsageWindowMonthly": "شهري"
