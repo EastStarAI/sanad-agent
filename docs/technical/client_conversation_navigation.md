@@ -225,6 +225,18 @@ valid same-device back destination, then the newest valid forward destination,
 then New Conversation. Route replacement prevents the deleted URL from
 returning through Back. External deletion uses the same fallback path.
 
+The confirmation dialog belongs to the user's intent, not to the round-trip:
+confirming closes it before the deletion is dispatched, so the row leaving the
+sidebar is the deletion's only success feedback and nothing waits on
+`SessionCubit.deleteSession` or on the session refresh it performs. The dialog
+route's navigator and the app-shell `ScaffoldMessenger` are captured when the
+dialog is opened, so a sidebar rebuild during the deletion cannot orphan the
+dialog and a refusal still has a mounted surface: a refused deletion is
+announced once through `ToastUtils` (the Client's transient-feedback owner)
+while the conversation stays in place. Both the mobile action sheet and the
+desktop row menu call this one handler
+(`client/lib/features/conversations/presentation/widgets/sidebar/sidebar_conversation_row.dart`).
+
 GoRouter synchronization compares typed history state before navigation and
 performs presentation-triggered route changes after the current frame. Late
 history responses for deleted or superseded sessions are discarded.

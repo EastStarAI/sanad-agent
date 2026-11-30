@@ -90,6 +90,7 @@
   "renameConversation": "إعادة تسمية المحادثة",
   "deleteConversation": "حذف المحادثة",
   "deleteConversationConfirm": "هل أنت متأكد أنك تريد حذف هذه المحادثة؟",
+  "conversationDeleteFailed": "تعذّر حذف المحادثة. حاول مرة أخرى.",
   "devices": "الأجهزة",
   "addDevice": "إضافة جهاز",
   "connected": "متصل",

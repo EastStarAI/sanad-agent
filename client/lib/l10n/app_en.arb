@@ -90,6 +90,10 @@
   "renameConversation": "Rename conversation",
   "deleteConversation": "Delete conversation",
   "deleteConversationConfirm": "Are you sure you want to delete this conversation?",
+  "conversationDeleteFailed": "Could not delete the conversation. Try again.",
+  "@conversationDeleteFailed": {
+    "description": "Reported when a confirmed conversation deletion is refused by the Agent"
+  },
   "devices": "Devices",
   "addDevice": "Add Device",
   "connected": "Connected",
