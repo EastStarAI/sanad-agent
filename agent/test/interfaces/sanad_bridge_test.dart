@@ -1511,6 +1511,11 @@ void main() {
     test(
       'get_session_history restores the complete cancelled tool terminal',
       () async {
+        // Exactly what the stop path commits: the serialized Stop-class
+        // envelope whose `output` is still the canonical phrase.
+        const cancelledResultContent =
+            '{"isError":true,"output":"Command cancelled by user.",'
+            '"duration_ms":1000,"terminal_reason":"cancelled_by_user"}';
         final bridge = SanadProtocolBridge();
         final sessionManager = getIt<SessionManager>();
         const sessionId = 'session-cancelled-tool-history';
@@ -1541,7 +1546,7 @@ void main() {
           Message(
             role: MessageRole.tool,
             toolCallId: 'tool-cancelled-1',
-            content: 'Command cancelled by user.',
+            content: cancelledResultContent,
             metadata: const {
               'run_id': 'run-cancelled-1',
               'model_step_id': 'step-cancelled-1',
@@ -1580,6 +1585,9 @@ void main() {
         expect(toolResult['started_at'], '2026-08-29T00:00:10.000Z');
         expect(toolResult['terminal_at'], '2026-08-29T00:00:11.000Z');
         expect(toolResult['cleanup_outcome'], 'cancelled');
+        // The durable envelope is projected byte-for-byte: the bridge neither
+        // parses nor rewrites a Stop-class tool result.
+        expect(toolResult['output'], cancelledResultContent);
       },
     );
 

@@ -52,6 +52,11 @@ void main() {
 
         expect(result['isError'], isTrue);
         expect(result['output'], contains('Command cancelled by user.'));
+        // The backend always reports how long the command ran, in whole
+        // milliseconds, so the model can tell a short Stop from a long one.
+        expect(result['duration_ms'], isA<int>());
+        expect(result['duration_ms'], greaterThan(0));
+        expect(result['terminal_reason'], 'cancelled_by_user');
         expect(result.containsKey('exit_code'), isFalse);
       },
       skip: Platform.isWindows,
@@ -83,6 +88,8 @@ void main() {
         final result = jsonDecode(resultString) as Map<String, dynamic>;
 
         expect(result['isError'], isTrue);
+        expect(result['duration_ms'], isA<int>());
+        expect(result['duration_ms'], greaterThanOrEqualTo(0));
         final output = result['output'] as String;
         expect(
           output.contains('Command cancelled by user.') ||

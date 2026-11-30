@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -22,9 +24,18 @@ void main() {
         startedAt: startedAt,
       );
 
-      final restored = ToolTerminalRecord.fromCheckpointOutput(
-        record.toCheckpointOutput(arguments: const {'command': 'sleep 1'}),
+      final output = record.toCheckpointOutput(
+        arguments: const {'command': 'sleep 1'},
       );
+      expect(
+        jsonDecode(output['result'] as String),
+        containsPair(
+          ToolTerminalRecord.resultOutputKey,
+          ToolTerminalRecord.cancelledMessage,
+        ),
+      );
+
+      final restored = ToolTerminalRecord.fromCheckpointOutput(output);
 
       expect(restored, isNotNull);
       expect(restored!.status, ToolTerminalStatus.cancelled);
@@ -33,6 +44,147 @@ void main() {
       expect(restored.revision, 42);
       expect(restored.startedAt, startedAt);
       expect(restored.isTerminalCancelled, isTrue);
+    });
+
+    test(
+      'cancelled result carries integer duration_ms and cancelled_by_user',
+      () {
+        final record = ToolTerminalRecord.cancelled(
+          sessionId: 'session-1',
+          toolCallId: 'call-1',
+          toolName: 'shell_execute',
+          runId: 'run-1',
+          generation: 2,
+          revision: 42,
+          startedAt: DateTime.parse('2026-08-29T00:00:00Z'),
+        );
+        final output = record.toCheckpointOutput(arguments: const {});
+        final envelope =
+            jsonDecode(output['result'] as String) as Map<String, dynamic>;
+
+        expect(
+          envelope.keys,
+          unorderedEquals([
+            ToolTerminalRecord.resultIsErrorKey,
+            ToolTerminalRecord.resultOutputKey,
+            ToolTerminalRecord.resultDurationKey,
+            ToolTerminalRecord.resultTerminalReasonKey,
+          ]),
+        );
+        expect(envelope[ToolTerminalRecord.resultIsErrorKey], isTrue);
+        // The canonical phrase stays the output value; no prose is appended.
+        expect(
+          envelope[ToolTerminalRecord.resultOutputKey],
+          ToolTerminalRecord.cancelledMessage,
+        );
+        expect(envelope[ToolTerminalRecord.resultDurationKey], isA<int>());
+        expect(envelope[ToolTerminalRecord.resultDurationKey], greaterThan(0));
+        expect(
+          envelope[ToolTerminalRecord.resultTerminalReasonKey],
+          'cancelled_by_user',
+        );
+
+        // The inverse restores the message and the duration the record had.
+        final restored = ToolTerminalRecord.fromCheckpointOutput(output)!;
+        expect(restored.message, ToolTerminalRecord.cancelledMessage);
+        expect(restored.durationMs, record.durationMs);
+        expect(restored.resultContent, record.resultContent);
+      },
+    );
+
+    test(
+      'interrupted record keeps its partial output and reports duration',
+      () {
+        const partial =
+            'partial line\nThe execution was interrupted '
+            'unexpectedly because the agent stopped.';
+        final record = ToolTerminalRecord.interrupted(
+          sessionId: 'session-3',
+          toolCallId: 'call-3',
+          toolName: 'shell_execute',
+          runId: 'run-3',
+          generation: 1,
+          message: partial,
+          cleanupOutcome: 'unknown_after_crash',
+          startedAt: DateTime.parse('2026-08-29T00:00:00Z'),
+        );
+        final envelope =
+            jsonDecode(record.resultContent) as Map<String, dynamic>;
+
+        expect(envelope[ToolTerminalRecord.resultIsErrorKey], isTrue);
+        expect(envelope[ToolTerminalRecord.resultOutputKey], partial);
+        expect(
+          envelope[ToolTerminalRecord.resultOutputKey],
+          startsWith('partial'),
+        );
+        expect(envelope[ToolTerminalRecord.resultDurationKey], greaterThan(0));
+        expect(
+          envelope[ToolTerminalRecord.resultTerminalReasonKey],
+          'daemon_interrupted',
+        );
+
+        final restored = ToolTerminalRecord.fromCheckpointOutput(
+          record.toCheckpointOutput(arguments: const {}),
+        )!;
+        expect(restored.status, ToolTerminalStatus.interrupted);
+        expect(restored.message, partial);
+        expect(restored.durationMs, greaterThan(0));
+      },
+    );
+
+    test('a completed terminal keeps its existing result shape', () {
+      final record = ToolTerminalRecord(
+        sessionId: 'session-4',
+        toolCallId: 'call-4',
+        toolName: 'shell_execute',
+        runId: 'run-4',
+        generation: 1,
+        revision: 7,
+        status: ToolTerminalStatus.done,
+        reason: 'completed',
+        message: 'hello world',
+        isError: false,
+        startedAt: DateTime.parse('2026-08-29T00:00:00Z'),
+        terminalAt: DateTime.parse('2026-08-29T00:00:02Z'),
+      );
+      final output = record.toCheckpointOutput(arguments: const {});
+
+      expect(output['result'], 'hello world');
+      expect(record.resultContent, 'hello world');
+      expect(
+        ToolTerminalRecord.fromCheckpointOutput(output)!.message,
+        'hello world',
+      );
+    });
+
+    test('a completed record never re-reads a JSON result as an envelope', () {
+      final toolPayload = jsonEncode({
+        ToolTerminalRecord.resultIsErrorKey: false,
+        ToolTerminalRecord.resultOutputKey: 'command stdout',
+        ToolTerminalRecord.resultDurationKey: 5,
+        ToolTerminalRecord.resultTerminalReasonKey: 'completed',
+      });
+      final record = ToolTerminalRecord(
+        sessionId: 'session-5',
+        toolCallId: 'call-5',
+        toolName: 'shell_execute',
+        runId: 'run-5',
+        generation: 1,
+        revision: 8,
+        status: ToolTerminalStatus.done,
+        reason: 'completed',
+        message: toolPayload,
+        isError: false,
+        startedAt: DateTime.parse('2026-08-29T00:00:00Z'),
+        terminalAt: DateTime.parse('2026-08-29T00:00:02Z'),
+      );
+
+      expect(
+        ToolTerminalRecord.fromCheckpointOutput(
+          record.toCheckpointOutput(arguments: const {}),
+        )!.message,
+        toolPayload,
+      );
     });
 
     test('history metadata preserves cancelled status', () {
@@ -69,7 +221,7 @@ void main() {
           sessionId: 'session-live',
           message: Message(
             role: MessageRole.tool,
-            content: record.message,
+            content: record.resultContent,
             toolCallId: record.toolCallId,
             metadata: record.toHistoryMetadata(modelStepId: 'step-live'),
           ),
@@ -90,6 +242,12 @@ void main() {
       expect(event.payload, containsPair('revision', 17));
       expect(event.payload, containsPair('reason', 'user_stop'));
       expect(event.payload, containsPair('cleanup_outcome', 'cancelled'));
+      // The gateway forwards the envelope verbatim to the client.
+      expect(event.payload, containsPair('output', record.resultContent));
+      expect(
+        jsonDecode(event.payload['output'] as String),
+        containsPair(ToolTerminalRecord.resultDurationKey, record.durationMs),
+      );
       expect(event.payload['started_at'], record.startedAt.toIso8601String());
       expect(event.payload['terminal_at'], record.terminalAt.toIso8601String());
     });
@@ -145,9 +303,10 @@ void main() {
         final output = record.toCheckpointOutput(
           arguments: const {'command': 'sleep 10'},
         );
+        // The history message the stop path commits carries the envelope.
         final message = Message(
           role: MessageRole.tool,
-          content: record.message,
+          content: record.resultContent,
           toolCallId: record.toolCallId,
           metadata: record.toHistoryMetadata(modelStepId: 'step-terminal'),
         );
@@ -189,12 +348,31 @@ void main() {
         expect(persistedOutput['session_id'], 'session-terminal');
         expect(persistedOutput['model_step_id'], 'step-terminal');
         expect(persistedOutput['revision'], 91);
+        expect(
+          jsonDecode(persistedOutput['result'] as String),
+          containsPair(
+            ToolTerminalRecord.resultOutputKey,
+            ToolTerminalRecord.cancelledMessage,
+          ),
+        );
         expect(metadata['currently_executing_tools'], isNull);
         expect(metadata['tool_started_at'], isNull);
+
+        final history = SessionDB.fromState(
+          state,
+        ).getMessages('session-terminal');
+        expect(history, hasLength(1));
+        expect(history.single.content, record.resultContent);
         expect(
-          SessionDB.fromState(state).getMessages('session-terminal'),
-          hasLength(1),
+          jsonDecode(history.single.content!),
+          containsPair(ToolTerminalRecord.resultDurationKey, record.durationMs),
         );
+
+        // The durable record and the committed history agree on one envelope.
+        final restored = ToolTerminalRecord.fromCheckpointOutput(
+          Map<String, dynamic>.from(persistedOutput),
+        )!;
+        expect(restored.resultContent, record.resultContent);
 
         final repeated = repository.executionState.commitCancelledToolTerminals(
           sessionId: 'session-terminal',

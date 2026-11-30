@@ -100,7 +100,7 @@ class ToolTerminalizationService {
       for (final record in terminalRecords)
         record.toolCallId: Message(
           role: MessageRole.tool,
-          content: record.message,
+          content: record.resultContent,
           toolCallId: record.toolCallId,
           metadata: record.toHistoryMetadata(modelStepId: modelStepId),
         ),
