@@ -972,6 +972,14 @@ Live lifecycle delivery is session-scoped. The client accepts a
 explicit `session_id` matches the active conversation; compaction in a
 background conversation must not mutate the visible timeline.
 
+The client's legacy replay barrier — the guard that drops an identity-incomplete
+live re-stream after an accepted turn replay — bounds message and turn rows only.
+A session-scoped lifecycle or informational row (`context_compaction.*`,
+`session.forked`, `session_route_transition`) carries neither turn nor run
+identity by design (an automatic compaction summarises before its turn exists),
+so the armed barrier must never treat it as a replay artifact: the live row and
+its hydrated history row must project the same single timeline row.
+
 ## 10. Compaction LLM Request Dumper Pairing and Isolation
 
 Diagnostic capture of auxiliary compaction exchanges is owned by `LLMRequestDumper` and production provider adapters (`BaseOpenAIAdapter`, `BaseAnthropicAdapter`, `CodexResponsesAdapter`).
