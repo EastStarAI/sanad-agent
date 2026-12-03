@@ -154,6 +154,62 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsWidgets);
   });
 
+  testWidgets('a failed preparation keeps the repair and names what happened',
+      (tester) async {
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_prepare_failed',
+        isPlatformSupported: true,
+      ),
+    );
+
+    final l10n = await pumpSheet(tester);
+
+    expect(
+      find.textContaining(l10n.dictationRuntimePrepareFailed),
+      findsOneWidget,
+      reason: 'the press ran and failed; silence is the dead end this prevents',
+    );
+    final button = find.byKey(const Key('dictation_prepare_runtime'));
+    expect(button, findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pump();
+
+    expect(cubit.preparedFor, ['agent-1']);
+  });
+
+  testWidgets('a preparing runtime refreshes itself until the attempt settles',
+      (tester) async {
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_preparing',
+        isPlatformSupported: true,
+      ),
+    );
+
+    await pumpSheet(tester);
+    final opening = cubit.refreshes;
+
+    // A preparation runs in a detached child that cannot push, so the surface
+    // that started it owns the cadence.
+    await tester.pump(const Duration(seconds: 2));
+    expect(cubit.refreshes, opening + 1);
+
+    // The verdict arrived: polling must stop instead of outliving the attempt.
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_prepare_failed',
+        isPlatformSupported: true,
+      ),
+    );
+    await tester.pump();
+    final settled = cubit.refreshes;
+
+    await tester.pump(const Duration(seconds: 4));
+    expect(cubit.refreshes, settled);
+  });
+
   testWidgets('an unsupported platform shows a localized reason, no repair',
       (tester) async {
     cubit.show(

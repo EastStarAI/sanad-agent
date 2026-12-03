@@ -20,6 +20,7 @@
 /// daemon, the release tools, and the tests all consume it.
 library;
 
+import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'dart:typed_data';
@@ -287,6 +288,181 @@ const String sttPreparationLogFileName = '.stt-prepare.log';
 /// First line of a preparation log that was reset for exceeding its bound.
 const String sttPreparationLogResetHeader =
     '# native dictation preparation log reset: the previous attempt exceeded ';
+
+/// Readiness reason for an attempt that ran and failed.
+///
+/// It is deliberately distinct from the two neighbouring facts: a runtime that
+/// was never installed needs an acquisition, a packaged install that failed needs
+/// a verified re-download, and this one needs the attempt's own diagnosis. The
+/// precise cause stays in the durable log; the code is what the Client
+/// localizes.
+const String sttPreparationFailedReason = 'native_runtime_prepare_failed';
+
+/// Terminal keys the acquisition tool prints as its verdict.
+///
+/// `tool/ensure_native_stt.dart` is the only writer of these keys and
+/// `scripts/sanad-dev` already reads them; the daemon reads the same three from
+/// the durable log so a preparation a user started can never end unobserved.
+const String sttPreparationStageKey = 'native_stt_stage';
+const String sttPreparationResultKey = 'native_stt_result';
+const String sttPreparationFailureKey = 'native_stt_failure';
+
+/// Result value of an attempt that ended without a usable runtime.
+const String sttPreparationFailedResult = 'failed';
+
+/// How much of the durable log one projection reads.
+///
+/// The verdict is the last thing an attempt writes, so its tail is enough. The
+/// whole file is bounded at [sttPreparationLogLimitBytes]; reading a fixed tail
+/// keeps a `status` request independent of that bound.
+const int sttPreparationOutcomeTailBytes = 4096;
+
+/// The terminal verdict of the most recent acquisition attempt.
+///
+/// Every field is the raw value the tool printed, never a sentence: readiness
+/// reports [sttPreparationFailedReason] and the log keeps the detail.
+class SttPreparationOutcome {
+  const SttPreparationOutcome({this.stage, this.result, this.failure});
+
+  /// The stage that produced the verdict, when the attempt printed one.
+  final String? stage;
+
+  /// `ready`, `failed`, or `busy`.
+  final String? result;
+
+  /// The typed cause, only when [result] is `failed`.
+  final String? failure;
+
+  bool get failed => result == sttPreparationFailedResult;
+
+  @override
+  String toString() =>
+      'SttPreparationOutcome(stage=$stage, result=$result, failure=$failure)';
+}
+
+/// Root directories that may hold the durable preparation log, in probe order.
+///
+/// The tool writes its log in the native root of the checkout or install it runs
+/// in, which is not always the directory this process picks for its own runtime:
+/// a source run executes a Dart VM from the SDK, so `native/` beside the Agent's
+/// working directory is where the attempt lands while `<exe dir>/native/` is
+/// where a released Agent keeps its runtime. Readiness probes the same roots the
+/// preparing marker already uses, so an attempt can never be visible to one and
+/// invisible to the other.
+List<Directory> sttPreparationLogRoots({
+  String? executableDirectory,
+  String? workingDirectory,
+}) {
+  final executable =
+      executableDirectory ?? File(Platform.resolvedExecutable).parent.path;
+  final working = workingDirectory ?? Directory.current.path;
+  return [
+    for (final path in <String>{
+      '$executable/native',
+      '$executable/../native',
+      '$working/native',
+      '$working/agent/native',
+    })
+      Directory(path),
+  ];
+}
+
+/// The newest terminal verdict recorded in [nativeRoot]'s durable log, or null.
+///
+/// A projection, not a state file: the log every writer already appends to *is*
+/// the record, so reading it adds no second source of truth and no watcher. Only
+/// the newest verdict is returned, because it is the only one that describes what
+/// the last attempt did; a `ready` verdict means the disk fact decides again.
+SttPreparationOutcome? sttPreparationOutcome(
+  Directory nativeRoot, {
+  int tailBytes = sttPreparationOutcomeTailBytes,
+}) {
+  final file = File('${nativeRoot.path}/$sttPreparationLogFileName');
+  RandomAccessFile? handle;
+  try {
+    if (!file.existsSync()) return null;
+    final length = file.lengthSync();
+    if (length == 0) return null;
+    final window = tailBytes < length ? tailBytes : length;
+    handle = file.openSync();
+    handle.setPositionSync(length - window);
+    final text = utf8.decode(
+      handle.readSync(window),
+      allowMalformed: true,
+    );
+    final lines = text.split('\n');
+    // A window that starts mid-file starts mid-line, and a fragment can never be
+    // read as a key: dropping it is what keeps a truncated read honest.
+    if (window < length) lines.removeAt(0);
+    return _parsePreparationOutcome(lines);
+  } on FileSystemException {
+    return null;
+  } finally {
+    handle?.closeSync();
+  }
+}
+
+/// Parses the newest verdict out of [lines], tolerating both key orders.
+///
+/// `busy` is written result-first while a terminal attempt is written
+/// stage-first, so the stage is searched on both sides of the result instead of
+/// assuming one layout.
+SttPreparationOutcome? _parsePreparationOutcome(List<String> lines) {
+  String? result;
+  int? index;
+  for (var i = lines.length - 1; i >= 0; i--) {
+    final value = _preparationValue(lines[i], sttPreparationResultKey);
+    if (value != null) {
+      result = value;
+      index = i;
+      break;
+    }
+  }
+  if (index == null || result == null) return null;
+  String? stage;
+  for (var i = index - 1; i >= 0 && i >= index - 4; i--) {
+    stage = _preparationValue(lines[i], sttPreparationStageKey);
+    if (stage != null) break;
+  }
+  for (var i = index + 1; stage == null && i < lines.length && i <= index + 4; i++) {
+    stage = _preparationValue(lines[i], sttPreparationStageKey);
+  }
+  String? failure;
+  for (var i = index + 1; i < lines.length && i <= index + 4; i++) {
+    failure = _preparationValue(lines[i], sttPreparationFailureKey);
+    if (failure != null) break;
+  }
+  for (var i = index - 1; failure == null && i >= 0 && i >= index - 4; i--) {
+    failure = _preparationValue(lines[i], sttPreparationFailureKey);
+  }
+  return SttPreparationOutcome(
+    stage: stage,
+    result: result,
+    failure: failure,
+  );
+}
+
+/// The value of one `key=value` line, or null when the line is not that key.
+String? _preparationValue(String line, String key) {
+  final trimmed = line.trim();
+  if (!trimmed.startsWith('$key=')) return null;
+  final value = trimmed.substring(key.length + 1).trim();
+  return value.isEmpty ? null : value;
+}
+
+/// The libraries of [target]'s set that are absent beside [shimPath].
+///
+/// [SttNativeTarget.requiredLibraries] includes the shim itself, so an empty
+/// result means the whole runtime is installed in one directory — which is the
+/// only layout the loader can resolve, since every member carries its own
+/// `$ORIGIN` search path.
+List<String> missingLibrariesBeside(String shimPath, SttNativeTarget target) {
+  final directory = File(shimPath).parent.path;
+  return [
+    for (final name in target.requiredLibraries)
+      if (!File('$directory${Platform.pathSeparator}$name').existsSync()) name,
+  ];
+}
 
 /// True when [nativeRoot] holds a preparing marker young enough to mean that
 /// an acquisition attempt is still running.
