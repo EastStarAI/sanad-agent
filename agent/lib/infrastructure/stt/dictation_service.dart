@@ -18,6 +18,7 @@ import 'stt_engine.dart';
 import 'stt_catalog.dart';
 import 'stt_model_store.dart';
 import 'stt_native_platform.dart';
+import 'stt_preparation_log.dart';
 import 'stt_settings.dart';
 import 'stt_types.dart';
 import 'whispercpp_bindings.dart';

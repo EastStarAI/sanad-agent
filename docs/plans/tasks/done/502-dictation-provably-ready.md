@@ -15,7 +15,10 @@ retry.
 ## Locked Scope
 
 - `agent/lib/infrastructure/stt/stt_native_platform.dart` owns the per-target
-  library set, the preparation-outcome projection, and the new readiness reason.
+  library set, the log's name and terminal keys, and the new readiness reason;
+  `stt_preparation_log.dart` owns the projection of that log (the file grew past
+  the size ratchet with the projection inline, so it was split by responsibility
+  instead of allowlisted).
 - `agent/lib/infrastructure/stt/whispercpp_bindings.dart` owns what "available"
   means and what a failed load reports.
 - `agent/lib/infrastructure/stt/dictation_service.dart` owns the readiness
@@ -131,7 +134,8 @@ deterministic boundary.
 | `fvm dart analyze` in `agent/` | `No issues found!` |
 | `fvm dart test test/stt/dictation_service_test.dart` | 18 passed, 1 skipped |
 | `fvm dart test test/stt/native_runtime_readiness_test.dart` | 17 passed |
-| `fvm dart test test/stt/stt_native_platform_test.dart` | 43 passed |
+| `fvm dart test test/stt/stt_native_platform_test.dart` | 36 passed |
+| `fvm dart test test/stt/stt_preparation_log_test.dart` | 7 passed |
 | `fvm dart test test/stt/whispercpp_bindings_test.dart` | 3 passed |
 | `fvm dart test test/stt/dictation_model_readiness_test.dart` | 9 passed |
 | `fvm dart test test/stt/engine_availability_test.dart` | 11 passed |
