@@ -496,6 +496,38 @@ void main() {
     expect(RegExp('Second').allMatches(text), hasLength(1));
   });
 
+  testWidgets('a typed engine load failure is named, not generalized', (
+    tester,
+  ) async {
+    // The reported defect published this refusal as `engine_load_failed` and the
+    // Client answered "Dictation could not start. Try again.", which retries the
+    // same refusal. The code owns a sentence now.
+    final announced = <String>[];
+    ToastUtils.debugOnShowInfo = announced.add;
+    addTearDown(() => ToastUtils.debugOnShowInfo = null);
+
+    await tester.pumpWidget(build());
+    await seedReadyModel(tester);
+    await startSession(tester);
+
+    transport.eventsController.add({
+      'event': 'dictation_error',
+      'code': 'engine_load_failed',
+    });
+    await tester.pump();
+    await settle(tester);
+
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    expect(announced, isNotEmpty);
+    expect(announced.last, l10n.dictationEngineLoadFailed);
+    expect(announced.last, isNot(l10n.dictationFailedGeneric));
+
+    // The notice owns a real auto-close timer; let it fire so none outlives the
+    // test.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
   testWidgets('a forbidden relay refusal names authority, not an outage', (
     tester,
   ) async {
