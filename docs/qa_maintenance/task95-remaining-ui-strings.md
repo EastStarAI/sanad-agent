@@ -10,90 +10,79 @@ This document is generated. Do not edit it by hand: run `fvm dart run tool/l10n_
 
 Scope: every authored Dart file under `client/lib` except the generated output in `client/lib/l10n/`. A literal is counted once per occurrence in a UI sink (`Text`, `SelectableText`, `ToastUtils.*`, and the text-bearing named arguments listed in `client/tool/l10n_literals.dart`).
 
-Total literals: 343
+Total literals: 290
 
-Affected files: 78
+Affected files: 67
 
 ## Files
 
 - `lib/features/conversations/presentation/widgets/user_message_tile.dart` (20)
-- `lib/features/devices/presentation/widgets/onboarding_setup_choices.dart` (16)
 - `lib/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart` (14)
 - `lib/features/conversations/presentation/widgets/tools/file_tool_tile.dart` (14)
 - `lib/features/conversations/presentation/widgets/sidebar/sidebar_conversation_row.dart` (13)
 - `lib/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart` (12)
-- `lib/features/devices/presentation/screens/add_device_screen.dart` (11)
 - `lib/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart` (10)
 - `lib/features/conversations/presentation/widgets/event_tile.dart` (10)
 - `lib/infrastructure/platform/tray_menu_builder.dart` (9)
 - `lib/features/auth/presentation/widgets/device_login_challenge_overlay.dart` (9)
 - `lib/infrastructure/local_tools/tool_approval_service.dart` (9)
-- `lib/features/conversations/presentation/widgets/sidebar/sidebar_workspace_group_tile.dart` (8)
 - `lib/features/conversations/presentation/widgets/conversation_input/composer_send_stop_button.dart` (8)
+- `lib/features/conversations/presentation/widgets/sidebar/sidebar_workspace_group_tile.dart` (8)
 - `lib/features/conversations/presentation/widgets/tools/web_tool_tile.dart` (7)
-- `lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart` (7)
-- `lib/features/home/presentation/screens/home_screen.dart` (7)
 - `lib/features/conversations/presentation/widgets/user_attachment_grid.dart` (7)
+- `lib/features/home/presentation/screens/home_screen.dart` (7)
 - `lib/features/conversations/presentation/widgets/sidebar/sidebar_device_header_bar.dart` (6)
 - `lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart` (6)
-- `lib/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart` (5)
-- `lib/features/devices/presentation/widgets/device_install_guide.dart` (5)
-- `lib/features/conversations/presentation/widgets/conversation_input/runtime_notice_card.dart` (5)
-- `lib/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart` (5)
-- `lib/features/conversations/presentation/widgets/tools/view_image_tool_card.dart` (5)
 - `lib/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart` (5)
 - `lib/features/conversations/presentation/widgets/conversation_activity_tile.dart` (5)
+- `lib/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart` (5)
+- `lib/features/conversations/presentation/widgets/conversation_input/runtime_notice_card.dart` (5)
 - `lib/features/conversations/presentation/widgets/tools/generic_tool_tile.dart` (5)
+- `lib/features/conversations/presentation/widgets/tools/view_image_tool_card.dart` (5)
+- `lib/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart` (5)
+- `lib/features/home/presentation/widgets/status_bar.dart` (4)
 - `lib/shared/widgets/copy_button.dart` (4)
+- `lib/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart` (4)
 - `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart` (4)
-- `lib/features/devices/presentation/widgets/gateway_connection_indicator.dart` (4)
+- `lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart` (4)
 - `lib/features/auth/presentation/screens/splash_screen.dart` (4)
 - `lib/core/presentation/screens/not_found_screen.dart` (4)
-- `lib/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart` (4)
-- `lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart` (4)
-- `lib/features/home/presentation/widgets/status_bar.dart` (4)
-- `lib/features/conversations/presentation/widgets/conversation_header_actions.dart` (3)
-- `lib/infrastructure/platform/auto_update_service.dart` (3)
-- `lib/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart` (3)
 - `lib/features/client_cli/presentation/widgets/client_cli_approval_overlay.dart` (3)
+- `lib/infrastructure/platform/auto_update_service.dart` (3)
 - `lib/features/conversations/presentation/widgets/conversation_input/provider_selection_dialog.dart` (3)
 - `lib/features/conversations/presentation/widgets/tools/tool_group_tile.dart` (3)
-- `lib/features/devices/data/daemon/standalone_daemon_controller.dart` (3)
+- `lib/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart` (3)
+- `lib/features/conversations/presentation/widgets/conversation_header_actions.dart` (3)
+- `lib/features/conversations/presentation/widgets/device_session_selector.dart` (2)
+- `lib/features/home/presentation/widgets/conversation_workspace_layout.dart` (2)
+- `lib/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart` (2)
+- `lib/features/conversations/presentation/widgets/conversation_app_bar.dart` (2)
+- `lib/features/voice/presentation/widgets/voice_stream_panel.dart` (2)
+- `lib/features/schedules/presentation/widgets/schedule_row.dart` (2)
 - `lib/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart` (2)
 - `lib/features/conversations/presentation/widgets/sidebar/sidebar_sections.dart` (2)
-- `lib/features/schedules/presentation/widgets/schedule_row.dart` (2)
-- `lib/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart` (2)
-- `lib/features/devices/presentation/widgets/debug_console.dart` (2)
-- `lib/features/voice/presentation/widgets/voice_stream_panel.dart` (2)
-- `lib/features/conversations/presentation/widgets/device_session_selector.dart` (2)
-- `lib/features/conversations/presentation/widgets/conversation_app_bar.dart` (2)
 - `lib/features/dictation/presentation/widgets/dictation_model_sheet.dart` (2)
-- `lib/features/devices/data/daemon/source_daemon_controller.dart` (2)
 - `lib/features/schedules/presentation/widgets/schedule_run_history_tab.dart` (2)
-- `lib/features/home/presentation/widgets/conversation_workspace_layout.dart` (2)
-- `lib/features/conversations/presentation/widgets/message_bar.dart` (1)
-- `lib/features/devices/presentation/screens/onboarding_setup_screen.dart` (1)
-- `lib/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart` (1)
-- `lib/core/presentation/app/app_shell.dart` (1)
-- `lib/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart` (1)
-- `lib/features/devices/presentation/widgets/installation_terminal_view.dart` (1)
-- `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_warning.dart` (1)
-- `lib/features/conversations/presentation/widgets/conversation_fork_event_tile.dart` (1)
+- `lib/features/conversations/data/transport/command_response_errors.dart` (1)
 - `lib/features/conversations/presentation/widgets/conversation_activity_bar.dart` (1)
-- `lib/features/devices/data/daemon/local_daemon_controller.dart` (1)
+- `lib/features/auth/presentation/widgets/user_profile_tile.dart` (1)
+- `lib/core/presentation/widgets/app_progress_indicator.dart` (1)
+- `lib/shared/widgets/app_window_title_bar.dart` (1)
+- `lib/core/presentation/app/app_shell.dart` (1)
+- `lib/features/conversations/presentation/widgets/message_bar.dart` (1)
 - `lib/features/home/presentation/widgets/mobile_app_bar.dart` (1)
-- `lib/features/conversations/presentation/widgets/compaction_event_tile.dart` (1)
+- `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_warning.dart` (1)
 - `lib/features/schedules/presentation/widgets/schedule_editor_sheet.dart` (1)
 - `lib/features/schedules/presentation/widgets/schedule_recurrence_fields.dart` (1)
 - `lib/features/conversations/presentation/bloc/session_messages_cubit.dart` (1)
-- `lib/features/conversations/presentation/bloc/session_cubit.dart` (1)
-- `lib/features/conversations/domain/models/session.dart` (1)
-- `lib/features/conversations/data/transport/command_response_errors.dart` (1)
-- `lib/features/auth/presentation/widgets/user_profile_tile.dart` (1)
-- `lib/core/presentation/widgets/app_progress_indicator.dart` (1)
-- `lib/infrastructure/platform/window_manager_service.dart` (1)
-- `lib/shared/widgets/app_window_title_bar.dart` (1)
 - `lib/features/conversations/presentation/widgets/tools/diff/diff_block_view.dart` (1)
+- `lib/features/conversations/presentation/bloc/session_cubit.dart` (1)
+- `lib/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart` (1)
+- `lib/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart` (1)
+- `lib/features/conversations/domain/models/session.dart` (1)
+- `lib/infrastructure/platform/window_manager_service.dart` (1)
+- `lib/features/conversations/presentation/widgets/conversation_fork_event_tile.dart` (1)
+- `lib/features/conversations/presentation/widgets/compaction_event_tile.dart` (1)
 
 ## Literals
 
@@ -119,25 +108,6 @@ Affected files: 78
 - :515 `Retry attachment` (tooltip:)
 - :528 `Remove attachment` (tooltip:)
 - :544 `Add` (Text)
-
-### `lib/features/devices/presentation/widgets/onboarding_setup_choices.dart`
-
-- :100 `Checking for your devices…` (Text)
-- :110 `Loading your connected Sanad Agents.` (Text)
-- :149 `Couldn\u2019t load your devices` (Text)
-- :176 `Retry` (Text)
-- :184 `Add a Remote Device` (Text)
-- :216 `Sanad Agent` (Text)
-- :252 `Set up Sanad Agent on this computer. No account is required.` (Text)
-- :296 `Run Sanad Locally` (Text)
-- :304 `Install Sanad Agent as a background service on this computer.` (Text)
-- :322 `or` (Text)
-- :378 `No devices connected` (Text)
-- :378 `Connect to Sanad Agent` (Text)
-- :389 `Install Sanad Agent on a computer or server to access it from this device.` (Text)
-- :390 `Sign in to access Sanad Agent on your computers and servers.` (Text)
-- :403 `Add a Remote Device` (Text)
-- :403 `Sign In` (Text)
 
 ### `lib/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart`
 
@@ -204,20 +174,6 @@ Affected files: 78
 - :949 `Refresh usage` (tooltip:)
 - :957 `$totalCount` (Text)
 
-### `lib/features/devices/presentation/screens/add_device_screen.dart`
-
-- :83 `Back` (tooltip:)
-- :95 `Add Host Device` (Text)
-- :148 `Create a remote host device` (Text)
-- :149 `Install and connect your device` (Text)
-- :156 `Create a device record, then run the generated install command on your computer or server.` (Text)
-- :157 `Run one of these commands on the target machine. Sanad will continue automatically when it connects.` (Text)
-- :167 `Device Name` (labelText:)
-- :208 `Create Host Device` (Text)
-- :238 `Device Created Successfully` (Text)
-- :263 `Waiting for the device to come online...` (Text)
-- :272 `Continue to Home` (Text)
-
 ### `lib/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart`
 
 - :191 `1 Yes, allow this time` (label:)
@@ -280,17 +236,6 @@ Affected files: 78
 - :94 `Allow for Session` (Text)
 - :98 `Always Allow in Workspace` (Text)
 
-### `lib/features/conversations/presentation/widgets/sidebar/sidebar_workspace_group_tile.dart`
-
-- :72 `Workspace available` (message:)
-- :72 `Workspace folder is missing` (message:)
-- :82 `Workspace` (Text)
-- :98 `Workspace settings` (tooltip:)
-- :111 `New conversation` (tooltip:)
-- :111 `Reconnect the workspace folder first` (tooltip:)
-- :330 `Showing cached conversations` (Text)
-- :344 `Retry` (Text)
-
 ### `lib/features/conversations/presentation/widgets/conversation_input/composer_send_stop_button.dart`
 
 - :127 `Press to stop` (message:)
@@ -302,6 +247,17 @@ Affected files: 78
 - :242 `Press Enter to steer • Ctrl/Cmd+Enter to queue` (tooltip:)
 - :244 `Send message` (tooltip:)
 
+### `lib/features/conversations/presentation/widgets/sidebar/sidebar_workspace_group_tile.dart`
+
+- :72 `Workspace available` (message:)
+- :72 `Workspace folder is missing` (message:)
+- :82 `Workspace` (Text)
+- :98 `Workspace settings` (tooltip:)
+- :111 `New conversation` (tooltip:)
+- :111 `Reconnect the workspace folder first` (tooltip:)
+- :330 `Showing cached conversations` (Text)
+- :344 `Retry` (Text)
+
 ### `lib/features/conversations/presentation/widgets/tools/web_tool_tile.dart`
 
 - :152 `Web operation failed.` (Text)
@@ -312,15 +268,15 @@ Affected files: 78
 - :401 `Input Parameters` (Text)
 - :416 `Output Result` (Text)
 
-### `lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart`
+### `lib/features/conversations/presentation/widgets/user_attachment_grid.dart`
 
-- :159 `Release manifest ${manifest.version} does not match required agent $requested.` (message:)
-- :183 `Agent download failed with HTTP ${response.statusCode}.` (message:)
-- :208 `The downloaded agent failed platform trust verification (${trust.summary}).` (message:)
-- :234 `Could not install the verified agent: $error` (message:)
-- :242 `Agent download failed: $error` (message:)
-- :280 `Manifest request failed with HTTP ${response.statusCode}.` (message:)
-- :310 `Unable to fetch the release manifest: $error` (message:)
+- :188 `Open attached image ${widget.attachment.safeName}` (label:)
+- :213 `Open attached file ${widget.attachment.safeName}` (label:)
+- :213 `Attached file unavailable` (label:)
+- :239 `Unavailable` (Text)
+- :297 `Close` (Text)
+- :306 `Attachment unavailable` (label:)
+- :307 `Unavailable` (Text)
 
 ### `lib/features/home/presentation/screens/home_screen.dart`
 
@@ -331,16 +287,6 @@ Affected files: 78
 - :924 `Loading conversation…` (Text)
 - :932 `Could not load this conversation.` (Text)
 - :937 `Retry` (Text)
-
-### `lib/features/conversations/presentation/widgets/user_attachment_grid.dart`
-
-- :188 `Open attached image ${widget.attachment.safeName}` (label:)
-- :213 `Open attached file ${widget.attachment.safeName}` (label:)
-- :213 `Attached file unavailable` (label:)
-- :239 `Unavailable` (Text)
-- :297 `Close` (Text)
-- :306 `Attachment unavailable` (label:)
-- :307 `Unavailable` (Text)
 
 ### `lib/features/conversations/presentation/widgets/sidebar/sidebar_device_header_bar.dart`
 
@@ -360,46 +306,6 @@ Affected files: 78
 - :194 `Updating persistent $target ($action)...` (Text)
 - :214 `Failed to perform memory operation.` (Text)
 
-### `lib/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart`
-
-- :163 `Select Device` (tooltip:)
-- :194 `Select Device` (Text)
-- :221 `local` (Text)
-- :279 `local` (Text)
-- :306 `Manage Agents` (Text)
-
-### `lib/features/devices/presentation/widgets/device_install_guide.dart`
-
-- :47 `macOS & Linux` (title:)
-- :48 `Terminal` (subtitle:)
-- :55 `Windows` (title:)
-- :56 `PowerShell` (subtitle:)
-- :86 `$title installation command` (label:)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/runtime_notice_card.dart`
-
-- :163 `Continuing automatically in ${_formatDuration(_remaining!)}.` (Text)
-- :170 `Limit: ${widget.notice.requestsPerMinuteLimit} requests/min.` (Text)
-- :182 `Stop` (label:)
-- :187 `Retry` (label:)
-- :193 `Change Provider` (label:)
-
-### `lib/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart`
-
-- :29 `Edit and rerun this turn?` (Text)
-- :29 `Retry this turn?` (Text)
-- :30 `\n\n` (Text)
-- :35 `Cancel` (Text)
-- :40 `Continue` (Text)
-
-### `lib/features/conversations/presentation/widgets/tools/view_image_tool_card.dart`
-
-- :128 `Executing tool...` (Text)
-- :161 `Image Inspection Failed` (Text)
-- :205 `Open View Image preview` (label:)
-- :300 `View Image unavailable` (label:)
-- :301 `Image unavailable` (Text)
-
 ### `lib/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart`
 
 - :77 `Directory: $cwd` (Text)
@@ -416,6 +322,22 @@ Affected files: 78
 - :236 `Running:` (label:)
 - :242 `Working…` (label:)
 
+### `lib/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart`
+
+- :163 `Select Device` (tooltip:)
+- :194 `Select Device` (Text)
+- :221 `local` (Text)
+- :279 `local` (Text)
+- :306 `Manage Agents` (Text)
+
+### `lib/features/conversations/presentation/widgets/conversation_input/runtime_notice_card.dart`
+
+- :163 `Continuing automatically in ${_formatDuration(_remaining!)}.` (Text)
+- :170 `Limit: ${widget.notice.requestsPerMinuteLimit} requests/min.` (Text)
+- :182 `Stop` (label:)
+- :187 `Retry` (label:)
+- :193 `Change Provider` (label:)
+
 ### `lib/features/conversations/presentation/widgets/tools/generic_tool_tile.dart`
 
 - :34 `Input Parameters` (Text)
@@ -424,12 +346,42 @@ Affected files: 78
 - :142 `Executing tool...` (Text)
 - :166 `Tool execution failed.` (Text)
 
+### `lib/features/conversations/presentation/widgets/tools/view_image_tool_card.dart`
+
+- :128 `Executing tool...` (Text)
+- :161 `Image Inspection Failed` (Text)
+- :205 `Open View Image preview` (label:)
+- :300 `View Image unavailable` (label:)
+- :301 `Image unavailable` (Text)
+
+### `lib/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart`
+
+- :29 `Edit and rerun this turn?` (Text)
+- :29 `Retry this turn?` (Text)
+- :30 `\n\n` (Text)
+- :35 `Cancel` (Text)
+- :40 `Continue` (Text)
+
+### `lib/features/home/presentation/widgets/status_bar.dart`
+
+- :131 `SanadAgent` (Text)
+- :222 `Gateway connection status and actions` (tooltip:)
+- :235 `Local Gateway` (label:)
+- :245 `Sanad Cloud Gateway` (label:)
+
 ### `lib/shared/widgets/copy_button.dart`
 
 - :120 `Copied` (label:)
 - :120 `Copy to clipboard` (label:)
 - :122 `Copied` (tooltip:)
 - :122 `Copy` (tooltip:)
+
+### `lib/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart`
+
+- :59 `Queued Messages (${messages.length})` (Text)
+- :109 `Steer` (Text)
+- :120 `Delete queued message` (label:)
+- :122 `Delete queued message` (tooltip:)
 
 ### `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart`
 
@@ -438,12 +390,12 @@ Affected files: 78
 - :185 `No workspace` (Text)
 - :202 `Add New Workspace` (Text)
 
-### `lib/features/devices/presentation/widgets/gateway_connection_indicator.dart`
+### `lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart`
 
-- :22 `Gateway connection` (tooltip:)
-- :28 `LocalGateway` (label:)
-- :36 `SanadGateway` (label:)
-- :68 `Gateway connection` (Text)
+- :197 `اسأل سند أي شيء` (hintText:)
+- :198 `Ask Sanad anything` (hintText:)
+- :392 `Add attachments` (label:)
+- :396 `Add attachments` (tooltip:)
 
 ### `lib/features/auth/presentation/screens/splash_screen.dart`
 
@@ -459,50 +411,17 @@ Affected files: 78
 - :43 `Oops! The page you are looking for doesn\'t exist.` (Text)
 - :76 `Return to Home` (Text)
 
-### `lib/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart`
+### `lib/features/client_cli/presentation/widgets/client_cli_approval_overlay.dart`
 
-- :59 `Queued Messages (${messages.length})` (Text)
-- :109 `Steer` (Text)
-- :120 `Delete queued message` (label:)
-- :122 `Delete queued message` (tooltip:)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart`
-
-- :197 `اسأل سند أي شيء` (hintText:)
-- :198 `Ask Sanad anything` (hintText:)
-- :392 `Add attachments` (label:)
-- :396 `Add attachments` (tooltip:)
-
-### `lib/features/home/presentation/widgets/status_bar.dart`
-
-- :131 `SanadAgent` (Text)
-- :222 `Gateway connection status and actions` (tooltip:)
-- :235 `Local Gateway` (label:)
-- :245 `Sanad Cloud Gateway` (label:)
-
-### `lib/features/conversations/presentation/widgets/conversation_header_actions.dart`
-
-- :58 `Open navigation menu` (tooltip:)
-- :67 `Restore window size` (tooltip:)
-- :67 `Use compact window` (tooltip:)
+- :201 `1 ${l10n.clientCliAllowOnce}` (label:)
+- :209 `2 ${l10n.clientCliAllowSession}` (label:)
+- :217 `3 ${l10n.clientCliDeny}` (label:)
 
 ### `lib/infrastructure/platform/auto_update_service.dart`
 
 - :224 `Could not check the signed update feed: $error` (message:)
 - :246 `Release discovery failed with HTTP ${response.statusCode}.` (message:)
 - :258 `Could not reach the official release manifest: $error` (message:)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart`
-
-- :75 `${formatAttachmentBytes(attachment.sizeBytes)} · ${attachment.status.name}` (Text)
-- :84 `Retry attachment` (tooltip:)
-- :91 `Remove attachment` (tooltip:)
-
-### `lib/features/client_cli/presentation/widgets/client_cli_approval_overlay.dart`
-
-- :201 `1 ${l10n.clientCliAllowOnce}` (label:)
-- :209 `2 ${l10n.clientCliAllowSession}` (label:)
-- :217 `3 ${l10n.clientCliDeny}` (label:)
 
 ### `lib/features/conversations/presentation/widgets/conversation_input/provider_selection_dialog.dart`
 
@@ -516,11 +435,47 @@ Affected files: 78
 - :337 `Tools` (Text)
 - :395 `${widget.prefix}${animatedValue.round()}${widget.suffix}` (Text)
 
-### `lib/features/devices/data/daemon/standalone_daemon_controller.dart`
+### `lib/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart`
 
-- :369 `Agent update request failed: $error` (message:)
-- :429 `Agent installation failed: $error` (message:)
-- :445 `The update failed and the previous agent was restored: ${outcome.actionableMessage}` (message:)
+- :75 `${formatAttachmentBytes(attachment.sizeBytes)} · ${attachment.status.name}` (Text)
+- :84 `Retry attachment` (tooltip:)
+- :91 `Remove attachment` (tooltip:)
+
+### `lib/features/conversations/presentation/widgets/conversation_header_actions.dart`
+
+- :58 `Open navigation menu` (tooltip:)
+- :67 `Restore window size` (tooltip:)
+- :67 `Use compact window` (tooltip:)
+
+### `lib/features/conversations/presentation/widgets/device_session_selector.dart`
+
+- :139 `No agents available` (Text)
+- :225 `No sessions` (Text)
+
+### `lib/features/home/presentation/widgets/conversation_workspace_layout.dart`
+
+- :220 `Restore window size` (tooltip:)
+- :220 `Use phone-size window` (tooltip:)
+
+### `lib/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart`
+
+- :107 `Conversation sidebar` (label:)
+- :557 `Retry` (Text)
+
+### `lib/features/conversations/presentation/widgets/conversation_app_bar.dart`
+
+- :116 `Conversation` (Text)
+- :151 `Conversation` (Text)
+
+### `lib/features/voice/presentation/widgets/voice_stream_panel.dart`
+
+- :161 `Unmute Microphone` (tooltip:)
+- :161 `Mute Microphone` (tooltip:)
+
+### `lib/features/schedules/presentation/widgets/schedule_row.dart`
+
+- :210 `$label:` (Text)
+- :270 `$count` (Text)
 
 ### `lib/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart`
 
@@ -532,103 +487,51 @@ Affected files: 78
 - :186 `New conversation without a workspace` (tooltip:)
 - :327 `Retry` (Text)
 
-### `lib/features/schedules/presentation/widgets/schedule_row.dart`
-
-- :210 `$label:` (Text)
-- :270 `$count` (Text)
-
-### `lib/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart`
-
-- :107 `Conversation sidebar` (label:)
-- :557 `Retry` (Text)
-
-### `lib/features/devices/presentation/widgets/debug_console.dart`
-
-- :71 `Debug Console` (Text)
-- :83 `Scroll to Bottom` (tooltip:)
-
-### `lib/features/voice/presentation/widgets/voice_stream_panel.dart`
-
-- :161 `Unmute Microphone` (tooltip:)
-- :161 `Mute Microphone` (tooltip:)
-
-### `lib/features/conversations/presentation/widgets/device_session_selector.dart`
-
-- :139 `No agents available` (Text)
-- :225 `No sessions` (Text)
-
-### `lib/features/conversations/presentation/widgets/conversation_app_bar.dart`
-
-- :116 `Conversation` (Text)
-- :151 `Conversation` (Text)
-
 ### `lib/features/dictation/presentation/widgets/dictation_model_sheet.dart`
 
 - :212 `${l10n.dictationUnavailableTitle} ·` (Text)
 - :337 `${(progress! * 100).round()}%` (Text)
-
-### `lib/features/devices/data/daemon/source_daemon_controller.dart`
-
-- :234 `Could not query the source-managed agent: $error` (message:)
-- :241 `Source agent updates remain developer-managed.` (message:)
 
 ### `lib/features/schedules/presentation/widgets/schedule_run_history_tab.dart`
 
 - :185 `${l10n.scheduleRunTrigger}: ${scheduleRunTriggerLabel(run.trigger, l10n)}` (Text)
 - :189 `${l10n.scheduleDuration}: ${duration ?? l10n.scheduleNotSet}` (Text)
 
-### `lib/features/home/presentation/widgets/conversation_workspace_layout.dart`
+### `lib/features/conversations/data/transport/command_response_errors.dart`
 
-- :220 `Restore window size` (tooltip:)
-- :220 `Use phone-size window` (tooltip:)
-
-### `lib/features/conversations/presentation/widgets/message_bar.dart`
-
-- :70 `Message...` (hintText:)
-
-### `lib/features/devices/presentation/screens/onboarding_setup_screen.dart`
-
-- :189 `Checking provider readiness...` (Text)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart`
-
-- :31 `Allow Sanad to use this MCP tool?` (title:)
-
-### `lib/core/presentation/app/app_shell.dart`
-
-- :125 `Sanad` (title:)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart`
-
-- :30 `\n` (label:)
-
-### `lib/features/devices/presentation/widgets/installation_terminal_view.dart`
-
-- :228 `Downloading: ${(_downloadProgress * 100).toStringAsFixed(1)}%` (Text)
-
-### `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_warning.dart`
-
-- :30 `Select a workspace before your first Sanad Agent message.` (Text)
-
-### `lib/features/conversations/presentation/widgets/conversation_fork_event_tile.dart`
-
-- :38 `Conversation forked` (label:)
+- :37 `${error.code}: $message` (message:)
 
 ### `lib/features/conversations/presentation/widgets/conversation_activity_bar.dart`
 
 - :203 `Session activity: $text` (label:)
 
-### `lib/features/devices/data/daemon/local_daemon_controller.dart`
+### `lib/features/auth/presentation/widgets/user_profile_tile.dart`
 
-- :98 `Source agent updates remain developer-managed.` (message:)
+- :81 `General settings` (tooltip:)
+
+### `lib/core/presentation/widgets/app_progress_indicator.dart`
+
+- :59 `Loading` (label:)
+
+### `lib/shared/widgets/app_window_title_bar.dart`
+
+- :34 `Sanad` (Text)
+
+### `lib/core/presentation/app/app_shell.dart`
+
+- :125 `Sanad` (title:)
+
+### `lib/features/conversations/presentation/widgets/message_bar.dart`
+
+- :70 `Message...` (hintText:)
 
 ### `lib/features/home/presentation/widgets/mobile_app_bar.dart`
 
 - :38 `Sanad` (Text)
 
-### `lib/features/conversations/presentation/widgets/compaction_event_tile.dart`
+### `lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_warning.dart`
 
-- :54 `${snapshot.timelineLabel}, ${snapshot.detailTriggerLabel}` (label:)
+- :30 `Select a workspace before your first Sanad Agent message.` (Text)
 
 ### `lib/features/schedules/presentation/widgets/schedule_editor_sheet.dart`
 
@@ -642,35 +545,35 @@ Affected files: 78
 
 - :900 `${text.substring(0, 77)}...` (title:)
 
+### `lib/features/conversations/presentation/widgets/tools/diff/diff_block_view.dart`
+
+- :241 `$lineNumber` (Text)
+
 ### `lib/features/conversations/presentation/bloc/session_cubit.dart`
 
 - :834 `Loading...` (title:)
+
+### `lib/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart`
+
+- :30 `\n` (label:)
+
+### `lib/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart`
+
+- :31 `Allow Sanad to use this MCP tool?` (title:)
 
 ### `lib/features/conversations/domain/models/session.dart`
 
 - :72 `New Chat` (title:)
 
-### `lib/features/conversations/data/transport/command_response_errors.dart`
-
-- :37 `${error.code}: $message` (message:)
-
-### `lib/features/auth/presentation/widgets/user_profile_tile.dart`
-
-- :81 `General settings` (tooltip:)
-
-### `lib/core/presentation/widgets/app_progress_indicator.dart`
-
-- :59 `Loading` (label:)
-
 ### `lib/infrastructure/platform/window_manager_service.dart`
 
 - :274 `Sanad` (title:)
 
-### `lib/shared/widgets/app_window_title_bar.dart`
+### `lib/features/conversations/presentation/widgets/conversation_fork_event_tile.dart`
 
-- :34 `Sanad` (Text)
+- :38 `Conversation forked` (label:)
 
-### `lib/features/conversations/presentation/widgets/tools/diff/diff_block_view.dart`
+### `lib/features/conversations/presentation/widgets/compaction_event_tile.dart`
 
-- :241 `$lineNumber` (Text)
+- :54 `${snapshot.timelineLabel}, ${snapshot.detailTriggerLabel}` (label:)
 

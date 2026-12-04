@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/device_install_guide.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
+    show kSupportedLocales;
 import 'package:sanad_release_contract/release_contract.dart';
 
 void main() {
@@ -11,8 +14,10 @@ void main() {
     'shows compact platform commands vertically in the expected order',
     (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: kSupportedLocales,
+          home: const Scaffold(
             body: Center(
               child: SizedBox(
                 width: 900,
@@ -67,8 +72,10 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
+        home: const Scaffold(
           body: DeviceInstallGuide(token: "pairing' token"),
         ),
       ),
@@ -90,8 +97,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
+        home: const Scaffold(
           body: SingleChildScrollView(
             padding: EdgeInsets.all(16),
             child: DeviceInstallGuide(token: 'long-pairing-token'),
@@ -108,8 +117,10 @@ void main() {
   testWidgets('shows exactly the shared official installer commands', (tester) async {
     const token = "pairing' token";
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: DeviceInstallGuide(token: token)),
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
+        home: const Scaffold(body: DeviceInstallGuide(token: token)),
       ),
     );
 
