@@ -19,6 +19,18 @@ description: "Technical design for device-scoped sidebar projection, atomic hist
 - `SessionSidebarCubit` is a read-only projection of the active cache device.
 - `SessionSearchCubit` owns transient debounced search presentation, request generations, and search pagination; it never mutates sidebar cache pages.
 
+## Navigation Tracing
+
+Conversation back/forward decisions emit `[NavTrace]` diagnostics through
+`navTrace()`, which is silent unless the build opts in with
+`--dart-define=SANAD_NAV_TRACE=true`. Navigation decisions are targeted
+diagnostics rather than lifecycle events, so a default debug run must keep the
+Client console free of them; the guard returns before the logger is touched.
+
+The workspace section header's create affordance uses the outlined
+`create_new_folder` icon so it reads as "add a workspace folder"; the
+conversations headers keep their plain plus icon.
+
 ## Sidebar Composition
 
 The sidebar shell composes a device header, workspace section, workspace group

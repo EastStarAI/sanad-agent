@@ -376,20 +376,23 @@ void main() {
       greaterThan(surfaceRect.center.dx),
       reason: 'the menu affordance must sit on the trailing (right) side in RTL',
     );
-    expect(
-      surfaceRect.right - menuRect.right,
-      inInclusiveRange(
-        AppPlatform.isMacOS ? 12 : 12,
-        AppPlatform.isMacOS ? 22 : 24,
-      ),
-      reason: 'mirrored actions share the leading inset instead of hugging the '
-          'window edge or stacking extra trailing insets',
-    );
-    expect(
-      menuRect.left - surfaceRect.left,
-      greaterThan(surfaceRect.right - menuRect.right),
-      reason: 'the mirrored layout keeps the traffic-light area on the physical left',
-    );
+
+    final trailingGap = surfaceRect.right - menuRect.right;
+    if (AppPlatform.isMacOS) {
+      // The compact macOS header keeps its actions on the physical right edge.
+      expect(trailingGap, inInclusiveRange(12, 22));
+      expect(
+        menuRect.left - surfaceRect.left,
+        greaterThan(trailingGap),
+        reason: 'the traffic-light reserve stays on the physical left',
+      );
+    } else {
+      expect(
+        trailingGap,
+        inInclusiveRange(0, 8),
+        reason: 'mirrored actions keep the same small leading inset as in LTR',
+      );
+    }
   });
 
   testWidgets('mobile app bar keeps actions at the leading edge in LTR', (
