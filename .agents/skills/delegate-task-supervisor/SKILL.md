@@ -13,8 +13,8 @@ Coordinate external implementers without duplicating their own delegation contra
 
 ## Boundaries
 
-- Supported implementers are `opencode`, `agy`/`antigravity`, and `sanad`.
-- Load and follow `agy-delegate` for Antigravity, `opencode-delegate` for OpenCode, and `sanad-delegate` for Sanad Agent. Do not copy or reinterpret their operational instructions.
+- Supported implementers are `opencode`, `agy`/`antigravity`, `sanad`, and `claude`.
+- Load and follow `agy-delegate` for Antigravity, `opencode-delegate` for OpenCode, `sanad-delegate` for Sanad Agent, and `claude-delegate` for Claude Code. Do not copy or reinterpret their operational instructions.
 - Use `delegate-setup` only when the user wants reusable fleet lanes. Direct one-off dispatch does not require a lane.
 - For Sanad implementation, also load `Sanad Subagent Developer`; use an isolated worktree for every parallel write task.
 - Never run two tasks concurrently in the same OpenCode session, Antigravity conversation, or Sanad session.
@@ -38,7 +38,7 @@ If anything is missing, show the complete planned changes and obtain explicit ap
 node "<skill-dir>/scripts/bootstrap.mjs" install --yes
 ```
 
-The installer adds only missing dependencies. Authentication remains user-owned: after installation, complete any browser/keyring login requested by the implementer CLI, then rerun `check`. When `sanad` is missing, refer users to the `install-sanad` skill; the bootstrap script does not attempt automatic Sanad installation.
+The installer adds only missing dependencies. Authentication remains user-owned: after installation, complete any browser/keyring login requested by the implementer CLI, then rerun `check`. When `sanad` is missing, refer users to the `install-sanad` skill; the bootstrap script does not attempt automatic Sanad installation. Claude Code is an optional implementer lane: `check` reports its CLI, version, and auth state, and its `claude-delegate` skill is planned for installation only when that CLI exists, so a coordinator that never delegates to Claude is never told its machine is unprepared.
 
 ## 2. Choose workspace and continuity
 
@@ -113,6 +113,33 @@ For a temporary unregistered Sanad context, replace the `--workspace` pair with 
 
 For source development, use `command: "fvm"`, `args: ["dart", "run", "agent/bin/sanad_agent.dart", "run", ...]`, and optionally `sourceRoot: "<sanad-source-checkout>"` when that checkout differs from the target `workspace`. `sourceRoot` is accepted only for this FVM form, must contain the requested entry point, and is recorded with the effective spawn directory in the run manifest. Installed `sanad run` tasks and non-Sanad implementers must not declare it.
 
+### Claude Specification Example:
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-04",
+      "implementer": "claude",
+      "workspace": "<target-worktree-path>",
+      "command": "node",
+      "args": [
+        "<~/.agents/skills/claude-delegate/scripts/relay.mjs>",
+        "--brief", "<absolute-brief-file>",
+        "--cd", "<target-worktree-path>",
+        "--out-dir", "<task-result-dir>",
+        "--timeout", "45m"
+      ],
+      "resultPath": "<task-result-dir>/result.json",
+      "timelinePath": "<task-result-dir>/events.jsonl",
+      "timelineFormat": "jsonl"
+    }
+  ]
+}
+```
+
+The relay path comes from the installed `claude-delegate` skill, whose flags (`--read-only`, `--session`, `--resume-last`, `--max-turns`, `--max-budget-usd`) are forwarded unchanged. The supervisor validates only `--brief`, `--cd`, and `--out-dir`; with `--out-dir` declared, `resultPath` and `timelinePath` default to that directory's `result.json` and `events.jsonl`, so the observed artifacts match what the relay writes. `implementer: "claude"` is never a Sanad task: `home`, `sourceRoot`, the session pin, and the daemon-turn follow stay Sanad-only, and the Claude Code session id is remembered in the workspace registry for a later `--session <id>` continuation. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
+
 ### Remote Sanad (`sanad-client`) Specification Example:
 
 ```json
@@ -145,7 +172,7 @@ Remote tasks are streamed rather than file-tailed: the supervisor spawns them wi
 
 A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
 
-Build relay arguments from the loaded delegate skill. The supervisor treats non-Sanad relay arguments as opaque; for Sanad it validates only the required machine-contract flags and workspace boundary. Commands are spawned directly except that Windows `.cmd`/`.bat` wrappers require Node's shell mode after shell metacharacters have been rejected. Keep secrets out of briefs, arguments, specs, and logs.
+Build relay arguments from the loaded delegate skill. The supervisor treats non-Sanad relay arguments as opaque, with one exception: a `claude` task must declare the isolation boundary it already models — `--brief` (an existing absolute file), `--cd` (absolute, canonical equal to the task workspace), and `--out-dir` (absolute) — so a supervised Claude task cannot edit a checkout the run does not own and always publishes `result.json` and `events.jsonl` inside its artifact root. Every other Claude relay flag stays opaque. For Sanad it validates only the required machine-contract flags and workspace boundary. Commands are spawned directly except that Windows `.cmd`/`.bat` wrappers require Node's shell mode after shell metacharacters have been rejected. Keep secrets out of briefs, arguments, specs, and logs.
 
 ### Sanad Runner Exit & Reason Codes across Restarts
 When a Sanad task crosses an Agent daemon restart, `sanad run` reconnects within its reconnect window and follows the reclaimed turn. If failure occurs, it emits typed reason and exit codes:

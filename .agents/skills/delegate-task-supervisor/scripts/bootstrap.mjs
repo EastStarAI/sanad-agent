@@ -15,6 +15,9 @@ const REPOSITORY_ROOT = resolve(SKILLS_ROOT, '..', '..');
 const SANAD_SOURCE_ENTRY = join(REPOSITORY_ROOT, 'agent', 'bin', 'sanad_agent.dart');
 const DELEGATE_SOURCE = 'amElnagdy/delegate-skills';
 const REQUIRED_SKILLS = ['delegate-setup', 'agy-delegate', 'opencode-delegate'];
+// Implementer skills owned by an optional lane are reported per implementer
+// (`sanad`, `claude`) instead of being required here, so a coordinator that
+// never uses that lane is not told its machine is unprepared.
 const HELP = `delegate-task-supervisor bootstrap
 
 Usage:
@@ -23,6 +26,7 @@ Usage:
 
 Install changes user-level state. The command refuses installation without --yes.
 It installs missing delegate skills, OpenCode, and Antigravity from their published sources.
+An installed Claude Code CLI is reported with its own delegate skill; that lane is optional.
 Authentication remains interactive and user-owned.
 `;
 
@@ -130,20 +134,27 @@ function skillPath(name) {
   return join(homedir(), '.agents', 'skills', name, 'SKILL.md');
 }
 
+// An implementer's delegate skill resolves from the user-level install first and
+// then from this checkout, so a source-development run sees the skill it ships.
+function delegateSkillPath(name) {
+  const installed = skillPath(name);
+  if (existsSync(installed)) return installed;
+  const inRepository = join(SKILLS_ROOT, name, 'SKILL.md');
+  return existsSync(inRepository) ? inRepository : null;
+}
+
 function collectState() {
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   const opencodePath = findBinary('opencode');
   const agyPath = findBinary('agy');
   const sanadPath = findBinary('sanad');
-  const repositorySanadSkill = join(SKILLS_ROOT, 'sanad-delegate', 'SKILL.md');
-  const sanadSkillPath = existsSync(skillPath('sanad-delegate'))
-    ? skillPath('sanad-delegate')
-    : existsSync(repositorySanadSkill)
-      ? repositorySanadSkill
-      : null;
+  const claudePath = findBinary('claude');
+  const sanadSkillPath = delegateSkillPath('sanad-delegate');
+  const claudeSkillPath = delegateSkillPath('claude-delegate');
 
   let opencodeAuthenticated = false;
   let agyAuthenticated = false;
+  let claudeAuthenticated = false;
   if (opencodePath) {
     const result = run('opencode', ['auth', 'list'], { timeout: 15_000 });
     opencodeAuthenticated = result.status === 0 && /credential|oauth|api/i.test(`${result.stdout}${result.stderr}`);
@@ -151,6 +162,12 @@ function collectState() {
   if (agyPath) {
     const result = run('agy', ['models'], { timeout: 20_000 });
     agyAuthenticated = result.status === 0 && result.stdout.trim().length > 0;
+  }
+  if (claudePath) {
+    // Claude Code reports its auth state as JSON carrying a `loggedIn` field.
+    const result = run('claude', ['auth', 'status'], { timeout: 20_000 });
+    claudeAuthenticated = result.status === 0
+      && /"?loggedIn"?\s*:\s*true/i.test(`${result.stdout}${result.stderr}`);
   }
   return {
     platform: process.platform,
@@ -187,6 +204,15 @@ function collectState() {
         // source-development fallback is available and its launcher resolves.
         sourceFallback: validatedSourceFallback(),
       },
+      claude: {
+        installed: Boolean(claudePath),
+        path: claudePath,
+        version: versionOf('claude'),
+        authenticated: claudeAuthenticated,
+        // Optional implementer: its delegate skill is reported, never required.
+        skillInstalled: Boolean(claudeSkillPath),
+        skillPath: claudeSkillPath,
+      },
     },
   };
 }
@@ -207,6 +233,11 @@ function installPlan(state) {
         ? 'https://antigravity.google/cli/install.ps1'
         : 'https://antigravity.google/cli/install.sh',
     });
+  }
+  // The Claude delegate skill is planned only when the Claude Code CLI exists,
+  // because Claude is an optional implementer lane and never a prerequisite.
+  if (state.implementers.claude.installed && !state.implementers.claude.skillInstalled) {
+    actions.push({ type: 'skill', name: 'claude-delegate', source: `${DELEGATE_SOURCE}@claude-delegate` });
   }
   return actions;
 }
@@ -236,6 +267,16 @@ function printState(state, actions, json) {
           ? '; source entry found but no fvm/dart launcher on PATH — install fvm for the source workflow'
           : ' (install with install-sanad skill)';
         process.stdout.write(`${name}: missing${guidance}; skill=${skillStatus}\n`);
+      }
+    } else if (name === 'claude') {
+      const skillStatus = details.skillInstalled
+        ? 'installed'
+        : 'missing (install claude-delegate from the delegate-skills source before dispatching)';
+      if (details.installed) {
+        process.stdout.write(`${name}: ${details.version}; auth=${details.authenticated}; skill=${skillStatus}\n`);
+      } else {
+        // Optional lane: an absent Claude CLI never blocks the other implementers.
+        process.stdout.write(`${name}: missing (optional implementer); skill=${skillStatus}\n`);
       }
     } else {
       process.stdout.write(`${name}: ${details.installed ? details.version : 'missing'}; auth=${details.authenticated}\n`);
