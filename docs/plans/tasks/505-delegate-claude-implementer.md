@@ -1,6 +1,6 @@
 # Task 505 — Claude Code as a Supervised Implementer
 
-Status: implemented; live Claude acceptance blocked by expired local Claude Code credentials (401), see G3. Summary-only scope: supervisor skill; Agent, Client, and daemon untouched.
+Status: complete, including live acceptance on the local Claude Code CLI. Scope: supervisor skill; Agent, Client, and daemon untouched.
 
 ## Goal
 
@@ -46,13 +46,13 @@ delegate contract into the supervisor.
 
 ### G3 — Live acceptance (owner-requested)
 - [x] Install `claude-delegate` at user level and confirm `bootstrap check` reports it.
-- [ ] Dispatch one real Claude task through the supervisor and confirm terminal `completed`, a
+- [x] Dispatch one real Claude task through the supervisor and confirm terminal `completed`, a
       `result.json` artifact, an observed timeline, and a recorded `claude` workspace identity.
-      Dispatched 2026-12-04: the run, artifact capture, and session identity were proven, but the
-      Claude call itself failed with `authentication_error` (`OAuth access token is invalid`).
-      `claude auth status` still reports `loggedIn: true` from a credentials file dated 2026-06-14,
-      and a direct `claude -p` fails identically, so the local CLI is authenticated only on paper.
-- [ ] Report the live result to the owner before declaring the task done.
+      Two dispatches: the first exposed stale local Claude Code credentials (`401 authentication_error`
+      while `claude auth status` claimed `loggedIn: true`); after updating the CLI and re-authenticating,
+      the second dispatch completed (exit 0, `resultSubtype: success`, session
+      `53b40c88-1eb9-47bb-8243-24d873458c63`, cost `$0.0509`) and produced the briefed file.
+- [x] Report the live result to the owner before declaring the task done.
 
 ## Acceptance Criteria
 
@@ -64,14 +64,13 @@ delegate contract into the supervisor.
 - [x] `bootstrap check` reports `claude` installed/version/auth and its implementer skill state, and
       never lists the Claude skill as a required prerequisite.
 - [x] `node --test test/*_test.mjs` passes in the skill directory (141 tests).
-- [ ] A real Claude delegation reaches `completed` with a result artifact under the supervised run.
-      Blocked on Claude Code credentials, not on the supervisor: the dispatch, artifact capture, and
-      session identity were observed on the failed run.
+- [x] A real Claude delegation reaches `completed` with a result artifact under the supervised run
+      (`hello.txt` created as briefed, session identity recorded, exit 0).
 
 ## Definition of Done
 
 - [x] Focused suites and the whole supervisor Node suite pass.
 - [x] `graphify update .` runs after the code change.
 - [x] The plan's gates, acceptance boxes, and status reflect the evidence actually observed.
-- [ ] One focused public pull request; no merge without owner authorization.
-- [ ] Live Claude acceptance after the owner restores local Claude Code authentication.
+- [x] One focused public pull request; no merge without owner authorization.
+- [x] Live Claude acceptance after the owner restored local Claude Code authentication.
