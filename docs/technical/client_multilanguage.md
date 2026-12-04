@@ -37,5 +37,49 @@ The Sanad Client renders its interface in the user's chosen language. Launch loc
 3. `fvm flutter gen-l10n && fvm flutter analyze && fvm flutter test test/core/locale_cubit_test.dart`.
 4. If the locale is RTL, no layout changes should be required — flag any surface that hardcodes `left:` in a mirrored context.
 
+## Enforcement (Plan 463)
+
+Localization is no longer a convention. Two pieces make it a checkable law:
+
+- **The guard:** `client/test/guards/no_hardcoded_ui_strings_guard_test.dart` scans all authored files under
+  `client/lib` (generated `client/lib/l10n/` output and `*.g.dart`/`*.freezed.dart` excluded) and attributes every
+  string literal to the argument slot that renders it — a `Text(...)` or `SelectableText(...)` argument, a
+  `ToastUtils.*` argument, or one of the text-bearing named arguments (`label`, `labelText`, `hintText`,
+  `helperText`, `semanticsLabel`, `title`, `subtitle`, `message`, `description`, `placeholder`, `tooltip`,
+  `confirmButtonText`, `cancelButtonText`, `emptyLabel`, `errorText`).
+- **The ratchet:** the guard carries a per-file allowlist of the literals that are still unlocalized. A number may
+  only go down: the guard fails when a file exceeds its recorded count, when a new file contributes a literal with no
+  entry, when an entry no longer matches the file (it must be lowered or deleted), and when the recorded number was
+  raised instead of lowered. This mirrors `file_size_ratchet_guard_test.dart`, so the existing debt never blocks an
+  unrelated pull request while new debt cannot land.
+- **The escape hatch:** text that must stay English (code blocks, inline code, terminal output, tabular elapsed times,
+  protocol tokens) is recorded in `intentionalEnglish` in `client/tool/l10n_literals.dart` with a reason, and the scan
+  drops those hits. It is a documented exception list, not folklore.
+
+The scan is syntax-light by design (no analyzer dependency). Its known limit is a literal moved into a variable far
+from the widget that renders it; review and the exception list cover that gap.
+
+## Generated Inventory
+
+`docs/qa_maintenance/task95-remaining-ui-strings.md` is generated output, not a hand-maintained checklist. Run:
+
+```bash
+cd client && fvm dart run tool/l10n_inventory.dart --write
+```
+
+A guard test compares the committed document with the live scan, so the inventory cannot disagree with the code.
+The same tool prints a TSV worksheet (`--tsv`) or per-file counts (`--counts`) for a migration pass.
+
+## Dates and Times
+
+`client/lib/core/presentation/utils/locale_date_time.dart` owns absolute date and time formatting. It resolves
+`Localizations.localeOf(context)` itself (`formatLocaleDateTime`) and keeps a contextless variant
+(`formatLocaleDateTimeForLocale`) for helpers below the widget boundary. The `DateFormat` pattern stays a per-call-site
+decision; the locale never does. No raw `DateFormat` call site exists outside this helper.
+
 ## Remaining Coverage
-~80 presentation files still contain unlocalized English literals (secondary screens: provider_setup, devices, parts of settings). The living inventory is `docs/qa_maintenance/task95-remaining-ui-strings.md`; it is the canonical follow-up checklist for incremental localization passes.
+
+Remaining unlocalized literals are exactly the entries of the guard's allowlist, and the generated inventory lists
+them per file with line numbers. A migration pass localizes one area, lowers or deletes its allowlist entries, and
+regenerates the inventory in the same pull request.
+

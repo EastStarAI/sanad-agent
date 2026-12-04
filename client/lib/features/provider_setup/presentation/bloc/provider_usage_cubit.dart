@@ -406,7 +406,8 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       return ProviderUsageResetResultDto(
         status: 'failed',
         providerInstanceId: instanceId,
-        message: 'A reset is already in progress.',
+        // Rendered by the UI in the interface locale (Plan 463).
+        message: '',
       );
     }
     final seq = _nextSeq(deviceId, instanceId);
@@ -435,7 +436,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       result = ProviderUsageResetResultDto(
         status: 'failed',
         providerInstanceId: instanceId,
-        message: 'Reset could not be completed. Please try again.',
+        message: '',
       );
     }
     if (result.status != 'failed' && result.status != 'confirmation_required') {

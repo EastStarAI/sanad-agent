@@ -29,6 +29,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
       builder: (context, state) {
@@ -42,7 +43,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
               runSpacing: 8,
               children: [
                 Text(
-                  'Configured Providers',
+                  l10n.providerSetupConfiguredProviders,
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
@@ -53,13 +54,13 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
                   key: const Key('add_provider_btn'),
                   onPressed: () => context.read<ProviderSetupCubit>().backToPicker(),
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add Provider'),
+                  label: Text(l10n.providerSetupAddProvider),
                 ),
               ],
             ),
             const SizedBox(height: 6),
             Text(
-              'Manage your AI credentials and models. Multiple accounts/keys are supported.',
+              l10n.providerSetupManageCredentials,
               style: TextStyle(
                 fontSize: 13,
                 color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
@@ -94,6 +95,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
     List<ProviderInstanceDto> instances,
     bool? filterOAuth,
   ) {
+    final l10n = AppLocalizations.of(context)!;
     final filtered = instances.where((inst) {
       final isOAuth = _kAccountMethods.contains(inst.authMethod);
       if (filterOAuth == null) return true;
@@ -105,7 +107,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
     if (filtered.isEmpty) {
       return Center(
         child: Text(
-          'No provider instances configured here yet.',
+          l10n.providerSetupNoInstances,
           style: TextStyle(
             fontSize: 13,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
@@ -131,7 +133,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
         return _InstanceCard(
           key: Key('provider_instance_card_${inst.id}'),
           instance: inst,
-          providerName: providerName ?? 'Provider',
+          providerName: providerName ?? l10n.providerSetupProviderFallback,
           agent: agent,
         );
       },
@@ -217,7 +219,7 @@ class _InstanceCard extends StatelessWidget {
                     if (instance.defaultModel != null) ...[
                       const SizedBox(height: 2),
                       Text(
-                        'Model: ${instance.defaultModel}',
+                        l10n.providerSetupModelValue(instance.defaultModel!),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -227,7 +229,9 @@ class _InstanceCard extends StatelessWidget {
                     if (isOAuth && instance.credential?.accountLabel != null) ...[
                       const SizedBox(height: 2),
                       SelectableText(
-                        'Account: ${instance.credential!.accountLabel}',
+                        l10n.providerSetupAccountValue(
+                          instance.credential!.accountLabel!,
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -239,7 +243,7 @@ class _InstanceCard extends StatelessWidget {
                         instance.credential!.accountName != instance.credential!.accountLabel) ...[
                       const SizedBox(height: 2),
                       SelectableText(
-                        'Name: ${instance.credential!.accountName}',
+                        l10n.providerSetupNameValue(instance.credential!.accountName!),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -278,7 +282,9 @@ class _InstanceCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    isOAuth ? 'OAuth Account' : 'API Key',
+                    isOAuth
+                        ? l10n.providerSetupOauthAccount
+                        : l10n.providerSetupApiKey,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
@@ -338,7 +344,7 @@ class _InstanceCard extends StatelessWidget {
                         )
                       : null,
                   icon: const Icon(Icons.star_outline, size: 16),
-                  label: const Text('Make Default'),
+                  label: Text(l10n.providerSetupMakeDefault),
                 ),
               if (!isDraft)
                 TextButton.icon(
@@ -349,7 +355,7 @@ class _InstanceCard extends StatelessWidget {
                           context.read<ProviderSetupCubit>().testInstance(instance.id),
                         ),
                   icon: const Icon(Icons.flash_on, size: 16),
-                  label: const Text('Test'),
+                  label: Text(l10n.test),
                 ),
               TextButton.icon(
                 key: Key(isDraft ? 'provider_instance_resume_${instance.id}' : 'provider_instance_edit_${instance.id}'),
@@ -363,13 +369,15 @@ class _InstanceCard extends StatelessWidget {
                   isDraft ? Icons.play_arrow : Icons.edit_outlined,
                   size: 16,
                 ),
-                label: Text(isDraft ? 'Resume setup' : 'Edit'),
+                label: Text(
+                  isDraft ? l10n.providerSetupResumeSetup : l10n.edit,
+                ),
               ),
               TextButton.icon(
                 key: Key('provider_instance_delete_${instance.id}'),
                 onPressed: busy ? null : () => _confirmDelete(context),
                 icon: const Icon(Icons.delete_outline, size: 16),
-                label: const Text('Delete'),
+                label: Text(l10n.delete),
                 style: TextButton.styleFrom(
                   foregroundColor: theme.colorScheme.error,
                 ),
@@ -394,29 +402,40 @@ class _InstanceCard extends StatelessWidget {
   }
 
   void _confirmDelete(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     unawaited(
       showDialog<void>(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: const Text('Delete Provider Instance?'),
+          title: Text(l10n.providerSetupDeleteInstanceTitle),
           content: Text(
             instance.isDefault
-                ? '"${instance.displayName}" is the default provider. Deleting it removes its credentials and may stop model requests until another ready provider is made default.'
-                : 'Delete "${instance.displayName}" and its stored credentials?',
+                ? l10n.providerSetupDeleteInstanceDefaultBody(
+                    instance.displayName,
+                  )
+                : l10n.providerSetupDeleteInstanceNamedBody(
+                    instance.displayName,
+                  ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             TextButton(
               key: const Key('confirm_delete_provider_button'),
               onPressed: () {
                 Navigator.pop(dialogCtx);
-                unawaited(context.read<ProviderSetupCubit>().removeInstance(instance.id));
+                unawaited(
+                  context
+                      .read<ProviderSetupCubit>()
+                      .removeInstance(instance.id),
+                );
               },
-              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-              child: const Text('Delete'),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: Text(l10n.delete),
             ),
           ],
         ),
