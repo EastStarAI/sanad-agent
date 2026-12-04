@@ -38,7 +38,7 @@ Do not introduce convenience code that weakens these boundaries.
 - Local Gateway access is desktop-only. Web and mobile remain remote-only and must never read a Local Gateway credential or attempt a local connection.
 - Source-managed linked-worktree runs expose `worktree_runtime_badge` on desktop and compact/mobile layouts; Production builds with no worktree marker render no badge surface.
 - Settings navigation controls used by interactive acceptance expose stable semantic widget keys across wide and compact layouts; `settings_back_to_conversations_btn` returns directly to `AppRoutes.home` instead of unwinding accumulated Settings history.
-- A Gateway `auth_revoked` event is terminal for the authenticated Client family: clear local credentials and let the auth router show login immediately. Ordinary socket disconnects remain recoverable and never imply logout.
+- A Gateway `auth_revoked` event is terminal for the authenticated Client family: clear local credentials and let the auth router show login immediately. Ordinary socket disconnects and rejected handshakes remain recoverable and never imply logout, including an expired access token: only a trusted `401` from `/auth/refresh` or `auth_revoked` ends the session, a rotated credential supersedes any in-flight handshake instead of being read as a rejection of the session, and a foreground resume renews a credential that is at or near expiry before opening the socket.
 
 ### Platform Boundaries
 - `AppPlatform` (`client/lib/utils/app_platform.dart`) is the canonical platform discriminator. Shared startup (bootstrap, dependency registration, provider mounting) must never execute a native `dart:io` platform API; native implementations stay behind desktop-only registration and consumption boundaries.
