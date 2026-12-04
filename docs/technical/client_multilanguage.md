@@ -44,9 +44,10 @@ Localization is no longer a convention. Two pieces make it a checkable law:
 - **The guard:** `client/test/guards/no_hardcoded_ui_strings_guard_test.dart` scans all authored files under
   `client/lib` (generated `client/lib/l10n/` output and `*.g.dart`/`*.freezed.dart` excluded) and attributes every
   string literal to the argument slot that renders it — a `Text(...)` or `SelectableText(...)` argument, a
-  `ToastUtils.*` argument, or one of the text-bearing named arguments (`label`, `labelText`, `hintText`,
+  `ToastUtils.*` argument, or one of the text-bearing named arguments (`label`, `labelText`, `hint`, `hintText`,
   `helperText`, `semanticsLabel`, `title`, `subtitle`, `message`, `description`, `placeholder`, `tooltip`,
-  `confirmButtonText`, `cancelButtonText`, `emptyLabel`, `errorText`).
+  `confirmButtonText`, `cancelButtonText`, `emptyLabel`, `errorText`). Form copy counts even when it sits inside an
+  `InputDecoration`: a technical `decoration:` wrapper never hides the `labelText`/`hintText` a user reads.
 - **The ratchet:** the guard carries a per-file allowlist of the literals that are still unlocalized. A number may
   only go down: the guard fails when a file exceeds its recorded count, when a new file contributes a literal with no
   entry, when an entry no longer matches the file (it must be lowered or deleted), and when the recorded number was
@@ -82,4 +83,21 @@ decision; the locale never does. No raw `DateFormat` call site exists outside th
 Remaining unlocalized literals are exactly the entries of the guard's allowlist, and the generated inventory lists
 them per file with line numbers. A migration pass localizes one area, lowers or deletes its allowlist entries, and
 regenerates the inventory in the same pull request.
+
+| Area | Literals |
+| --- | --- |
+| `features/provider_setup` | 0 |
+| `features/settings` | 0 |
+| `features/mcp` | 0 |
+| `features/devices` | 0 |
+| Remaining (`conversations`, `home`, `auth`, `core`, `shared`, `infrastructure`, `schedules`) | 290 |
+
+Total across `client/lib`: 290 literals in 67 files, down from 657 in 119 at discovery.
+
+### Data-layer diagnostics
+
+Results and exceptions produced below the widget boundary (daemon controllers, verified installer transport) keep
+English diagnostic text for logs and the debug console. That text is recorded in `intentionalEnglish` with the reason
+"data-layer diagnostic", and the interactive surface that shows a failure renders its own localized sentence instead
+of promoting the diagnostic to primary copy (`installation_terminal_view.dart`).
 
