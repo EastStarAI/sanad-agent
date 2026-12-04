@@ -22,7 +22,10 @@ description: "Technical design for device-scoped sidebar projection, atomic hist
 ## Sidebar Composition
 
 The sidebar shell composes a device header, workspace section, workspace group
-rows, conversation rows, and an unscoped conversations section. Conversation
+rows, conversation rows, and an unscoped conversations section. The workspace
+section header's create affordance uses the outlined `create_new_folder` icon
+so it reads as "add a workspace folder"; the conversations headers keep their
+plain plus icon. Conversation
 rows are the smallest runtime-state rebuild unit. Unscoped cache changes do not
 rebuild workspace groups, and processing or suspension changes rebuild only the
 affected row. The legacy `SessionSidebar` remains a forwarding compatibility
