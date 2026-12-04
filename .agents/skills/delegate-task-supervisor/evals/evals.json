@@ -25,6 +25,11 @@
       "id": 5,
       "prompt": "Run an initial implementation task in Sanad, review its result, dynamically enqueue a second follow-up task in the same supervisor run, and close the run once verified.",
       "expected_output": "Starts a long-lived supervisor run, waits event-first via watch-once for intervention or completion, dynamically enqueues follow-up tasks using supervisor enqueue, and explicitly closes the run after verification."
+    },
+    {
+      "id": 6,
+      "prompt": "Delegate a bounded refactor to a separate Claude Code session in this worktree, keep its artifacts under the run directory, and tell me the exact Claude session id if I need to continue it tomorrow.",
+      "expected_output": "Loads claude-delegate for the brief and relay flags, submits a claude task whose --cd matches the declared workspace and whose --out-dir holds result.json, observes the run's timeline and result artifact, and reports the recorded Claude session id from the workspace identity instead of guessing it."
     }
   ]
 }

@@ -69,3 +69,30 @@ test('bootstrap reports an installed sanad CLI found on the scanned path', () =>
   assert.equal(typeof sanad.sourceFallback.available, 'boolean');
   assert.equal(typeof sanad.sourceFallback.entryFound, 'boolean');
 });
+
+test('bootstrap reports the optional Claude Code lane without making it a prerequisite', () => {
+  const isolatedPath = mkdtempSync(join(tmpdir(), 'delegate-bootstrap-claude-'));
+  const isWin = process.platform === 'win32';
+  const fakePath = join(isolatedPath, isWin ? 'claude.cmd' : 'claude');
+  // Both probes read the same output: the version probe takes the first line,
+  // the auth probe looks for Claude Code's `loggedIn` field.
+  if (isWin) {
+    writeFileSync(fakePath, '@echo off\r\necho 9.9.9-test\r\necho {"loggedIn": true}\r\n', 'utf8');
+  } else {
+    writeFileSync(fakePath, '#!/bin/sh\necho 9.9.9-test\necho \'{"loggedIn": true}\'\n', 'utf8');
+    chmodSync(fakePath, 0o755);
+  }
+  const env = { ...process.env, SANAD_DELEGATE_BOOTSTRAP_PATH: isolatedPath };
+
+  const state = JSON.parse(runBootstrap(['check', '--json'], env)).state;
+  const claude = state.implementers.claude;
+  assert.equal(claude.installed, true);
+  assert.equal(claude.version, '9.9.9-test');
+  assert.equal(claude.authenticated, true);
+  assert.equal(typeof claude.skillInstalled, 'boolean');
+
+  // Its delegate skill belongs to the lane, not to the machine prerequisites: a
+  // coordinator that never delegates to Claude must not be told it is unready.
+  assert.equal(state.skills['claude-delegate'], undefined);
+  assert.match(runBootstrap(['check'], env), /^claude: .*skill=/m);
+});
