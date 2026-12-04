@@ -68,7 +68,9 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
                 color: theme.colorScheme.outline.withValues(alpha: 0.3),
               ),
             ),
-            child: isMobile ? _buildMobileLayout(context, theme, isRtl: isRtl) : _buildDesktopLayout(theme),
+            child: isMobile
+                ? _buildMobileLayout(context, theme, isRtl: isRtl)
+                : _buildDesktopLayout(context, theme),
           ),
         ),
       ),
