@@ -118,18 +118,6 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/widgets/user_attachment_grid.dart':
       7,
   'lib/features/conversations/presentation/widgets/user_message_tile.dart': 20,
-  'lib/features/devices/data/daemon/local_daemon_controller.dart': 1,
-  'lib/features/devices/data/daemon/source_daemon_controller.dart': 2,
-  'lib/features/devices/data/daemon/standalone_daemon_controller.dart': 3,
-  'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart': 7,
-  'lib/features/devices/presentation/screens/add_device_screen.dart': 11,
-  'lib/features/devices/presentation/screens/onboarding_setup_screen.dart': 1,
-  'lib/features/devices/presentation/widgets/debug_console.dart': 2,
-  'lib/features/devices/presentation/widgets/device_install_guide.dart': 5,
-  'lib/features/devices/presentation/widgets/gateway_connection_indicator.dart':
-      4,
-  'lib/features/devices/presentation/widgets/installation_terminal_view.dart': 1,
-  'lib/features/devices/presentation/widgets/onboarding_setup_choices.dart': 16,
   'lib/features/dictation/presentation/widgets/dictation_model_sheet.dart': 2,
   'lib/features/home/presentation/screens/home_screen.dart': 7,
   'lib/features/home/presentation/widgets/conversation_workspace_layout.dart': 2,

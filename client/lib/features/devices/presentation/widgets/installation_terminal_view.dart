@@ -126,14 +126,15 @@ class _InstallationTerminalViewState extends State<InstallationTerminalView> {
 
   /// The user-facing install failure text.
   ///
-  /// A refused release certificate is the one outcome whose remedy depends on
-  /// this machine's own trust configuration, so it is localized here instead of
-  /// surfacing the transport exception the data layer records.
+  /// Data-layer lifecycle messages are English diagnostics, so the UI never
+  /// promotes them to primary copy: each outcome renders its own localized
+  /// sentence and the raw diagnostic stays in the debug console.
   String _failureMessage(AgentLifecycleResult result) {
-    if (result.status != AgentLifecycleStatus.tlsTrustFailed || !mounted) {
-      return result.actionableMessage;
+    final l10n = AppLocalizations.of(context)!;
+    if (result.status == AgentLifecycleStatus.tlsTrustFailed) {
+      return l10n.agentInstallTlsTrustFailed;
     }
-    return AppLocalizations.of(context)!.agentInstallTlsTrustFailed;
+    return l10n.agentInstallFailedGeneric;
   }
 
   @override
@@ -225,7 +226,9 @@ class _InstallationTerminalViewState extends State<InstallationTerminalView> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Downloading: ${(_downloadProgress * 100).toStringAsFixed(1)}%',
+              AppLocalizations.of(context)!.downloadingProgress(
+                (_downloadProgress * 100).toStringAsFixed(1),
+              ),
               style: AppTypography.mono(
                 color: Colors.greenAccent,
                 fontSize: 12,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 
@@ -44,16 +45,16 @@ class DeviceInstallGuide extends StatelessWidget {
           children: [
             _InstallCommandCard(
               key: const ValueKey('posix-install-command'),
-              title: 'macOS & Linux',
-              subtitle: 'Terminal',
+              title: AppLocalizations.of(context)!.installGuidePosixTitle,
+              subtitle: AppLocalizations.of(context)!.installGuideTerminal,
               icon: Icons.terminal_rounded,
               command: _posixCommand,
             ),
             const SizedBox(height: 14),
             _InstallCommandCard(
               key: const ValueKey('windows-install-command'),
-              title: 'Windows',
-              subtitle: 'PowerShell',
+              title: AppLocalizations.of(context)!.installGuideWindowsTitle,
+              subtitle: AppLocalizations.of(context)!.installGuidePowerShell,
               icon: Icons.window_rounded,
               command: _windowsCommand,
             ),
@@ -83,7 +84,7 @@ class _InstallCommandCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Semantics(
       container: true,
-      label: '$title installation command',
+      label: AppLocalizations.of(context)!.installCommandSemantics(title),
       child: Container(
         clipBehavior: Clip.antiAlias,
         decoration: const BoxDecoration(

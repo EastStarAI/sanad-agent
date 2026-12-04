@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
@@ -80,7 +81,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                   children: [
                     IconButton(
                       icon: const Icon(Icons.arrow_back_rounded),
-                      tooltip: 'Back',
+                      tooltip: AppLocalizations.of(context)!.back,
                       onPressed: () {
                         if (context.canPop()) {
                           context.pop();
@@ -92,7 +93,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Add Host Device',
+                        AppLocalizations.of(context)!.addHostDevice,
                         style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -145,16 +146,24 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                 const SizedBox(height: 20),
                                 Text(
                                   _generatedToken == null
-                                      ? 'Create a remote host device'
-                                      : 'Install and connect your device',
+                                      ? AppLocalizations.of(
+                                          context,
+                                        )!.createRemoteHostDevice
+                                      : AppLocalizations.of(
+                                          context,
+                                        )!.installAndConnectDevice,
                                   textAlign: TextAlign.center,
                                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
                                   _generatedToken == null
-                                      ? 'Create a device record, then run the generated install command on your computer or server.'
-                                      : 'Run one of these commands on the target machine. Sanad will continue automatically when it connects.',
+                                      ? AppLocalizations.of(
+                                          context,
+                                        )!.createDeviceRecordBody
+                                      : AppLocalizations.of(
+                                          context,
+                                        )!.runInstallCommandBody,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
                                 ),
@@ -164,7 +173,9 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                     controller: _nameController,
                                     style: TextStyle(color: theme.colorScheme.onSurface),
                                     decoration: InputDecoration(
-                                      labelText: 'Device Name',
+                                      labelText: AppLocalizations.of(
+                                        context,
+                                      )!.deviceName,
                                       labelStyle: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                                       border: const OutlineInputBorder(),
                                       enabledBorder: OutlineInputBorder(
@@ -205,7 +216,9 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                                 ),
                                               )
                                             : Text(
-                                                'Create Host Device',
+                                                AppLocalizations.of(
+                                                  context,
+                                                )!.createHostDevice,
                                                 style: TextStyle(
                                                   color: theme.colorScheme.onPrimary,
                                                   fontSize: 16,
@@ -235,7 +248,9 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                             ),
                                             const SizedBox(width: 8),
                                             Text(
-                                              'Device Created Successfully',
+                                              AppLocalizations.of(
+                                                context,
+                                              )!.deviceCreatedSuccessfully,
                                               style: TextStyle(
                                                 color: theme.colorScheme.primary,
                                                 fontSize: 16,
@@ -260,7 +275,9 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                             ),
                                             const SizedBox(width: 8),
                                             Text(
-                                              'Waiting for the device to come online...',
+                                              AppLocalizations.of(
+                                                context,
+                                              )!.waitingForDeviceOnline,
                                               style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 13),
                                             ),
                                           ],
@@ -269,7 +286,11 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                         OutlinedButton.icon(
                                           onPressed: () => context.go(AppRoutes.home),
                                           icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                                          label: const Text('Continue to Home'),
+                                          label: Text(
+                                            AppLocalizations.of(
+                                              context,
+                                            )!.continueToHome,
+                                          ),
                                           style: OutlinedButton.styleFrom(
                                             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                                             shape: RoundedRectangleBorder(

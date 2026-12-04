@@ -104,6 +104,34 @@ const List<String> excludedSourceSuffixes = <String>[
 /// forced through the catalog; the guard and the generated inventory both
 /// drop these hits, so the list is the single honest record of the exception.
 const Map<String, String> intentionalEnglish = <String, String>{
+  'lib/features/devices/data/daemon/local_daemon_controller.dart|Source agent updates remain developer-managed.':
+      'data-layer lifecycle diagnostic; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/source_daemon_controller.dart|Could not query the source-managed agent: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  'lib/features/devices/data/daemon/source_daemon_controller.dart|Source agent updates remain developer-managed.':
+      'data-layer lifecycle diagnostic; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/standalone_daemon_controller.dart|Agent update request failed: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/standalone_daemon_controller.dart|Agent installation failed: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/standalone_daemon_controller.dart|The update failed and the previous agent was restored: ${outcome.actionableMessage}':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Release manifest ${manifest.version} does not match required agent $requested.':
+      'data-layer verification diagnostic surfaced only through localized UI copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Agent download failed with HTTP ${response.statusCode}.':
+      'data-layer transport diagnostic surfaced only through localized UI copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|The downloaded agent failed platform trust verification (${trust.summary}).':
+      'data-layer verification diagnostic surfaced only through localized UI copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Could not install the verified agent: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Agent download failed: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Manifest request failed with HTTP ${response.statusCode}.':
+      'data-layer transport diagnostic surfaced only through localized UI copy',
+  r'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart|Unable to fetch the release manifest: $error':
+      'data-layer diagnostic detail; the installer UI renders localized copy',
+  'lib/features/devices/presentation/widgets/onboarding_setup_choices.dart|Sanad Agent':
+      'product brand name, identical in every locale',
   'lib/features/mcp/presentation/screens/add_mcp_server_screen.dart|{\\n  "mcpServers": { ... }\\n}':
       'JSON skeleton placeholder without user-facing wording',
   'lib/features/mcp/presentation/widgets/mcp_server_form_fields.dart|https://example.com/mcp':

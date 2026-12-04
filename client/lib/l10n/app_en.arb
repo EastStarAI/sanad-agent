@@ -1919,6 +1919,55 @@
   "restart": "Restart",
   "renameDevice": "Rename device",
   "deviceName": "Device name",
+  "back": "Back",
+  "addHostDevice": "Add Host Device",
+  "createRemoteHostDevice": "Create a remote host device",
+  "installAndConnectDevice": "Install and connect your device",
+  "createDeviceRecordBody": "Create a device record, then run the generated install command on your computer or server.",
+  "runInstallCommandBody": "Run one of these commands on the target machine. Sanad will continue automatically when it connects.",
+  "createHostDevice": "Create Host Device",
+  "deviceCreatedSuccessfully": "Device Created Successfully",
+  "waitingForDeviceOnline": "Waiting for the device to come online...",
+  "continueToHome": "Continue to Home",
+  "onboardingCheckingDevices": "Checking for your devices…",
+  "onboardingLoadingAgents": "Loading your connected Sanad Agents.",
+  "onboardingDevicesLoadFailed": "Couldn’t load your devices",
+  "addRemoteDeviceTitle": "Add a Remote Device",
+  "onboardingLocalIntro": "Set up Sanad Agent on this computer. No account is required.",
+  "onboardingRunLocal": "Run Sanad Locally",
+  "onboardingRunLocalBody": "Install Sanad Agent as a background service on this computer.",
+  "or": "or",
+  "onboardingNoDevices": "No devices connected",
+  "onboardingConnectToAgent": "Connect to Sanad Agent",
+  "onboardingNoDevicesBody": "Install Sanad Agent on a computer or server to access it from this device.",
+  "onboardingSignInBody": "Sign in to access Sanad Agent on your computers and servers.",
+  "installGuidePosixTitle": "macOS & Linux",
+  "installGuideTerminal": "Terminal",
+  "installGuideWindowsTitle": "Windows",
+  "installGuidePowerShell": "PowerShell",
+  "installCommandSemantics": "{title} installation command",
+  "@installCommandSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "gatewayConnection": "Gateway connection",
+  "localGatewayLabel": "LocalGateway",
+  "sanadGatewayLabel": "SanadGateway",
+  "debugConsole": "Debug Console",
+  "scrollToBottom": "Scroll to Bottom",
+  "checkingProviderReadiness": "Checking provider readiness...",
+  "downloadingProgress": "Downloading: {percent}%",
+  "@downloadingProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "agentInstallFailedGeneric": "The agent could not be installed. Check the debug console for details.",
   "providersTitle": "Providers",
   "providersSubtitle": "Models, credentials, and recovery policy for {name}.",
   "@providersSubtitle": {
