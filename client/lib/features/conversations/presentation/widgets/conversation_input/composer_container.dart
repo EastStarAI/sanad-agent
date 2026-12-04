@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -29,8 +30,12 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../sidebar/sidebar_composition.dart';
+import 'attachment_source_sheet.dart';
 import 'composer_attachment_rail.dart';
 import 'composer_helpers.dart';
 import 'composer_model_chip.dart';
@@ -58,6 +63,7 @@ class ComposerContainer extends StatelessWidget {
   final GlobalKey<PopupMenuButtonState<String>> agentSelectorKey;
   final Future<void> Function(DeviceConfig? activeAgent) onPickAndCreateWorkspace;
   final Future<List<XFile>> Function()? pickAttachmentFiles;
+  final MobileAttachmentPicker? mobileAttachmentPicker;
   final bool supportsKeyboardSlashNavigation;
   final ComposerSlashCommandsState slashState;
   final BuildContext context;
@@ -80,6 +86,7 @@ class ComposerContainer extends StatelessWidget {
     required this.agentSelectorKey,
     required this.onPickAndCreateWorkspace,
     this.pickAttachmentFiles,
+    this.mobileAttachmentPicker,
     required this.supportsKeyboardSlashNavigation,
     required this.slashState,
     required this.context,
@@ -243,8 +250,62 @@ class ComposerContainer extends StatelessWidget {
     );
   }
 
+  /// Desktop and web open the document dialog directly. Mobile first offers
+  /// the camera, the photo library, or that same dialog as `Files`.
+  Future<void> _handleAddAttachment(BuildContext context) async {
+    if (!AppPlatform.isMobile) {
+      await _pickFiles(context);
+      return;
+    }
+    final picker = mobileAttachmentPicker ?? MobileAttachmentPicker();
+    await _recoverLostMobileCapture(context, picker);
+    if (!context.mounted) return;
+    final source = await showAttachmentSourceSheet(context);
+    if (source == null || !context.mounted) return;
+    switch (source) {
+      case AttachmentSource.files:
+        await _pickFiles(context);
+      case AttachmentSource.camera:
+        await _pickFromMobileSource(context, picker, fromCamera: true);
+      case AttachmentSource.gallery:
+        await _pickFromMobileSource(context, picker, fromCamera: false);
+    }
+  }
+
+  /// Android can destroy the activity that started the camera intent; the
+  /// platform keeps that capture and hands it back once, so it is admitted
+  /// through the same routing matrix instead of being lost.
+  Future<void> _recoverLostMobileCapture(BuildContext context, MobileAttachmentPicker picker) async {
+    if (!AppPlatform.isAndroid) return;
+    final files = await picker.recoverLostCapture();
+    if (!context.mounted || files.isEmpty) return;
+    await _routePickedFiles(context, files);
+  }
+
+  Future<void> _pickFromMobileSource(
+    BuildContext context,
+    MobileAttachmentPicker picker, {
+    required bool fromCamera,
+  }) async {
+    final List<XFile> files;
+    try {
+      files = fromCamera ? await picker.pickFromCamera() : await picker.pickFromGallery();
+    } catch (_) {
+      if (context.mounted) {
+        ToastUtils.showError(context, AppLocalizations.of(context)!.attachmentPickerFailed);
+      }
+      return;
+    }
+    if (!context.mounted || files.isEmpty) return;
+    await _routePickedFiles(context, files);
+  }
+
   Future<void> _pickFiles(BuildContext context) async {
     final files = await (pickAttachmentFiles ?? openFiles)();
+    await _routePickedFiles(context, files);
+  }
+
+  Future<void> _routePickedFiles(BuildContext context, List<XFile> files) async {
     final items = <ComposerRoutableItem>[];
     for (final file in files) {
       items.add(await ComposerRoutableItem.fromXFile(file));
@@ -389,13 +450,13 @@ class ComposerContainer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Semantics(
-                label: 'Add attachments',
+                label: AppLocalizations.of(context)!.attachmentAdd,
                 button: true,
                 child: IconButton(
                   key: const Key('composer_add_attachment'),
-                  tooltip: 'Add attachments',
+                  tooltip: AppLocalizations.of(context)!.attachmentAdd,
                   icon: Icon(Symbols.add, size: 20, color: dimTextColor),
-                  onPressed: () => _pickFiles(context),
+                  onPressed: () => _handleAddAttachment(context),
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   padding: EdgeInsets.zero,
                 ),

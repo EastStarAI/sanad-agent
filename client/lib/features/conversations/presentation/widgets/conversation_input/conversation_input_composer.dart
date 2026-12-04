@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -43,6 +44,7 @@ class ConversationInputComposer extends StatelessWidget {
   final GlobalKey<PopupMenuButtonState<String>> agentSelectorKey;
   final Future<void> Function(DeviceConfig? activeAgent) onPickAndCreateWorkspace;
   final Future<List<XFile>> Function()? pickAttachmentFiles;
+  final MobileAttachmentPicker? mobileAttachmentPicker;
   final Future<ClipboardReader?> Function()? readClipboard;
 
   final int maxLines;
@@ -65,6 +67,7 @@ class ConversationInputComposer extends StatelessWidget {
     required this.agentSelectorKey,
     required this.onPickAndCreateWorkspace,
     this.pickAttachmentFiles,
+    this.mobileAttachmentPicker,
     this.readClipboard,
     this.maxLines = 8,
     this.sessionId,
@@ -144,6 +147,7 @@ class ConversationInputComposer extends StatelessWidget {
                 agentSelectorKey: agentSelectorKey,
                 onPickAndCreateWorkspace: onPickAndCreateWorkspace,
                 pickAttachmentFiles: pickAttachmentFiles,
+                mobileAttachmentPicker: mobileAttachmentPicker,
                 maxLines: maxLines,
               ),
             ),

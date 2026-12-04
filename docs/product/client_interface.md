@@ -198,7 +198,17 @@ exists.
 
 The composer accepts files through image paste, drag-and-drop, and a File Picker
 opened by the `+` button on the left beside Permission Mode, which now share one
-behavior. Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
+behavior. On iOS and Android the `+` button first asks for the source: Camera,
+Photo Library, or Files. Camera captures one photo with the system camera, Photo
+Library uses the system photo picker and admits every chosen image, and Files
+opens exactly the same File Picker as every other platform. All three converge on
+the routing described below, so the attachment limits, ordering, and admission
+are identical whichever source produced the file, and Android also re-admits a
+capture the system kept while it destroyed the activity that started the camera
+intent. Desktop and web show no source sheet and keep the direct File Picker.
+Camera and gallery picks are bounded to a 2560 px long edge at JPEG quality 85,
+because a full-resolution capture otherwise exceeds the 5 MiB attachment cap.
+Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
 attachment-rail items above the text field. Other image formats and non-image
 files become inline file tokens (displaying a file-type icon and name) when the
 active agent runs on the same machine; the token exports as a Markdown link (label: the file name;
