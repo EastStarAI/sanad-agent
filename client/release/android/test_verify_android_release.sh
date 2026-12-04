@@ -79,4 +79,45 @@ expect_refusal "non-numeric version code" "--version-code must be a positive int
 expect_refusal "unknown argument" 'Unknown argument: --nonsense' \
   --package com.eaststarai.sanad --preflight --nonsense
 
+# 9. A preview build-tools directory never supplies the tools: it sorts above the
+#    stable release, so selecting it would parse a different apksigner's output.
+#    The stable stubs are the only ones that can carry this case past the APK
+#    signer, and the assertion is the signer mismatch the stubs declare.
+mkdir -p "$work/bin" "$work/sdk/build-tools/36.0.0" "$work/sdk/build-tools/37.0.0-rc1"
+cat > "$work/sdk/build-tools/36.0.0/apksigner" <<'STUB'
+#!/bin/bash
+for arg in "$@"; do
+  case "$arg" in
+    --print-certs) printf 'Signer #1 certificate SHA-256 digest: AAAABBBBCCCCDDDD\n'; exit 0 ;;
+    --verbose) exit 0 ;;
+  esac
+done
+exit 0
+STUB
+cat > "$work/sdk/build-tools/36.0.0/aapt2" <<'STUB'
+#!/bin/bash
+if [ "$1" = dump ] && [ "$2" = badging ]; then
+  printf "package: name='com.eaststarai.sanad' versionCode='1' versionName='1.0.0'\n"
+  exit 0
+fi
+exit 0
+STUB
+cat > "$work/sdk/build-tools/37.0.0-rc1/apksigner" <<'STUB'
+#!/bin/bash
+echo "PREVIEW build-tools were selected" >&2
+exit 1
+STUB
+cat > "$work/bin/keytool" <<'STUB'
+#!/bin/bash
+printf 'SHA256: FF:EE:DD\n'
+STUB
+chmod +x "$work/sdk/build-tools/36.0.0/apksigner" "$work/sdk/build-tools/36.0.0/aapt2" \
+  "$work/sdk/build-tools/37.0.0-rc1/apksigner" "$work/bin/keytool"
+export PATH="$work/bin:$PATH"
+expect_refusal "preview build-tools skipped" \
+  'the App Bundle is signed by ffeedd but the APK by aaaabbbbccccdddd' \
+  --package com.eaststarai.sanad --version-name 1.0.0 --version-code 1 \
+  --apk app.apk --aab app.aab --gradle-file android/app/build.gradle \
+  --android-home "$work/sdk"
+
 echo "verify_android_release.sh guards passed"

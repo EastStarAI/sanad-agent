@@ -123,7 +123,11 @@ test -s "$aab" || { echo "Missing App Bundle: $aab" >&2; exit 1; }
 android_home="${android_home:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}}"
 build_tools="$android_home/build-tools"
 test -d "$build_tools" || { echo "No Android build-tools under '$build_tools'" >&2; exit 2; }
-tools="$(ls "$build_tools" | sort -V | tail -n 1)"
+# Preview build-tools (`36.0.0-rc1`) sort above their stable release, and a preview
+# apksigner is not the tool whose output this proof parses, so only a stable
+# numeric version may be selected.
+tools="$(ls "$build_tools" | grep -E '^[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1)"
+test -n "$tools" || { echo "No stable Android build-tools under '$build_tools'" >&2; exit 2; }
 apksigner="$build_tools/$tools/apksigner"
 aapt2="$build_tools/$tools/aapt2"
 test -x "$apksigner" || { echo "Missing apksigner at $apksigner" >&2; exit 2; }
@@ -133,15 +137,35 @@ command -v keytool >/dev/null || { echo "Missing keytool; the JDK that runs apks
 # Prints the first signer certificate's SHA-256 fingerprint as bare lower-case hex,
 # so the APK and the bundle can be compared byte for byte.
 apk_signer() {
-  "$apksigner" verify --print-certs "$1" |
-    sed -nE 's/^Signer #1 certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F]+).*/\1/p' |
-    head -n 1 | tr 'A-F' 'a-f'
+  local output status=0 digest
+  output="$("$apksigner" verify --print-certs "$1" 2>&1)" || status=$?
+  # A tool that refuses, or an output shape this parser does not recognize, is
+  # printed verbatim: an empty fingerprint has to name its own cause instead of
+  # leaving the caller to guess which build-tools ran.
+  if (( status != 0 )); then
+    echo "apksigner could not read the APK signer certificate (exit $status):" >&2
+    printf '%s\n' "$output" >&2
+    return 0
+  fi
+  digest="$(sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F:]+).*/\1/p' \
+    <<<"$output" | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+  if [ -z "$digest" ]; then
+    echo "apksigner printed no signer digest; its output was:" >&2
+    printf '%s\n' "$output" >&2
+  fi
+  printf '%s\n' "$digest"
 }
 
 aab_signer() {
-  keytool -printcert -jarfile "$1" 2>/dev/null |
-    sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9a-fA-F:]+).*/\1/p' |
-    head -n 1 | tr -d ':' | tr 'A-F' 'a-f'
+  local output status=0 digest
+  # `keytool` exits non-zero for anything that is not a JAR-signed file, and a
+  # bare pipeline would abort this script under `pipefail` before the caller can
+  # report the real reason.
+  output="$(keytool -printcert -jarfile "$1" 2>&1)" || status=$?
+  (( status == 0 )) || return 0
+  digest="$(sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9a-fA-F:]+).*/\1/p' <<<"$output" |
+    head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+  printf '%s\n' "$digest"
 }
 
 # 4. Signature integrity, then identity.
