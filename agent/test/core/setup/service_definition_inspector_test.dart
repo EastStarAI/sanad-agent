@@ -25,12 +25,12 @@ void main() {
         serviceInstance: definition.serviceInstance,
       );
 
-  String unit(ServiceDefinition definition) =>
+  String unit(ServiceDefinition definition, {bool systemScope = false}) =>
       ServiceUnitBuilder.systemdUnit(
         executable: definition.executable,
         arguments: definition.arguments,
         sanadHome: definition.sanadHome,
-        systemScope: false,
+        systemScope: systemScope,
         user: 'qa',
         group: 'qa',
         home: '/home/qa',
@@ -97,6 +97,66 @@ void main() {
           serviceInstance: 'qa107',
         ),
         isNot(expected),
+      );
+    });
+
+    test(
+      'carries an explicit PATH with the Home bin directory first for both scopes',
+      () {
+        // Issue 421: systemd gives a service the manager default PATH, not the
+        // user's shell PATH, and reads no startup file. The unit therefore has
+        // to name the Home's own bin directory or every process the daemon
+        // spawns fails to resolve `sanad` by bare name.
+        for (final systemScope in [false, true]) {
+          final generated = unit(expected, systemScope: systemScope);
+          expect(
+            generated,
+            contains(
+              'Environment="PATH=/Users/qa/.sanad qa/bin:'
+              '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"',
+            ),
+            reason: 'systemScope: $systemScope',
+          );
+          final declared = RegExp(
+            r'^Environment="PATH=(.*)"$',
+            multiLine: true,
+          ).firstMatch(generated)!.group(1)!;
+          expect(
+            declared.split(':').first,
+            '/Users/qa/.sanad qa/bin',
+            reason: 'the Home bin directory must win the lookup',
+          );
+          // The rest of the service contract is unchanged by the new line.
+          expect(
+            generated,
+            contains('Environment="SANAD_HOME=${expected.sanadHome}"'),
+          );
+        }
+      },
+    );
+
+    test('escapes PATH exactly like the other environment entries', () {
+      const tricky = ServiceDefinition(
+        executable: '/home/qa/.sanad "x"/bin/sanad',
+        arguments: ['daemon'],
+        sanadHome: '/home/qa/.sanad "x"',
+        serviceInstance: 'qa107',
+      );
+      final generated = unit(tricky);
+      expect(
+        generated,
+        contains(
+          r'Environment="PATH=/home/qa/.sanad \"x\"/bin:'
+          r'/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"',
+        ),
+      );
+      // The quoted PATH line never confuses the Home the unit declares.
+      expect(
+        ServiceDefinitionInspector.parseSystemdUnit(
+          generated,
+          serviceInstance: 'qa107',
+        ),
+        tricky,
       );
     });
   });

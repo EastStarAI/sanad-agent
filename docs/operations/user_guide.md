@@ -320,6 +320,16 @@ that does not interrupt a running Agent, while macOS reloads the launchd job.
 `systemctl --user reset-failed sanad-agent.service` clears a leftover `failed`
 state without reinstalling.
 
+On Linux the generated unit also exports `PATH` explicitly, starting with the
+Sanad Home's own `bin` directory
+(`Environment="PATH=<home>/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"`).
+The service manager never reads your shell startup files, so this line — not
+`.bashrc` or `.profile` — is what lets the Agent and every process it spawns run
+`sanad` by bare name. A unit installed by an earlier Agent lacks it, so run
+`sanad service install` once after upgrading; the next start then resolves
+`sanad` from any spawned process, and no manual edit of the unit is needed.
+macOS keeps its existing launchd environment.
+
 ## Providers and accounts
 
 Open Provider Settings on the selected device to:

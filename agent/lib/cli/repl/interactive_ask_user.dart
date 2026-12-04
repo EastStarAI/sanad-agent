@@ -1,10 +1,17 @@
+import '../models/clarification_answer_payload.dart';
 import '../models/cli_events.dart';
 import 'repl_line_reader.dart';
 
 /// Handles interactive clarification prompts from `system_ask_user`.
 class InteractiveAskUserHandler {
   /// Prompts the user interactively to answer questions in [event] using [lineReader],
-  /// and returns the resolved answer string.
+  /// and returns the resolved answer payload.
+  ///
+  /// The payload keeps each answer with its own question, so a multi-question
+  /// prompt is not flattened into newline-joined text. An answer the user left
+  /// empty is not recorded; when nothing was answered at all the empty string is
+  /// returned, which the daemon rejects as an empty answer (the long-standing
+  /// behaviour) instead of recording a payload that claims an answer exists.
   static Future<String> prompt({
     required CliPermissionRequestEvent event,
     required ReplLineReader lineReader,
@@ -12,6 +19,13 @@ class InteractiveAskUserHandler {
     bool ansi = false,
   }) async {
     final questions = event.questions;
+    final answers = <ClarificationAnswer>[];
+
+    void record(String question, String? answer) {
+      final text = answer?.trim() ?? '';
+      if (text.isEmpty) return;
+      answers.add((question: question, answer: text));
+    }
 
     if (questions.isEmpty) {
       // Fallback: extract question string from raw payload if present
@@ -33,10 +47,9 @@ class InteractiveAskUserHandler {
       final answer = await lineReader.readLine(
         prompt: ansi ? '\x1b[1;36mAnswer > \x1b[0m' : 'Answer > ',
       );
-      return answer?.trim() ?? '';
+      record(qText, answer);
+      return answers.isEmpty ? '' : encodeClarificationAnswer(answers);
     }
-
-    final answers = <String>[];
 
     for (int i = 0; i < questions.length; i++) {
       final q = questions[i];
@@ -90,26 +103,26 @@ class InteractiveAskUserHandler {
         );
 
         if (choiceIndex == -1) {
-          answers.add(lineReader.lastCustomInput?.trim() ?? '');
+          record(qText, lineReader.lastCustomInput);
         } else if (choiceIndex == options.length) {
           final customAnswer = await lineReader.readLine(
             prompt: ansi
                 ? '\x1b[1;36mCustom Answer > \x1b[0m'
                 : 'Custom Answer > ',
           );
-          answers.add(customAnswer?.trim() ?? '');
+          record(qText, customAnswer);
         } else {
-          answers.add(options[choiceIndex]);
+          record(qText, options[choiceIndex]);
         }
       } else {
         // Free-form input
         final answer = await lineReader.readLine(
           prompt: ansi ? '\x1b[1;36mAnswer > \x1b[0m' : 'Answer > ',
         );
-        answers.add(answer?.trim() ?? '');
+        record(qText, answer);
       }
     }
 
-    return answers.join('\n');
+    return answers.isEmpty ? '' : encodeClarificationAnswer(answers);
   }
 }

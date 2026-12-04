@@ -50,11 +50,52 @@ class DictationModelSheet extends StatefulWidget {
 }
 
 class _DictationModelSheetState extends State<DictationModelSheet> {
+  /// How often the sheet re-asks the daemon while an attempt runs.
+  ///
+  /// A preparation runs in a detached child that has no channel to push on, so
+  /// the surface that started it owns the cadence. Two seconds is slower than a
+  /// fast prerequisite failure and faster than a build's first stage, which is
+  /// what makes the spinner hand over to the verdict instead of hanging.
+  static const Duration _preparingRefreshInterval = Duration(seconds: 2);
+
+  /// Upper bound on that cadence, so a build that takes twenty minutes does not
+  /// keep a dialog polling forever.
+  static const int _maxPreparingRefreshes = 150;
+
+  Timer? _preparingRefresh;
+  int _preparingRefreshes = 0;
+
   @override
   void initState() {
     super.initState();
     // Ask the daemon for the catalog as soon as the sheet opens.
     unawaited(context.read<DictationCubit>().refreshStatus(widget.device));
+  }
+
+  @override
+  void dispose() {
+    _preparingRefresh?.cancel();
+    super.dispose();
+  }
+
+  /// Keeps status refreshing exactly while the daemon reports an attempt.
+  void _syncPreparingRefresh(DictationCubit cubit, String? readinessReason) {
+    if (readinessReason != 'native_runtime_preparing') {
+      _preparingRefresh?.cancel();
+      _preparingRefresh = null;
+      _preparingRefreshes = 0;
+      return;
+    }
+    if (_preparingRefresh != null) return;
+    _preparingRefresh = Timer.periodic(_preparingRefreshInterval, (timer) {
+      _preparingRefreshes++;
+      if (!mounted || _preparingRefreshes > _maxPreparingRefreshes) {
+        timer.cancel();
+        _preparingRefresh = null;
+        return;
+      }
+      unawaited(cubit.refreshStatus(widget.device));
+    });
   }
 
   Future<void> _download(DictationCubit cubit, String modelId) {
@@ -104,9 +145,12 @@ class _DictationModelSheetState extends State<DictationModelSheet> {
         );
       case 'native_runtime_missing':
       case 'native_runtime_install_failed':
-        // Both are retryable from here: a source checkout builds the shim, a
+      case 'native_runtime_prepare_failed':
+        // All three are retryable from here: a source checkout builds the shim, a
         // released Agent re-fetches the verified runtime. The daemon decides
-        // which, and answers `prepare_unavailable` when it can do neither.
+        // which, and answers `prepare_unavailable` when it can do neither. The
+        // failed-attempt reason keeps the retry on purpose — without it a press
+        // that ran and failed would leave the user with no action at all.
         return Align(
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton(
@@ -136,6 +180,8 @@ class _DictationModelSheetState extends State<DictationModelSheet> {
         // missing model — is what the user has to read; only an answer that
         // genuinely listed nothing is the install state.
         final channelReason = dictationChannelRefusalLabel(l10n, state.errorCode);
+        // Drives the bounded refresh that turns a running attempt into its verdict.
+        _syncPreparingRefresh(cubit, model.readinessReason);
         return AlertDialog(
           key: const Key('dictation_model_sheet'),
           title: Text(l10n.dictationSheetTitle),
