@@ -110,7 +110,11 @@ Exclusions: no Arabic literal in hand-written Dart source (root contract), no da
 
 ## Current Status
 
-- Gate: G4 (settings) — G0, G1, G2, G3 complete and verified
-- Baseline after the provider_setup pass: 495 literals in 93 files (from 657 in 119 at discovery)
-- Remaining work: settings, mcp, conversations, devices, auth/home, and the remaining core/shared/infrastructure
-  surfaces, plus the final documentation and full-suite proof
+- Gate: G7 (conversations and remaining surfaces) — settings, mcp, and devices are complete and committed
+- Baseline: 290 literals in 67 files (from 657 in 119 at discovery)
+- Scanner coverage widened during the mcp pass: `hint` joined the text-bearing argument sinks and `decoration:` no
+  longer exempts `InputDecoration` copy, so form hints and labels are counted from then on
+- Localized to zero: `provider_setup`, `settings`, `mcp`, `devices` (including the install flow, whose failure copy is
+  now a localized sentence instead of the data-layer diagnostic)
+- Remaining work: conversations, auth/home, and the remaining core/shared/infrastructure surfaces, plus the final
+  documentation and full-suite proof
