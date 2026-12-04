@@ -1,5 +1,5 @@
-1.0.27
+1.0.28
 
-- Live answers now appear in order, with no repeated or jumbled text.
-- Provider settings show usage limits (OpenCode Go) and each ChatGPT reset credit with its expiry and its own reset button.
-- General reliability fixes.
+- Attach from Camera or Photo Library on mobile.
+- Conversations created while the app was closed now appear.
+- Reliability fixes.
