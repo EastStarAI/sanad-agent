@@ -18,6 +18,7 @@ import 'package:sanad_client/infrastructure/web_auth_popup_service_stub.dart'
 import 'package:sanad_client/features/auth/domain/auth_refresh_result.dart';
 import 'package:sanad_client/features/auth/domain/client_instance_identity.dart';
 import 'package:sanad_client/features/auth/infrastructure/portal_auth_client.dart';
+import 'package:sanad_client/features/auth/infrastructure/auth_session_store.dart';
 import 'package:sanad_client/features/auth/infrastructure/colocated_auth_coupling_client.dart';
 import 'package:sanad_client/features/auth/domain/user_display_name.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_callback_binding.dart';
@@ -77,6 +78,11 @@ class AuthService {
   final Future<bool> Function(Uri uri) _authorizationLauncher;
   final String? _clientInstanceId;
   final ClientDisplayMetadata? _clientMetadata;
+  AuthSessionStore? _authSessionStore;
+
+  /// Generation of the credential pair currently in memory. A refresh may only
+  /// present a token whose generation is the newest persisted one.
+  int _credentialGeneration = 0;
   final _accessTokenController = StreamController<String?>.broadcast();
   final _authenticationExchangeController = StreamController<void>.broadcast();
   final _loginChallengeController = StreamController<AuthLoginChallenge?>.broadcast();
@@ -114,6 +120,7 @@ class AuthService {
     Future<bool> Function(Uri uri)? authorizationLauncher,
     String? clientInstanceId,
     ClientDisplayMetadata? clientMetadata,
+    AuthSessionStore? authSessionStore,
   }) : _dio =
            dio ??
            (Dio()
@@ -126,7 +133,8 @@ class AuthService {
        _callbackBindingFactory = callbackBindingFactory ?? createAuthCallbackBinding,
        _authorizationLauncher = authorizationLauncher ?? _launchPortalAuthorization,
        _clientInstanceId = clientInstanceId,
-       _clientMetadata = clientMetadata {
+       _clientMetadata = clientMetadata,
+       _authSessionStore = authSessionStore {
     _setupInterceptors();
   }
 
@@ -134,7 +142,33 @@ class AuthService {
     return _prefs ?? SharedPreferences.getInstance();
   }
 
-  (String?, String?) _readStoredAuthSession(SharedPreferences prefs) {
+  Future<AuthSessionStore> _getAuthSessionStore(SharedPreferences prefs) async {
+    return _authSessionStore ??= AuthSessionStore.forPlatform(prefs: prefs);
+  }
+
+  /// Reads the credential pair from the durable store first, then from the
+  /// legacy session blob and mirror keys, migrating a legacy pair once so the
+  /// next refresh rotates from a durable credential.
+  Future<(String?, String?)> _readStoredAuthSession(SharedPreferences prefs) async {
+    final store = await _getAuthSessionStore(prefs);
+    final durable = await store.read();
+    if (durable != null) {
+      _credentialGeneration = durable.generation;
+      return (durable.accessToken, durable.refreshToken);
+    }
+
+    final (legacyAccess, legacyRefresh) = _readLegacyAuthSession(prefs);
+    if (legacyAccess != null && legacyAccess.isNotEmpty) {
+      final migrated = await store.write(
+        accessToken: legacyAccess,
+        refreshToken: legacyRefresh,
+      );
+      _credentialGeneration = migrated.generation;
+    }
+    return (legacyAccess, legacyRefresh);
+  }
+
+  (String?, String?) _readLegacyAuthSession(SharedPreferences prefs) {
     final encoded = prefs.getString(_authSessionKey);
     if (encoded != null) {
       try {
@@ -161,6 +195,14 @@ class AuthService {
     required String accessToken,
     required String? refreshToken,
   }) async {
+    // Durable first: the rotated pair must survive a process death before any
+    // caller can start another refresh with the previous token.
+    final store = await _getAuthSessionStore(prefs);
+    final persisted = await store.write(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+    );
+    _credentialGeneration = persisted.generation;
     await prefs.setString(
       _authSessionKey,
       jsonEncode({'access_token': accessToken, 'refresh_token': refreshToken}),
@@ -220,7 +262,7 @@ class AuthService {
   Future<void> init({String? fallbackDeviceId}) async {
     final prefs = await _getPrefs();
 
-    final storedSession = _readStoredAuthSession(prefs);
+    final storedSession = await _readStoredAuthSession(prefs);
     _backendAccessToken = storedSession.$1;
     _backendRefreshToken = storedSession.$2;
 
@@ -349,7 +391,7 @@ class AuthService {
 
     final prefs = await _getPrefs();
     _backendAccessToken = accessToken;
-    _backendRefreshToken = _readStoredAuthSession(prefs).$2;
+    _backendRefreshToken = (await _readStoredAuthSession(prefs)).$2;
     await fetchProfile();
     _emitAccessToken();
   }
@@ -577,6 +619,8 @@ class AuthService {
     userId = null;
 
     final prefs = await _getPrefs();
+    final store = await _getAuthSessionStore(prefs);
+    await store.clear();
     await prefs.remove(_authSessionKey);
     await prefs.remove('backend_access_token');
     await prefs.remove('backend_refresh_token');
@@ -608,9 +652,9 @@ class AuthService {
     }
   }
 
-  Future<AuthRefreshResult> _refreshAccessTokenInternal() async {
+  Future<AuthRefreshResult> _refreshAccessTokenInternal({bool retried = false}) async {
     if (!AppPlatform.isDesktop) {
-      return _refreshAccessTokenWithCurrentCredentials();
+      return _refreshAccessTokenWithCurrentCredentials(retried: retried);
     }
     final accessBeforeLock = _backendAccessToken;
     final refreshBeforeLock = _backendRefreshToken;
@@ -619,6 +663,7 @@ class AuthService {
         () => _refreshAccessTokenWithCurrentCredentials(
           accessBeforeLock: accessBeforeLock,
           refreshBeforeLock: refreshBeforeLock,
+          retried: retried,
         ),
       );
     } on AuthFileLockTimeout {
@@ -635,6 +680,7 @@ class AuthService {
   Future<AuthRefreshResult> _refreshAccessTokenWithCurrentCredentials({
     String? accessBeforeLock,
     String? refreshBeforeLock,
+    bool retried = false,
   }) async {
     if (AppPlatform.isDesktop) {
       try {
@@ -672,6 +718,9 @@ class AuthService {
       return const AuthRefreshResult.terminalRejected();
     }
 
+    final sentRefreshToken = _backendRefreshToken!;
+    final sentGeneration = _credentialGeneration;
+
     try {
       _logger.info('Refreshing access token via portal...');
       final result = await _portalAuth.refresh(
@@ -696,6 +745,13 @@ class AuthService {
     } on DioException catch (error) {
       if (error.response?.statusCode == 401) {
         _logger.info('Portal rejected the refresh credential.');
+        if (!retried) {
+          final adopted = await _adoptNewerPersistedCredential(sentRefreshToken, sentGeneration);
+          if (adopted) {
+            _logger.info('Adopted a newer persisted credential and retrying the refresh once.');
+            return _refreshAccessTokenWithCurrentCredentials(retried: true);
+          }
+        }
         return const AuthRefreshResult.terminalRejected();
       }
       _logger.warning(
@@ -707,6 +763,25 @@ class AuthService {
         'Portal refresh temporarily unavailable type=${error.runtimeType}',
       );
       return const AuthRefreshResult.transientUnavailable();
+    }
+  }
+
+  Future<bool> _adoptNewerPersistedCredential(String sentToken, int sentGeneration) async {
+    try {
+      final prefs = await _getPrefs();
+      final store = await _getAuthSessionStore(prefs);
+      final stored = await store.read();
+      if (stored == null) return false;
+      if (!stored.hasRefreshToken) return false;
+      if (stored.refreshToken == sentToken) return false;
+      if (stored.generation <= sentGeneration) return false;
+      _backendAccessToken = stored.accessToken;
+      _backendRefreshToken = stored.refreshToken;
+      _credentialGeneration = stored.generation;
+      return true;
+    } catch (error) {
+      _logger.warning('Could not re-read the persisted credential: ${error.runtimeType}');
+      return false;
     }
   }
 
