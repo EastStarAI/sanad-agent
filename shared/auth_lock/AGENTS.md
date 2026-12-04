@@ -9,6 +9,9 @@ This contract applies to `shared/auth_lock/`.
 - The lock contains no credentials and must never transport or expose authentication state.
 - Callers own `auth.json`, Portal requests, token interpretation, and credential-free exchange notifications.
 
+## Verification Boundary
+- Prove cross-process exclusion with a second native process that signals ownership only after it holds the lock; never bound child startup with a wall-clock guess, and surface the child's exit status and output when it fails.
+
 ## Platform Boundary
 - The package supports native Dart runtimes on Windows, Linux, and macOS.
 - Web and mobile authentication flows must not invoke this lock.
