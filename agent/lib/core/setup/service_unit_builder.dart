@@ -6,6 +6,20 @@ import 'package:path/path.dart' as p;
 /// formatting: it decides what the manager will run, and nothing about how the
 /// manager writes, activates, or rolls it back.
 abstract final class ServiceUnitBuilder {
+  /// The standard system directories every generated unit keeps on `PATH`.
+  ///
+  /// The Home's own `bin` directory is placed ahead of these, and the tail
+  /// matches the `PATH` the macOS launchd job already carries, so the unit adds
+  /// exactly one lookup location instead of changing the rest of the daemon's
+  /// executable resolution.
+  static const List<String> _systemPathDirectories = [
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ];
+
   /// The systemd unit this Agent registers for a Home.
   ///
   /// `Restart=on-failure` keeps a crashed daemon supervised, and
@@ -14,6 +28,13 @@ abstract final class ServiceUnitBuilder {
   /// catches both signals and exits with a code instead of dying from them, so
   /// without that line a requested `systemctl stop` would leave the unit in the
   /// `failed` state that `sanad service status` reports as `Failed`.
+  ///
+  /// `PATH` is exported explicitly because systemd hands a service the
+  /// manager's default `PATH`, never the invoking shell's, and no shell startup
+  /// file is read. The Home's `bin` directory — where the installer places the
+  /// CLI — therefore has to be named here for the daemon and every process it
+  /// spawns to resolve `sanad` by bare name. Shell `PATH` edits stay a
+  /// human-terminal convenience and are not the service's contract.
   static String systemdUnit({
     required String executable,
     required List<String> arguments,
@@ -24,6 +45,10 @@ abstract final class ServiceUnitBuilder {
     required String home,
   }) {
     final command = [executable, ...arguments].map(_systemdQuote).join(' ');
+    final servicePath = [
+      p.join(sanadHome, 'bin'),
+      ..._systemPathDirectories,
+    ].join(':');
     return '''[Unit]
 Description=Sanad Local Agent Daemon
 After=network-online.target
@@ -37,6 +62,7 @@ ${systemScope ? 'User=$user\nGroup=$group\n' : ''}ExecStart=$command
 WorkingDirectory=${_systemdPath(sanadHome)}
 Environment="HOME=${_systemdEscape(home)}"
 Environment="SANAD_HOME=${_systemdEscape(sanadHome)}"
+Environment="PATH=${_systemdEscape(servicePath)}"
 Restart=on-failure
 RestartSec=10
 SuccessExitStatus=130 143

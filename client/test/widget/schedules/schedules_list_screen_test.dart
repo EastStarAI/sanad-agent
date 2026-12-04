@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_error.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_run_failure_notice.dart';
@@ -33,6 +35,51 @@ void main() {
       cacheRepository: environment.cacheRepository,
       conversationRepository: environment.conversationRepository,
     );
+  }
+
+  /// Pumps the list as a real route, so the header's way back can leave it.
+  ///
+  /// [size] is the logical viewport the header reads (a phone width unless a
+  /// test says otherwise), and [initialLocation] starts either on Schedules
+  /// itself, which has no route beneath it, or on the conversations surface a
+  /// push can return to.
+  Future<GoRouter> pumpListRoute(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    Locale locale = const Locale('en'),
+    String? initialLocation,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = GoRouter(
+      initialLocation: initialLocation ?? AppRoutes.schedulesLocation('device-1'),
+      routes: [
+        GoRoute(
+          path: AppRoutes.schedules,
+          builder: (context, state) =>
+              SchedulesScreen(deviceId: state.pathParameters['deviceId'] ?? ''),
+        ),
+        GoRoute(
+          path: AppRoutes.conversations,
+          builder: (context, state) => Text(
+            'conversations:${state.pathParameters['deviceId']}',
+            textDirection: TextDirection.ltr,
+          ),
+        ),
+      ],
+    );
+    await pumpTestApp(
+      tester,
+      child: const SizedBox.shrink(),
+      router: router,
+      locale: locale,
+      conversationCacheRepository: environment.cacheRepository,
+      conversationRepository: environment.conversationRepository,
+    );
+    await tester.pumpAndSettle();
+    return router;
   }
 
   group('states', () {
@@ -292,6 +339,72 @@ void main() {
       expect(find.text(ar.schedules), findsOneWidget);
       expect(find.text(ar.newSchedule), findsOneWidget);
       expect(find.text(ar.schedulePaused), findsNothing);
+    });
+  });
+
+  group('compact navigation', () {
+    testWidgets('a phone header leads with a localized way back to the conversations', (
+      tester,
+    ) async {
+      await pumpListRoute(tester);
+      final l10n = await l10nFor('en');
+
+      final back = find.byKey(const Key('schedules_back_btn'));
+      expect(back, findsOneWidget, reason: 'a phone user is never stranded on Schedules');
+      expect(
+        tester.widget<IconButton>(back).tooltip,
+        l10n.backToConversations,
+        reason: 'the tooltip comes from AppLocalizations, never a literal',
+      );
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('schedules_screen')), findsNothing);
+      expect(find.text('conversations:device-1'), findsOneWidget);
+    });
+
+    testWidgets('the same control pops a pushed Schedules route', (tester) async {
+      final router = await pumpListRoute(
+        tester,
+        initialLocation: AppRoutes.conversationLocation('device-1'),
+      );
+      expect(find.text('conversations:device-1'), findsOneWidget);
+
+      // A route reached with `go` has nothing to pop, but a pushed one does.
+      unawaited(router.push(AppRoutes.schedulesLocation('device-1')));
+      await tester.pumpAndSettle();
+
+      final back = find.byKey(const Key('schedules_back_btn'));
+      expect(back, findsOneWidget);
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('schedules_screen')), findsNothing);
+      expect(find.text('conversations:device-1'), findsOneWidget);
+    });
+
+    testWidgets('the back control is localized, never a hardcoded English label', (tester) async {
+      await pumpListRoute(tester, locale: const Locale('ar'));
+      final ar = await l10nFor('ar');
+      final en = await l10nFor('en');
+
+      expect(ar.backToConversations, isNot(en.backToConversations));
+      expect(find.byKey(const Key('schedules_back_btn')), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('schedules_back_btn'))).tooltip,
+        ar.backToConversations,
+      );
+      expect(find.byTooltip(en.backToConversations), findsNothing);
+    });
+
+    testWidgets('a wide header keeps its current controls and adds no back button', (tester) async {
+      // The persistent sidebar already exposes navigation on a wide layout.
+      await pumpListRoute(tester, size: const Size(1400, 900));
+
+      expect(find.byKey(const Key('schedules_back_btn')), findsNothing);
+      expect(find.byKey(const Key('schedules_create_btn')), findsOneWidget);
     });
   });
 }
