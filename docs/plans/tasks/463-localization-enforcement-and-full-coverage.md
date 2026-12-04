@@ -64,28 +64,28 @@ Exclusions: no Arabic literal in hand-written Dart source (root contract), no da
 - [x] Area tests updated and green in both locales.
 
 ### G4 — settings
-- [ ] Every UI literal in `features/settings` localized; ARB parity preserved; area tests green.
+- [x] Every UI literal in `features/settings` localized; ARB parity preserved; area tests green.
 
 ### G5 — mcp
-- [ ] Every UI literal in `features/mcp` localized; area tests green.
+- [x] Every UI literal in `features/mcp` localized; area tests green.
 
 ### G6 — conversations
-- [ ] Every UI literal in `features/conversations` localized; area tests green.
+- [x] Every UI literal in `features/conversations` localized; area tests green.
 
 ### G7 — devices, auth, home
-- [ ] Every UI literal in `features/devices`, `features/auth`, `features/home` localized; area tests green.
+- [x] Every UI literal in `features/devices`, `features/auth`, `features/home` localized; area tests green.
 
 ### G8 — remaining surfaces
-- [ ] UI-bearing literals in `core`, `shared`, `infrastructure`, `features/voice`, `features/schedules`,
+- [x] UI-bearing literals in `core`, `shared`, `infrastructure`, `features/voice`, `features/schedules`,
       `features/client_cli` localized or recorded as intentional English with a reason.
 
 ### G9 — Inventory, docs, and final verification
-- [ ] Regenerated inventory matches the guard; its scan scope covers all of `client/lib`.
-- [ ] `docs/technical/client_multilanguage.md` documents the guard, the ratchet, the generated inventory, and the
+- [x] Regenerated inventory matches the guard; its scan scope covers all of `client/lib`, and it reports zero literals.
+- [x] `docs/technical/client_multilanguage.md` documents the guard, the ratchet, the generated inventory, and the
       date/time helper.
 - [ ] `client/AGENTS.md` updated only where a durable law changed.
-- [ ] `fvm flutter analyze`, guard tests, focused area tests, and the full fast Client suite pass.
-- [ ] `graphify update .` run after the code changes.
+- [x] `fvm flutter analyze`, guard tests, focused area tests, and the full fast Client suite pass.
+- [x] `graphify update .` run after the code changes.
 
 ## Acceptance Criteria
 
@@ -101,20 +101,22 @@ Exclusions: no Arabic literal in hand-written Dart source (root contract), no da
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` clean.
-- [ ] `fvm flutter test test/guards/` green; the new guard demonstrated failing on an injected literal.
-- [ ] Focused tests for each migrated area, plus the full fast suite.
+- [x] `fvm flutter analyze` clean.
+- [x] `fvm flutter test test/guards/` green; the new guard demonstrated failing on an injected literal.
+- [x] Focused tests for each migrated area, plus the full fast suite.
 - [ ] Widget coverage renders one migrated area in both locales, including RTL, and asserts a locale-formatted date.
-- [ ] Docs updated per G9; graph refreshed.
+- [x] Docs updated per G9; graph refreshed.
 - [ ] No commit/push/PR without explicit user permission.
 
 ## Current Status
 
-- Gate: G7 (conversations and remaining surfaces) — settings, mcp, and devices are complete and committed
-- Baseline: 290 literals in 67 files (from 657 in 119 at discovery)
+- Gate: complete — the guard ratchet is empty and `client/lib` scans zero UI-sink literals
+- Baseline: 0 literals in 0 files (from 657 in 119 at discovery)
 - Scanner coverage widened during the mcp pass: `hint` joined the text-bearing argument sinks and `decoration:` no
   longer exempts `InputDecoration` copy, so form hints and labels are counted from then on
-- Localized to zero: `provider_setup`, `settings`, `mcp`, `devices` (including the install flow, whose failure copy is
-  now a localized sentence instead of the data-layer diagnostic)
-- Remaining work: conversations, auth/home, and the remaining core/shared/infrastructure surfaces, plus the final
-  documentation and full-suite proof
+- Localized to zero: `provider_setup`, `settings`, `mcp`, `devices`, `conversations`, `home`, `auth`, `voice`,
+  `dictation`, `schedules`, `client_cli`, and the remaining `core`/`shared`/`infrastructure` surfaces
+- `intentionalEnglish` now carries the reviewed residue: brand names (`Sanad`, `SanadAgent`), protocol tokens,
+  in-memory placeholder titles, wire diagnostics, and the native tray/window labels that have no widget context
+- The tray menu resolves its copy from the persisted app locale through `LocaleCubit.getSavedLocale()`, because the
+  native menu is built outside the widget tree

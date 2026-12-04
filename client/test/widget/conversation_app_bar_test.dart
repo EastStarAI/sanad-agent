@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   test('an existing empty session is active while a null session is new', () {
@@ -179,6 +180,8 @@ void main() {
 
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationAppBar(
             sessionTitle: 'A very long conversation title that must remain inside the available width',
@@ -204,6 +207,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationAppBar(
             sessionTitle: 'Unscoped session',
@@ -226,6 +231,8 @@ void main() {
     const scheme = ColorScheme.dark();
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData(colorScheme: scheme),
         home: Scaffold(
           body: ConversationAppBar(
@@ -262,6 +269,8 @@ void main() {
     var exitCount = 0;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Align(
             alignment: Alignment.topCenter,
@@ -302,6 +311,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationAppBar(
             sessionTitle: 'محادثة جديدة',
@@ -329,24 +340,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Directionality(
-          textDirection: TextDirection.rtl,
-          child: Scaffold(
-            body: ConversationAppBar(
-              sessionTitle: 'محادثة جديدة',
-              isMobile: true,
-              onMenuPressed: () {},
-              workspace: const DeviceWorkspace(
-                id: 'workspace-1',
-                name: 'مساحة العمل',
-                path: '/workspace',
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+      MaterialApp(\n        localizationsDelegates: AppLocalizations.localizationsDelegates,\n        supportedLocales: AppLocalizations.supportedLocales,\n        home: Directionality(\n          textDirection: TextDirection.rtl,\n          child: Scaffold(\n            body: ConversationAppBar(\n              sessionTitle: 'محادثة جديدة',\n              isMobile: true,\n              onMenuPressed: () {},\n              workspace: const DeviceWorkspace(\n                id: 'workspace-1',\n                name: 'مساحة العمل',\n                path: '/workspace',\n              ),\n            ),\n          ),\n        ),\n      ),\n    );
 
     expect(
       find.descendant(
@@ -469,6 +463,8 @@ void main() {
     bool menuPressed = false;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationAppBar(
             sessionTitle: null,
@@ -493,6 +489,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(

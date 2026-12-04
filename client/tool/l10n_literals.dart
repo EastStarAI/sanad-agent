@@ -160,6 +160,40 @@ const Map<String, String> intentionalEnglish = <String, String>{
       'stable widget key id, never rendered as copy',
   'lib/features/settings/presentation/widgets/workspace_security_card.dart|workspace_security_discovery_disabled':
       'stable widget key id, never rendered as copy',
+  'lib/core/presentation/screens/not_found_screen.dart|404':
+      'static HTTP-style status code, not translatable copy',
+  'lib/features/auth/presentation/screens/splash_screen.dart|Sanad':
+      'product brand name, identical in every locale',
+  'lib/shared/widgets/app_window_title_bar.dart|Sanad':
+      'product brand name, identical in every locale',
+  'lib/features/home/presentation/widgets/mobile_app_bar.dart|Sanad':
+      'product brand name, identical in every locale',
+  'lib/core/presentation/app/app_shell.dart|Sanad':
+      'product brand name used as the default window title',
+  'lib/infrastructure/platform/window_manager_service.dart|Sanad':
+      'native window title carrying the product brand name',
+  'lib/features/home/presentation/widgets/status_bar.dart|SanadAgent':
+      'local daemon product name shown as a protocol-style badge',
+  r'lib/features/conversations/data/transport/command_response_errors.dart|${error.code}: $message':
+      'transport diagnostic detail; the UI renders a localized failure reason',
+  'lib/features/conversations/domain/models/session.dart|New Chat':
+      'in-memory placeholder title replaced by the daemon-assigned title',
+  'lib/features/home/presentation/screens/home_screen.dart|Loading...':
+      'in-memory placeholder title replaced as soon as the session loads',
+  'lib/features/conversations/presentation/bloc/session_cubit.dart|Loading...':
+      'in-memory placeholder title replaced as soon as the session loads',
+  r'lib/features/conversations/presentation/bloc/session_messages_cubit.dart|${text.substring(0, 77)}...':
+      'transport truncation marker applied to raw provider text',
+  'lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart|remove':
+      'protocol action token compared, never rendered as copy',
+  'lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart|replace':
+      'protocol action token compared, never rendered as copy',
+  r'lib/infrastructure/platform/auto_update_service.dart|Could not check the signed update feed: $error':
+      'diagnostic detail; the update UI renders localized copy',
+  r'lib/infrastructure/platform/auto_update_service.dart|Release discovery failed with HTTP ${response.statusCode}.':
+      'diagnostic detail; the update UI renders localized copy',
+  r'lib/infrastructure/platform/auto_update_service.dart|Could not reach the official release manifest: $error':
+      'diagnostic detail; the update UI renders localized copy',
 };
 
 /// One literal attributed to a UI sink.

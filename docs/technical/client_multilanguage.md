@@ -90,9 +90,20 @@ regenerates the inventory in the same pull request.
 | `features/settings` | 0 |
 | `features/mcp` | 0 |
 | `features/devices` | 0 |
-| Remaining (`conversations`, `home`, `auth`, `core`, `shared`, `infrastructure`, `schedules`) | 290 |
+| `features/conversations` | 0 |
+| `features/home` | 0 |
+| `features/schedules`, `features/auth`, `features/voice`, `features/dictation`, `features/client_cli` | 0 |
+| `core`, `shared`, `infrastructure` | 0 |
 
-Total across `client/lib`: 290 literals in 67 files, down from 657 in 119 at discovery.
+Total across `client/lib`: 0 literals in 0 files, down from 657 in 119 at discovery. The ratchet map is empty, so any
+new UI-sink literal fails the guard immediately; the only remaining entries are the reviewed `intentionalEnglish`
+records (brand names, protocol tokens, placeholder titles, and data-layer diagnostics).
+
+### Reusable composition helpers
+
+`client/lib/features/conversations/presentation/utils/numbered_label.dart` owns the punctuation-only joins
+(`numberedLabel`, `bulletLabel`, `labelledValue`, `percentLabel`) so a widget never assembles wording around a
+translated label with a hard-coded separator.
 
 ### Data-layer diagnostics
 

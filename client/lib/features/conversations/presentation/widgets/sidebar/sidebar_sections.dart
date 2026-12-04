@@ -183,7 +183,9 @@ class SidebarUnscopedConversationsSection extends StatelessWidget {
               ),
               IconButton(
                 key: const Key('sidebar_new_unscoped_conversation_btn'),
-                tooltip: 'New conversation without a workspace',
+                tooltip: AppLocalizations.of(
+                  context,
+                )!.newConversationWithoutWorkspace,
                 icon: Icon(
                   Icons.add,
                   size: 16,
@@ -324,7 +326,7 @@ class _SectionStatusInline extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               tapTargetSize: MaterialTapTargetSize.padded,
             ),
-            child: const Text('Retry'),
+            child: Text(AppLocalizations.of(context)!.retry),
           ),
         ],
       ),

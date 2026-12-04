@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 
@@ -159,15 +160,19 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
           ],
           if (_remaining != null) ...[
             const SizedBox(height: 6),
-            Text(
-              'Continuing automatically in ${_formatDuration(_remaining!)}.',
+        Text(
+          AppLocalizations.of(
+            context,
+          )!.runtimeContinuingIn(_formatDuration(_remaining!)),
               style: bodyStyle,
             ),
           ],
           if (widget.notice.requestsPerMinuteLimit != null) ...[
             const SizedBox(height: 4),
-            Text(
-              'Limit: ${widget.notice.requestsPerMinuteLimit} requests/min.',
+        Text(
+          AppLocalizations.of(
+            context,
+          )!.runtimeRateLimit(widget.notice.requestsPerMinuteLimit!),
               style: bodyStyle,
             ),
           ],
@@ -179,18 +184,18 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
               children: [
                 if (widget.notice.actions.contains('stop'))
                   _ActionChip(
-                    label: 'Stop',
+                    label: AppLocalizations.of(context)!.stop,
                     onPressed: widget.onStop,
                   ),
                 if (widget.notice.actions.contains('retry'))
                   _ActionChip(
-                    label: 'Retry',
+                    label: AppLocalizations.of(context)!.retry,
                     onPressed: widget.onRetry,
                   ),
                 if (widget.notice.actions.contains('change_provider') ||
                     widget.notice.actions.contains('continue_with_provider'))
                   _ActionChip(
-                    label: 'Change Provider',
+                    label: AppLocalizations.of(context)!.changeProvider,
                     onPressed: widget.onChangeProvider,
                   ),
               ],

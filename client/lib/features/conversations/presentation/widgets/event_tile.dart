@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
@@ -270,7 +272,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     }
 
     return Semantics(
-      label: 'Session route changed',
+      label: AppLocalizations.of(context)!.sessionRouteChanged,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
         child: Row(
@@ -337,7 +339,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     final preview = _firstWords(widget.event.text, 5);
 
     return Semantics(
-      label: isArabic ? 'تفكير' : 'Thinking',
+      label: AppLocalizations.of(context)!.thinkingLabel,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
         child: Directionality(
@@ -452,7 +454,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             ),
           for (int i = 0; i < metaParts.length; i++)
             Text(
-              (i == 0 && timestampText.isEmpty) ? metaParts[i] : '•  ${metaParts[i]}',
+              (i == 0 && timestampText.isEmpty)
+                  ? metaParts[i]
+                  : bulletLabel(metaParts[i]),
               style: subTextStyle,
             ),
           Row(
@@ -460,10 +464,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             children: [
               if (widget.canFork) ...[
                 Semantics(
-                  label: 'Fork',
+                  label: AppLocalizations.of(context)!.fork,
                   child: IconButton(
                     key: const Key('fork_conversation_button'),
-                    tooltip: 'Fork',
+                    tooltip: AppLocalizations.of(context)!.fork,
                     style: ConversationActionStyle.buttonStyle,
                     visualDensity: VisualDensity.compact,
                     constraints: ConversationActionStyle.constraints,
@@ -522,7 +526,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           textDirection: textDirection,
           child: Row(
             children: [
-              _buildStatusIndicator(),
+              _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
                 child: Row(
@@ -600,7 +604,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
                 diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
               );
               return Text(
-                text.isEmpty ? '0s' : text,
+                text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
                 key: const Key('tool_header_timer'),
                 style: textStyle,
               );
@@ -615,7 +619,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return Padding(
         padding: const EdgeInsetsDirectional.only(start: 6),
         child: Text(
-          text.isEmpty ? '0s' : text,
+          text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
           key: const Key('tool_header_timer'),
           style: textStyle,
         ),
@@ -691,11 +695,13 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildStatusIndicator() {
+  Widget _buildStatusIndicator(BuildContext context) {
     if (widget.waitingIndicator != ToolWaitingIndicator.none) {
       final isQuestion = widget.waitingIndicator == ToolWaitingIndicator.question;
       return Semantics(
-        label: isQuestion ? 'Waiting for your answer' : 'Waiting for permission',
+        label: isQuestion
+            ? AppLocalizations.of(context)!.waitingForAnswer
+            : AppLocalizations.of(context)!.waitingForPermission,
         child: Icon(
           isQuestion ? Icons.help_outline_rounded : Icons.shield_outlined,
           key: Key(
