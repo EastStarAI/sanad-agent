@@ -355,8 +355,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                           .toList(growable: false),
                       onChanged: (value) => setDialogState(() => selected = value),
                     ),
-                    for (final warning in preview!.warnings) Text('Warning: $warning'),
-                    for (final field in preview!.unsupportedFields) Text('Unsupported: $field'),
+                    for (final warning in preview!.warnings)
+                      Text(
+                        AppLocalizations.of(
+                          context,
+                        )!.mcpImportWarning(warning),
+                      ),
+                    for (final field in preview!.unsupportedFields)
+                      Text(
+                        AppLocalizations.of(
+                          context,
+                        )!.mcpImportUnsupported(field),
+                      ),
                   ],
                   if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 ],
@@ -364,7 +374,10 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: Text(AppLocalizations.of(context)!.cancel),
+            ),
             OutlinedButton(
               onPressed: busy
                   ? null
@@ -655,7 +668,12 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             leading: const Icon(Icons.key_outlined),
             title: Text(AppLocalizations.of(context)!.mcpOAuthStatus(_oauthFlow!.status.name)),
             subtitle: _oauthFlow!.error == null ? null : Text(_oauthFlow!.error!),
-            trailing: _oauthFlow!.isTerminal ? null : TextButton(onPressed: _cancelOAuth, child: const Text('Cancel')),
+            trailing: _oauthFlow!.isTerminal
+                ? null
+                : TextButton(
+                    onPressed: _cancelOAuth,
+                    child: Text(AppLocalizations.of(context)!.cancel),
+                  ),
           ),
           const SizedBox(height: 16),
         ],
@@ -677,11 +695,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           onChanged: (value) => setState(() => _acceptedRisks = value ?? false),
           controlAffinity: ListTileControlAffinity.leading,
           contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'I understand this server can access data and perform actions.',
-            style: TextStyle(fontSize: 13),
+          title: Text(
+            AppLocalizations.of(context)!.mcpRiskAck,
+            style: const TextStyle(fontSize: 13),
           ),
-          subtitle: const Text('Only enable tools and servers you trust.', style: TextStyle(fontSize: 12)),
+          subtitle: Text(
+            AppLocalizations.of(context)!.mcpRiskNote,
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
       ],
     );
@@ -709,7 +730,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
         children: [
             TextButton(
               onPressed: _isSaving ? null : () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: Text(AppLocalizations.of(context)!.cancel),
             ),
             const SizedBox(width: 12),
             FilledButton(
@@ -721,10 +742,10 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
               ),
               child: Text(
                 _isSaving
-                    ? 'Saving…'
+                    ? AppLocalizations.of(context)!.mcpSaving
                     : _isEditing
-                    ? 'Save changes'
-                    : 'Add server',
+                    ? AppLocalizations.of(context)!.mcpSaveChanges
+                    : AppLocalizations.of(context)!.mcpAddToList,
               ),
             ),
           ],

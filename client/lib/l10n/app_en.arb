@@ -304,6 +304,165 @@
   "mcpRemote": "Remote",
   "mcpEffective": "Effective",
   "mcpAddToDevice": "Add to Device",
+  "mcpNameHint": "e.g. Memory Server",
+  "mcpDescriptionHint": "e.g. MCP server for persistent memory storage",
+  "mcpConnectionBody": "Configure how Sanad connects to this remote MCP server.",
+  "mcpClientIdHint": "e.g. client_12345",
+  "mcpBinaryHint": "e.g. npx, uvx, python, or node",
+  "mcpArgsHint": "e.g. -y or @modelcontextprotocol/server",
+  "mcpRemoveArgument": "Remove argument",
+  "mcpKeyLabel": "Key",
+  "mcpValueLabel": "Value",
+  "mcpValueHint": "value",
+  "mcpVisibleValue": "Visible value",
+  "mcpSecretConfigured": "{label} configured",
+  "@mcpSecretConfigured": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpAdvancedJsonTitle": "Advanced JSON · {name}",
+  "@mcpAdvancedJsonTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpFieldsChanged": "{count} fields changed",
+  "@mcpFieldsChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpFieldBullet": "• {field}",
+  "@mcpFieldBullet": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpInspectionTransport": "Transport: {name}",
+  "@mcpInspectionTransport": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpInspectionAuthentication": "Authentication: {state}",
+  "@mcpInspectionAuthentication": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpUnknown": "Unknown",
+  "mcpDetailsSemantics": "{action} {name} details",
+  "@mcpDetailsSemantics": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpToolsCount": "{count} tools",
+  "@mcpToolsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpDisabledCount": "{count} disabled",
+  "@mcpDisabledCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpServerToggleLabel": "{action} {name}",
+  "@mcpServerToggleLabel": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpToolToggleLabel": "{action} tool {name}",
+  "@mcpToolToggleLabel": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpServerSummarySemantics": "{name}, {state}, {count} tools",
+  "@mcpServerSummarySemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpImportWarning": "Warning: {message}",
+  "@mcpImportWarning": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpImportUnsupported": "Unsupported: {field}",
+  "@mcpImportUnsupported": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpAddToScope": "Add to {name}",
+  "@mcpAddToScope": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceLabel": "Workspace",
+  "mcpScopeDevice": "Device",
+  "mcpOverriddenServers": "Workspace definitions override same-name device servers. Overridden device servers: {names}.",
+  "@mcpOverriddenServers": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpFilterAll": "All",
+  "mcpFilterStdio": "Stdio",
   "@mcpOAuthStatus": {
     "placeholders": {
       "status": {

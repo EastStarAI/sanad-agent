@@ -413,7 +413,11 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.workspaces_outline),
-                title: Text('Add to ${_workspaceName ?? 'Workspace'}'),
+                title: Text(
+                  AppLocalizations.of(context)!.mcpAddToScope(
+                    _workspaceName ?? AppLocalizations.of(context)!.workspaceLabel,
+                  ),
+                ),
                 onTap: () => Navigator.pop(context, _McpConfigSource.workspace),
               ),
             ],
@@ -532,14 +536,17 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                     SegmentedButton<_McpConfigSource>(
                       key: const Key('mcp_scope_segment_btn'),
                       segments: [
-                        const ButtonSegment(
+                        ButtonSegment(
                           value: _McpConfigSource.global,
-                          label: Text('Device'),
-                          icon: Icon(Icons.computer_outlined),
+                          label: Text(AppLocalizations.of(context)!.mcpScopeDevice),
+                          icon: const Icon(Icons.computer_outlined),
                         ),
                         ButtonSegment(
                           value: _McpConfigSource.workspace,
-                          label: Text(_workspaceName ?? 'Workspace'),
+                          label: Text(
+                            _workspaceName ??
+                                AppLocalizations.of(context)!.workspaceLabel,
+                          ),
                           icon: const Icon(Icons.workspaces_outline),
                           enabled: _workspaceId != null,
                         ),
@@ -558,7 +565,9 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                   if (_source == _McpConfigSource.effective && _overriddenDeviceServers.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Text(
-                      'Workspace definitions override same-name device servers. Overridden device servers: ${_overriddenDeviceServers.join(', ')}.',
+                      AppLocalizations.of(context)!.mcpOverriddenServers(
+                        _overriddenDeviceServers.join(', '),
+                      ),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -566,10 +575,19 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                   ],
                   const SizedBox(height: 12),
                   SegmentedButton<_McpTransportFilter>(
-                    segments: const [
-                      ButtonSegment(value: _McpTransportFilter.all, label: Text('All')),
-                      ButtonSegment(value: _McpTransportFilter.stdio, label: Text('Stdio')),
-                      ButtonSegment(value: _McpTransportFilter.remote, label: Text('Remote')),
+                    segments: [
+                      ButtonSegment(
+                        value: _McpTransportFilter.all,
+                        label: Text(AppLocalizations.of(context)!.mcpFilterAll),
+                      ),
+                      ButtonSegment(
+                        value: _McpTransportFilter.stdio,
+                        label: Text(AppLocalizations.of(context)!.mcpFilterStdio),
+                      ),
+                      ButtonSegment(
+                        value: _McpTransportFilter.remote,
+                        label: Text(AppLocalizations.of(context)!.mcpRemote),
+                      ),
                     ],
                     selected: {_transportFilter},
                     onSelectionChanged: (selection) async {
@@ -600,7 +618,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        title: const Text('MCP'),
+        title: Text(AppLocalizations.of(context)!.mcpServers),
         actions: [
           IconButton(
             onPressed: _deviceOnline && !_mutating ? _openAddServer : null,

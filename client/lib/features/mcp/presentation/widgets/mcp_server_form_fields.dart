@@ -119,7 +119,7 @@ class McpServerFormFields extends StatelessWidget {
           name,
           AppLocalizations.of(context)!.mcpServerName,
           key: const Key('mcp_form_name_input'),
-          hint: 'e.g. Memory Server',
+          hint: AppLocalizations.of(context)!.mcpNameHint,
           prefixIcon: const Icon(Icons.badge_outlined),
           enabled: !isEditing,
           required: true,
@@ -129,7 +129,7 @@ class McpServerFormFields extends StatelessWidget {
           description,
           AppLocalizations.of(context)!.mcpServerDescription,
           key: const Key('mcp_form_description_input'),
-          hint: 'e.g. MCP server for persistent memory storage',
+          hint: AppLocalizations.of(context)!.mcpDescriptionHint,
           prefixIcon: const Icon(Icons.description_outlined),
           maxLines: 2,
         ),
@@ -142,34 +142,36 @@ class McpServerFormFields extends StatelessWidget {
 
   List<Widget> _remoteFields(BuildContext context) => [
     Text(
-      'Connection',
+      AppLocalizations.of(context)!.mcpConnection,
       style: Theme.of(context).textTheme.titleMedium,
     ),
     const SizedBox(height: 4),
     Text(
-      'Configure how Sanad connects to this remote MCP server.',
+      AppLocalizations.of(context)!.mcpConnectionBody,
       style: Theme.of(context).textTheme.bodySmall,
     ),
     const SizedBox(height: 12),
     _field(
       url,
-      'Server URL',
+      AppLocalizations.of(context)!.mcpServerUrl,
       key: const Key('mcp_form_url_input'),
       hint: 'https://example.com/mcp',
       prefixIcon: const Icon(Icons.link),
       required: true,
       validator: (value) {
         final uri = Uri.tryParse(value?.trim() ?? '');
-        return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') ? null : 'Enter an HTTP or HTTPS URL';
+        return uri != null && (uri.scheme == 'http' || uri.scheme == 'https')
+            ? null
+            : AppLocalizations.of(context)!.mcpUrlHint;
       },
     ),
     const SizedBox(height: 12),
     DropdownButtonFormField<McpTransportType>(
       initialValue: transport,
-      decoration: const InputDecoration(
-        labelText: 'Transport',
-        border: OutlineInputBorder(),
-        prefixIcon: Icon(Icons.swap_calls_outlined),
+      decoration: InputDecoration(
+        labelText: AppLocalizations.of(context)!.mcpTransport,
+        border: const OutlineInputBorder(),
+        prefixIcon: const Icon(Icons.swap_calls_outlined),
       ),
       items: const [
         McpTransportType.auto,
@@ -180,21 +182,21 @@ class McpServerFormFields extends StatelessWidget {
     ),
     const SizedBox(height: 24),
     Text(
-      'Credentials',
+      AppLocalizations.of(context)!.mcpCredentials,
       style: Theme.of(context).textTheme.titleMedium,
     ),
     const SizedBox(height: 4),
     Text(
-      'Select and configure credentials for this server.',
+      AppLocalizations.of(context)!.mcpSelectCredentials,
       style: Theme.of(context).textTheme.bodySmall,
     ),
     const SizedBox(height: 12),
     DropdownButtonFormField<McpAuthType>(
       initialValue: authType,
-      decoration: const InputDecoration(
-        labelText: 'Authentication',
-        border: OutlineInputBorder(),
-        prefixIcon: Icon(Icons.security_outlined),
+      decoration: InputDecoration(
+        labelText: AppLocalizations.of(context)!.mcpAuthentication,
+        border: const OutlineInputBorder(),
+        prefixIcon: const Icon(Icons.security_outlined),
       ),
       items: McpAuthType.values.map((value) => DropdownMenuItem(value: value, child: Text(value.displayName))).toList(),
       onChanged: (value) => onAuthTypeChanged(value ?? McpAuthType.none),
@@ -204,13 +206,15 @@ class McpServerFormFields extends StatelessWidget {
       if (bearerConfigured && !removeBearer)
         _configuredSecret(
           context,
-          'Bearer token',
+          AppLocalizations.of(context)!.mcpBearerToken,
           onRemove: onRemoveBearer,
         ),
       _field(
         bearer,
-        bearerConfigured ? 'Replace bearer token' : 'Bearer token',
-        hint: 'Enter token string',
+        bearerConfigured
+            ? AppLocalizations.of(context)!.mcpReplaceBearerToken
+            : AppLocalizations.of(context)!.mcpBearerToken,
+        hint: AppLocalizations.of(context)!.mcpEnterTokenString,
         prefixIcon: const Icon(Icons.vpn_key_outlined),
         obscure: obscureBearer,
         isObscured: obscureBearer,
@@ -221,21 +225,21 @@ class McpServerFormFields extends StatelessWidget {
       const SizedBox(height: 12),
       _field(
         oauthClientId,
-        'OAuth client ID (optional)',
-        hint: 'e.g. client_12345',
+        AppLocalizations.of(context)!.mcpOAuthClientId,
+        hint: AppLocalizations.of(context)!.mcpClientIdHint,
         prefixIcon: const Icon(Icons.badge_outlined),
       ),
       const SizedBox(height: 12),
       if (oauthConfigured)
         _configuredSecret(
           context,
-          'OAuth credentials',
+          AppLocalizations.of(context)!.mcpOAuthCredentials,
           onRemove: () {},
         ),
       _field(
         oauthClientSecret,
-        'Replace OAuth client secret (optional)',
-        hint: 'Enter client secret',
+        AppLocalizations.of(context)!.mcpReplaceClientSecret,
+        hint: AppLocalizations.of(context)!.mcpEnterClientSecret,
         prefixIcon: const Icon(Icons.vpn_key_outlined),
         obscure: obscureOAuthSecret,
         isObscured: obscureOAuthSecret,
@@ -244,7 +248,10 @@ class McpServerFormFields extends StatelessWidget {
     ],
     if (authType == McpAuthType.customHeaders) ...[
       const SizedBox(height: 24),
-      Text('Headers', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+      Text(
+        AppLocalizations.of(context)!.mcpHeaders,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+      ),
       const SizedBox(height: 8),
       ..._rows(headers),
       Align(
@@ -252,7 +259,7 @@ class McpServerFormFields extends StatelessWidget {
         child: TextButton.icon(
           onPressed: onAddHeaderRow,
           icon: const Icon(Icons.add),
-          label: const Text('Add header'),
+          label: Text(AppLocalizations.of(context)!.mcpAddHeader),
         ),
       ),
     ],
@@ -260,20 +267,20 @@ class McpServerFormFields extends StatelessWidget {
 
   List<Widget> _stdioFields(BuildContext context) => [
     Text(
-      'Local Command',
+      AppLocalizations.of(context)!.mcpLocalCommand,
       style: Theme.of(context).textTheme.titleMedium,
     ),
     const SizedBox(height: 4),
     Text(
-      'Specify the executable command to run locally.',
+      AppLocalizations.of(context)!.mcpCommandHint,
       style: Theme.of(context).textTheme.bodySmall,
     ),
     const SizedBox(height: 12),
     _field(
       command,
-      'Command',
+      AppLocalizations.of(context)!.mcpCommand,
       key: const Key('mcp_form_command_input'),
-      hint: 'e.g. npx, uvx, python, or node',
+      hint: AppLocalizations.of(context)!.mcpBinaryHint,
       prefixIcon: const Icon(Icons.terminal_outlined),
       required: true,
     ),
@@ -284,16 +291,22 @@ class McpServerFormFields extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Arguments', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                AppLocalizations.of(context)!.mcpArguments,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 4),
-              Text('Command line arguments passed to the process.', style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                AppLocalizations.of(context)!.mcpCmdArgsHint,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
         ),
         TextButton.icon(
           onPressed: onPasteArguments,
           icon: const Icon(Icons.content_paste, size: 16),
-          label: const Text('Paste'),
+          label: Text(AppLocalizations.of(context)!.mcpPaste),
         ),
       ],
     ),
@@ -307,14 +320,14 @@ class McpServerFormFields extends StatelessWidget {
               child: _field(
                 entry.value,
                 'Argument ${entry.key + 1}',
-                hint: 'e.g. -y or @modelcontextprotocol/server',
+                hint: AppLocalizations.of(context)!.mcpArgsHint,
                 prefixIcon: const Icon(Icons.code_outlined),
                 isDense: true,
               ),
             ),
             const SizedBox(width: 4),
             IconButton(
-              tooltip: 'Remove argument',
+              tooltip: AppLocalizations.of(context)!.mcpRemoveArgument,
               onPressed: () => onRemoveArgument(entry.key),
               icon: const Icon(Icons.remove_circle_outline),
             ),
@@ -327,13 +340,19 @@ class McpServerFormFields extends StatelessWidget {
       child: TextButton.icon(
         onPressed: onAddArgument,
         icon: const Icon(Icons.add),
-        label: const Text('Add argument'),
+        label: Text(AppLocalizations.of(context)!.mcpAddArgument),
       ),
     ),
     const SizedBox(height: 24),
-    Text('Environment variables', style: Theme.of(context).textTheme.titleMedium),
+    Text(
+      AppLocalizations.of(context)!.mcpEnvVariables,
+      style: Theme.of(context).textTheme.titleMedium,
+    ),
     const SizedBox(height: 4),
-    Text('Set environment variables for the subprocess.', style: Theme.of(context).textTheme.bodySmall),
+    Text(
+      AppLocalizations.of(context)!.mcpEnvHint,
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
     const SizedBox(height: 12),
     ..._rows(env),
     Align(
@@ -341,7 +360,7 @@ class McpServerFormFields extends StatelessWidget {
       child: TextButton.icon(
         onPressed: onAddEnvRow,
         icon: const Icon(Icons.add),
-        label: const Text('Add variable'),
+        label: Text(AppLocalizations.of(context)!.mcpAddVariable),
       ),
     ),
   ];
@@ -357,7 +376,7 @@ class McpServerFormFields extends StatelessWidget {
                 Expanded(
                   child: _field(
                     row.key,
-                    'Key',
+                    AppLocalizations.of(context)!.mcpKeyLabel,
                     hint: 'KEY_NAME',
                     prefixIcon: const Icon(Icons.label_outline, size: 18),
                     isDense: true,
@@ -368,8 +387,10 @@ class McpServerFormFields extends StatelessWidget {
                 Expanded(
                   child: _field(
                     row.value,
-                    row.configured ? 'Configured — enter replacement' : 'Value',
-                    hint: 'value',
+                    row.configured
+                        ? AppLocalizations.of(context)!.mcpConfiguredEnterReplacement
+                        : AppLocalizations.of(context)!.mcpValueLabel,
+                    hint: AppLocalizations.of(context)!.mcpValueHint,
                     prefixIcon: Icon(row.secret ? Icons.lock_outline : Icons.text_fields_outlined, size: 18),
                     isDense: true,
                     obscure: row.secret,
@@ -377,12 +398,14 @@ class McpServerFormFields extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 IconButton(
-                  tooltip: row.secret ? 'Secret value' : 'Visible value',
+                  tooltip: row.secret
+                      ? AppLocalizations.of(context)!.mcpSecretValue
+                      : AppLocalizations.of(context)!.mcpVisibleValue,
                   onPressed: () => onRowSecretToggled(row),
                   icon: Icon(row.secret ? Icons.lock_outline : Icons.lock_open_outlined),
                 ),
                 IconButton(
-                  tooltip: 'Remove row',
+                  tooltip: AppLocalizations.of(context)!.mcpRemoveRow,
                   onPressed: () => onRowRemoved(row),
                   icon: const Icon(Icons.delete_outline),
                 ),
@@ -412,8 +435,14 @@ class McpServerFormFields extends StatelessWidget {
     child: ListTile(
       dense: true,
       leading: const Icon(Icons.check_circle_outline, color: Colors.green, size: 20),
-      title: Text('$label configured', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-      trailing: TextButton(onPressed: onRemove, child: const Text('Remove')),
+      title: Text(
+        AppLocalizations.of(context)!.mcpSecretConfigured(label),
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      ),
+      trailing: TextButton(
+        onPressed: onRemove,
+        child: Text(AppLocalizations.of(context)!.mcpRemove),
+      ),
     ),
   );
 

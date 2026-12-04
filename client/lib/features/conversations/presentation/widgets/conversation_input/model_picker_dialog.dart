@@ -997,6 +997,4 @@ String _formatResetRelative(Locale locale, DateTime resetAt) {
 int modelPickerVisibleSectionCount({
   required int groupCount,
   required int recentCount,
-}) {
-  return groupCount + (recentCount > 0 ? recentCount + 1 : 0);
-}
+}) => groupCount + (recentCount > 0 ? recentCount + 1 : 0);
