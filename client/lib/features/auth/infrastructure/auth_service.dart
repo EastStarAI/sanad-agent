@@ -59,6 +59,11 @@ class AuthService {
   static final _logger = Logger('AuthService');
   static const _authSessionKey = 'backend_auth_session_v1';
   static const _pendingAgentLogoutKey = 'agent_logout_pending';
+
+  /// How long before expiry the access credential is renewed proactively, so a
+  /// foreground resume hands the Gateway a credential it will accept instead of
+  /// starting with a handshake that is guaranteed to be rejected.
+  static const accessTokenRefreshLead = Duration(minutes: 1);
   int _loginAttempt = 0;
   AuthCallbackBinding? _activeLoginCallback;
   ColocatedEnrollmentRequest? _activeColocatedEnrollment;
@@ -703,6 +708,49 @@ class AuthService {
       );
       return const AuthRefreshResult.transientUnavailable();
     }
+  }
+
+  /// Advisory expiry of the current access credential, decoded from the JWT
+  /// payload.
+  ///
+  /// Scheduling only: nothing trusts these claims for authorization, and an
+  /// unreadable or missing `exp` simply disables the proactive path. The Portal
+  /// and Backend stay the only authorities on whether a credential is valid.
+  DateTime? get accessTokenExpiresAt {
+    final token = _backendAccessToken;
+    if (token == null || token.isEmpty) return null;
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map) return null;
+      final exp = payload['exp'];
+      if (exp is! num) return null;
+      return DateTime.fromMillisecondsSinceEpoch(
+        exp.toInt() * 1000,
+        isUtc: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Renews the access credential when it is at or near expiry, so a reconnect
+  /// can start with a credential the Gateway will accept.
+  ///
+  /// Returns `null` when the current credential is still fresh or its expiry is
+  /// unknown. Concurrent callers share the single in-flight refresh, so a
+  /// resume and a rejected handshake can never rotate the family twice.
+  Future<AuthRefreshResult?> ensureFreshAccessToken({
+    Duration lead = accessTokenRefreshLead,
+  }) async {
+    if (!isAuthenticated) return null;
+    final expiry = accessTokenExpiresAt;
+    if (expiry == null) return null;
+    if (DateTime.now().toUtc().add(lead).isBefore(expiry)) return null;
+    return refreshAccessToken();
   }
 
   Future<void> fetchCredits() async {
