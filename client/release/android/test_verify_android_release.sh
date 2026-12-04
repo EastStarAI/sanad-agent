@@ -120,4 +120,24 @@ expect_refusal "preview build-tools skipped" \
   --apk app.apk --aab app.aab --gradle-file android/app/build.gradle \
   --android-home "$work/sdk"
 
+# 10. The newer apksigner labels the same certificate `V2 Signer: certificate
+#     SHA-256 digest:` instead of `Signer #1 certificate SHA-256 digest:`. Both
+#     shapes name the same key, so the proof must read either one.
+cat > "$work/sdk/build-tools/36.0.0/apksigner" <<'STUB'
+#!/bin/bash
+for arg in "$@"; do
+  case "$arg" in
+    --print-certs) printf 'V2 Signer: certificate SHA-256 digest: AAAABBBBCCCCDDDD\n'; exit 0 ;;
+    --verbose) exit 0 ;;
+  esac
+done
+exit 0
+STUB
+chmod +x "$work/sdk/build-tools/36.0.0/apksigner"
+expect_refusal "V2 signer digest shape" \
+  'the App Bundle is signed by ffeedd but the APK by aaaabbbbccccdddd' \
+  --package com.eaststarai.sanad --version-name 1.0.0 --version-code 1 \
+  --apk app.apk --aab app.aab --gradle-file android/app/build.gradle \
+  --android-home "$work/sdk"
+
 echo "verify_android_release.sh guards passed"
