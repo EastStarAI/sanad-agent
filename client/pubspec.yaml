@@ -63,6 +63,7 @@ dependencies:
   path_provider: ^2.1.5
   path: ^1.9.1
   file_selector: ^1.1.0
+  image_picker: ^1.2.4
   archive: ^4.0.7
   package_info_plus: ^9.0.0
   sanad_release_contract:

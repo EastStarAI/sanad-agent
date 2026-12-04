@@ -105,6 +105,30 @@
   "apiKey": "API key",
   "model": "Model",
   "attachFile": "Attach file",
+  "attachmentAdd": "Add attachments",
+  "@attachmentAdd": {
+    "description": "Semantics label and tooltip of the composer button that adds attachments."
+  },
+  "attachmentSourceTitle": "Add from",
+  "@attachmentSourceTitle": {
+    "description": "Sheet title that asks where a mobile attachment comes from."
+  },
+  "attachmentSourceCamera": "Camera",
+  "@attachmentSourceCamera": {
+    "description": "Mobile attachment source that captures a new photo with the system camera."
+  },
+  "attachmentSourceGallery": "Photo library",
+  "@attachmentSourceGallery": {
+    "description": "Mobile attachment source that picks existing photos from the system photo picker."
+  },
+  "attachmentSourceFiles": "Files",
+  "@attachmentSourceFiles": {
+    "description": "Mobile attachment source that keeps the system document browser."
+  },
+  "attachmentPickerFailed": "Could not open the selected source.",
+  "@attachmentPickerFailed": {
+    "description": "Composer feedback when a mobile camera or photo-library picker fails to open."
+  },
   "loading": "Loading…",
   "error": "Error",
   "unexpectedError": "Something went wrong. Please try again.",
