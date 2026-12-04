@@ -22,6 +22,7 @@ fvm dart test test/core/setup/service_manager_test.dart \
 The focused Agent suite must prove:
 
 - generated systemd safety fields and argument quoting;
+- the generated unit exporting an explicit `PATH` that names the Home's `bin` directory ahead of the standard system directories, for user and system scope, escaped exactly like the other environment entries;
 - user-systemd selection only after bus, linger, and manager probes;
 - explicit `--user-scope` installation succeeding under active user bus with `Linger=no` without invoking sudo or modifying linger;
 - explicit `--user-scope` failing with typed `ManagerUnavailable` without system/OpenRC fallback when the bus or systemctl probe fails;
@@ -107,6 +108,15 @@ on real clean hosts under G6 and G7:
    a Home created from the caller's working directory); the same holds for root
    running `<home>/bin/sanad service status` from a shell whose `HOME` is
    `/root`;
+
+3e. On that user-scope install, the exported `PATH` reaching the daemon and its
+   children: `systemctl --user show sanad-agent -p Environment` lists
+   `PATH=<home>/bin:…`, and
+   `tr '\0' '\n' < /proc/<daemon-pid>/environ | grep '^PATH='` shows the Home's
+   `bin` directory first, so a command the daemon itself runs (a skill, a
+   delegated task, or `host_capability_discovery`) resolves `sanad` by bare
+   name. `bash -c 'command -v sanad'` in a non-login shell is not evidence
+   either way: it proves the human's terminal, never the service;
 
 4. OpenRC installation on a clean supported distribution.
 5. SSH logout and reboot, followed by bounded polling for `Running` and Online.

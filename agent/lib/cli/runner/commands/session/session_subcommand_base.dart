@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../../../client/local_gateway_cli_client.dart';
 import '../../../discovery/local_gateway_discovery.dart';
+import '../../../models/clarification_answer_payload.dart';
 import '../../../oneshot/oneshot_runner.dart';
 import '../../sanad_command.dart';
 import '../session_command.dart';
@@ -192,6 +193,71 @@ abstract class SessionSubcommandBase extends SanadCommand {
     if (error is GatewayDiscoveryException) throw error;
   }
 
+  /// The clarification `answer` payload of one explicit CLI answer.
+  ///
+  /// An answer that already carries the canonical `[{question, answer}]` shape
+  /// (for example a JSON answer file) is forwarded unchanged. Plain text is
+  /// paired with the pending clarification's own question sentences when the
+  /// daemon still projects them, so the completed Client card renders the
+  /// question the user answered instead of no question at all. A question this
+  /// caller cannot read is never invented: the text is then forwarded as
+  /// written, and the Client renders it as the answer text.
+  Future<String> clarificationAnswerPayload({
+    required LocalGatewayCliClient client,
+    required String sessionId,
+    required String requestId,
+    required String answerText,
+  }) async {
+    if (parseClarificationAnswer(answerText) != null) return answerText;
+    final questions = await pendingClarificationQuestions(
+      client: client,
+      sessionId: sessionId,
+      requestId: requestId,
+    );
+    if (questions.isEmpty) return answerText;
+    return encodeClarificationAnswer([
+      (question: questions.join('\n'), answer: answerText),
+    ]);
+  }
+
+  /// Question sentences of the pending clarification named by [requestId].
+  ///
+  /// The daemon's projection is read-only evidence here: another request's
+  /// questions are never borrowed, and an unreadable projection yields no
+  /// questions instead of failing an answer that is already valid.
+  Future<List<String>> pendingClarificationQuestions({
+    required LocalGatewayCliClient client,
+    required String sessionId,
+    required String requestId,
+  }) async {
+    try {
+      final payload = unwrapSessionPayload(
+        await client.getSessionHistory(sessionId: sessionId),
+      );
+      final pending = payload['pending_permission_request'];
+      if (pending is! Map) return const [];
+      if (pending['request_id']?.toString() != requestId) return const [];
+      final questions = pending['questions'];
+      if (questions is! List) return const [];
+
+      final texts = <String>[];
+      for (final question in questions) {
+        final value = question is Map ? question['question'] : question;
+        final text = value?.toString().trim() ?? '';
+        if (text.isNotEmpty) texts.add(text);
+      }
+      return texts;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Reads an answer file as the free-form clarification answer it carries.
+  ///
+  /// A JSON object with an `answer`/`text` field is unwrapped, while a JSON
+  /// array — the canonical `[{question, answer}]` payload — and a structured
+  /// field value are forwarded as valid JSON. `toString()` is never used: it
+  /// emits a Dart map literal, which is not a JSON answer payload at all.
   String? readAnswerFile(String filePath) {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -201,12 +267,18 @@ abstract class SessionSubcommandBase extends SanadCommand {
     final fileContent = file.readAsStringSync().trim();
     try {
       final decoded = jsonDecode(fileContent);
-      if (decoded is Map) {
-        return decoded['answer']?.toString() ??
-            decoded['text']?.toString() ??
-            fileContent;
+      switch (decoded) {
+        case Map():
+          final answer = decoded['answer'] ?? decoded['text'];
+          if (answer == null) return fileContent;
+          return answer is String ? answer : jsonEncode(answer);
+        case List():
+          return jsonEncode(decoded);
+        case String():
+          return decoded;
+        default:
+          return fileContent;
       }
-      return decoded.toString();
     } catch (_) {
       return fileContent;
     }
