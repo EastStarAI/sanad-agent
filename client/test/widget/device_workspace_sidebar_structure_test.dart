@@ -860,6 +860,82 @@ void main() {
     await tester.pumpAndSettle();
     await capsCubit.close();
   });
+
+  testWidgets(
+    'expanding a restored collapsed workspace revalidates its first page exactly once',
+    (tester) async {
+      // Restored cache: the section was loaded in an earlier session, its
+      // expansion preference is collapsed, and one conversation arrived while
+      // the app was closed.
+      final restored = Session(
+        id: 's-scoped',
+        title: 'Scoped chat',
+        deviceId: device.id,
+        workspaceId: workspace.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        lastMessageAt: DateTime(2026, 1, 1),
+      );
+      final arrivedWhileClosed = Session(
+        id: 's-arrived',
+        title: 'Arrived while closed',
+        deviceId: device.id,
+        workspaceId: workspace.id,
+        createdAt: DateTime(2026, 3, 1),
+        updatedAt: DateTime(2026, 3, 1),
+        lastMessageAt: DateTime(2026, 3, 1),
+      );
+      conversationRepository.seedSessions(device, [restored, arrivedWhileClosed]);
+      cacheStore.applySectionRefreshed(
+        device.id,
+        workspace.id,
+        [restored],
+        nextCursor: null,
+        hasMore: false,
+        generation: cacheStore.advanceGeneration(device.id, workspace.id),
+      );
+      cacheStore.setWorkspaceExpansion(device.id, workspace.id, false);
+
+      // Cache notifications travel through async broadcast streams, so each
+      // intent needs a real event-loop turn before the sidebar re-renders.
+      Future<void> settle() async {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pumpAndSettle();
+      }
+
+      await pumpSidebar(tester);
+      await settle();
+
+      int workspaceQueries() => conversationRepository.refreshSessionQueries
+          .where((query) => query?.workspaceId == workspace.id)
+          .length;
+
+      // Rendering a collapsed, restored section is not a fetch intent. The
+      // baseline absorbs the device-level refresh the session cubit issued
+      // before the section was collapsed.
+      final beforeExpand = workspaceQueries();
+      expect(find.text('Arrived while closed'), findsNothing);
+
+      await tester.tap(find.text('Project A'));
+      await settle();
+
+      expect(workspaceQueries(), beforeExpand + 1);
+      expect(conversationRepository.refreshSessionQueries.last!.workspaceId, workspace.id);
+      expect(find.text('Arrived while closed'), findsOneWidget);
+
+      // A rebuild/resize of the sidebar is not a fetch intent either.
+      await setSurfaceSize(tester, const Size(1200, 900));
+      await settle();
+      expect(workspaceQueries(), beforeExpand + 1);
+      expect(find.text('Arrived while closed'), findsOneWidget);
+
+      // Collapsing issues no request.
+      await tester.tap(find.text('Project A'));
+      await settle();
+      expect(workspaceQueries(), beforeExpand + 1);
+      expect(find.text('Arrived while closed'), findsNothing);
+    },
+  );
 }
 
 class _FakeDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
