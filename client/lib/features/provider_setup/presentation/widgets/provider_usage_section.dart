@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart';
+import 'package:sanad_client/core/presentation/utils/locale_date_time.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
@@ -61,7 +61,7 @@ class ProviderUsageSection extends StatelessWidget {
     if (delta.inMinutes < 1) return l10n.providerUsageAgoSeconds(delta.inSeconds);
     if (delta.inHours < 1) return l10n.providerUsageAgoMinutes(delta.inMinutes);
     if (delta.inHours < 24) return l10n.providerUsageAgoHours(delta.inHours);
-    return DateFormat('EEE, MMM d, HH:mm').format(local);
+    return formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm');
   }
 
   @override
@@ -428,7 +428,11 @@ class _WindowRow extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: Tooltip(
-              message: DateFormat('EEEE, MMMM d, y, HH:mm:ss').format(window.resetAt!.toLocal()),
+              message: formatLocaleDateTime(
+                context,
+                window.resetAt!,
+                'EEEE, MMMM d, y, HH:mm:ss',
+              ),
               child: Text(
                 _formatLocalRelative(context, window.resetAt!),
                 style: TextStyle(
@@ -479,8 +483,7 @@ class _WindowRow extends StatelessWidget {
     return theme.colorScheme.primary;
   }
 
-  String _formatLocalRelative(BuildContext context, DateTime resetAt) {
-    final l10n = AppLocalizations.of(context)!;
+  String _formatLocalRelative(BuildContext context, DateTime resetAt) {    final l10n = AppLocalizations.of(context)!;
     final local = resetAt.toLocal();
     final now = DateTime.now();
     final delta = local.difference(now);
@@ -499,7 +502,7 @@ class _WindowRow extends StatelessWidget {
       return l10n.providerUsageResetsInDaysHours(days, hours);
     }
     return l10n.providerUsageResetsOnDate(
-      DateFormat('EEE, MMM d, HH:mm').format(local),
+      formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm'),
     );
   }
 }
@@ -596,7 +599,7 @@ class _ResetControls extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              entry.resetResult!.message,
+              _resetResultMessage(l10n, entry.resetResult!),
               style: TextStyle(
                 fontSize: 11,
                 color: entry.resetResult!.status == 'reset'
@@ -765,10 +768,13 @@ class _ResetCreditRow extends StatelessWidget {
     final theme = Theme.of(context);
     final local = expiresAt.toLocal();
     // The tooltip is the only place the exact instant is shown, so it must use
-    // the app locale: a default-locale DateFormat would print `Dec` inside an
+    // the app locale: a default-locale date would print `Dec` inside an
     // otherwise Arabic card.
-    final locale = Localizations.localeOf(context).toString();
-    final absolute = DateFormat('EEEE, MMMM d, y, HH:mm', locale).format(local);
+    final absolute = formatLocaleDateTime(
+      context,
+      local,
+      'EEEE, MMMM d, y, HH:mm',
+    );
     return Padding(
       key: Key('provider_usage_reset_credit_${instanceId}_$index'),
       padding: const EdgeInsets.only(bottom: 4),
@@ -959,4 +965,22 @@ class _AttentionBody extends StatelessWidget {
         return l10n.providerUsageUnavailable;
     }
   }
+}
+
+/// The reset outcome in the interface locale.
+///
+/// The daemon owns the copy of a real reset answer, but every Client-owned
+/// outcome (`unsupported`, an in-flight duplicate, a transport failure) carries
+/// no message, and the interface must not fall back to English for it.
+String _resetResultMessage(
+  AppLocalizations l10n,
+  ProviderUsageResetResultDto result,
+) {
+  final message = result.message.trim();
+  if (message.isNotEmpty) return message;
+  return switch (result.status) {
+    'unsupported' => l10n.providerUsageResetUnsupported,
+    'reset' => l10n.providerUsageResetCompleted,
+    _ => l10n.providerUsageResetFailed,
+  };
 }

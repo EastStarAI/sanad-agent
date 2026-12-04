@@ -9,6 +9,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_step_scaffold.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -37,7 +38,11 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
             if (mounted) unawaited(_openVerification(session));
           });
         }
-        final displayName = state.selectedInstance?.displayName ?? state.selectedTemplate?.displayName ?? 'Provider';
+        final l10n = AppLocalizations.of(context)!;
+        final displayName =
+            state.selectedInstance?.displayName ??
+            state.selectedTemplate?.displayName ??
+            l10n.providerSetupProviderFallback;
         final pollStatus = state.authPollStatus;
         final waiting = pollStatus == null || pollStatus == AuthPollStatus.pending;
 
@@ -46,21 +51,22 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ProviderSetupHeader(
-                title: 'Sign in with $displayName',
-                subtitle: 'Enter the code below on the provider verification page.',
+                title: l10n.providerSetupSignInWith(displayName),
+                subtitle: l10n.providerSetupDeviceCodeSubtitle,
                 icon: Icons.login,
               ),
               const SizedBox(height: 24),
               if (session?.hasError ?? false)
                 _ErrorPanel(
-                  message: state.error ?? 'Could not start account sign-in.',
+                  message:
+                      state.error ?? l10n.providerSetupSignInStartFailed,
                 )
               else if (session == null)
                 const Center(child: AppProgressIndicator())
               else ...[
                 Center(
                   child: Text(
-                    'Your code',
+                    l10n.providerSetupYourCode,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -98,7 +104,7 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
                       ),
                       IconButton(
                         key: const Key('copy_device_user_code_button'),
-                        tooltip: 'Copy device code',
+                        tooltip: l10n.providerSetupCopyDeviceCode,
                         onPressed: session.userCode?.isNotEmpty == true ? () => _copyUserCode(session.userCode!) : null,
                         icon: const Icon(Icons.copy_outlined),
                       ),
@@ -107,21 +113,22 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
                 ),
                 const SizedBox(height: 16),
                 if (state.verificationPageOpened)
-                  const Text(
-                    'The verification page was opened in your browser.',
+                  Text(
+                    l10n.providerSetupVerificationPageOpened,
                     textAlign: TextAlign.center,
                   )
                 else if (state.verificationLaunchAttempted)
                   Text(
-                    state.verificationLaunchError ?? 'Open the verification page to continue.',
+                    state.verificationLaunchError ??
+                        l10n.providerSetupOpenVerificationToContinue,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                     ),
                   )
                 else
-                  const Text(
-                    'Opening the verification page...',
+                  Text(
+                    l10n.providerSetupOpeningVerificationPage,
                     textAlign: TextAlign.center,
                   ),
                 const SizedBox(height: 12),
@@ -129,32 +136,34 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
                   key: const Key('open_verification_button'),
                   icon: const Icon(Icons.open_in_new, size: 18),
                   label: Text(
-                    state.verificationPageOpened ? 'Re-open verification page' : 'Open verification page',
+                    state.verificationPageOpened
+                        ? l10n.providerSetupReopenVerificationPage
+                        : l10n.providerSetupOpenVerificationPage,
                   ),
                   onPressed: () => _openVerification(session),
                 ),
                 const SizedBox(height: 24),
                 if (waiting)
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      SizedBox(
+                      const SizedBox(
                         width: 18,
                         height: 18,
                         child: AppProgressIndicator(strokeWidth: 2),
                       ),
-                      SizedBox(width: 10),
-                      Text('Waiting for authorization...'),
+                      const SizedBox(width: 10),
+                      Text(l10n.providerSetupWaitingForAuthorization),
                     ],
                   )
                 else if (pollStatus == AuthPollStatus.expired)
-                  const _StatusMessage(
-                    message: 'The code expired. Go back and try again.',
+                  _StatusMessage(
+                    message: l10n.providerSetupCodeExpired,
                     color: Colors.orange,
                   )
                 else if (pollStatus == AuthPollStatus.error)
                   _StatusMessage(
-                    message: state.error ?? 'Authentication failed.',
+                    message: state.error ?? l10n.providerSetupAuthFailed,
                     color: Colors.redAccent,
                   ),
               ],
@@ -163,15 +172,16 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
           footer: Row(
             children: [
               TextButton(
-                onPressed: () => context.read<ProviderSetupCubit>().backToProviderDetails(),
-                child: const Text('Back'),
+                onPressed: () =>
+                    context.read<ProviderSetupCubit>().backToProviderDetails(),
+                child: Text(l10n.providerSetupBack),
               ),
               const Spacer(),
               TextButton.icon(
                 key: const Key('cancel_device_auth_button'),
                 onPressed: () => _confirmDiscard(context),
                 icon: const Icon(Icons.close),
-                label: const Text('Cancel'),
+                label: Text(l10n.cancel),
               ),
             ],
           ),
@@ -181,15 +191,19 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
   }
 
   Future<void> _copyUserCode(String code) async {
+    final l10n = AppLocalizations.of(context)!;
     try {
       await Clipboard.setData(ClipboardData(text: code));
-      if (mounted) ToastUtils.showSuccess(context, 'Device code copied');
+      if (mounted) ToastUtils.showSuccess(context, l10n.providerSetupDeviceCodeCopied);
     } catch (_) {
-      if (mounted) ToastUtils.showError(context, 'Could not copy device code');
+      if (mounted) {
+        ToastUtils.showError(context, l10n.providerSetupDeviceCodeCopyFailed);
+      }
     }
   }
 
   Future<void> _confirmDiscard(BuildContext context) async {
+    final l10n = AppLocalizations.of(context)!;
     final cubit = context.read<ProviderSetupCubit>();
     if (cubit.state.provisionalInstanceId == null) {
       await cubit.cancelAuth();
@@ -198,18 +212,16 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Discard provider setup?'),
-        content: const Text(
-          'This cancels authentication and removes the incomplete provider created by this setup attempt.',
-        ),
+        title: Text(l10n.providerSetupDiscardSetupTitle),
+        content: Text(l10n.providerSetupDiscardAuthBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep setup'),
+            child: Text(l10n.providerSetupKeepSetup),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Discard'),
+            child: Text(l10n.providerSetupDiscard),
           ),
         ],
       ),
@@ -227,7 +239,9 @@ class _DeviceCodeAuthViewState extends State<DeviceCodeAuthView> {
         context.read<ProviderSetupCubit>().recordVerificationLaunch(
           sessionId: session.sessionId,
           opened: false,
-          error: 'The provider did not return a valid verification page.',
+          error: AppLocalizations.of(
+            context,
+          )!.providerSetupInvalidVerificationPage,
         );
       }
       return;

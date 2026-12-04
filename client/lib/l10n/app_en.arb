@@ -1426,5 +1426,209 @@
   "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
-  "providerUsageWindowMonthly": "Monthly"
+  "providerUsageWindowMonthly": "Monthly",
+  "remove": "Remove",
+  "providerSetupEditTitle": "Edit Provider Instance",
+  "providerSetupAddTitle": "Add {name}",
+  "@providerSetupAddTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupProviderFallback": "Provider",
+  "providerSetupDisplayName": "Display Name",
+  "providerSetupDisplayNameHint": "e.g. Work OpenAI Account",
+  "providerSetupDisplayNameRequired": "Please enter a display name",
+  "providerSetupDisplayNameDuplicate": "This display name is already in use",
+  "providerSetupConnection": "Connection",
+  "providerSetupConnectionFixed": "Connection settings are fixed after setup.",
+  "providerSetupConnectionConfirm": "Confirm how Sanad connects to this provider.",
+  "providerSetupBaseUrl": "Base URL",
+  "providerSetupProviderDefault": "Provider default",
+  "providerSetupBaseUrlRequired": "Please enter a base URL",
+  "providerSetupProtocol": "Protocol",
+  "providerSetupProtocolOpenAi": "OpenAI API Compatible",
+  "providerSetupProtocolAnthropic": "Anthropic API Compatible",
+  "providerSetupApiKey": "API Key",
+  "providerSetupApiKeyOptional": "API Key (optional)",
+  "providerSetupApiKeyRequired": "Please enter an API key",
+  "providerSetupDefaultModel": "Default Model",
+  "providerSetupCurrentModel": "Current model",
+  "providerSetupNotSelected": "Not selected",
+  "providerSetupChangeModel": "Change Model",
+  "providerSetupReliability": "Reliability",
+  "providerSetupAllowAutoFailover": "Allow automatic failover",
+  "providerSetupGlobalFailoverOff": "Global auto failover is off. This preference is preserved.",
+  "providerSetupFailoverBody": "When enabled, Sanad may automatically use this provider if another provider fails.",
+  "providerSetupDangerZone": "Danger Zone",
+  "providerSetupDeleteProvider": "Delete Provider",
+  "providerSetupSaving": "Saving...",
+  "providerSetupSaveChanges": "Save changes",
+  "providerSetupContinue": "Continue",
+  "providerSetupCredential": "Credential",
+  "providerSetupStoredApiKey": "Stored API Key",
+  "providerSetupStoredSecurely": "Stored securely",
+  "providerSetupNotSet": "Not set",
+  "providerSetupConnected": "Connected",
+  "providerSetupDisconnected": "Disconnected",
+  "providerSetupConnectedAccount": "Connected Account",
+  "providerSetupAccountName": "Account Name",
+  "providerSetupReplaceOrRemoveKey": "Replace or remove key",
+  "providerSetupAddApiKey": "Add API Key",
+  "providerSetupCredentialAction": "Credential Action",
+  "providerSetupKeepExisting": "Keep existing",
+  "providerSetupKeepAsIs": "Keep as-is (no key stored)",
+  "providerSetupReplaceWithNewKey": "Replace with new key",
+  "providerSetupRemoveCredential": "Remove credential",
+  "providerSetupNewApiKey": "New API Key",
+  "providerSetupNewApiKeyRequired": "Please enter a new API key",
+  "providerSetupReconnectAccount": "Reconnect account",
+  "providerSetupDiscardSetupTitle": "Discard provider setup?",
+  "providerSetupDiscardSetupBody": "This removes the incomplete provider created by this setup attempt.",
+  "providerSetupKeepSetup": "Keep setup",
+  "providerSetupDiscard": "Discard",
+  "providerSetupDiscardChangesTitle": "Discard changes?",
+  "providerSetupDiscardChangesBody": "Your unsaved provider changes will be lost.",
+  "providerSetupKeepEditing": "Keep editing",
+  "providerSetupDiscardChanges": "Discard changes",
+  "providerSetupDeleteProviderTitle": "Delete Provider?",
+  "providerSetupDeleteDefaultBody": "This is the default provider. Deleting it may stop model requests until another ready provider is made default.",
+  "providerSetupDeleteNamedBody": "Delete “{name}” and its stored credentials?",
+  "@providerSetupDeleteNamedBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupRemoveApiKeyTitle": "Remove API key?",
+  "providerSetupRemoveApiKeyBody": "The provider will stop working until a new credential is added.",
+  "providerSetupApiKeySubtitle": "Enter your API key to continue.",
+  "providerSetupApiKeyLabel": "{name} API Key",
+  "@providerSetupApiKeyLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupApiKeyHint": "Paste your API key",
+  "providerSetupBaseUrlOptional": "Base URL (optional)",
+  "providerSetupGetKey": "Get a key",
+  "providerSetupBack": "Back",
+  "providerSetupSaveAndContinue": "Save & continue",
+  "providerSetupCustomEndpointFallback": "Custom Endpoint",
+  "providerSetupCustomEndpointSubtitle": "Connect to a local or self-hosted LLM endpoint.",
+  "providerSetupBaseUrlHint": "http://localhost:11434/v1",
+  "providerSetupModelName": "Model name",
+  "providerSetupModelNameHint": "llama3.1",
+  "providerSetupSignInWith": "Sign in with {name}",
+  "@providerSetupSignInWith": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupDeviceCodeSubtitle": "Enter the code below on the provider verification page.",
+  "providerSetupSignInStartFailed": "Could not start account sign-in.",
+  "providerSetupYourCode": "Your code",
+  "providerSetupCopyDeviceCode": "Copy device code",
+  "providerSetupVerificationPageOpened": "The verification page was opened in your browser.",
+  "providerSetupOpenVerificationToContinue": "Open the verification page to continue.",
+  "providerSetupOpeningVerificationPage": "Opening the verification page...",
+  "providerSetupOpenVerificationPage": "Open verification page",
+  "providerSetupReopenVerificationPage": "Re-open verification page",
+  "providerSetupWaitingForAuthorization": "Waiting for authorization...",
+  "providerSetupCodeExpired": "The code expired. Go back and try again.",
+  "providerSetupAuthFailed": "Authentication failed.",
+  "providerSetupDiscardAuthBody": "This cancels authentication and removes the incomplete provider created by this setup attempt.",
+  "providerSetupDeviceCodeCopied": "Device code copied",
+  "providerSetupDeviceCodeCopyFailed": "Could not copy device code",
+  "providerSetupInvalidVerificationPage": "The provider did not return a valid verification page.",
+  "providerSetupLoopbackSubtitle": "Complete sign-in in your browser. Sanad continues automatically after authorization.",
+  "providerSetupOpenAuthorizationPage": "Open authorization page",
+  "providerSetupWaitingForBrowserAuthorization": "Waiting for browser authorization...",
+  "providerSetupChooseModel": "Choose a model",
+  "providerSetupChooseModelSubtitle": "Select the default model for {name}.",
+  "@providerSetupChooseModelSubtitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupThisProvider": "this provider",
+  "providerSetupCouldNotLoadModels": "Could not load models from this provider.",
+  "providerSetupModelNameHintExact": "Enter the exact model identifier",
+  "providerSetupEnterModelName": "Enter a model name",
+  "providerSetupAddModel": "Add Model",
+  "providerSetupUseModel": "Use Model",
+  "providerSetupConfirmModel": "Confirm Model",
+  "providerSetupLoadingModels": "Loading models from the provider...",
+  "providerSetupCachedSuggestions": "Cached suggestions",
+  "providerSetupNoModels": "No models are available. Retry or add one manually.",
+  "providerSetupConfiguredProviders": "Configured Providers",
+  "providerSetupAddProvider": "Add Provider",
+  "providerSetupManageCredentials": "Manage your AI credentials and models. Multiple accounts/keys are supported.",
+  "providerSetupNoInstances": "No provider instances configured here yet.",
+  "providerSetupModelValue": "Model: {model}",
+  "@providerSetupModelValue": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupAccountValue": "Account: {account}",
+  "@providerSetupAccountValue": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupNameValue": "Name: {name}",
+  "@providerSetupNameValue": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupOauthAccount": "OAuth Account",
+  "providerSetupMakeDefault": "Make Default",
+  "providerSetupResumeSetup": "Resume setup",
+  "providerSetupDeleteInstanceTitle": "Delete Provider Instance?",
+  "providerSetupDeleteInstanceDefaultBody": "\"{name}\" is the default provider. Deleting it removes its credentials and may stop model requests until another ready provider is made default.",
+  "@providerSetupDeleteInstanceDefaultBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupDeleteInstanceNamedBody": "Delete \"{name}\" and its stored credentials?",
+  "@providerSetupDeleteInstanceNamedBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "test": "Test",
+  "edit": "Edit",
+  "providerSetupChooseProvider": "Choose your AI provider",
+  "providerSetupChooseProviderBody": "The agent needs an LLM provider before you can start chatting. Pick one below to configure it.",
+  "providerSetupReady": "Provider is ready",
+  "providerSetupPickerActive": "Active",
+  "providerSetupPickerConfigured": "Configured",
+  "providerUsageResetUnsupported": "Usage resets are not supported for this account.",
+  "providerUsageResetCompleted": "Usage limits were reset.",
+  "providerUsageResetFailed": "Reset could not be completed. Please try again.",
+  "providerSetupNoProviders": "No providers available.",
+  "providerSetupLoading": "Loading...",
+  "providerSetupSomethingWentWrong": "Something went wrong."
 }

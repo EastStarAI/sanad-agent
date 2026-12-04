@@ -174,7 +174,9 @@ abstract class ProviderSetupClient {
   }) async => ProviderUsageResetResultDto(
     status: 'unsupported',
     providerInstanceId: providerInstanceId,
-    message: 'Usage resets are not supported for this account.',
+    // The Client renders this status in the interface locale; a daemon-facing
+    // English sentence here would bypass localization (Plan 463).
+    message: '',
   );
 
   /// Returns a per-instance support map so the client can decide which

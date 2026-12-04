@@ -14,6 +14,7 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/api_ke
 import 'package:sanad_client/features/provider_setup/presentation/widgets/custom_endpoint_form.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/device_code_auth_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/loopback_auth_view.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/model_selection_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_picker_view.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instances_list_view.dart';
@@ -213,10 +214,13 @@ class _ProviderSetupFlowState extends State<ProviderSetupFlow> {
   }
 
   Widget _buildBody(BuildContext context, ProviderSetupState state) {
+    final l10n = AppLocalizations.of(context)!;
     switch (state.status) {
       case ProviderSetupStatus.initial:
       case ProviderSetupStatus.loading:
-        return _LoadingView(message: state.loadingMessage ?? 'Loading...');
+        return _LoadingView(
+          message: state.loadingMessage ?? l10n.providerSetupLoading,
+        );
       case ProviderSetupStatus.picker:
         return const ProviderPickerView();
       case ProviderSetupStatus.apiKey:
@@ -238,12 +242,14 @@ class _ProviderSetupFlowState extends State<ProviderSetupFlow> {
           globalAutoFailoverEnabled: widget.globalAutoFailoverEnabled,
         );
       case ProviderSetupStatus.saving:
-        return _LoadingView(message: state.loadingMessage ?? 'Saving...');
+        return _LoadingView(
+          message: state.loadingMessage ?? l10n.providerSetupSaving,
+        );
       case ProviderSetupStatus.ready:
         return _ReadyView(onContinue: () => _notifyReady(state));
       case ProviderSetupStatus.error:
         return _ErrorView(
-          message: state.error ?? 'Something went wrong.',
+          message: state.error ?? l10n.providerSetupSomethingWentWrong,
           onRetry: () => unawaited(_cubit.load()),
         );
     }
@@ -282,6 +288,7 @@ class _ReadyView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return Center(
       child: Column(
@@ -290,7 +297,7 @@ class _ReadyView extends StatelessWidget {
           Icon(Icons.check_circle, size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
           Text(
-            'Provider is ready',
+            l10n.providerSetupReady,
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,
@@ -300,7 +307,7 @@ class _ReadyView extends StatelessWidget {
           const SizedBox(height: 24),
           FilledButton.icon(
             icon: const Icon(Icons.arrow_forward),
-            label: const Text('Continue'),
+            label: Text(l10n.providerSetupContinue),
             onPressed: onContinue,
           ),
         ],
@@ -316,6 +323,7 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return Center(
       child: Padding(
@@ -340,7 +348,7 @@ class _ErrorView extends StatelessWidget {
             const SizedBox(height: 20),
             FilledButton.icon(
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(l10n.retry),
               onPressed: onRetry,
             ),
           ],

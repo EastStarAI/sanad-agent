@@ -21,9 +21,9 @@ const _supportedProviderProtocols = [
 /// keep the single row.
 const double _stackedFooterMaxWidth = 420;
 
-String _protocolDisplayName(String protocol) => switch (protocol) {
-  'openai_compatible' => 'OpenAI API Compatible',
-  'anthropic_compatible' => 'Anthropic API Compatible',
+String _protocolDisplayName(AppLocalizations l10n, String protocol) => switch (protocol) {
+  'openai_compatible' => l10n.providerSetupProtocolOpenAi,
+  'anthropic_compatible' => l10n.providerSetupProtocolAnthropic,
   _ => protocol,
 };
 
@@ -87,6 +87,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
         final isEdit = selected != null && state.provisionalInstanceId != selected.id;
         final isCustom = template?.name == 'custom';
         final saving = state.operation == ProviderSetupOperation.savingDetails;
+        final l10n = AppLocalizations.of(context)!;
 
         return Form(
           key: _formKey,
@@ -95,74 +96,84 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  isEdit ? 'Edit Provider Instance' : 'Add ${template?.displayName ?? 'Provider'}',
+                  isEdit
+                      ? l10n.providerSetupEditTitle
+                      : l10n.providerSetupAddTitle(
+                          template?.displayName ?? l10n.providerSetupProviderFallback,
+                        ),
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 20),
                 TextFormField(
                   key: const Key('provider_display_name_field'),
                   controller: _displayNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Display Name',
-                    hintText: 'e.g. Work OpenAI Account',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: l10n.providerSetupDisplayName,
+                    hintText: l10n.providerSetupDisplayNameHint,
+                    border: const OutlineInputBorder(),
                   ),
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
-                      return 'Please enter a display name';
+                      return l10n.providerSetupDisplayNameRequired;
                     }
                     final normalized = value.trim().toLowerCase();
                     final duplicate = state.instances.any(
                       (instance) =>
                           instance.id != selected?.id && instance.displayName.trim().toLowerCase() == normalized,
                     );
-                    return duplicate ? 'This display name is already in use' : null;
+                    return duplicate ? l10n.providerSetupDisplayNameDuplicate : null;
                   },
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  'Connection',
+                  l10n.providerSetupConnection,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
                 Text(
                   isEdit
-                      ? 'Connection settings are fixed after setup.'
-                      : 'Confirm how Sanad connects to this provider.',
+                      ? l10n.providerSetupConnectionFixed
+                      : l10n.providerSetupConnectionConfirm,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
                 if (isEdit)
                   _ReadOnlyConnectionValue(
-                    label: 'Base URL',
-                    value: selected.baseUrl ?? 'Provider default',
+                    label: l10n.providerSetupBaseUrl,
+                    value: selected.baseUrl ?? l10n.providerSetupProviderDefault,
                   )
                 else
                   TextFormField(
                     key: const Key('provider_base_url_field'),
                     controller: _baseUrlController,
-                    decoration: const InputDecoration(
-                      labelText: 'Base URL',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.link),
+                    decoration: InputDecoration(
+                      labelText: l10n.providerSetupBaseUrl,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.link),
                     ),
                     validator: (value) =>
-                        isCustom && (value == null || value.trim().isEmpty) ? 'Please enter a base URL' : null,
+                        isCustom && (value == null || value.trim().isEmpty)
+                        ? l10n.providerSetupBaseUrlRequired
+                        : null,
                   ),
                 const SizedBox(height: 12),
                 if (!isEdit && isCustom)
                   DropdownButtonFormField<String>(
                     key: const Key('provider_protocol_field'),
                     initialValue: _protocol,
-                    decoration: const InputDecoration(
-                      labelText: 'Protocol',
-                      border: OutlineInputBorder(),
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.providerSetupProtocol,
+                      border: const OutlineInputBorder(),
                     ),
                     items: _supportedProviderProtocols
                         .map(
                           (protocol) => DropdownMenuItem(
                             value: protocol,
-                            child: Text(_protocolDisplayName(protocol)),
+                            child: Text(
+                              _protocolDisplayName(l10n, protocol),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         )
                         .toList(),
@@ -172,8 +183,9 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                   )
                 else
                   _ReadOnlyConnectionValue(
-                    label: 'Protocol',
+                    label: l10n.providerSetupProtocol,
                     value: _protocolDisplayName(
+                      l10n,
                       selected?.protocol ?? _protocol,
                     ),
                   ),
@@ -184,7 +196,9 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                     controller: _newKeyController,
                     obscureText: _obscureKey,
                     decoration: InputDecoration(
-                      labelText: template?.isApiKeyOptional == true ? 'API Key (optional)' : 'API Key',
+                      labelText: template?.isApiKeyOptional == true
+                          ? l10n.providerSetupApiKeyOptional
+                          : l10n.providerSetupApiKey,
                       border: const OutlineInputBorder(),
                       prefixIcon: const Icon(Icons.vpn_key_outlined),
                       suffixIcon: IconButton(
@@ -195,8 +209,9 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                       ),
                     ),
                     validator: (value) {
-                      if (template?.isApiKeyOptional != true && (value == null || value.trim().isEmpty)) {
-                        return 'Please enter an API key';
+                      if (template?.isApiKeyOptional != true &&
+                          (value == null || value.trim().isEmpty)) {
+                        return l10n.providerSetupApiKeyRequired;
                       }
                       return null;
                     },
@@ -207,13 +222,13 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                   _buildCredentialSection(state),
                   const SizedBox(height: 24),
                   Text(
-                    'Default Model',
+                    l10n.providerSetupDefaultModel,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
                   _ReadOnlyConnectionValue(
-                    label: 'Current model',
-                    value: selected.defaultModel ?? 'Not selected',
+                    label: l10n.providerSetupCurrentModel,
+                    value: selected.defaultModel ?? l10n.providerSetupNotSelected,
                   ),
                   Align(
                     alignment: Alignment.centerLeft,
@@ -221,13 +236,13 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                       key: const Key('change_provider_model_button'),
                       onPressed: saving ? null : () => _changeModel(selected),
                       icon: const Icon(Icons.swap_horiz),
-                      label: const Text('Change Model'),
+                      label: Text(l10n.providerSetupChangeModel),
                     ),
                   ),
                 ],
                 const SizedBox(height: 24),
                 Text(
-                  'Reliability',
+                  l10n.providerSetupReliability,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 SwitchListTile.adaptive(
@@ -236,12 +251,10 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                   value: _allowAutoFailover,
                   activeThumbColor: Theme.of(context).colorScheme.error,
                   activeTrackColor: Theme.of(context).colorScheme.error.withValues(alpha: 0.35),
-                  title: const Text('Allow automatic failover'),
+                  title: Text(l10n.providerSetupAllowAutoFailover),
                   subtitle: widget.globalAutoFailoverEnabled
                       ? null
-                      : const Text(
-                          'Global auto failover is off. This preference is preserved.',
-                        ),
+                      : Text(l10n.providerSetupGlobalFailoverOff),
                   onChanged: widget.globalAutoFailoverEnabled
                       ? (value) => setState(
                           () => _allowAutoFailover = value,
@@ -262,7 +275,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'When enabled, Sanad may automatically use this provider if another provider fails.',
+                          l10n.providerSetupFailoverBody,
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
                           ),
@@ -274,7 +287,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                 if (isEdit) ...[
                   const SizedBox(height: 24),
                   Text(
-                    'Danger Zone',
+                    l10n.providerSetupDangerZone,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       color: Theme.of(context).colorScheme.error,
                     ),
@@ -286,7 +299,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                       key: const Key('delete_provider_from_edit_button'),
                       onPressed: saving ? null : () => _deleteSelected(selected),
                       icon: const Icon(Icons.delete_outline),
-                      label: const Text('Delete Provider'),
+                      label: Text(l10n.providerSetupDeleteProvider),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Theme.of(context).colorScheme.error,
                       ),
@@ -315,8 +328,9 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
             footer: LayoutBuilder(
               builder: (context, constraints) {
                 final cancelButton = TextButton(
+                  key: const Key('provider_form_cancel'),
                   onPressed: saving ? null : () => _cancel(context),
-                  child: const Text('Cancel'),
+                  child: Text(l10n.cancel),
                 );
                 // A provisional instance is already persisted, so leaving must
                 // not force a choice between an unusable form and deleting it
@@ -333,17 +347,17 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                                     .finishSetupKeepingInstance(),
                               ),
                         icon: const Icon(Icons.arrow_back, size: 16),
-                        label: Text(
-                          AppLocalizations.of(
-                            context,
-                          )!.providerFormBackToList,
-                        ),
+                        label: Text(l10n.providerFormBackToList),
                       );
                 final submitButton = FilledButton(
                   key: const Key('provider_form_submit'),
                   onPressed: saving ? null : _submit,
                   child: Text(
-                    saving ? 'Saving...' : (isEdit ? 'Save changes' : 'Continue'),
+                    saving
+                        ? l10n.providerSetupSaving
+                        : (isEdit
+                              ? l10n.providerSetupSaveChanges
+                              : l10n.providerSetupContinue),
                   ),
                 );
 
@@ -387,28 +401,41 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
   }
 
   Widget _buildCredentialSection(ProviderSetupState state) {
+    final l10n = AppLocalizations.of(context)!;
     final instance = state.selectedInstance!;
     final credential = instance.credential;
     final isApiKey = instance.authMethod == 'api_key';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Credential', style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          l10n.providerSetupCredential,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
         if (isApiKey)
           _ReadOnlyConnectionValue(
-            label: 'Stored API Key',
-            value: credential?.maskedSecret ?? (credential?.hasSecret == true ? 'Stored securely' : 'Not set'),
+            label: l10n.providerSetupStoredApiKey,
+            value:
+                credential?.maskedSecret ??
+                (credential?.hasSecret == true
+                    ? l10n.providerSetupStoredSecurely
+                    : l10n.providerSetupNotSet),
           )
         else ...[
           _ReadOnlyConnectionValue(
-            label: 'Connected Account',
-            value: credential?.accountLabel ?? (credential?.hasSecret == true ? 'Connected' : 'Disconnected'),
+            label: l10n.providerSetupConnectedAccount,
+            value:
+                credential?.accountLabel ??
+                (credential?.hasSecret == true
+                    ? l10n.providerSetupConnected
+                    : l10n.providerSetupDisconnected),
           ),
-          if (credential?.accountName != null && credential!.accountName != credential.accountLabel) ...[
+          if (credential?.accountName != null &&
+              credential!.accountName != credential.accountLabel) ...[
             const SizedBox(height: 8),
             _ReadOnlyConnectionValue(
-              label: 'Account Name',
+              label: l10n.providerSetupAccountName,
               value: credential.accountName!,
             ),
           ],
@@ -422,7 +449,9 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
               onPressed: () => setState(() => _showCredentialActions = true),
               icon: const Icon(Icons.key),
               label: Text(
-                credential?.hasSecret == true ? 'Replace or remove key' : 'Add API Key',
+                credential?.hasSecret == true
+                    ? l10n.providerSetupReplaceOrRemoveKey
+                    : l10n.providerSetupAddApiKey,
               ),
             ),
           ),
@@ -430,28 +459,30 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
           DropdownButtonFormField<String>(
             key: const Key('provider_credential_action_field'),
             initialValue: _credentialAction,
-            decoration: const InputDecoration(
-              labelText: 'Credential Action',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.providerSetupCredentialAction,
+              border: const OutlineInputBorder(),
             ),
             items: [
               DropdownMenuItem(
                 key: const Key('provider_credential_action_keep'),
                 value: 'keep',
                 child: Text(
-                  credential?.hasSecret == true ? 'Keep existing' : 'Keep as-is (no key stored)',
+                  credential?.hasSecret == true
+                      ? l10n.providerSetupKeepExisting
+                      : l10n.providerSetupKeepAsIs,
                 ),
               ),
-              const DropdownMenuItem(
-                key: Key('provider_credential_action_replace'),
+              DropdownMenuItem(
+                key: const Key('provider_credential_action_replace'),
                 value: 'replace',
-                child: Text('Replace with new key'),
+                child: Text(l10n.providerSetupReplaceWithNewKey),
               ),
               if (credential?.hasSecret == true)
-                const DropdownMenuItem(
-                  key: Key('provider_credential_action_remove'),
+                DropdownMenuItem(
+                  key: const Key('provider_credential_action_remove'),
                   value: 'remove',
-                  child: Text('Remove credential'),
+                  child: Text(l10n.providerSetupRemoveCredential),
                 ),
             ],
             onChanged: (value) {
@@ -464,12 +495,14 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
               key: const Key('provider_new_api_key_field'),
               controller: _newKeyController,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'New API Key',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.providerSetupNewApiKey,
+                border: const OutlineInputBorder(),
               ),
-              validator: (value) => _credentialAction == 'replace' && (value == null || value.trim().isEmpty)
-                  ? 'Please enter a new API key'
+              validator: (value) =>
+                  _credentialAction == 'replace' &&
+                      (value == null || value.trim().isEmpty)
+                  ? l10n.providerSetupNewApiKeyRequired
                   : null,
             ),
           ],
@@ -481,7 +514,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
               key: const Key('provider_credential_reconnect_button'),
               onPressed: () => _reconnect(instance),
               icon: const Icon(Icons.login),
-              label: const Text('Reconnect account'),
+              label: Text(l10n.providerSetupReconnectAccount),
             ),
           ),
       ],
@@ -489,6 +522,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
   }
 
   Future<void> _cancel(BuildContext context) async {
+    final l10n = AppLocalizations.of(context)!;
     final cubit = context.read<ProviderSetupCubit>();
     if (cubit.state.provisionalInstanceId == null) {
       final instance = cubit.state.selectedInstance;
@@ -501,18 +535,16 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Discard provider setup?'),
-        content: const Text(
-          'This removes the incomplete provider created by this setup attempt.',
-        ),
+        title: Text(l10n.providerSetupDiscardSetupTitle),
+        content: Text(l10n.providerSetupDiscardSetupBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep setup'),
+            child: Text(l10n.providerSetupKeepSetup),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Discard'),
+            child: Text(l10n.providerSetupDiscard),
           ),
         ],
       ),
@@ -530,19 +562,20 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
   }
 
   Future<bool> _confirmDiscardChanges() async {
+    final l10n = AppLocalizations.of(context)!;
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Discard changes?'),
-        content: const Text('Your unsaved provider changes will be lost.'),
+        title: Text(l10n.providerSetupDiscardChangesTitle),
+        content: Text(l10n.providerSetupDiscardChangesBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Keep editing'),
+            child: Text(l10n.providerSetupKeepEditing),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Discard changes'),
+            child: Text(l10n.providerSetupDiscardChanges),
           ),
         ],
       ),
@@ -563,23 +596,24 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
   }
 
   Future<void> _deleteSelected(ProviderInstanceDto instance) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete Provider?'),
+        title: Text(l10n.providerSetupDeleteProviderTitle),
         content: Text(
           instance.isDefault
-              ? 'This is the default provider. Deleting it may stop model requests until another ready provider is made default.'
-              : 'Delete “${instance.displayName}” and its stored credentials?',
+              ? l10n.providerSetupDeleteDefaultBody
+              : l10n.providerSetupDeleteNamedBody(instance.displayName),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -592,21 +626,20 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_credentialAction == 'remove') {
+      final l10n = AppLocalizations.of(context)!;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Remove API key?'),
-          content: const Text(
-            'The provider will stop working until a new credential is added.',
-          ),
+          title: Text(l10n.providerSetupRemoveApiKeyTitle),
+          content: Text(l10n.providerSetupRemoveApiKeyBody),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Remove'),
+              child: Text(l10n.remove),
             ),
           ],
         ),

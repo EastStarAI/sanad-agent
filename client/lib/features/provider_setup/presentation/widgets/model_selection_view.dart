@@ -7,6 +7,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_step_scaffold.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class ModelSelectionView extends StatefulWidget {
   const ModelSelectionView({super.key});
@@ -29,8 +30,11 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
   Widget build(BuildContext context) {
     return BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
       builder: (context, state) {
+        final l10n = AppLocalizations.of(context)!;
         final displayName =
-            state.selectedInstance?.displayName ?? state.selectedTemplate?.displayName ?? 'this provider';
+            state.selectedInstance?.displayName ??
+            state.selectedTemplate?.displayName ??
+            l10n.providerSetupThisProvider;
         final discovery = state.modelDiscoveryStatus;
         final saving = state.operation == ProviderSetupOperation.savingModel;
         final models = state.modelOptions?.models ?? const <String>[];
@@ -40,8 +44,8 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ProviderSetupHeader(
-                title: 'Choose a model',
-                subtitle: 'Select the default model for $displayName.',
+                title: l10n.providerSetupChooseModel,
+                subtitle: l10n.providerSetupChooseModelSubtitle(displayName),
                 icon: Icons.memory,
               ),
               const SizedBox(height: 16),
@@ -49,7 +53,9 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
                 const _DiscoveryLoading()
               else if (discovery == ModelDiscoveryStatus.failed)
                 _DiscoveryFailure(
-                  message: state.modelDiscoveryError ?? 'Could not load models from this provider.',
+                  message:
+                      state.modelDiscoveryError ??
+                      l10n.providerSetupCouldNotLoadModels,
                   suggestions: models,
                 )
               else if (discovery == ModelDiscoveryStatus.manual)
@@ -59,13 +65,16 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
                     key: const Key('manual_model_field'),
                     controller: _manualController,
                     autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Model name',
-                      hintText: 'Enter the exact model identifier',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.edit),
+                    decoration: InputDecoration(
+                      labelText: l10n.providerSetupModelName,
+                      hintText: l10n.providerSetupModelNameHintExact,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.edit),
                     ),
-                    validator: (value) => value == null || value.trim().isEmpty ? 'Enter a model name' : null,
+                    validator: (value) =>
+                        value == null || value.trim().isEmpty
+                        ? l10n.providerSetupEnterModelName
+                        : null,
                     onChanged: (value) => context.read<ProviderSetupCubit>().selectModel(value.trim()),
                   ),
                 )
@@ -91,21 +100,30 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
             overflowAlignment: OverflowBarAlignment.end,
             children: [
               TextButton(
-                onPressed: saving ? null : () => context.read<ProviderSetupCubit>().backToProviderDetails(),
-                child: const Text('Back'),
+                onPressed: saving
+                    ? null
+                    : () =>
+                          context.read<ProviderSetupCubit>().backToProviderDetails(),
+                child: Text(l10n.providerSetupBack),
               ),
               if (discovery == ModelDiscoveryStatus.failed) ...[
                 OutlinedButton.icon(
                   key: const Key('retry_model_discovery_button'),
-                  onPressed: saving ? null : () => context.read<ProviderSetupCubit>().refreshModels(),
+                  onPressed: saving
+                      ? null
+                      : () => context.read<ProviderSetupCubit>().refreshModels(),
                   icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
+                  label: Text(l10n.retry),
                 ),
                 FilledButton.tonalIcon(
                   key: const Key('add_model_button'),
-                  onPressed: saving ? null : () => context.read<ProviderSetupCubit>().startManualModelEntry(),
+                  onPressed: saving
+                      ? null
+                      : () => context
+                            .read<ProviderSetupCubit>()
+                            .startManualModelEntry(),
                   icon: const Icon(Icons.add),
-                  label: const Text('Add Model'),
+                  label: Text(l10n.providerSetupAddModel),
                 ),
               ] else if (discovery != ModelDiscoveryStatus.loading)
                 FilledButton.icon(
@@ -119,10 +137,10 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
                       : const Icon(Icons.check),
                   label: Text(
                     saving
-                        ? 'Saving...'
+                        ? l10n.providerSetupSaving
                         : discovery == ModelDiscoveryStatus.manual
-                        ? 'Use Model'
-                        : 'Confirm Model',
+                        ? l10n.providerSetupUseModel
+                        : l10n.providerSetupConfirmModel,
                   ),
                   onPressed: saving || state.selectedModel?.trim().isEmpty != false
                       ? null
@@ -149,14 +167,15 @@ class _DiscoveryLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      key: Key('model_discovery_loading'),
-      padding: EdgeInsets.symmetric(vertical: 32),
+    final l10n = AppLocalizations.of(context)!;
+    return Padding(
+      key: const Key('model_discovery_loading'),
+      padding: const EdgeInsets.symmetric(vertical: 32),
       child: Column(
         children: [
-          AppProgressIndicator(),
-          SizedBox(height: 12),
-          Text('Loading models from the provider...'),
+          const AppProgressIndicator(),
+          const SizedBox(height: 12),
+          Text(l10n.providerSetupLoadingModels),
         ],
       ),
     );
@@ -174,6 +193,7 @@ class _DiscoveryFailure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -189,7 +209,7 @@ class _DiscoveryFailure extends StatelessWidget {
         if (suggestions.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(
-            'Cached suggestions',
+            l10n.providerSetupCachedSuggestions,
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 4),
@@ -211,10 +231,11 @@ class _ModelList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     if (models.isEmpty) {
-      return const Text(
-        'No models are available. Retry or add one manually.',
-        key: Key('no_models_available_text'),
+      return Text(
+        l10n.providerSetupNoModels,
+        key: const Key('no_models_available_text'),
       );
     }
     return ListView.separated(

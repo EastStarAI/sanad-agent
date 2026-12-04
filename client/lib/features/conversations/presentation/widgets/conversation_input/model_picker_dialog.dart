@@ -14,10 +14,10 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:intl/intl.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/core/presentation/utils/locale_date_time.dart';
 import 'model_brand_icon.dart';
 
 /// Hierarchical model picker dialog: shows all configured providers as
@@ -865,7 +865,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
                   final hr = delta.inHours;
                   return 'updated $hr hour${hr == 1 ? '' : 's'} ago';
                 }
-                return 'updated on ${DateFormat('EEE, MMM d, HH:mm').format(local)}';
+                return 'updated on ${formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm')}';
               }
 
               if (entry.fetchedAt != null) {
@@ -880,7 +880,10 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
                     if (remainingVal != null) {
                       var line = '$label: ${formatPercent(remainingVal)}% remaining';
                       if (window.resetAt != null) {
-                        final resetString = _formatResetRelative(window.resetAt!);
+                        final resetString = _formatResetRelative(
+                          Localizations.localeOf(context),
+                          window.resetAt!,
+                        );
                         line += ' (resets $resetString)';
                       }
                       tooltipLines.add(line);
@@ -978,7 +981,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 }
 
-String _formatResetRelative(DateTime resetAt) {
+String _formatResetRelative(Locale locale, DateTime resetAt) {
   final local = resetAt.toLocal();
   final now = DateTime.now();
   final delta = local.difference(now);
@@ -987,7 +990,7 @@ String _formatResetRelative(DateTime resetAt) {
   if (delta.inHours < 1) return 'in ${delta.inMinutes}m';
   if (delta.inHours < 24) return 'in ${delta.inHours}h';
   if (delta.inDays <= 6) return 'in ${delta.inDays}d';
-  return "on ${DateFormat('MMM d, HH:mm').format(local)}";
+  return 'on ${formatLocaleDateTimeForLocale(locale, local, 'MMM d, HH:mm')}';
 }
 
 @visibleForTesting
