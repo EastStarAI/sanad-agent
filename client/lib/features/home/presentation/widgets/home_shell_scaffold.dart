@@ -50,9 +50,9 @@ class HomeShellScaffold extends StatelessWidget {
               children: [
                 Positioned.fill(child: body),
                 if (showMenuButton)
-                  Positioned(
+                  PositionedDirectional(
                     top: AppPlatform.isMacOS ? 12 : MediaQuery.paddingOf(context).top + 8,
-                    left: 0,
+                    start: ConversationHeaderActions.floatingLeadingInset(context),
                     child: Builder(
                       builder: (context) => ConversationHeaderActions(
                         onMenuPressed: () => Scaffold.of(context).openDrawer(),

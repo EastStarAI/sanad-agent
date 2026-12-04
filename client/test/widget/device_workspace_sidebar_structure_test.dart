@@ -203,6 +203,15 @@ void main() {
     await pumpSidebar(tester);
     expect(find.textContaining('Sanad Desktop'), findsOneWidget);
     expect(find.byKey(const Key('sidebar_create_workspace_btn')), findsOneWidget);
+    // The create-workspace affordance reads as "new folder", while the other
+    // section buttons keep their plain plus icon.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sidebar_create_workspace_btn')),
+        matching: find.byIcon(Icons.create_new_folder_outlined),
+      ),
+      findsOneWidget,
+    );
 
     // Open dropdown to find settings option
     await tester.tap(find.textContaining('Sanad Desktop'));

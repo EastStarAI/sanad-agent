@@ -5,6 +5,8 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -34,6 +36,140 @@ void main() {
     expect(ConversationVisualState.activeSession.showAppBar, isTrue);
   });
 
+
+  test('app bar content padding mirrors on phones and stays physical on macOS', () {
+    final phone = ConversationAppBar.contentPaddingFor(
+      isMacOS: false,
+      isMobile: true,
+      alignsWithMacOSTitleBar: false,
+      isRtl: true,
+      topInset: 32,
+    );
+    expect(phone, isA<EdgeInsetsDirectional>());
+    final directional = phone as EdgeInsetsDirectional;
+    expect(directional.start, 4);
+    expect(directional.end, 16);
+    expect(directional.top, 32);
+
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: true,
+        isMobile: true,
+        alignsWithMacOSTitleBar: true,
+        isRtl: false,
+        topInset: 32,
+      ),
+      const EdgeInsets.only(top: 3, left: 0, right: 16, bottom: 8),
+    );
+    // The mirrored compact header keeps its actions on the physical right
+    // window edge, so it uses the small leading inset there.
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: true,
+        isMobile: true,
+        alignsWithMacOSTitleBar: true,
+        isRtl: true,
+        topInset: 32,
+      ),
+      const EdgeInsets.only(top: 3, left: 0, right: 4, bottom: 8),
+    );
+    expect(
+      ConversationAppBar.contentPaddingFor(
+        isMacOS: true,
+        isMobile: false,
+        alignsWithMacOSTitleBar: false,
+        isRtl: true,
+        topInset: 32,
+      ),
+      const EdgeInsets.only(top: 32, left: 16, right: 16, bottom: 8),
+    );
+  });
+
+  testWidgets('mobile app bar context line reads device then workspace with a status icon', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final onlineDevice = DeviceConfig(
+      id: 'device-1',
+      name: 'MacBook Pro',
+      isOnline: true,
+      metadata: const {'platform': 'macos'},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: ConversationAppBar(
+              sessionTitle: 'محادثة',
+              isMobile: true,
+              device: onlineDevice,
+              workspace: const DeviceWorkspace(id: 'w', name: 'sanad-agent', path: '/w'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final deviceText = tester.widget<Text>(find.text('MacBook Pro'));
+    expect(deviceText.style?.fontWeight, FontWeight.w500);
+    expect(deviceText.style?.fontSize, 13);
+    expect(find.text('sanad-agent'), findsOneWidget);
+
+    final icon = tester.widget<Icon>(find.byIcon(Icons.apple));
+    expect(icon.size, 16);
+    expect(
+      icon.color,
+      Theme.of(tester.element(find.byType(ConversationAppBar))).colorScheme.primary,
+      reason: 'a connected device reads the primary accent, like the sidebar dropdown',
+    );
+
+    // RTL: the device leads on the right and the workspace follows to its left.
+    final deviceCenter = tester.getCenter(find.text('MacBook Pro')).dx;
+    final workspaceCenter = tester.getCenter(find.text('sanad-agent')).dx;
+    expect(deviceCenter, greaterThan(workspaceCenter));
+
+    // The chevron mirrors with the reading direction, so it always points from
+    // the device to its workspace.
+    final chevron = tester.widget<Icon>(find.byIcon(Icons.chevron_right));
+    expect(chevron.icon?.matchTextDirection, isTrue);
+    final chevronCenter = tester.getCenter(find.byIcon(Icons.chevron_right)).dx;
+    expect(chevronCenter, lessThan(deviceCenter));
+    expect(chevronCenter, greaterThan(workspaceCenter));
+  });
+
+  testWidgets('mobile app bar context line mutes the icon for an offline device', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationAppBar(
+            sessionTitle: 'Conversation',
+            isMobile: true,
+            device: DeviceConfig(
+              id: 'device-2',
+              name: 'Build box',
+              metadata: const {'platform': 'windows'},
+            ),
+            workspace: const DeviceWorkspace(id: 'w', name: 'sanad-agent', path: '/w'),
+          ),
+        ),
+      ),
+    );
+
+    final icon = tester.widget<Icon>(find.byIcon(Icons.window));
+    expect(icon.color, const Color(0xFF9E9E9E), reason: 'a disconnected device reads muted grey');
+
+    // LTR: the device leads on the left and the workspace follows to its right.
+    expect(
+      tester.getCenter(find.text('Build box')).dx,
+      lessThan(tester.getCenter(find.text('sanad-agent')).dx),
+    );
+  });
 
   testWidgets('desktop app bar constrains long workspace and session titles', (
     tester,
@@ -186,35 +322,145 @@ void main() {
     expect(titleText.textDirection, TextDirection.rtl);
   });
 
-  testWidgets('app bar keeps mobile layout aligned to the left regardless of language direction', (
+  testWidgets('mobile app bar mirrors actions and title alignment in RTL', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: ConversationAppBar(
-            sessionTitle: 'محادثة جديدة',
-            isMobile: true,
-            workspace: DeviceWorkspace(
-              id: 'workspace-1',
-              name: 'مساحة العمل',
-              path: '/workspace',
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: ConversationAppBar(
+              sessionTitle: 'محادثة جديدة',
+              isMobile: true,
+              onMenuPressed: () {},
+              workspace: const DeviceWorkspace(
+                id: 'workspace-1',
+                name: 'مساحة العمل',
+                path: '/workspace',
+              ),
             ),
           ),
         ),
       ),
     );
 
+    expect(
+      find.descendant(
+        of: find.byType(ConversationAppBar),
+        matching: find.byType(Directionality),
+      ),
+      findsNothing,
+      reason: 'the narrow app bar must inherit the ambient locale direction',
+    );
+
     final titleText = tester.widget<Text>(find.text('محادثة جديدة'));
     expect(titleText.textDirection, TextDirection.rtl);
-    expect(titleText.textAlign, TextAlign.left);
+    expect(titleText.textAlign, TextAlign.start);
 
     final workspaceText = tester.widget<Text>(find.text('مساحة العمل'));
     expect(workspaceText.textDirection, TextDirection.rtl);
-    expect(workspaceText.textAlign, TextAlign.left);
+    expect(workspaceText.textAlign, TextAlign.start);
 
     final column = tester.widget<Column>(find.byType(Column));
     expect(column.crossAxisAlignment, CrossAxisAlignment.start);
+
+    final menuCenter = tester.getCenter(find.byKey(const Key('nav_menu_btn')));
+    final menuRect = tester.getRect(find.byKey(const Key('nav_menu_btn')));
+    final surfaceRect = tester.getRect(find.byType(ConversationAppBar));
+    expect(
+      menuCenter.dx,
+      greaterThan(surfaceRect.center.dx),
+      reason: 'the menu affordance must sit on the trailing (right) side in RTL',
+    );
+
+    final trailingGap = surfaceRect.right - menuRect.right;
+    if (AppPlatform.isMacOS) {
+      // The compact macOS header keeps its actions on the physical right edge.
+      expect(trailingGap, inInclusiveRange(12, 22));
+      expect(
+        menuRect.left - surfaceRect.left,
+        greaterThan(trailingGap),
+        reason: 'the traffic-light reserve stays on the physical left',
+      );
+    } else {
+      expect(
+        trailingGap,
+        inInclusiveRange(0, 8),
+        reason: 'mirrored actions keep the same small leading inset as in LTR',
+      );
+    }
+  });
+
+  testWidgets('mobile app bar keeps actions at the leading edge in LTR', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Scaffold(
+            body: ConversationAppBar(
+              sessionTitle: 'New conversation',
+              isMobile: true,
+              onMenuPressed: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final titleText = tester.widget<Text>(find.text('New conversation'));
+    expect(titleText.textAlign, TextAlign.start);
+
+    final menuCenter = tester.getCenter(find.byKey(const Key('nav_menu_btn')));
+    final surfaceCenterX = tester.getSize(find.byType(ConversationAppBar)).width / 2;
+    expect(
+      menuCenter.dx,
+      lessThan(surfaceCenterX),
+      reason: 'the menu affordance must stay on the leading (left) side in LTR',
+    );
+  });
+
+  testWidgets('floating header actions keep clear of the physical window edge in RTL', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => Stack(
+                children: [
+                  PositionedDirectional(
+                    top: 0,
+                    start: ConversationHeaderActions.floatingLeadingInset(context),
+                    child: ConversationHeaderActions(onMenuPressed: () {}),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!AppPlatform.isMacOS) return;
+
+    final menuRect = tester.getRect(find.byKey(const Key('nav_menu_btn')));
+    final surfaceRect = tester.getRect(find.byType(Scaffold));
+    expect(
+      surfaceRect.right - menuRect.right,
+      greaterThanOrEqualTo(SidebarBreakpoints.macOSWindowEdgeInset),
+      reason: 'drawer menu surfaces without an app bar must not hug the window edge',
+    );
   });
 
   testWidgets('mobile app bar renders default Conversation title and menu button when sessionTitle is null', (
@@ -262,5 +508,12 @@ void main() {
     final row = tester.widgetList<Row>(find.byType(Row)).first;
     expect(row.textDirection, isNull);
     expect(Directionality.of(tester.element(find.byType(ConversationAppBar))), TextDirection.rtl);
+    expect(
+      find.descendant(
+        of: find.byType(ConversationAppBar),
+        matching: find.byType(Directionality),
+      ),
+      findsNothing,
+    );
   });
 }

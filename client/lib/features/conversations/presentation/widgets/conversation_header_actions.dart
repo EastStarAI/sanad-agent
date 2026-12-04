@@ -13,6 +13,18 @@ class ConversationHeaderActions extends StatelessWidget {
   final VoidCallback? onMenuHoverEnter;
   final VoidCallback? onMenuHoverExit;
 
+  /// Leading offset a surface must add when it places these actions directly,
+  /// without the app bar card's own window inset.
+  ///
+  /// macOS window chrome is physical: the left-to-right layout reserves the
+  /// traffic lights inside this widget, while a mirrored layout has to keep the
+  /// actions off the physical right window edge by itself.
+  static double floatingLeadingInset(BuildContext context) {
+    if (!AppPlatform.isMacOS) return 0;
+    if (Directionality.of(context) != TextDirection.rtl) return 0;
+    return SidebarBreakpoints.macOSWindowEdgeInset;
+  }
+
   const ConversationHeaderActions({
     super.key,
     this.onMenuPressed,
@@ -23,10 +35,13 @@ class ConversationHeaderActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     return Padding(
+      // Traffic lights occupy the physical top-left corner, so only a
+      // left-to-right layout that starts there reserves that leading area.
       padding: EdgeInsets.only(
-        left: AppPlatform.isMacOS ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 0,
+        left: AppPlatform.isMacOS && !isRtl ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 0,
       ),
       child: Transform.translate(
         key: const Key('conversation_header_actions_alignment'),
@@ -36,7 +51,6 @@ class ConversationHeaderActions extends StatelessWidget {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          textDirection: TextDirection.ltr,
           children: [
             if (onMenuPressed != null)
               MouseRegion(

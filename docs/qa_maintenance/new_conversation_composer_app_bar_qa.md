@@ -58,6 +58,13 @@ This matrix validates the Plan 32d client surface without changing daemon author
 | Open an existing session with empty history | The App Bar still renders the session title while the empty content is ready. |
 | Open a Workspace session on desktop/tablet | Workspace and session titles render in hierarchy and truncate without overflow. |
 | Open an unscoped session on mobile | Menu and session title render with no empty Workspace subtitle. |
+| Open an active scoped session on phone/narrow width | The second line reads the device operating-system icon, the device name, a chevron, then the workspace name, matching the sidebar device dropdown row. |
+| The active device is connected | The operating-system icon renders in the app primary color, exactly like the sidebar device dropdown icon. |
+| The active device disconnects | The same icon turns muted grey while the rest of the context line stays readable. |
+| Read the context line in Arabic versus English | The device leads on the reading-start side and the chevron mirrors (`›` in English, `‹` in Arabic). |
+| Switch the interface to Arabic and open an active session on phone/narrow width | The menu affordance mirrors to the right, titles align to the start edge, and the header reads right-to-left instead of staying pinned left-to-right. |
+| Open the same session in Arabic on a narrow macOS window | The App Bar keeps its physical window-edge inset on the right instead of hugging the window border, and nothing runs under the traffic lights on the physical left. |
+| Switch back to English on the same narrow surface | The menu returns to the left and titles align left, with no residual RTL padding. |
 | Selected-session metadata temporarily differs from active content | The App Bar waits for metadata matching the active session id; it never shows the other session title. |
 | Update title or Workspace metadata for the same session id | The App Bar refreshes without requiring a session-id change. |
 
