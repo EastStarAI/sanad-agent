@@ -636,7 +636,12 @@ void main() {
           final answerMsg = await answerFuture;
           final answerJson = jsonDecode(answerMsg) as Map<String, dynamic>;
           expect(answerJson['payload']['request_id'], 'ask-req-e2e');
-          expect(answerJson['payload']['answer'], 'Testify suite');
+          expect(
+            jsonDecode(answerJson['payload']['answer'] as String),
+            [
+              {'question': 'Choose test runner:', 'answer': 'Testify suite'},
+            ],
+          );
 
           // Stream assistant response
           mockSocket.emit(

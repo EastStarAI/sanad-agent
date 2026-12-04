@@ -472,7 +472,12 @@ void main() {
         ansi: false,
       );
 
-      expect(answer, 'PostgreSQL');
+      expect(
+        jsonDecode(answer),
+        [
+          {'question': 'Which database?', 'answer': 'PostgreSQL'},
+        ],
+      );
       expect(out.toString(), contains('Which database?'));
       expect(out.toString(), contains('[1] SQLite'));
       expect(out.toString(), contains('[2] PostgreSQL'));
@@ -502,7 +507,12 @@ void main() {
         ansi: false,
       );
 
-      expect(answer, 'MongoDB');
+      expect(
+        jsonDecode(answer),
+        [
+          {'question': 'Preferred storage engine?', 'answer': 'MongoDB'},
+        ],
+      );
     });
 
     test('handles direct free-form answer when typing text directly', () async {
@@ -528,7 +538,71 @@ void main() {
         ansi: false,
       );
 
-      expect(answer, 'Custom Text Direct');
+      expect(
+        jsonDecode(answer),
+        [
+          {'question': 'Target architecture?', 'answer': 'Custom Text Direct'},
+        ],
+      );
+    });
+
+    test('keeps each answer with its own question across two questions', () async {
+      final out = StringBuffer();
+      final mockReader = MockReplLineReader(['1', '2']);
+
+      final event = CliPermissionRequestEvent(
+        requestId: 'req-ask-4',
+        toolName: 'system_ask_user',
+        permissionClass: 'interactive',
+        questions: [
+          {
+            'question': 'Which database?',
+            'options': ['SQLite', 'PostgreSQL'],
+          },
+          {
+            'question': 'Which region?',
+            'options': ['EU', 'US'],
+          },
+        ],
+      );
+
+      final answer = await InteractiveAskUserHandler.prompt(
+        event: event,
+        lineReader: mockReader,
+        output: out,
+        ansi: false,
+      );
+
+      expect(
+        jsonDecode(answer),
+        [
+          {'question': 'Which database?', 'answer': 'SQLite'},
+          {'question': 'Which region?', 'answer': 'US'},
+        ],
+      );
+    });
+
+    test('records no answer when the user submits an empty answer', () async {
+      final out = StringBuffer();
+      final mockReader = MockReplLineReader(['   ']);
+
+      final event = CliPermissionRequestEvent(
+        requestId: 'req-ask-5',
+        toolName: 'system_ask_user',
+        permissionClass: 'interactive',
+        questions: [
+          {'question': 'Anything else?', 'options': <String>[]},
+        ],
+      );
+
+      final answer = await InteractiveAskUserHandler.prompt(
+        event: event,
+        lineReader: mockReader,
+        output: out,
+        ansi: false,
+      );
+
+      expect(answer, isEmpty);
     });
   });
 
@@ -763,7 +837,15 @@ void main() {
       expect(responseMsg['command'], 'tool_permission_response');
       expect(responseMsg['payload']['request_id'], 'ask-req-10');
       expect(responseMsg['payload']['allowed'], isTrue);
-      expect(responseMsg['payload']['answer'], 'SQLite');
+      expect(
+        jsonDecode(responseMsg['payload']['answer'] as String),
+        [
+          {
+            'question': 'Which database do you prefer?',
+            'answer': 'SQLite',
+          },
+        ],
+      );
 
       // Server finishes turn
       mockSocket.emitFromServer(

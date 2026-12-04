@@ -1392,6 +1392,10 @@
   "providerUsageRetry": "Retry",
   "providerUsageReconnect": "Reconnect",
   "providerUsageUpdateApiKey": "Update API key",
+  "askUserQuestionLabel": "Question:",
+  "askUserAnswerLabel": "User Answer:",
+  "askUserNoAnswerProvided": "No answer provided.",
+  "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
   "providerUsageWindowMonthly": "Monthly"
