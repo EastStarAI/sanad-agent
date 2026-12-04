@@ -55,11 +55,11 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/widgets/conversation_header_actions.dart':
       3,
   'lib/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart':
-      13,
+      14,
   'lib/features/conversations/presentation/widgets/conversation_input/composer_attachment_rail.dart':
       3,
   'lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart':
-      2,
+      4,
   'lib/features/conversations/presentation/widgets/conversation_input/composer_send_stop_button.dart':
       8,
   'lib/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart':
@@ -71,9 +71,9 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart':
       5,
   'lib/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart':
-      11,
+      12,
   'lib/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart':
-      9,
+      10,
   'lib/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart':
       1,
   'lib/features/conversations/presentation/widgets/conversation_input/provider_selection_dialog.dart':
@@ -87,8 +87,9 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/widgets/event_tile.dart': 10,
   'lib/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart':
       2,
+  'lib/features/conversations/presentation/widgets/message_bar.dart': 1,
   'lib/features/conversations/presentation/widgets/sidebar/sidebar_conversation_row.dart':
-      12,
+      13,
   'lib/features/conversations/presentation/widgets/sidebar/sidebar_device_header_bar.dart':
       6,
   'lib/features/conversations/presentation/widgets/sidebar/sidebar_sections.dart':
@@ -116,12 +117,12 @@ const Map<String, int> allowlistedFiles = <String, int>{
       5,
   'lib/features/conversations/presentation/widgets/user_attachment_grid.dart':
       7,
-  'lib/features/conversations/presentation/widgets/user_message_tile.dart': 19,
+  'lib/features/conversations/presentation/widgets/user_message_tile.dart': 20,
   'lib/features/devices/data/daemon/local_daemon_controller.dart': 1,
   'lib/features/devices/data/daemon/source_daemon_controller.dart': 2,
   'lib/features/devices/data/daemon/standalone_daemon_controller.dart': 3,
   'lib/features/devices/data/daemon/verified_agent_bootstrap_installer.dart': 7,
-  'lib/features/devices/presentation/screens/add_device_screen.dart': 10,
+  'lib/features/devices/presentation/screens/add_device_screen.dart': 11,
   'lib/features/devices/presentation/screens/onboarding_setup_screen.dart': 1,
   'lib/features/devices/presentation/widgets/debug_console.dart': 2,
   'lib/features/devices/presentation/widgets/device_install_guide.dart': 5,
@@ -134,13 +135,8 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/home/presentation/widgets/conversation_workspace_layout.dart': 2,
   'lib/features/home/presentation/widgets/mobile_app_bar.dart': 1,
   'lib/features/home/presentation/widgets/status_bar.dart': 4,
-  'lib/features/mcp/presentation/screens/add_mcp_server_screen.dart': 10,
-  'lib/features/mcp/presentation/screens/mcp_server_management_screen.dart': 8,
-  'lib/features/mcp/presentation/widgets/mcp_advanced_json_dialog.dart': 3,
-  'lib/features/mcp/presentation/widgets/mcp_inspection_review.dart': 6,
-  'lib/features/mcp/presentation/widgets/mcp_server_card.dart': 6,
-  'lib/features/mcp/presentation/widgets/mcp_server_form_fields.dart': 21,
   'lib/features/schedules/presentation/widgets/schedule_editor_sheet.dart': 1,
+  'lib/features/schedules/presentation/widgets/schedule_recurrence_fields.dart': 1,
   'lib/features/schedules/presentation/widgets/schedule_row.dart': 2,
   'lib/features/schedules/presentation/widgets/schedule_run_history_tab.dart': 2,
   'lib/features/voice/presentation/widgets/voice_stream_panel.dart': 2,

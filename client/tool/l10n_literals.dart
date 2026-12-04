@@ -22,6 +22,7 @@ const Set<String> textArgumentSinks = <String>{
   'label',
   'labelText',
   'hintText',
+  'hint',
   'helperText',
   'semanticsLabel',
   'title',
@@ -79,7 +80,6 @@ const Set<String> technicalArgumentLabels = <String>{
   'duration',
   'padding',
   'margin',
-  'decoration',
   'fontFamily',
   'fontSize',
   'routeName',
@@ -104,6 +104,12 @@ const List<String> excludedSourceSuffixes = <String>[
 /// forced through the catalog; the guard and the generated inventory both
 /// drop these hits, so the list is the single honest record of the exception.
 const Map<String, String> intentionalEnglish = <String, String>{
+  'lib/features/mcp/presentation/screens/add_mcp_server_screen.dart|{\\n  "mcpServers": { ... }\\n}':
+      'JSON skeleton placeholder without user-facing wording',
+  'lib/features/mcp/presentation/widgets/mcp_server_form_fields.dart|https://example.com/mcp':
+      'example endpoint URL, identical in every locale',
+  'lib/features/mcp/presentation/widgets/mcp_server_form_fields.dart|KEY_NAME':
+      'environment variable identifier shown as an uppercase token',
   'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|JSON':
       'macOS file-type filter label shown by the platform panel',
   'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|English':

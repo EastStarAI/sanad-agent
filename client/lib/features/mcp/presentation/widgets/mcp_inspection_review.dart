@@ -35,15 +35,38 @@ class McpInspectionReview extends StatelessWidget {
                   color: success ? Colors.green : Theme.of(context).colorScheme.error,
                 ),
                 const SizedBox(width: 8),
-                Expanded(child: Text(success ? 'Connection succeeded' : result.error ?? 'Connection failed')),
+                Expanded(
+                  child: Text(
+                    success
+                        ? AppLocalizations.of(
+                            context,
+                          )!.mcpConnectionSucceeded
+                        : result.error ??
+                              AppLocalizations.of(
+                                context,
+                              )!.mcpConnectionFailed,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
-            Text('Transport: ${result.transport?.displayName ?? 'Unknown'}'),
-            Text('Authentication: ${result.authState}'),
+            Text(
+              AppLocalizations.of(context)!.mcpInspectionTransport(
+                result.transport?.displayName ??
+                    AppLocalizations.of(context)!.mcpUnknown,
+              ),
+            ),
+            Text(
+              AppLocalizations.of(context)!.mcpInspectionAuthentication(
+                result.authState,
+              ),
+            ),
             if (result.tools.isNotEmpty) ...[
               const Divider(),
-              const Text('Allowed tools', style: TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                AppLocalizations.of(context)!.mcpAllowedTools,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               for (final tool in result.tools)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -90,7 +113,7 @@ class McpInspectionPlaceholder extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Test the server connection to discover available tools and verify communication.',
+              AppLocalizations.of(context)!.mcpTestDiscoveryNote,
               textAlign: TextAlign.center,
               style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 12, height: 1.4),
             ),
