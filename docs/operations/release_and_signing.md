@@ -667,8 +667,11 @@ invocation, and the certificate comparison carries that provenance onto the
 bundle; Play proves the `versionCode` once more from the upload response. Both
 `client/release/android/build_signed_aab.sh` and the lane's reuse step call this
 script, and the build script runs it twice: `--preflight` before Gradle so a
-wrong package never costs a build, and the full proof afterwards. The build
-script itself keeps the keystore, `--build-name`/`--build-number`, and
+wrong package never costs a build, and the full proof afterwards. The proof reads
+the newest stable Android `build-tools` and never a preview directory, and a tool
+that refuses, or prints a certificate shape the parser does not recognize, is
+reported verbatim so a failure names the tool instead of an empty fingerprint.
+The build script itself keeps the keystore, `--build-name`/`--build-number`, and
 environment-config guards.
 
 For a published Stable release, `.github/workflows/release-stores.yml` calls this
