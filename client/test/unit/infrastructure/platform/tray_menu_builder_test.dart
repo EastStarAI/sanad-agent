@@ -1,9 +1,12 @@
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/infrastructure/platform/tray_menu_builder.dart';
 import 'package:sanad_client/infrastructure/platform/tray_menu_descriptor.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
+  final l10n = lookupAppLocalizations(const Locale('en'));
   group('TrayMenuBuilder', () {
     test('truncate returns New Chat for empty or whitespace strings', () {
       expect(TrayMenuBuilder.truncate(''), equals('New Chat'));
@@ -81,6 +84,7 @@ void main() {
 
     test('buildMenu with empty conversations projects No recent conversations fallback', () {
       final menu = TrayMenuBuilder.buildMenu(
+        l10n: l10n,
         recentConversations: const [],
         isAgentRunning: false,
         isClientCliEnabled: false,
@@ -99,6 +103,7 @@ void main() {
 
     test('buildMenu when Agent is running shows Running status and Restart Agent action', () {
       final menu = TrayMenuBuilder.buildMenu(
+        l10n: l10n,
         recentConversations: const [],
         isAgentRunning: true,
         isClientCliEnabled: true,
@@ -123,6 +128,7 @@ void main() {
 
     test('buildMenu when Agent is stopped shows Stopped status and Start Agent action', () {
       final menu = TrayMenuBuilder.buildMenu(
+        l10n: l10n,
         recentConversations: const [],
         isAgentRunning: false,
         isClientCliEnabled: false,
@@ -159,6 +165,7 @@ void main() {
       bool quitCalled = false;
 
       final menu = TrayMenuBuilder.buildMenu(
+        l10n: l10n,
         recentConversations: [session],
         isAgentRunning: true,
         isClientCliEnabled: false,

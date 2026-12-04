@@ -69,7 +69,11 @@ class SidebarWorkspaceGroupTile extends StatelessWidget {
                     ),
                     const SizedBox(width: 4),
                     Tooltip(
-                      message: isWorkspaceAvailable ? 'Workspace available' : 'Workspace folder is missing',
+                      message: isWorkspaceAvailable
+                          ? AppLocalizations.of(context)!.workspaceAvailable
+                          : AppLocalizations.of(
+                              context,
+                            )!.workspaceFolderMissingBadge,
                       child: Icon(
                         isWorkspaceAvailable ? Icons.folder_outlined : Icons.folder_off_outlined,
                         size: 14,
@@ -79,7 +83,8 @@ class SidebarWorkspaceGroupTile extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        group.workspaceName ?? 'Workspace',
+                        group.workspaceName ??
+                            AppLocalizations.of(context)!.workspaceLabel,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
@@ -95,7 +100,7 @@ class SidebarWorkspaceGroupTile extends StatelessWidget {
                         opacity: hovered ? 1 : 0,
                         child: IconButton(
                           key: const Key('workspace_settings_btn'),
-                          tooltip: 'Workspace settings',
+                          tooltip: AppLocalizations.of(context)!.workspaceSettings,
                           onPressed: onOpenWorkspaceSettings,
                           icon: const Icon(Icons.settings_outlined, size: 16),
                           padding: EdgeInsets.zero,
@@ -108,7 +113,11 @@ class SidebarWorkspaceGroupTile extends StatelessWidget {
                     ),
                     IconButton(
                       key: Key('sidebar_new_conversation_btn:${group.workspaceId}'),
-                      tooltip: isWorkspaceAvailable ? 'New conversation' : 'Reconnect the workspace folder first',
+                      tooltip: isWorkspaceAvailable
+                          ? AppLocalizations.of(context)!.newConversation
+                          : AppLocalizations.of(
+                              context,
+                            )!.reconnectWorkspaceFirst,
                       icon: const Icon(Icons.add, size: 14),
                       onPressed: isWorkspaceAvailable ? onNewConversation : null,
                       padding: EdgeInsets.zero,
@@ -327,7 +336,7 @@ class _WorkspaceSectionStatusInline extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Showing cached conversations',
+              AppLocalizations.of(context)!.showingCachedConversations,
               style: TextStyle(
                 color: theme.colorScheme.onSurfaceVariant,
                 fontSize: 10,
@@ -341,7 +350,7 @@ class _WorkspaceSectionStatusInline extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               tapTargetSize: MaterialTapTargetSize.padded,
             ),
-            child: const Text('Retry'),
+            child: Text(AppLocalizations.of(context)!.retry),
           ),
         ],
       ),

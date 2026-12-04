@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
@@ -334,7 +335,7 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
         else if (hasLineImpact)
           buildLineImpact(),
         if (metrics.isEmpty && !hasLineImpact)
-          Text(Directionality.of(context) == TextDirection.rtl ? 'أدوات' : 'Tools', style: baseStyle),
+          Text(AppLocalizations.of(context)!.toolsLabel, style: baseStyle),
       ],
     );
   }
@@ -392,7 +393,11 @@ class _AnimatedMetricState extends State<_AnimatedMetric> {
       duration: const Duration(milliseconds: 750),
       curve: Curves.easeOutCubic,
       builder: (context, animatedValue, _) => Text(
-        '${widget.prefix}${animatedValue.round()}${widget.suffix}',
+        [
+          widget.prefix,
+          animatedValue.round().toString(),
+          widget.suffix,
+        ].join(),
         style: widget.style,
       ),
     );

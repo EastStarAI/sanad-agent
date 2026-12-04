@@ -1,6 +1,7 @@
 import 'package:sanad_client/app.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 enum ToolApprovalScope {
   once,
@@ -56,7 +57,7 @@ class ToolApprovalService {
       builder: (dialogContext) {
         final colorScheme = Theme.of(dialogContext).colorScheme;
         return AlertDialog(
-          title: const Text('Approve Shell Command'),
+          title: Text(AppLocalizations.of(context)!.approveShellCommand),
           content: SizedBox(
             width: 460,
             child: Column(
@@ -64,7 +65,7 @@ class ToolApprovalService {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Sanad Agent wants to run a shell command in this workspace.',
+                  AppLocalizations.of(context)!.shellApprovalBody,
                   style: AppTypography.text(context,
                     color: colorScheme.onSurface,
                     fontSize: 13,
@@ -72,30 +73,44 @@ class ToolApprovalService {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _ApprovalDetail(label: 'Workspace', value: request.workspaceName),
+                _ApprovalDetail(
+                  label: AppLocalizations.of(context)!.workspaceLabel,
+                  value: request.workspaceName,
+                ),
                 const SizedBox(height: 8),
-                _ApprovalDetail(label: 'Path', value: request.workspacePath),
+                _ApprovalDetail(
+                  label: AppLocalizations.of(context)!.pathLabel,
+                  value: request.workspacePath,
+                ),
                 const SizedBox(height: 8),
-                _ApprovalDetail(label: 'Command', value: request.commandPreview, monospace: true),
+                _ApprovalDetail(
+                  label: AppLocalizations.of(context)!.commandLabel,
+                  value: request.commandPreview,
+                  monospace: true,
+                ),
               ],
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(ToolApprovalScope.deny),
-              child: const Text('Deny'),
+              child: Text(AppLocalizations.of(dialogContext)!.shellApprovalDeny),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(ToolApprovalScope.once),
-              child: const Text('Allow Once'),
+              child: Text(AppLocalizations.of(dialogContext)!.allowOnce),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(ToolApprovalScope.session),
-              child: const Text('Allow for Session'),
+              child: Text(
+                AppLocalizations.of(dialogContext)!.allowForSession,
+              ),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(ToolApprovalScope.workspace),
-              child: const Text('Always Allow in Workspace'),
+              child: Text(
+                AppLocalizations.of(dialogContext)!.alwaysAllowInWorkspace,
+              ),
             ),
           ],
         );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
@@ -198,7 +199,7 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
                   _buildAction(
                     context,
                     key: const Key('client_cli_allow_once_btn'),
-                    label: '1  ${l10n.clientCliAllowOnce}',
+                    label: numberedLabel(1, l10n.clientCliAllowOnce),
                     primary: true,
                     onTap: () => _resolve(ClientCliApprovalDecision.allowOnce),
                   ),
@@ -206,7 +207,7 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
                   _buildAction(
                     context,
                     key: const Key('client_cli_allow_session_btn'),
-                    label: '2  ${l10n.clientCliAllowSession}',
+                    label: numberedLabel(2, l10n.clientCliAllowSession),
                     primary: false,
                     onTap: () => _resolve(ClientCliApprovalDecision.allowSession),
                   ),
@@ -214,7 +215,7 @@ class _ApprovalDialogState extends State<_ApprovalDialog> {
                   _buildAction(
                     context,
                     key: const Key('client_cli_deny_btn'),
-                    label: '3  ${l10n.clientCliDeny}',
+                    label: numberedLabel(3, l10n.clientCliDeny),
                     primary: false,
                     isDeny: true,
                     onTap: () => _resolve(ClientCliApprovalDecision.deny),

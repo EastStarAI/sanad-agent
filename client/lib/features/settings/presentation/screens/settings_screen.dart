@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/workspa
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
@@ -136,25 +137,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     DeviceWorkspace workspace,
   ) async {
     var value = workspace.name;
+    final l10n = AppLocalizations.of(context)!;
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Rename Workspace'),
+        title: Text(l10n.renameWorkspaceTitle),
         content: TextFormField(
           initialValue: workspace.name,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Workspace name'),
+          decoration: InputDecoration(labelText: l10n.workspaceNameLabel),
           onChanged: (v) => value = v,
           onFieldSubmitted: (v) => Navigator.of(dialogContext).pop(v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(value),
-            child: const Text('Rename'),
+            child: Text(l10n.rename),
           ),
         ],
       ),
@@ -221,6 +223,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return BlocBuilder<DeviceCubit, DeviceState>(
       builder: (context, state) {
         final devices = switch (state) {
@@ -292,11 +295,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       backgroundColor: Colors.transparent,
                       appBar: AppBar(
                         backgroundColor: Colors.transparent,
-                        title: const Text('Settings'),
+                        title: Text(l10n.settings),
                         leading: IconButton(
                           key: const Key('settings_back_to_conversations_btn'),
                           icon: const Icon(Icons.arrow_back_rounded),
-                          tooltip: 'Back to conversations',
+                          tooltip: l10n.backToConversations,
                           // Same eligibility rule as the wide-layout back action:
                           // a zero-device account returns to the zero-device
                           // surface instead of a device-less Home.
@@ -308,7 +311,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               return IconButton(
                                 key: const Key('settings_menu_btn'),
                                 icon: const Icon(Icons.menu_rounded),
-                                tooltip: 'Open settings menu',
+                                tooltip: l10n.openSettingsMenu,
                                 onPressed: () => Scaffold.of(context).openDrawer(),
                               );
                             },

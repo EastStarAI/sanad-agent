@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeLoader implements UserAttachmentMediaLoader {
   static final Uint8List _png = Uint8List.fromList(
@@ -69,6 +70,8 @@ void main() {
     var retryPressed = false;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -91,6 +94,8 @@ void main() {
   testWidgets('steer bubbles do not expose edit or retry', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: CanonicalEvent(
@@ -123,6 +128,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -156,6 +163,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -190,6 +199,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -250,6 +261,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -299,6 +312,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -330,6 +345,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -359,6 +376,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -387,6 +406,8 @@ void main() {
     final secondLoader = _FakeLoader();
 
     Widget host(UserAttachmentMediaLoader loader) => MaterialApp(
+                                                       localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                                       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: EventTile(
           event: event,

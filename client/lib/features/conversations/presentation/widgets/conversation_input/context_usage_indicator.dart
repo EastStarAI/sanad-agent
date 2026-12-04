@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 
+/// Single-line separator used when a multi-line tooltip becomes an a11y label.
+const String _lineBreak = '\n';
+
 class ContextUsageIndicator extends StatefulWidget {
   final LlmUsageSnapshot usage;
 
@@ -27,7 +30,7 @@ class _ContextUsageIndicatorState extends State<ContextUsageIndicator> {
     final tooltip = _tooltipText(widget.usage, fraction);
 
     return Semantics(
-      label: tooltip.replaceAll('\n', ', '),
+      label: tooltip.replaceAll(_lineBreak, ', '),
       button: true,
       child: InkWell(
         onTap: () => _tooltipKey.currentState?.ensureTooltipVisible(),

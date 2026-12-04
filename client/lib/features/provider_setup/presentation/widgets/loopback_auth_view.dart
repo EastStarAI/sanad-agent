@@ -8,6 +8,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_step_scaffold.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LoopbackAuthView extends StatelessWidget {
@@ -17,7 +18,11 @@ class LoopbackAuthView extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
       builder: (context, state) {
-        final displayName = state.selectedInstance?.displayName ?? state.selectedTemplate?.displayName ?? 'Provider';
+        final l10n = AppLocalizations.of(context)!;
+        final displayName =
+            state.selectedInstance?.displayName ??
+            state.selectedTemplate?.displayName ??
+            l10n.providerSetupProviderFallback;
         final session = state.authSession;
         final waiting = state.authPollStatus == null || state.authPollStatus == AuthPollStatus.pending;
         return ProviderSetupStepScaffold(
@@ -25,14 +30,14 @@ class LoopbackAuthView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ProviderSetupHeader(
-                title: 'Sign in with $displayName',
-                subtitle: 'Complete sign-in in your browser. Sanad continues automatically after authorization.',
+                title: l10n.providerSetupSignInWith(displayName),
+                subtitle: l10n.providerSetupLoopbackSubtitle,
                 icon: Icons.login,
               ),
               const SizedBox(height: 28),
               if (session?.hasError ?? false)
                 Text(
-                  state.error ?? 'Could not start account sign-in.',
+                  state.error ?? l10n.providerSetupSignInStartFailed,
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.error,
                   ),
@@ -47,12 +52,12 @@ class LoopbackAuthView extends StatelessWidget {
                 if (session?.verificationUri != null)
                   OutlinedButton.icon(
                     icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Open authorization page'),
+                    label: Text(l10n.providerSetupOpenAuthorizationPage),
                     onPressed: () => unawaited(_open(session)),
                   )
                 else
-                  const Text(
-                    'Waiting for browser authorization...',
+                  Text(
+                    l10n.providerSetupWaitingForBrowserAuthorization,
                     textAlign: TextAlign.center,
                   ),
                 if (waiting) ...[
@@ -65,14 +70,15 @@ class LoopbackAuthView extends StatelessWidget {
           footer: Row(
             children: [
               TextButton(
-                onPressed: () => context.read<ProviderSetupCubit>().backToProviderDetails(),
-                child: const Text('Back'),
+                onPressed: () =>
+                    context.read<ProviderSetupCubit>().backToProviderDetails(),
+                child: Text(l10n.providerSetupBack),
               ),
               const Spacer(),
               TextButton.icon(
                 onPressed: () => _cancel(context),
                 icon: const Icon(Icons.close),
-                label: const Text('Cancel'),
+                label: Text(l10n.cancel),
               ),
             ],
           ),
@@ -82,6 +88,7 @@ class LoopbackAuthView extends StatelessWidget {
   }
 
   Future<void> _cancel(BuildContext context) async {
+    final l10n = AppLocalizations.of(context)!;
     final cubit = context.read<ProviderSetupCubit>();
     if (cubit.state.provisionalInstanceId == null) {
       await cubit.cancelAuth();
@@ -90,18 +97,16 @@ class LoopbackAuthView extends StatelessWidget {
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Discard provider setup?'),
-        content: const Text(
-          'This cancels authentication and removes the incomplete provider created by this setup attempt.',
-        ),
+        title: Text(l10n.providerSetupDiscardSetupTitle),
+        content: Text(l10n.providerSetupDiscardAuthBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Keep setup'),
+            child: Text(l10n.providerSetupKeepSetup),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Discard'),
+            child: Text(l10n.providerSetupDiscard),
           ),
         ],
       ),

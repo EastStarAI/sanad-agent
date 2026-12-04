@@ -104,7 +104,7 @@ class DeviceWorkspaceSidebar extends StatelessWidget {
 
     return Semantics(
       container: true,
-      label: 'Conversation sidebar',
+      label: AppLocalizations.of(context)!.conversationSidebarSemantics,
       child: FocusTraversalGroup(
         child: Container(
           width: sidebarWidth,
@@ -554,7 +554,7 @@ class _SidebarStatusBanner extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         tapTargetSize: MaterialTapTargetSize.padded,
                       ),
-                      child: const Text('Retry'),
+                      child: Text(AppLocalizations.of(context)!.retry),
                     ),
                 ],
               ),

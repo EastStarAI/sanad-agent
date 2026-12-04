@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -136,7 +137,7 @@ class _SessionSelectorState extends State<SessionSelector> {
                 child: agents.isEmpty
                     ? Center(
                         child: Text(
-                          'No agents available',
+                          AppLocalizations.of(context)!.noAgentsAvailable,
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.38),
                             fontSize: 12,
@@ -222,7 +223,7 @@ class _SessionSelectorState extends State<SessionSelector> {
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'No sessions',
+                              AppLocalizations.of(context)!.noSessions,
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.24),
                                 fontSize: 11,

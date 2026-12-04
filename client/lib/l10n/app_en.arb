@@ -304,6 +304,165 @@
   "mcpRemote": "Remote",
   "mcpEffective": "Effective",
   "mcpAddToDevice": "Add to Device",
+  "mcpNameHint": "e.g. Memory Server",
+  "mcpDescriptionHint": "e.g. MCP server for persistent memory storage",
+  "mcpConnectionBody": "Configure how Sanad connects to this remote MCP server.",
+  "mcpClientIdHint": "e.g. client_12345",
+  "mcpBinaryHint": "e.g. npx, uvx, python, or node",
+  "mcpArgsHint": "e.g. -y or @modelcontextprotocol/server",
+  "mcpRemoveArgument": "Remove argument",
+  "mcpKeyLabel": "Key",
+  "mcpValueLabel": "Value",
+  "mcpValueHint": "value",
+  "mcpVisibleValue": "Visible value",
+  "mcpSecretConfigured": "{label} configured",
+  "@mcpSecretConfigured": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpAdvancedJsonTitle": "Advanced JSON · {name}",
+  "@mcpAdvancedJsonTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpFieldsChanged": "{count} fields changed",
+  "@mcpFieldsChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpFieldBullet": "• {field}",
+  "@mcpFieldBullet": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpInspectionTransport": "Transport: {name}",
+  "@mcpInspectionTransport": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpInspectionAuthentication": "Authentication: {state}",
+  "@mcpInspectionAuthentication": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpUnknown": "Unknown",
+  "mcpDetailsSemantics": "{action} {name} details",
+  "@mcpDetailsSemantics": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpToolsCount": "{count} tools",
+  "@mcpToolsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpDisabledCount": "{count} disabled",
+  "@mcpDisabledCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpServerToggleLabel": "{action} {name}",
+  "@mcpServerToggleLabel": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpToolToggleLabel": "{action} tool {name}",
+  "@mcpToolToggleLabel": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpServerSummarySemantics": "{name}, {state}, {count} tools",
+  "@mcpServerSummarySemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpImportWarning": "Warning: {message}",
+  "@mcpImportWarning": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpImportUnsupported": "Unsupported: {field}",
+  "@mcpImportUnsupported": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpAddToScope": "Add to {name}",
+  "@mcpAddToScope": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceLabel": "Workspace",
+  "mcpScopeDevice": "Device",
+  "mcpOverriddenServers": "Workspace definitions override same-name device servers. Overridden device servers: {names}.",
+  "@mcpOverriddenServers": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpFilterAll": "All",
+  "mcpFilterStdio": "Stdio",
   "@mcpOAuthStatus": {
     "placeholders": {
       "status": {
@@ -1426,5 +1585,775 @@
   "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
-  "providerUsageWindowMonthly": "Monthly"
+  "providerUsageWindowMonthly": "Monthly",
+  "remove": "Remove",
+  "providerSetupEditTitle": "Edit Provider Instance",
+  "providerSetupAddTitle": "Add {name}",
+  "@providerSetupAddTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupProviderFallback": "Provider",
+  "providerSetupDisplayName": "Display Name",
+  "providerSetupDisplayNameHint": "e.g. Work OpenAI Account",
+  "providerSetupDisplayNameRequired": "Please enter a display name",
+  "providerSetupDisplayNameDuplicate": "This display name is already in use",
+  "providerSetupConnection": "Connection",
+  "providerSetupConnectionFixed": "Connection settings are fixed after setup.",
+  "providerSetupConnectionConfirm": "Confirm how Sanad connects to this provider.",
+  "providerSetupBaseUrl": "Base URL",
+  "providerSetupProviderDefault": "Provider default",
+  "providerSetupBaseUrlRequired": "Please enter a base URL",
+  "providerSetupProtocol": "Protocol",
+  "providerSetupProtocolOpenAi": "OpenAI API Compatible",
+  "providerSetupProtocolAnthropic": "Anthropic API Compatible",
+  "providerSetupApiKey": "API Key",
+  "providerSetupApiKeyOptional": "API Key (optional)",
+  "providerSetupApiKeyRequired": "Please enter an API key",
+  "providerSetupDefaultModel": "Default Model",
+  "providerSetupCurrentModel": "Current model",
+  "providerSetupNotSelected": "Not selected",
+  "providerSetupChangeModel": "Change Model",
+  "providerSetupReliability": "Reliability",
+  "providerSetupAllowAutoFailover": "Allow automatic failover",
+  "providerSetupGlobalFailoverOff": "Global auto failover is off. This preference is preserved.",
+  "providerSetupFailoverBody": "When enabled, Sanad may automatically use this provider if another provider fails.",
+  "providerSetupDangerZone": "Danger Zone",
+  "providerSetupDeleteProvider": "Delete Provider",
+  "providerSetupSaving": "Saving...",
+  "providerSetupSaveChanges": "Save changes",
+  "providerSetupContinue": "Continue",
+  "providerSetupCredential": "Credential",
+  "providerSetupStoredApiKey": "Stored API Key",
+  "providerSetupStoredSecurely": "Stored securely",
+  "providerSetupNotSet": "Not set",
+  "providerSetupConnected": "Connected",
+  "providerSetupDisconnected": "Disconnected",
+  "providerSetupConnectedAccount": "Connected Account",
+  "providerSetupAccountName": "Account Name",
+  "providerSetupReplaceOrRemoveKey": "Replace or remove key",
+  "providerSetupAddApiKey": "Add API Key",
+  "providerSetupCredentialAction": "Credential Action",
+  "providerSetupKeepExisting": "Keep existing",
+  "providerSetupKeepAsIs": "Keep as-is (no key stored)",
+  "providerSetupReplaceWithNewKey": "Replace with new key",
+  "providerSetupRemoveCredential": "Remove credential",
+  "providerSetupNewApiKey": "New API Key",
+  "providerSetupNewApiKeyRequired": "Please enter a new API key",
+  "providerSetupReconnectAccount": "Reconnect account",
+  "providerSetupDiscardSetupTitle": "Discard provider setup?",
+  "providerSetupDiscardSetupBody": "This removes the incomplete provider created by this setup attempt.",
+  "providerSetupKeepSetup": "Keep setup",
+  "providerSetupDiscard": "Discard",
+  "providerSetupDiscardChangesTitle": "Discard changes?",
+  "providerSetupDiscardChangesBody": "Your unsaved provider changes will be lost.",
+  "providerSetupKeepEditing": "Keep editing",
+  "providerSetupDiscardChanges": "Discard changes",
+  "providerSetupDeleteProviderTitle": "Delete Provider?",
+  "providerSetupDeleteDefaultBody": "This is the default provider. Deleting it may stop model requests until another ready provider is made default.",
+  "providerSetupDeleteNamedBody": "Delete “{name}” and its stored credentials?",
+  "@providerSetupDeleteNamedBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupRemoveApiKeyTitle": "Remove API key?",
+  "providerSetupRemoveApiKeyBody": "The provider will stop working until a new credential is added.",
+  "providerSetupApiKeySubtitle": "Enter your API key to continue.",
+  "providerSetupApiKeyLabel": "{name} API Key",
+  "@providerSetupApiKeyLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupApiKeyHint": "Paste your API key",
+  "providerSetupBaseUrlOptional": "Base URL (optional)",
+  "providerSetupGetKey": "Get a key",
+  "providerSetupBack": "Back",
+  "providerSetupSaveAndContinue": "Save & continue",
+  "providerSetupCustomEndpointFallback": "Custom Endpoint",
+  "providerSetupCustomEndpointSubtitle": "Connect to a local or self-hosted LLM endpoint.",
+  "providerSetupBaseUrlHint": "http://localhost:11434/v1",
+  "providerSetupModelName": "Model name",
+  "providerSetupModelNameHint": "llama3.1",
+  "providerSetupSignInWith": "Sign in with {name}",
+  "@providerSetupSignInWith": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupDeviceCodeSubtitle": "Enter the code below on the provider verification page.",
+  "providerSetupSignInStartFailed": "Could not start account sign-in.",
+  "providerSetupYourCode": "Your code",
+  "providerSetupCopyDeviceCode": "Copy device code",
+  "providerSetupVerificationPageOpened": "The verification page was opened in your browser.",
+  "providerSetupOpenVerificationToContinue": "Open the verification page to continue.",
+  "providerSetupOpeningVerificationPage": "Opening the verification page...",
+  "providerSetupOpenVerificationPage": "Open verification page",
+  "providerSetupReopenVerificationPage": "Re-open verification page",
+  "providerSetupWaitingForAuthorization": "Waiting for authorization...",
+  "providerSetupCodeExpired": "The code expired. Go back and try again.",
+  "providerSetupAuthFailed": "Authentication failed.",
+  "providerSetupDiscardAuthBody": "This cancels authentication and removes the incomplete provider created by this setup attempt.",
+  "providerSetupDeviceCodeCopied": "Device code copied",
+  "providerSetupDeviceCodeCopyFailed": "Could not copy device code",
+  "providerSetupInvalidVerificationPage": "The provider did not return a valid verification page.",
+  "providerSetupLoopbackSubtitle": "Complete sign-in in your browser. Sanad continues automatically after authorization.",
+  "providerSetupOpenAuthorizationPage": "Open authorization page",
+  "providerSetupWaitingForBrowserAuthorization": "Waiting for browser authorization...",
+  "providerSetupChooseModel": "Choose a model",
+  "providerSetupChooseModelSubtitle": "Select the default model for {name}.",
+  "@providerSetupChooseModelSubtitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupThisProvider": "this provider",
+  "providerSetupCouldNotLoadModels": "Could not load models from this provider.",
+  "providerSetupModelNameHintExact": "Enter the exact model identifier",
+  "providerSetupEnterModelName": "Enter a model name",
+  "providerSetupAddModel": "Add Model",
+  "providerSetupUseModel": "Use Model",
+  "providerSetupConfirmModel": "Confirm Model",
+  "providerSetupLoadingModels": "Loading models from the provider...",
+  "providerSetupCachedSuggestions": "Cached suggestions",
+  "providerSetupNoModels": "No models are available. Retry or add one manually.",
+  "providerSetupConfiguredProviders": "Configured Providers",
+  "providerSetupAddProvider": "Add Provider",
+  "providerSetupManageCredentials": "Manage your AI credentials and models. Multiple accounts/keys are supported.",
+  "providerSetupNoInstances": "No provider instances configured here yet.",
+  "providerSetupModelValue": "Model: {model}",
+  "@providerSetupModelValue": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupAccountValue": "Account: {account}",
+  "@providerSetupAccountValue": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupNameValue": "Name: {name}",
+  "@providerSetupNameValue": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupOauthAccount": "OAuth Account",
+  "providerSetupMakeDefault": "Make Default",
+  "providerSetupResumeSetup": "Resume setup",
+  "providerSetupDeleteInstanceTitle": "Delete Provider Instance?",
+  "providerSetupDeleteInstanceDefaultBody": "\"{name}\" is the default provider. Deleting it removes its credentials and may stop model requests until another ready provider is made default.",
+  "@providerSetupDeleteInstanceDefaultBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providerSetupDeleteInstanceNamedBody": "Delete \"{name}\" and its stored credentials?",
+  "@providerSetupDeleteInstanceNamedBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "test": "Test",
+  "edit": "Edit",
+  "providerSetupChooseProvider": "Choose your AI provider",
+  "providerSetupChooseProviderBody": "The agent needs an LLM provider before you can start chatting. Pick one below to configure it.",
+  "providerSetupReady": "Provider is ready",
+  "providerSetupPickerActive": "Active",
+  "providerSetupPickerConfigured": "Configured",
+  "providerUsageResetUnsupported": "Usage resets are not supported for this account.",
+  "providerUsageResetCompleted": "Usage limits were reset.",
+  "providerUsageResetFailed": "Reset could not be completed. Please try again.",
+  "providerSetupNoProviders": "No providers available.",
+  "providerSetupLoading": "Loading...",
+  "providerSetupSomethingWentWrong": "Something went wrong.",
+  "sessionsNoSessions": "No sessions are available.",
+  "sessionsTitle": "Sessions & Devices",
+  "sessionsSubtitle": "Review signed-in Sanad Clients and connected Agent devices.",
+  "sessionsCloudUnavailable": "Sanad Cloud is unavailable. Showing the last synchronized snapshot.",
+  "sessionsClientSessions": "Client Sessions",
+  "sessionsConnectedAgents": "Connected Agents",
+  "sessionsNoClientSessions": "No Client sessions are available.",
+  "sessionsNoAgents": "No connected Agents are available.",
+  "sessionsClientCurrent": "{client} · Current",
+  "@sessionsClientCurrent": {
+    "placeholders": {
+      "client": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsSanadVersion": "Sanad {version}",
+  "@sessionsSanadVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsSignOutTitle": "Sign out this Client?",
+  "sessionsRevokeTitle": "Revoke access?",
+  "sessionsSignOutBody": "This will sign out the current Client.",
+  "sessionsRevokeBody": "This Client or Agent will lose access until it is authorized again.",
+  "sessionsSignOut": "Sign out",
+  "sessionsRevoke": "Revoke",
+  "sessionsSignOutCurrentTooltip": "Sign out current Client",
+  "sessionsRevokeTooltip": "Revoke Client session",
+  "sessionsOpenAgentOverview": "Open Agent overview",
+  "sessionsRevokeAgent": "Revoke Agent device",
+  "sessionsConnectionStatus": "Connection status: {label}",
+  "@sessionsConnectionStatus": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsUnknownPlatform": "Unknown platform",
+  "sessionsOnline": "Online",
+  "sessionsOffline": "Offline",
+  "sessionsStatusUnavailable": "Status unavailable",
+  "update": "Update",
+  "online": "Online",
+  "offline": "Offline",
+  "active": "Active",
+  "deviceUpdateAlreadyLatest": "The agent is already up to date.",
+  "deviceUpdateTitle": "Update agent",
+  "deviceUpdateBody": "Install version {version} on {name}? The agent will wait for a safe checkpoint, then the connection will drop until it comes back online.",
+  "@deviceUpdateBody": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceOverviewSubtitle": "Device overview and runtime preferences.",
+  "deviceRouteSummary": "{status} · {route}",
+  "@deviceRouteSummary": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "route": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLocalConnection": "Local connection",
+  "deviceSanadGateway": "Sanad Gateway",
+  "deviceSetActive": "Set as active",
+  "deviceDeviceId": "Device ID",
+  "deviceAgentVersion": "Agent version",
+  "deviceCurrentRoute": "Current route",
+  "deviceRouteLocal": "Local",
+  "deviceRouteCloud": "Cloud",
+  "deviceCheckForUpdates": "Check for updates",
+  "deviceRestartAgent": "Restart agent",
+  "deviceCloudConnection": "Cloud Connection",
+  "deviceManagedByEnvironment": "Managed by the process environment.",
+  "deviceGatewayBody": "Allow this agent to connect through Sanad Gateway. Changing this restarts the agent.",
+  "deviceComputerUse": "Computer Use",
+  "devicePermissionsGranted": "OS permissions are granted.",
+  "devicePermissionsRequired": "Accessibility and screen-recording permissions are required.",
+  "deviceWebSearch": "Web Search",
+  "deviceSearchProvider": "Provider",
+  "deviceSearchDuckDuckGo": "DuckDuckGo",
+  "deviceSearchSerper": "Serper",
+  "deviceSerperKey": "Serper API key",
+  "deviceSerperConfigured": "Configured — enter a replacement",
+  "deviceSerperEnterKey": "Enter API key",
+  "deviceClearKey": "Clear key",
+  "deviceSaveKey": "Save key",
+  "deviceDangerZone": "Danger zone",
+  "deviceRemoveBody": "Remove this device from your Sanad account.",
+  "deviceRemoveDevice": "Remove device",
+  "deviceRemoveTitle": "Remove device?",
+  "deviceRemoveConfirmBody": "{name} will be removed from your account.",
+  "@deviceRemoveConfirmBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "renameWorkspaceTitle": "Rename Workspace",
+  "workspaceNameLabel": "Workspace name",
+  "rename": "Rename",
+  "backToConversations": "Back to conversations",
+  "openSettingsMenu": "Open settings menu",
+  "restartAgentBody": "Restart {name}? Restart waits for a safe checkpoint. Force restart may interrupt active work. The connection will drop until the agent comes back online.",
+  "@restartAgentBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "forceRestart": "Force restart",
+  "restart": "Restart",
+  "renameDevice": "Rename device",
+  "deviceName": "Device name",
+  "back": "Back",
+  "addHostDevice": "Add Host Device",
+  "createRemoteHostDevice": "Create a remote host device",
+  "installAndConnectDevice": "Install and connect your device",
+  "createDeviceRecordBody": "Create a device record, then run the generated install command on your computer or server.",
+  "runInstallCommandBody": "Run one of these commands on the target machine. Sanad will continue automatically when it connects.",
+  "createHostDevice": "Create Host Device",
+  "deviceCreatedSuccessfully": "Device Created Successfully",
+  "waitingForDeviceOnline": "Waiting for the device to come online...",
+  "continueToHome": "Continue to Home",
+  "onboardingCheckingDevices": "Checking for your devices…",
+  "onboardingLoadingAgents": "Loading your connected Sanad Agents.",
+  "onboardingDevicesLoadFailed": "Couldn’t load your devices",
+  "addRemoteDeviceTitle": "Add a Remote Device",
+  "onboardingLocalIntro": "Set up Sanad Agent on this computer. No account is required.",
+  "onboardingRunLocal": "Run Sanad Locally",
+  "onboardingRunLocalBody": "Install Sanad Agent as a background service on this computer.",
+  "or": "or",
+  "onboardingNoDevices": "No devices connected",
+  "onboardingConnectToAgent": "Connect to Sanad Agent",
+  "onboardingNoDevicesBody": "Install Sanad Agent on a computer or server to access it from this device.",
+  "onboardingSignInBody": "Sign in to access Sanad Agent on your computers and servers.",
+  "installGuidePosixTitle": "macOS & Linux",
+  "installGuideTerminal": "Terminal",
+  "installGuideWindowsTitle": "Windows",
+  "installGuidePowerShell": "PowerShell",
+  "installCommandSemantics": "{title} installation command",
+  "@installCommandSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "gatewayConnection": "Gateway connection",
+  "localGatewayLabel": "LocalGateway",
+  "sanadGatewayLabel": "SanadGateway",
+  "debugConsole": "Debug Console",
+  "scrollToBottom": "Scroll to Bottom",
+  "checkingProviderReadiness": "Checking provider readiness...",
+  "downloadingProgress": "Downloading: {percent}%",
+  "@downloadingProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "agentInstallFailedGeneric": "The agent could not be installed. Check the debug console for details.",
+  "fileOperationFailed": "File Operation Failed",
+  "unknownErrorOccurred": "Unknown error occurred.",
+  "fileDirectoryListing": "Directory Listing",
+  "rawViewMode": "Raw",
+  "markdownViewMode": "MD",
+  "fileChangesApplied": "Changes applied:",
+  "fileContentLabel": "File Content:",
+  "fileSizeCharacters": "File size: {count} characters.",
+  "@fileSizeCharacters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fileChangesDiff": "File Changes (Diff):",
+  "matchingFiles": "Matching Files ({count}):",
+  "@matchingFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noMatchingFiles": "No matching files found.",
+  "matchingLines": "Matching Lines ({count}):",
+  "@matchingLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noMatchesFound": "No matches found.",
+  "outputResult": "Output Result",
+  "readMore": "Read more",
+  "seeLess": "See less",
+  "pendingLabel": "Pending",
+  "deletePendingMessage": "Delete pending message",
+  "editMessage": "Edit message",
+  "retryMessage": "Retry message",
+  "send": "Send",
+  "attachmentExistingSemantics": "Existing attachment {name}",
+  "@attachmentExistingSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachmentNewSemantics": "New attachment {name}",
+  "@attachmentNewSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "failedLabel": "Failed",
+  "attachmentReadyExisting": "Ready · existing",
+  "attachmentReadyNew": "Ready · new",
+  "retryAttachment": "Retry attachment",
+  "removeAttachment": "Remove attachment",
+  "add": "Add",
+  "clarifyingQuestionHeader": "Clarifying Question ({index} of {total})",
+  "@clarifyingQuestionHeader": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "dismiss": "Dismiss",
+  "clarifyingTypeCustomAnswer": "Type custom answer...",
+  "clarifyingSkipQuestion": "Skip this question",
+  "clarifyingAnswerHint": "Type your detailed answer here...",
+  "clarifyingSubmitCustomAnswer": "Submit Custom Answer",
+  "clarifyingBackToOptions": "Back to options",
+  "clarifyingBackToPrevious": "Back to previous question",
+  "renameSession": "Rename Session",
+  "newTitleHint": "New title",
+  "deleteSession": "Delete Session",
+  "deleteSessionBody": "Are you sure you want to delete \"{title}\"? This cannot be undone.",
+  "@deleteSessionBody": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSemantics": "Conversation {title}",
+  "@conversationSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "permissionAllowOnce": "Yes, allow this time",
+  "permissionAllowSession": "Yes, allow for this session",
+  "permissionAllowWorkspace": "Yes, always allow in this workspace",
+  "deny": "No",
+  "permissionDenyHint": "Tell the agent what to do instead (optional)",
+  "submit": "Submit",
+  "selectModel": "Select Model",
+  "refreshingModels": "Refreshing models...",
+  "refreshModels": "Refresh models",
+  "configureProviders": "Configure providers",
+  "searchModels": "Search models...",
+  "noConfiguredProviders": "No configured providers",
+  "noModelsMatch": "No models match \"{query}\"",
+  "@noModelsMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "loadMoreModels": "Load more ({count} more)",
+  "@loadMoreModels": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showLess": "Show Less",
+  "recentlyUsed": "Recently Used",
+  "refreshUsage": "Refresh usage",
+  "sessionRouteChanged": "Session route changed",
+  "thinkingLabel": "Thinking",
+  "fork": "Fork",
+  "zeroSeconds": "0s",
+  "waitingForAnswer": "Waiting for your answer",
+  "waitingForPermission": "Waiting for permission",
+  "pressToStop": "Press to stop",
+  "waitingForAcceptance": "Waiting for message acceptance",
+  "stopVoiceSession": "Stop voice session",
+  "startVoiceSession": "Start voice session",
+  "workspaceAvailable": "Workspace available",
+  "workspaceFolderMissingBadge": "Workspace folder is missing",
+  "workspaceSettings": "Workspace settings",
+  "newConversation": "New conversation",
+  "reconnectWorkspaceFirst": "Reconnect the workspace folder first",
+  "showingCachedConversations": "Showing cached conversations",
+  "webOperationFailed": "Web operation failed.",
+  "webSearchResults": "Search Results",
+  "webFetchedPages": "Fetched Pages",
+  "webNoFetchOutput": "No fetch output available.",
+  "httpStatus": "HTTP {code}",
+  "@httpStatus": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "inputParameters": "Input Parameters",
+  "openAttachedImageSemantics": "Open attached image {name}",
+  "@openAttachedImageSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openAttachedFileSemantics": "Open attached file {name}",
+  "@openAttachedFileSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachedFileUnavailable": "Attached file unavailable",
+  "unavailable": "Unavailable",
+  "attachmentUnavailable": "Attachment unavailable",
+  "activityThinking": "Thinking: ",
+  "activityRunning": "Running: ",
+  "activityWorking": "Working…",
+  "selectDevice": "Select Device",
+  "manageAgents": "Manage Agents",
+  "runtimeContinuingIn": "Continuing automatically in {duration}.",
+  "@runtimeContinuingIn": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeRateLimit": "Limit: {limit} requests/min.",
+  "@runtimeRateLimit": {
+    "placeholders": {
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "changeProvider": "Change Provider",
+  "deviceSelector": "Device selector",
+  "noDevices": "No devices",
+  "deviceSettingsTitle": "Device Settings",
+  "toolExecutionFailed": "Tool execution failed.",
+  "terminalDirectory": "Directory: {path}",
+  "@terminalDirectory": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "stderrLabel": "STDERR:",
+  "noOutputReturned": "No output returned.",
+  "executingTerminalCommand": "Executing terminal command...",
+  "imageInspectionFailed": "Image Inspection Failed",
+  "openViewImagePreview": "Open View Image preview",
+  "viewImageUnavailable": "View Image unavailable",
+  "imageUnavailable": "Image unavailable",
+  "turnReplayUnsafeUnknown": "Sanad cannot verify whether this turn’s tools are safe to repeat. Continuing may repeat changes to files or external systems.",
+  "turnReplayUnsafeKnown": "This turn used tools that may change files or external systems. Continuing can repeat those side effects.",
+  "turnReplaySteerDrop": "This turn includes steering messages. Continuing will not send those follow-up directions again.",
+  "turnReplayEditTitle": "Edit and rerun this turn?",
+  "turnReplayRetryTitle": "Retry this turn?",
+  "continueLabel": "Continue",
+  "memoryTargetText": "Target Text to {action}:",
+  "@memoryTargetText": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "memoryRemoveAction": "Remove",
+  "memoryReplaceAction": "Replace",
+  "newContentLabel": "New Content:",
+  "contentLabel": "Content:",
+  "memoryUpdating": "Updating persistent {target} ({action})...",
+  "@memoryUpdating": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      },
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "memoryOperationFailed": "Failed to perform memory operation.",
+  "composerHint": "Ask Sanad anything",
+  "addAttachments": "Add attachments",
+  "selectWorkspace": "Select Workspace",
+  "workspaceLockedForSession": "Workspace is locked for this session",
+  "noWorkspace": "No workspace",
+  "addNewWorkspace": "Add New Workspace",
+  "selectWorkspaceBeforeFirstMessage": "Select a workspace before your first Sanad Agent message.",
+  "allowMcpToolTitle": "Allow Sanad to use this MCP tool?",
+  "continueWithProvider": "Continue With Provider",
+  "noDefaultModel": "No default model",
+  "queuedMessagesHeader": "Queued Messages ({count})",
+  "@queuedMessagesHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "steer": "Steer",
+  "deleteQueuedMessage": "Delete queued message",
+  "noAgentsAvailable": "No agents available",
+  "noSessions": "No sessions",
+  "messageInputHint": "Message...",
+  "conversationSidebarSemantics": "Conversation sidebar",
+  "newConversationWithoutWorkspace": "New conversation without a workspace",
+  "conversationTitle": "Conversation",
+  "conversationForked": "Conversation forked",
+  "sessionActivitySemantics": "Session activity: {text}",
+  "@sessionActivitySemantics": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "openNavigationMenu": "Open navigation menu",
+  "restoreWindowSize": "Restore window size",
+  "useCompactWindow": "Use compact window",
+  "toolsLabel": "Tools",
+  "loadingSkill": "Loading skill...",
+  "failedToLoadSkill": "Failed to load skill.",
+  "pageNotFound": "Page Not Found",
+  "notFoundBody": "Oops! The page you are looking for doesn't exist.",
+  "returnHome": "Return to Home",
+  "loadingLabel": "Loading",
+  "splashCheckingGateway": "Checking gateway connection...",
+  "splashCompletingSignIn": "Completing sign-in...",
+  "generalSettingsTooltip": "General settings",
+  "providersTitle": "Providers",
+  "providersSubtitle": "Models, credentials, and recovery policy for {name}.",
+  "@providersSubtitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providersAutoFailover": "Provider Auto Failover",
+  "providersAutoFailoverBody": "Allow eligible provider instances to replace a failed provider. Per-provider preferences are preserved while this is off.",
+  "skillsNoneFound": "No skills found.",
+  "skillsNoDescription": "No description",
+  "skillsShadowedBy": "Shadowed by {name}",
+  "@skillsShadowedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceTabOverview": "Overview",
+  "workspaceTabMcpServers": "MCP Servers",
+  "workspaceTabSkills": "Skills",
+  "workspaceOverview": "Workspace Overview",
+  "workspaceScope": "Configuration scope on {name}.",
+  "@workspaceScope": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceName": "Name",
+  "workspacePath": "Path",
+  "workspaceStatusField": "Status",
+  "workspaceAvailable": "Available",
+  "workspaceFolderMissing": "Folder missing",
+  "workspaceTrust": "Trust",
+  "changePath": "Change Path",
+  "removeWorkspaceTitle": "Remove workspace?",
+  "removeWorkspaceBody": "This removes only the workspace record from Sanad. The folder and its files will not be deleted, and existing conversations will remain in the database.",
+  "removeWorkspace": "Remove workspace",
+  "localBadge": "local",
+  "approveShellCommand": "Approve shell command",
+  "shellApprovalBody": "Sanad Agent wants to run a shell command in this workspace.",
+  "pathLabel": "Path",
+  "commandLabel": "Command",
+  "shellApprovalDeny": "Deny",
+  "allowOnce": "Allow once",
+  "allowForSession": "Allow for session",
+  "alwaysAllowInWorkspace": "Always allow in workspace",
+  "completeSignIn": "Complete sign in",
+  "enterCodeInBrowser": "Enter this code in the browser window.",
+  "copySignInCode": "Copy sign in code",
+  "copy": "Copy",
+  "copied": "Copied",
+  "copyToClipboard": "Copy to clipboard",
+  "authenticating": "Authenticating…",
+  "completeSignInOnPortal": "Complete sign in on the portal page that opened.\nIf the browser failed to authenticate, cancel and try again.",
+  "cancelLogin": "Cancel login",
+  "providerSetupRequired": "Provider setup required",
+  "closeProviderSetup": "Close provider setup",
+  "providerSetupBody": "{device} does not have a ready provider yet. Configure one now, or skip and continue to Home.",
+  "@providerSetupBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "loadingConversation": "Loading conversation…",
+  "couldNotLoadConversation": "Could not load this conversation.",
+  "phoneWindowSize": "Use phone-size window",
+  "gatewayConnectionActions": "Gateway connection status and actions",
+  "localGatewayFull": "Local Gateway",
+  "sanadCloudGateway": "Sanad Cloud Gateway",
+  "unmuteMicrophone": "Unmute microphone",
+  "muteMicrophone": "Mute microphone",
+  "timeFormatHint": "09:00",
+  "trayShow": "Show",
+  "trayNoRecentConversations": "No recent conversations",
+  "trayAgentRunning": "Agent: Running",
+  "trayAgentStopped": "Agent: Stopped",
+  "trayRestartAgent": "Restart Agent",
+  "trayStartAgent": "Start Agent",
+  "trayClientCliEnabled": "Client CLI: Enabled",
+  "trayClientCliDisabled": "Client CLI: Disabled",
+  "trayQuit": "Quit"
 }

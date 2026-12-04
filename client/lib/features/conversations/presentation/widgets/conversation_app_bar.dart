@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
@@ -57,7 +58,9 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
                 color: theme.colorScheme.outline.withValues(alpha: 0.3),
               ),
             ),
-            child: isMobile ? _buildMobileLayout(theme) : _buildDesktopLayout(theme),
+            child: isMobile
+                ? _buildMobileLayout(context, theme)
+                : _buildDesktopLayout(context, theme),
           ),
         ),
       ),
@@ -77,7 +80,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     );
   }
 
-  Widget _buildDesktopLayout(ThemeData theme) {
+  Widget _buildDesktopLayout(BuildContext context, ThemeData theme) {
     final hasWorkspace = workspace != null;
     final titleDirection = TextUtils.getTextDirection(sessionTitle);
     final workspaceDirection = hasWorkspace ? TextUtils.getTextDirection(workspace!.name) : TextDirection.ltr;
@@ -113,7 +116,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
         ],
         Flexible(
           child: Text(
-            sessionTitle ?? 'Conversation',
+            sessionTitle ?? AppLocalizations.of(context)!.conversationTitle,
             textDirection: titleDirection,
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
@@ -127,7 +130,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     );
   }
 
-  Widget _buildMobileLayout(ThemeData theme) {
+  Widget _buildMobileLayout(BuildContext context, ThemeData theme) {
     final titleDirection = TextUtils.getTextDirection(sessionTitle);
     final workspaceDirection = workspace != null ? TextUtils.getTextDirection(workspace!.name) : TextDirection.ltr;
 
@@ -148,7 +151,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  sessionTitle ?? 'Conversation',
+                  sessionTitle ?? AppLocalizations.of(context)!.conversationTitle,
                   textDirection: titleDirection,
                   textAlign: TextAlign.left,
                   style: theme.textTheme.titleSmall?.copyWith(

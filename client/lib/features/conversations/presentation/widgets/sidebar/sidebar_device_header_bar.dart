@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 
@@ -38,7 +39,7 @@ class SidebarDeviceHeaderBar extends StatelessWidget {
         children: [
           Expanded(
             child: Semantics(
-              label: 'Device selector',
+              label: AppLocalizations.of(context)!.deviceSelector,
               child: _DeviceDropdown(
                 devices: devices,
                 activeDevice: activeDevice,
@@ -86,7 +87,7 @@ class _DeviceDropdown extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            'Loading devices…',
+            AppLocalizations.of(context)!.devicesLoading,
             style: TextStyle(
               color: theme.colorScheme.onSurfaceVariant,
               fontSize: 13,
@@ -98,7 +99,7 @@ class _DeviceDropdown extends StatelessWidget {
 
     if (devices.isEmpty) {
       return Text(
-        'No devices',
+        AppLocalizations.of(context)!.noDevices,
         style: TextStyle(
           color: theme.colorScheme.onSurfaceVariant,
           fontSize: 13,
@@ -114,7 +115,7 @@ class _DeviceDropdown extends StatelessWidget {
         ],
         Expanded(
           child: Text(
-            activeDevice?.name ?? 'No devices',
+            activeDevice?.name ?? AppLocalizations.of(context)!.noDevices,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: theme.colorScheme.onSurface,
@@ -225,7 +226,7 @@ class _DeviceDropdown extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Device Settings',
+                  AppLocalizations.of(context)!.deviceSettingsTitle,
                   style: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontSize: 12,
@@ -270,7 +271,7 @@ class _LocalBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        'local',
+        AppLocalizations.of(context)!.localBadge,
         style: TextStyle(
           fontSize: 9,
           fontWeight: FontWeight.w600,

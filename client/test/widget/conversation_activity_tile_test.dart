@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('shows initial activity immediately then debounces updates', (
@@ -134,6 +135,8 @@ Widget _app(
   DateTime Function()? now,
   VoidCallback? onDisplayed,
 }) => MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: ConversationActivityTile(
       activity: activity,

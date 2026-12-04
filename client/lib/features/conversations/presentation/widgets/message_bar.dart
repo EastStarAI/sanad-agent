@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class MessageBarButton extends StatelessWidget {
   final GestureTapCallback? onTap;
@@ -66,8 +67,8 @@ class MessageBar extends StatelessWidget {
           child: TextField(
             focusNode: focusNode,
             controller: controller,
-            decoration: const InputDecoration.collapsed(
-              hintText: 'Message...',
+            decoration: InputDecoration.collapsed(
+              hintText: AppLocalizations.of(context)!.messageInputHint,
             ),
             minLines: 1,
             maxLines: 3,

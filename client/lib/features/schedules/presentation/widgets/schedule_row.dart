@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
 import 'package:sanad_client/features/schedules/presentation/bloc/schedules_cubit.dart';
 import 'package:sanad_client/features/schedules/presentation/widgets/schedule_actions.dart';
@@ -207,7 +208,7 @@ class _ScheduleMetaLine extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '$label: ',
+          labelledValue(label, ''),
           style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11),
         ),
         Expanded(
@@ -267,7 +268,7 @@ class _FailureBadge extends StatelessWidget {
           Icon(Icons.error_outline_rounded, size: 12, color: color),
           const SizedBox(width: 4),
           Text(
-            '$count',
+            count.toString(),
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color),
           ),
         ],

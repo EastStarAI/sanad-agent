@@ -217,7 +217,7 @@ class _FileToolTileState extends State<FileToolTile> {
               Icon(Icons.error_outline_rounded, size: 16, color: errorColor),
               const SizedBox(width: 8),
               Text(
-                'File Operation Failed',
+                AppLocalizations.of(context)!.fileOperationFailed,
                 style: AppTypography.text(context,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -228,7 +228,10 @@ class _FileToolTileState extends State<FileToolTile> {
           ),
           const SizedBox(height: 8),
           Text(
-            event.text.isNotEmpty ? event.text : (event.toolOutput?.toString() ?? 'Unknown error occurred.'),
+            event.text.isNotEmpty
+                ? event.text
+                : (event.toolOutput?.toString() ??
+                      AppLocalizations.of(context)!.unknownErrorOccurred),
             style: AppTypography.mono(
               fontSize: 11,
               color: errorColor,
@@ -270,7 +273,7 @@ class _FileToolTileState extends State<FileToolTile> {
             const SizedBox(height: 8),
           ],
           Text(
-            'Directory Listing',
+            AppLocalizations.of(context)!.fileDirectoryListing,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -366,14 +369,20 @@ class _FileToolTileState extends State<FileToolTile> {
     final colors = Theme.of(context).colorScheme;
 
     return SegmentedButton<bool>(
-      segments: const [
+      segments: [
         ButtonSegment<bool>(
           value: false,
-          label: Text('Raw', key: Key('file_read_raw_toggle')),
+          label: Text(
+            AppLocalizations.of(context)!.rawViewMode,
+            key: const Key('file_read_raw_toggle'),
+          ),
         ),
         ButtonSegment<bool>(
           value: true,
-          label: Text('MD', key: Key('file_read_md_toggle')),
+          label: Text(
+            AppLocalizations.of(context)!.markdownViewMode,
+            key: const Key('file_read_md_toggle'),
+          ),
         ),
       ],
       selected: {_showMarkdown},
@@ -546,7 +555,7 @@ class _FileToolTileState extends State<FileToolTile> {
         ],
         if (patch != null && patch.trim().isNotEmpty) ...[
           Text(
-            'Changes applied:',
+            AppLocalizations.of(context)!.fileChangesApplied,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -563,7 +572,7 @@ class _FileToolTileState extends State<FileToolTile> {
           ),
         ] else if (mapInput['content'] != null) ...[
           Text(
-            'File Content:',
+            AppLocalizations.of(context)!.fileContentLabel,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -579,7 +588,7 @@ class _FileToolTileState extends State<FileToolTile> {
           ),
         ] else ...[
           Text(
-            'File size: $length characters.',
+            AppLocalizations.of(context)!.fileSizeCharacters(length),
             style: AppTypography.text(context,
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
@@ -647,7 +656,7 @@ class _FileToolTileState extends State<FileToolTile> {
         ],
         if (displayPatch != null && displayPatch.trim().isNotEmpty) ...[
           Text(
-            'File Changes (Diff):',
+            AppLocalizations.of(context)!.fileChangesDiff,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -703,7 +712,7 @@ class _FileToolTileState extends State<FileToolTile> {
           const SizedBox(height: 8),
         ],
         Text(
-          'Matching Files (${files.length}):',
+          AppLocalizations.of(context)!.matchingFiles(files.length),
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
@@ -713,7 +722,7 @@ class _FileToolTileState extends State<FileToolTile> {
         const SizedBox(height: 4),
         if (files.isEmpty)
           Text(
-            'No matching files found.',
+            AppLocalizations.of(context)!.noMatchingFiles,
             style: AppTypography.text(context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
@@ -794,7 +803,7 @@ class _FileToolTileState extends State<FileToolTile> {
           const SizedBox(height: 8),
         ],
         Text(
-          'Matching Lines (${matches.length}):',
+          AppLocalizations.of(context)!.matchingLines(matches.length),
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
@@ -804,7 +813,7 @@ class _FileToolTileState extends State<FileToolTile> {
         const SizedBox(height: 4),
         if (matches.isEmpty)
           Text(
-            'No matches found.',
+            AppLocalizations.of(context)!.noMatchesFound,
             style: AppTypography.text(context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
@@ -875,7 +884,7 @@ class _FileToolTileState extends State<FileToolTile> {
           const SizedBox(height: 8),
         ],
         Text(
-          'Output Result',
+          AppLocalizations.of(context)!.outputResult,
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.24),
             fontSize: 10,

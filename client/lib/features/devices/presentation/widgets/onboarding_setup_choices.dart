@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class OnboardingSetupChoices extends StatelessWidget {
   const OnboardingSetupChoices({
@@ -97,7 +98,7 @@ class _InventoryLoadingState extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         Text(
-          'Checking for your devices…',
+          AppLocalizations.of(context)!.onboardingCheckingDevices,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 20,
@@ -107,7 +108,7 @@ class _InventoryLoadingState extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text(
-          'Loading your connected Sanad Agents.',
+          AppLocalizations.of(context)!.onboardingLoadingAgents,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 15,
@@ -146,7 +147,7 @@ class _InventoryErrorState extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         Text(
-          'Couldn\u2019t load your devices',
+          AppLocalizations.of(context)!.onboardingDevicesLoadFailed,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 20,
@@ -173,7 +174,7 @@ class _InventoryErrorState extends StatelessWidget {
                 key: const Key('inventory_retry'),
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
+                label: Text(AppLocalizations.of(context)!.retry),
               ),
               const SizedBox(width: 12),
             ],
@@ -181,7 +182,7 @@ class _InventoryErrorState extends StatelessWidget {
               key: const Key('inventory_remote_action'),
               onPressed: onRemoteAction,
               icon: const Icon(Icons.add_rounded),
-              label: const Text('Add a Remote Device'),
+              label: Text(AppLocalizations.of(context)!.addRemoteDeviceTitle),
             ),
           ],
         ),
@@ -249,7 +250,7 @@ class _DesktopChoices extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Set up Sanad Agent on this computer. No account is required.',
+          AppLocalizations.of(context)!.onboardingLocalIntro,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 16,
@@ -288,20 +289,20 @@ class _DesktopChoices extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 16),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Run Sanad Locally',
-                          style: TextStyle(
+                          AppLocalizations.of(context)!.onboardingRunLocal,
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         SizedBox(height: 6),
                         Text(
-                          'Install Sanad Agent as a background service on this computer.',
+                          AppLocalizations.of(context)!.onboardingRunLocalBody,
                           style: TextStyle(fontSize: 13, height: 1.4),
                         ),
                       ],
@@ -319,7 +320,7 @@ class _DesktopChoices extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         Text(
-          'or',
+          AppLocalizations.of(context)!.or,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13,
@@ -375,7 +376,9 @@ class _RemoteOnlyEmptyState extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         Text(
-          isAuthenticated ? 'No devices connected' : 'Connect to Sanad Agent',
+          isAuthenticated
+              ? AppLocalizations.of(context)!.onboardingNoDevices
+              : AppLocalizations.of(context)!.onboardingConnectToAgent,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 22,
@@ -386,8 +389,8 @@ class _RemoteOnlyEmptyState extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           isAuthenticated
-              ? 'Install Sanad Agent on a computer or server to access it from this device.'
-              : 'Sign in to access Sanad Agent on your computers and servers.',
+              ? AppLocalizations.of(context)!.onboardingNoDevicesBody
+              : AppLocalizations.of(context)!.onboardingSignInBody,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 15,
@@ -400,7 +403,11 @@ class _RemoteOnlyEmptyState extends StatelessWidget {
           key: const Key('onboarding_remote_action'),
           onPressed: onRemoteAction,
           icon: Icon(isAuthenticated ? Icons.add_rounded : Icons.login_rounded),
-          label: Text(isAuthenticated ? 'Add a Remote Device' : 'Sign In'),
+          label: Text(
+            isAuthenticated
+                ? AppLocalizations.of(context)!.addRemoteDeviceTitle
+                : AppLocalizations.of(context)!.signIn,
+          ),
           style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           ),

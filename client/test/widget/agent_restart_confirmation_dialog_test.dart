@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/agent_restart_confirmation_dialog.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
+    show kSupportedLocales;
 
 void main() {
   testWidgets('shows Cancel, red Force restart, then Restart', (tester) async {
@@ -9,6 +12,8 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async {

@@ -51,7 +51,10 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.75),
               child: Semantics(
-                label: '${snapshot.timelineLabel}, ${snapshot.detailTriggerLabel}',
+                label: [
+                  snapshot.timelineLabel,
+                  snapshot.detailTriggerLabel,
+                ].join(', '),
                 button: true,
                 child: Tooltip(
                   key: _tooltipKey,

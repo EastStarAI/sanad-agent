@@ -7,6 +7,7 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/domain/account_lifecycle.dart';
 import 'package:sanad_client/features/settings/presentation/bloc/account_lifecycle_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 class SessionsDevicesPage extends StatefulWidget {
@@ -36,16 +37,17 @@ class _SessionsDevicesPageState extends State<SessionsDevicesPage> {
       listenWhen: (previous, current) => previous.error != current.error && current.error != null,
       listener: (context, state) => ToastUtils.showError(context, state.error!),
       builder: (context, state) {
+        final l10n = AppLocalizations.of(context)!;
         final snapshot = state.snapshot;
         if (snapshot == null && state.loading) {
           return const Center(child: AppProgressIndicator());
         }
         if (snapshot == null) {
           return _CenteredMessage(
-            message: state.error ?? 'No sessions are available.',
+            message: state.error ?? l10n.sessionsNoSessions,
             action: TextButton(
               onPressed: state.loading ? null : context.read<AccountLifecycleCubit>().load,
-              child: const Text('Retry'),
+              child: Text(l10n.retry),
             ),
           );
         }
@@ -54,13 +56,13 @@ class _SessionsDevicesPageState extends State<SessionsDevicesPage> {
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              Text('Sessions & Devices', style: Theme.of(context).textTheme.headlineSmall),
+              Text(l10n.sessionsTitle, style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 6),
-              const Text('Review signed-in Sanad Clients and connected Agent devices.'),
+              Text(l10n.sessionsSubtitle),
               if (state.cloudUnavailable) ...[
                 const SizedBox(height: 12),
                 Text(
-                  'Sanad Cloud is unavailable. Showing the last synchronized snapshot.',
+                  l10n.sessionsCloudUnavailable,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ],
@@ -69,9 +71,9 @@ class _SessionsDevicesPageState extends State<SessionsDevicesPage> {
                 Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
               const SizedBox(height: 24),
-              _SectionTitle(title: 'Client Sessions', loading: state.loading),
+              _SectionTitle(title: l10n.sessionsClientSessions, loading: state.loading),
               if (snapshot.clientSessions.isEmpty)
-                const _EmptySection('No Client sessions are available.')
+                _EmptySection(l10n.sessionsNoClientSessions)
               else
                 for (final session in snapshot.clientSessions)
                   _PrincipalCard(
@@ -80,9 +82,9 @@ class _SessionsDevicesPageState extends State<SessionsDevicesPage> {
                     onRevoke: () => _confirmRevoke(session),
                   ),
               const SizedBox(height: 24),
-              _SectionTitle(title: 'Connected Agents', loading: state.loading),
+              _SectionTitle(title: l10n.sessionsConnectedAgents, loading: state.loading),
               if (widget.devices.isEmpty)
-                const _EmptySection('No connected Agents are available.')
+                _EmptySection(l10n.sessionsNoAgents)
               else
                 for (final device in widget.devices)
                   _AgentCard(
@@ -107,26 +109,27 @@ class _SessionsDevicesPageState extends State<SessionsDevicesPage> {
   }
 
   Future<void> _confirmRevoke(AccountPrincipal principal) async {
+    final l10n = AppLocalizations.of(context)!;
     final current = principal.isCurrent;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(current ? 'Sign out this Client?' : 'Revoke access?'),
+        title: Text(
+          current ? l10n.sessionsSignOutTitle : l10n.sessionsRevokeTitle,
+        ),
         content: Text(
-          current
-              ? 'This will sign out the current Client.'
-              : 'This Client or Agent will lose access until it is authorized again.',
+          current ? l10n.sessionsSignOutBody : l10n.sessionsRevokeBody,
         ),
         actions: [
           TextButton(
             key: const Key('confirm_revoke_cancel_btn'),
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             key: const Key('confirm_revoke_action_btn'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(current ? 'Sign out' : 'Revoke'),
+            child: Text(current ? l10n.sessionsSignOut : l10n.sessionsRevoke),
           ),
         ],
       ),
@@ -159,7 +162,9 @@ class _PrincipalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final platform = principal.metadata['platform_family'] ?? 'Unknown platform';
+    final l10n = AppLocalizations.of(context)!;
+    final platform =
+        principal.metadata['platform_family'] ?? l10n.sessionsUnknownPlatform;
     final reference = principal.displayReference;
     final clientLabel = reference == null ? platform : '$platform · #$reference';
     final version = principal.metadata['app_version'];
@@ -167,10 +172,14 @@ class _PrincipalCard extends StatelessWidget {
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: const Icon(Icons.devices_outlined),
-        title: Text('$clientLabel${principal.isCurrent ? ' · Current' : ''}'),
+        title: Text(
+          principal.isCurrent
+              ? l10n.sessionsClientCurrent(clientLabel)
+              : clientLabel,
+        ),
         subtitle: Text(
           [
-            if (version != null) 'Sanad $version',
+            if (version != null) l10n.sessionsSanadVersion(version),
             _lastActive(principal.lastActiveAt),
           ].join(' · '),
         ),
@@ -181,7 +190,9 @@ class _PrincipalCard extends StatelessWidget {
             const SizedBox(width: 8),
             IconButton(
               key: Key('revoke_session_btn_${principal.id}'),
-              tooltip: principal.isCurrent ? 'Sign out current Client' : 'Revoke Client session',
+              tooltip: principal.isCurrent
+                  ? l10n.sessionsSignOutCurrentTooltip
+                  : l10n.sessionsRevokeTooltip,
               onPressed: busy ? null : onRevoke,
               icon: busy
                   ? const SizedBox.square(dimension: 18, child: AppProgressIndicator(strokeWidth: 2))
@@ -209,36 +220,39 @@ class _AgentCard extends StatelessWidget {
   final VoidCallback? onRevoke;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      leading: const Icon(Icons.memory_outlined),
-      title: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(_lastActive(projection?.lastActiveAt)),
-      onTap: onOpen,
-      trailing: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _PresenceBadge(projection?.status ?? AccountPresenceStatus.unavailable),
-          IconButton(
-            key: Key('open_agent_overview_btn_${device.id}'),
-            tooltip: 'Open Agent overview',
-            onPressed: onOpen,
-            icon: const Icon(Icons.open_in_new),
-          ),
-          if (onRevoke != null)
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Card(
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: const Icon(Icons.memory_outlined),
+        title: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(_lastActive(projection?.lastActiveAt)),
+        onTap: onOpen,
+        trailing: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _PresenceBadge(projection?.status ?? AccountPresenceStatus.unavailable),
             IconButton(
-              key: Key('revoke_agent_btn_${device.id}'),
-              tooltip: 'Revoke Agent device',
-              onPressed: busy ? null : onRevoke,
-              icon: busy
-                  ? const SizedBox.square(dimension: 18, child: AppProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.link_off_outlined),
+              key: Key('open_agent_overview_btn_${device.id}'),
+              tooltip: l10n.sessionsOpenAgentOverview,
+              onPressed: onOpen,
+              icon: const Icon(Icons.open_in_new),
             ),
-        ],
+            if (onRevoke != null)
+              IconButton(
+                key: Key('revoke_agent_btn_${device.id}'),
+                tooltip: l10n.sessionsRevokeAgent,
+                onPressed: busy ? null : onRevoke,
+                icon: busy
+                    ? const SizedBox.square(dimension: 18, child: AppProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.link_off_outlined),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PresenceBadge extends StatelessWidget {
@@ -247,13 +261,17 @@ class _PresenceBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final (label, color) = switch (status) {
-      AccountPresenceStatus.online => ('Online', Colors.green),
-      AccountPresenceStatus.offline => ('Offline', Theme.of(context).colorScheme.outline),
-      AccountPresenceStatus.unavailable => ('Status unavailable', Colors.orange),
+      AccountPresenceStatus.online => (l10n.sessionsOnline, Colors.green),
+      AccountPresenceStatus.offline => (l10n.sessionsOffline, Theme.of(context).colorScheme.outline),
+      AccountPresenceStatus.unavailable => (
+        l10n.sessionsStatusUnavailable,
+        Colors.orange,
+      ),
     };
     return Semantics(
-      label: 'Connection status: $label',
+      label: l10n.sessionsConnectionStatus(label),
       child: Chip(
         visualDensity: VisualDensity.compact,
         avatar: Icon(Icons.circle, size: 9, color: color),

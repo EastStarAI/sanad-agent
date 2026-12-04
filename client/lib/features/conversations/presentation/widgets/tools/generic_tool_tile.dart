@@ -31,7 +31,7 @@ class GenericToolTile extends StatelessWidget {
       children: [
         if (input != null) ...[
           Text(
-            'Input Parameters',
+            AppLocalizations.of(context)!.inputParameters,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -61,7 +61,7 @@ class GenericToolTile extends StatelessWidget {
         ],
         if (output != null) ...[
           Text(
-            'Output Result',
+            AppLocalizations.of(context)!.outputResult,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
@@ -102,7 +102,7 @@ class GenericToolTile extends StatelessWidget {
         children: [
           if (input != null) ...[
             Text(
-              'Input Parameters',
+              AppLocalizations.of(context)!.inputParameters,
               style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
@@ -139,7 +139,7 @@ class GenericToolTile extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Text(
-                AppLocalizations.of(context)?.toolExecuting ?? 'Executing tool...',
+                AppLocalizations.of(context)!.toolExecuting,
                 style: AppTypography.text(context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
@@ -163,7 +163,10 @@ class GenericToolTile extends StatelessWidget {
         border: Border.all(color: errorColor.withValues(alpha: 0.2)),
       ),
       child: Text(
-        event.text.isNotEmpty ? event.text : (event.toolOutput?.toString() ?? 'Tool execution failed.'),
+        event.text.isNotEmpty
+            ? event.text
+            : (event.toolOutput?.toString() ??
+                  AppLocalizations.of(context)!.toolExecutionFailed),
         style: AppTypography.mono(fontSize: 11, color: errorColor),
       ),
     );

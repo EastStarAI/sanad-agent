@@ -13,6 +13,7 @@ import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
@@ -663,7 +664,7 @@ class _ProviderSetupGate extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Provider setup required',
+                        AppLocalizations.of(context)!.providerSetupRequired,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -673,13 +674,17 @@ class _ProviderSetupGate extends StatelessWidget {
                       key: const Key('provider_setup_gate_close'),
                       onPressed: onSkip,
                       icon: const Icon(Icons.close),
-                      tooltip: 'Close provider setup',
+                      tooltip: AppLocalizations.of(
+                        context,
+                      )!.closeProviderSetup,
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '${device.name} does not have a ready provider yet. Configure one now, or skip and continue to Home.',
+                  AppLocalizations.of(
+                    context,
+                  )!.providerSetupBody(device.name),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     height: 1.45,
@@ -913,7 +918,7 @@ class _HistoryTransitionOverlay extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: error == null
-                ? const Row(
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox.square(
@@ -921,7 +926,9 @@ class _HistoryTransitionOverlay extends StatelessWidget {
                         child: AppProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: 10),
-                      Text('Loading conversation…'),
+                      Text(
+                        AppLocalizations.of(context)!.loadingConversation,
+                      ),
                     ],
                   )
                 : Row(
@@ -929,12 +936,18 @@ class _HistoryTransitionOverlay extends StatelessWidget {
                     children: [
                       const Icon(Icons.error_outline_rounded, size: 20),
                       const SizedBox(width: 10),
-                      const Flexible(child: Text('Could not load this conversation.')),
+                      Flexible(
+                        child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.couldNotLoadConversation,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       TextButton(
                         key: const Key('retry_history_load_button'),
                         onPressed: onRetry,
-                        child: const Text('Retry'),
+                        child: Text(AppLocalizations.of(context)!.retry),
                       ),
                     ],
                   ),

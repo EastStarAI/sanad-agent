@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('completed ask-user renders content without generic tool header', (
@@ -516,7 +517,9 @@ void main() {
       ),
     );
     expect(find.byKey(const Key('view_image_loading')), findsOneWidget);
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpWidget(const MaterialApp(
+                                    localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                    supportedLocales: AppLocalizations.supportedLocales,home: SizedBox()));
     expect(loader.cancelled, isTrue);
   });
 
@@ -770,6 +773,8 @@ void main() {
 }
 
 Widget _app(Widget child, {double width = 800}) => MaterialApp(
+                                                     localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                                     supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: SizedBox(width: width, height: 700, child: child),
   ),

@@ -11,6 +11,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 const _providerId = 'provider-instance-1';
 const _modelId = 'gpt-4o';
@@ -39,6 +40,8 @@ void main() {
     required void Function(String providerId, String modelId) onModelSelected,
   }) {
     return MaterialApp(
+             localizationsDelegates: AppLocalizations.localizationsDelegates,
+             supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Center(
           child: ComposerModelChip(

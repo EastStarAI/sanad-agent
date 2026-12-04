@@ -14,10 +14,12 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:intl/intl.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/core/presentation/utils/locale_date_time.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_expand_toggle.dart';
 import 'model_brand_icon.dart';
 
 /// Hierarchical model picker dialog: shows all configured providers as
@@ -232,13 +234,19 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                       builder: (context, state) => Row(
                         children: [
                           Text(
-                            'Select Model',
+                            AppLocalizations.of(context)!.selectModel,
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const Spacer(),
                           IconButton(
                             key: const Key('model_picker_refresh_btn'),
-                            tooltip: state.isRefreshing ? 'Refreshing models...' : 'Refresh models',
+                            tooltip: state.isRefreshing
+                                ? AppLocalizations.of(
+                                    context,
+                                  )!.refreshingModels
+                                : AppLocalizations.of(
+                                    context,
+                                  )!.refreshModels,
                             icon: state.isRefreshing
                                 ? const SizedBox(
                                     width: 18,
@@ -255,7 +263,9 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                           ),
                           IconButton(
                             key: const Key('model_picker_settings_btn'),
-                            tooltip: 'Configure providers',
+                            tooltip: AppLocalizations.of(
+                              context,
+                            )!.configureProviders,
                             icon: const Icon(Icons.settings, size: 18),
                             onPressed: () {
                               Navigator.of(context).pop();
@@ -316,7 +326,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                         focusNode: _searchFocusNode,
                         decoration: InputDecoration(
                           isDense: true,
-                          hintText: 'Search models...',
+                          hintText: AppLocalizations.of(context)!.searchModels,
                           prefixIcon: const Icon(Icons.search, size: 18),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8),
@@ -405,7 +415,9 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            _query.isEmpty ? 'No configured providers' : 'No models match "$_query"',
+            _query.isEmpty
+                ? AppLocalizations.of(context)!.noConfiguredProviders
+                : AppLocalizations.of(context)!.noModelsMatch(_query),
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
@@ -508,81 +520,27 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 
   Widget _buildShowAllButton(BuildContext context, String providerId, int moreCount) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          key: Key('model_picker_load_more_$providerId'),
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.add(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_more,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Load more ($moreCount more)',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.loadMoreModels(moreCount),
+      icon: Icons.expand_more,
+      interactionKey: Key('model_picker_load_more_$providerId'),
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.add(providerId);
+        });
+      },
     );
   }
 
   Widget _buildShowLessButton(BuildContext context, String providerId) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.remove(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_less,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Show Less',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.showLess,
+      icon: Icons.expand_less,
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.remove(providerId);
+        });
+      },
     );
   }
 
@@ -600,7 +558,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           ),
           const SizedBox(width: 6),
           Text(
-            'Recently Used',
+            AppLocalizations.of(context)!.recentlyUsed,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w600,
@@ -865,7 +823,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
                   final hr = delta.inHours;
                   return 'updated $hr hour${hr == 1 ? '' : 's'} ago';
                 }
-                return 'updated on ${DateFormat('EEE, MMM d, HH:mm').format(local)}';
+                return 'updated on ${formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm')}';
               }
 
               if (entry.fetchedAt != null) {
@@ -880,7 +838,10 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
                     if (remainingVal != null) {
                       var line = '$label: ${formatPercent(remainingVal)}% remaining';
                       if (window.resetAt != null) {
-                        final resetString = _formatResetRelative(window.resetAt!);
+                        final resetString = _formatResetRelative(
+                          Localizations.localeOf(context),
+                          window.resetAt!,
+                        );
                         line += ' (resets $resetString)';
                       }
                       tooltipLines.add(line);
@@ -943,7 +904,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                     visualDensity: VisualDensity.compact,
-                    tooltip: 'Refresh usage',
+                    tooltip: AppLocalizations.of(context)!.refreshUsage,
                   ),
                 ],
               );
@@ -951,7 +912,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
           ),
           const Spacer(),
           Text(
-            '$totalCount',
+            totalCount.toString(),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -978,7 +939,7 @@ class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 }
 
-String _formatResetRelative(DateTime resetAt) {
+String _formatResetRelative(Locale locale, DateTime resetAt) {
   final local = resetAt.toLocal();
   final now = DateTime.now();
   final delta = local.difference(now);
@@ -987,13 +948,11 @@ String _formatResetRelative(DateTime resetAt) {
   if (delta.inHours < 1) return 'in ${delta.inMinutes}m';
   if (delta.inHours < 24) return 'in ${delta.inHours}h';
   if (delta.inDays <= 6) return 'in ${delta.inDays}d';
-  return "on ${DateFormat('MMM d, HH:mm').format(local)}";
+  return 'on ${formatLocaleDateTimeForLocale(locale, local, 'MMM d, HH:mm')}';
 }
 
 @visibleForTesting
 int modelPickerVisibleSectionCount({
   required int groupCount,
   required int recentCount,
-}) {
-  return groupCount + (recentCount > 0 ? recentCount + 1 : 0);
-}
+}) => groupCount + (recentCount > 0 ? recentCount + 1 : 0);

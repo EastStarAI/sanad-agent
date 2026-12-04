@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
@@ -55,7 +56,7 @@ class ConversationHeaderActions extends StatelessWidget {
                   constraints: AppPlatform.isDesktop ? const BoxConstraints(minWidth: 24, minHeight: 24) : null,
                   padding: AppPlatform.isDesktop ? EdgeInsets.zero : null,
                   onPressed: onMenuPressed,
-                  tooltip: 'Open navigation menu',
+                  tooltip: AppLocalizations.of(context)!.openNavigationMenu,
                 ),
               ),
             if (onMenuPressed != null && AppPlatform.isDesktop) const SizedBox(width: 4),
@@ -64,7 +65,9 @@ class ConversationHeaderActions extends StatelessWidget {
                 valueListenable: WindowManagerService.compactModeListenable,
                 builder: (context, isCompact, _) => IconButton(
                   key: const Key('mobile_compact_window_btn'),
-                  tooltip: isCompact ? 'Restore window size' : 'Use compact window',
+                  tooltip: isCompact
+              ? AppLocalizations.of(context)!.restoreWindowSize
+              : AppLocalizations.of(context)!.useCompactWindow,
                   onPressed: WindowManagerService.toggleCompactMode,
                   icon: Icon(
                     isCompact ? Symbols.open_in_full : Symbols.phone_iphone,

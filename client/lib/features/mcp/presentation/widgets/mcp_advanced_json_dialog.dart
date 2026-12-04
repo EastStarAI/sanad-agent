@@ -29,7 +29,9 @@ Future<bool?> showMcpAdvancedJsonDialog({
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: Text('Advanced JSON · ${server.name}'),
+        title: Text(
+          AppLocalizations.of(context)!.mcpAdvancedJsonTitle(server.name),
+        ),
         content: SizedBox(
           width: 680,
           child: SingleChildScrollView(
@@ -50,8 +52,13 @@ Future<bool?> showMcpAdvancedJsonDialog({
                 ),
                 if (preview != null) ...[
                   const SizedBox(height: 12),
-                  Text('${preview!.diff.length} fields changed'),
-                  for (final item in preview!.diff) Text('• ${item.field}'),
+                  Text(
+                    AppLocalizations.of(
+                      context,
+                    )!.mcpFieldsChanged(preview!.diff.length),
+                  ),
+                  for (final item in preview!.diff)
+                    Text(AppLocalizations.of(context)!.mcpFieldBullet(item.field)),
                 ],
                 if (error != null) ...[
                   const SizedBox(height: 12),

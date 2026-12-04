@@ -6,8 +6,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 
 import '../../../../../utils/app_platform.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
+import '../../utils/numbered_label.dart';
 import 'permission_request_presentation.dart';
 
 class PermissionRequestCard extends StatefulWidget {
@@ -123,6 +125,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     final colorScheme = Theme.of(context).colorScheme;
     final presentation = PermissionRequestPresentation.fromRequest(
       widget.request,
+      AppLocalizations.of(context)!,
     );
     final showNumbers = !AppPlatform.isMobile;
 
@@ -188,7 +191,12 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
         _buildPermissionAction(
           context,
           key: const ValueKey('permission_option_once'),
-          label: showNumbers ? '1  Yes, allow this time' : 'Yes, allow this time',
+          label: showNumbers
+              ? numberedLabel(
+                  1,
+                  AppLocalizations.of(context)!.permissionAllowOnce,
+                )
+              : AppLocalizations.of(context)!.permissionAllowOnce,
           onTap: () => _approveSuspendedRequest(context, widget.request, 'once'),
           primary: true,
         ),
@@ -196,21 +204,33 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
         _buildPermissionAction(
           context,
           key: const ValueKey('permission_option_session'),
-          label: showNumbers ? '2  Yes, allow for this session' : 'Yes, allow for this session',
+          label: showNumbers
+              ? numberedLabel(
+                  2,
+                  AppLocalizations.of(context)!.permissionAllowSession,
+                )
+              : AppLocalizations.of(context)!.permissionAllowSession,
           onTap: () => _approveSuspendedRequest(context, widget.request, 'session'),
         ),
         const SizedBox(height: 8),
         _buildPermissionAction(
           context,
           key: const ValueKey('permission_option_workspace'),
-          label: showNumbers ? '3  Yes, always allow in this workspace' : 'Yes, always allow in this workspace',
+          label: showNumbers
+              ? numberedLabel(
+                  3,
+                  AppLocalizations.of(context)!.permissionAllowWorkspace,
+                )
+              : AppLocalizations.of(context)!.permissionAllowWorkspace,
           onTap: () => _approveSuspendedRequest(context, widget.request, 'workspace'),
         ),
         const SizedBox(height: 8),
         _buildPermissionAction(
           context,
           key: const ValueKey('permission_option_deny'),
-          label: showNumbers ? '4  No' : 'No',
+          label: showNumbers
+              ? numberedLabel(4, AppLocalizations.of(context)!.deny)
+              : AppLocalizations.of(context)!.deny,
           onTap: () {
             setState(() {
               _showDenyComment = !_showDenyComment;
@@ -228,7 +248,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             minLines: 1,
             maxLines: 3,
             decoration: InputDecoration(
-              hintText: 'Tell the agent what to do instead (optional)',
+              hintText: AppLocalizations.of(context)!.permissionDenyHint,
               hintStyle: AppTypography.text(context, fontSize: 13),
               filled: true,
               fillColor: colorScheme.surfaceContainerHighest.withValues(
@@ -250,7 +270,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             child: FilledButton(
               key: const ValueKey('permission_deny_submit_button'),
               onPressed: () => _denySuspendedRequest(context, widget.request),
-              child: const Text('Submit'),
+              child: Text(AppLocalizations.of(context)!.submit),
             ),
           ),
         ],
