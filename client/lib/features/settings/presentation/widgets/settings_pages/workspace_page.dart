@@ -5,6 +5,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/workspace_security_card.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
 import 'skills_page.dart';
@@ -66,11 +67,20 @@ class WorkspacePage extends StatelessWidget {
                   ],
                 ),
               ),
-              const TabBar(
+              TabBar(
                 tabs: [
-                  Tab(key: Key('workspace_tab_overview'), text: 'Overview'),
-                  Tab(key: Key('workspace_tab_mcp_servers'), text: 'MCP Servers'),
-                  Tab(key: Key('workspace_tab_skills'), text: 'Skills'),
+                  Tab(
+                    key: const Key('workspace_tab_overview'),
+                    text: AppLocalizations.of(context)!.workspaceTabOverview,
+                  ),
+                  Tab(
+                    key: const Key('workspace_tab_mcp_servers'),
+                    text: AppLocalizations.of(context)!.workspaceTabMcpServers,
+                  ),
+                  Tab(
+                    key: const Key('workspace_tab_skills'),
+                    text: AppLocalizations.of(context)!.workspaceTabSkills,
+                  ),
                 ],
               ),
             ],
@@ -80,21 +90,38 @@ class WorkspacePage extends StatelessWidget {
           child: TabBarView(
             children: [
               PageFrame(
-                title: 'Workspace Overview',
-                subtitle: 'Configuration scope on ${device.name}.',
+                title: AppLocalizations.of(context)!.workspaceOverview,
+                subtitle: AppLocalizations.of(
+                  context,
+                )!.workspaceScope(device.name),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SettingsCard(
                   child: Column(
                     children: [
-                      DetailRow(label: 'Name', value: workspace.name),
-                      DetailRow(label: 'Path', value: workspace.path),
                       DetailRow(
-                        label: 'Status',
-                        value: workspace.isAvailable ? 'Available' : 'Folder missing',
+                        label: AppLocalizations.of(context)!.workspaceName,
+                        value: workspace.name,
                       ),
-                      DetailRow(label: 'Trust', value: workspace.trustState),
+                      DetailRow(
+                        label: AppLocalizations.of(context)!.workspacePath,
+                        value: workspace.path,
+                      ),
+                      DetailRow(
+                        label: AppLocalizations.of(context)!.workspaceStatusField,
+                        value: workspace.isAvailable
+                            ? AppLocalizations.of(
+                                context,
+                              )!.workspaceAvailable
+                            : AppLocalizations.of(
+                                context,
+                              )!.workspaceFolderMissing,
+                      ),
+                      DetailRow(
+                        label: AppLocalizations.of(context)!.workspaceTrust,
+                        value: workspace.trustState,
+                      ),
                       const Divider(height: 32),
                       Wrap(
                         spacing: 12,
@@ -103,7 +130,9 @@ class WorkspacePage extends StatelessWidget {
                           OutlinedButton.icon(
                             onPressed: onRename,
                             icon: const Icon(Icons.edit_outlined),
-                            label: const Text('Rename Workspace'),
+                            label: Text(
+                              AppLocalizations.of(context)!.renameWorkspaceTitle,
+                            ),
                           ),
                           if (onChangePath != null)
                             FilledButton.icon(
@@ -112,7 +141,9 @@ class WorkspacePage extends StatelessWidget {
                               icon: const Icon(
                                 Icons.drive_folder_upload_outlined,
                               ),
-                              label: const Text('Change Path'),
+                              label: Text(
+                                AppLocalizations.of(context)!.changePath,
+                              ),
                             ),
                           WorkspaceRemovalButton(onRemove: onRemove),
                         ],
@@ -153,21 +184,17 @@ class WorkspaceRemovalButton extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove workspace?'),
-        content: const Text(
-          'This removes only the workspace record from Sanad. The folder and '
-          'its files will not be deleted, and existing conversations will '
-          'remain in the database.',
-        ),
+        title: Text(AppLocalizations.of(context)!.removeWorkspaceTitle),
+        content: Text(AppLocalizations.of(context)!.removeWorkspaceBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(AppLocalizations.of(context)!.cancel),
           ),
           FilledButton(
             key: const Key('confirm_remove_workspace_button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Remove workspace'),
+            child: Text(AppLocalizations.of(context)!.removeWorkspace),
           ),
         ],
       ),
@@ -183,6 +210,6 @@ class WorkspaceRemovalButton extends StatelessWidget {
       foregroundColor: Theme.of(context).colorScheme.error,
     ),
     icon: const Icon(Icons.delete_outline),
-    label: const Text('Remove workspace'),
+    label: Text(AppLocalizations.of(context)!.removeWorkspace),
   );
 }

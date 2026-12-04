@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/device_rename_dialog.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
+    show kSupportedLocales;
 
 void main() {
   Widget buildEditor({
@@ -9,6 +12,8 @@ void main() {
     required Future<void> Function(String name) onRename,
   }) {
     return MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: kSupportedLocales,
       home: Scaffold(
         body: DeviceNameEditor(device: device, onRename: onRename),
       ),

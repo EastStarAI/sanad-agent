@@ -143,24 +143,6 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/schedules/presentation/widgets/schedule_editor_sheet.dart': 1,
   'lib/features/schedules/presentation/widgets/schedule_row.dart': 2,
   'lib/features/schedules/presentation/widgets/schedule_run_history_tab.dart': 2,
-  'lib/features/settings/presentation/screens/settings_screen.dart': 6,
-  'lib/features/settings/presentation/widgets/sessions_devices_page.dart': 21,
-  'lib/features/settings/presentation/widgets/settings_navigation.dart': 1,
-  'lib/features/settings/presentation/widgets/settings_pages/agent_restart_confirmation_dialog.dart':
-      7,
-  'lib/features/settings/presentation/widgets/settings_pages/device_overview_page.dart':
-      35,
-  'lib/features/settings/presentation/widgets/settings_pages/device_rename_dialog.dart':
-      4,
-  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart':
-      8,
-  'lib/features/settings/presentation/widgets/settings_pages/providers_page.dart':
-      4,
-  'lib/features/settings/presentation/widgets/settings_pages/skills_page.dart':
-      3,
-  'lib/features/settings/presentation/widgets/settings_pages/workspace_page.dart':
-      15,
-  'lib/features/settings/presentation/widgets/workspace_security_card.dart': 4,
   'lib/features/voice/presentation/widgets/voice_stream_panel.dart': 2,
   'lib/infrastructure/local_tools/tool_approval_service.dart': 9,
   'lib/infrastructure/platform/auto_update_service.dart': 3,
