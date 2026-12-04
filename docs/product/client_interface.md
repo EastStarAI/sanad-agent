@@ -103,6 +103,15 @@ the custom maximize caption observes native maximize and full-screen changes,
 switches to the restore glyph while either state is active, and restores rather
 than requesting maximize again.
 
+The two Schedules pages use that same conversation content slot. Opening
+**Schedules** from the navigation surface replaces the conversation with the
+device's schedule list, and opening one schedule replaces it with that
+schedule's detail. Neither page renders an app bar of its own, so a compact
+layout gives each header a leading back control: the list's returns to the
+device's conversations, and the detail's returns to the list. A wide layout
+keeps the list header unchanged, because the persistent sidebar already carries
+that navigation.
+
 Opening a conversation with active work shows its latest event so current
 progress is immediately visible. An idle conversation resumes from the event
 where the user last stopped after manually scrolling. If no saved reading

@@ -68,6 +68,13 @@ void main() {
           ),
         ),
         GoRoute(
+          path: AppRoutes.schedules,
+          builder: (context, state) => Text(
+            'schedules:${state.pathParameters['deviceId']}',
+            textDirection: TextDirection.ltr,
+          ),
+        ),
+        GoRoute(
           path: AppRoutes.session,
           builder: (context, state) => Text(
             'session:${state.pathParameters['sessionId']}',
@@ -349,6 +356,29 @@ void main() {
         Directionality.of(tester.element(find.byKey(const Key('schedule_detail_runs_tab')))),
         TextDirection.rtl,
       );
+    });
+  });
+
+  group('compact navigation', () {
+    testWidgets('a phone detail keeps a working way back to the list', (tester) async {
+      // The detail page and the list must agree about the same navigation.
+      client.schedules = [scheduleFixture()];
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await pumpDetail(tester);
+      final l10n = await l10nFor('en');
+
+      final back = find.byKey(const Key('schedule_detail_back_btn'));
+      expect(back, findsOneWidget);
+      expect(tester.widget<IconButton>(back).tooltip, l10n.schedules);
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('schedule_detail_screen')), findsNothing);
+      expect(find.text('schedules:device-1'), findsOneWidget);
     });
   });
 }
