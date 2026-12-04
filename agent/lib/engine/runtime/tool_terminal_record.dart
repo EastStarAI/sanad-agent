@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Canonical terminal status for one tool call.
 enum ToolTerminalStatus {
   running,
@@ -43,6 +45,17 @@ class ToolTerminalRecord {
   });
 
   static const cancelledMessage = 'Command cancelled by user.';
+
+  /// Wire keys of the Stop-class result envelope. They are the same keys the
+  /// direct execution backend and `ShellExecuteTool._refusal` already emit, so
+  /// one cancelled command has exactly one shape on every path.
+  static const resultIsErrorKey = 'isError';
+  static const resultOutputKey = 'output';
+  static const resultDurationKey = 'duration_ms';
+  static const resultTerminalReasonKey = 'terminal_reason';
+
+  static const cancelledTerminalReason = 'cancelled_by_user';
+  static const interruptedTerminalReason = 'daemon_interrupted';
 
   factory ToolTerminalRecord.cancelled({
     required String sessionId,
@@ -107,6 +120,42 @@ class ToolTerminalRecord {
     );
   }
 
+  /// True for the two Stop-class terminals whose model-visible result must
+  /// carry the elapsed duration: an explicit user Stop and an unexpected daemon
+  /// interruption recovered from durable state.
+  bool get carriesResultEnvelope =>
+      status == ToolTerminalStatus.cancelled ||
+      status == ToolTerminalStatus.interrupted;
+
+  /// Elapsed wall time of the call in whole milliseconds, derived from the
+  /// durable timestamps so it survives a daemon restart.
+  int get durationMs {
+    final elapsed = terminalAt.difference(startedAt).inMilliseconds;
+    return elapsed < 0 ? 0 : elapsed;
+  }
+
+  /// Terminal reason reported inside the envelope.
+  String get terminalReason => status == ToolTerminalStatus.interrupted
+      ? interruptedTerminalReason
+      : cancelledTerminalReason;
+
+  /// The single serializer for a Stop-class result: `{isError, output,
+  /// duration_ms, terminal_reason}` with integer milliseconds. [message] stays
+  /// the canonical phrase and becomes `output`, so consumers that match on the
+  /// text keep working.
+  Map<String, dynamic> toResultEnvelope() => {
+    resultIsErrorKey: isError,
+    resultOutputKey: message,
+    resultDurationKey: durationMs,
+    resultTerminalReasonKey: terminalReason,
+  };
+
+  /// Model-visible projection of this record: the serialized envelope for a
+  /// Stop-class terminal, and the plain message for every other terminal, whose
+  /// result shape must stay unchanged.
+  String get resultContent =>
+      carriesResultEnvelope ? jsonEncode(toResultEnvelope()) : message;
+
   Map<String, dynamic> toCheckpointOutput({
     required Map<String, dynamic> arguments,
   }) {
@@ -115,7 +164,7 @@ class ToolTerminalRecord {
       'tool_call_id': toolCallId,
       'tool_name': toolName,
       'arguments': arguments,
-      'result': message,
+      'result': resultContent,
       'is_error': isError,
       'sent_to_provider': false,
       'status': status.name,
@@ -173,7 +222,7 @@ class ToolTerminalRecord {
           : int.tryParse(raw['revision']?.toString() ?? '') ?? 0,
       status: status,
       reason: raw['reason']?.toString() ?? '',
-      message: raw['result']?.toString() ?? '',
+      message: _restoredMessage(raw['result'], status: status),
       isError: raw['is_error'] == true,
       startedAt:
           DateTime.tryParse(raw['started_at']?.toString() ?? '') ??
@@ -184,6 +233,31 @@ class ToolTerminalRecord {
           DateTime.now().toUtc(),
       cleanupOutcome: raw['cleanup_outcome']?.toString(),
     );
+  }
+
+  /// Inverse of [resultContent] for the durable `result` field: a Stop-class
+  /// envelope restores its `output` as the record message, while any other
+  /// result is already the message and is returned untouched.
+  static String _restoredMessage(
+    Object? raw, {
+    required ToolTerminalStatus status,
+  }) {
+    final stored = raw?.toString() ?? '';
+    final isStopClass =
+        status == ToolTerminalStatus.cancelled ||
+        status == ToolTerminalStatus.interrupted;
+    if (!isStopClass || !stored.startsWith('{')) return stored;
+    try {
+      final decoded = jsonDecode(stored);
+      if (decoded is! Map) return stored;
+      final output = decoded[resultOutputKey];
+      final hasEnvelope =
+          decoded.containsKey(resultDurationKey) &&
+          decoded.containsKey(resultTerminalReasonKey);
+      return hasEnvelope && output is String ? output : stored;
+    } on FormatException {
+      return stored;
+    }
   }
 
   bool get isTerminalCancelled => status == ToolTerminalStatus.cancelled;

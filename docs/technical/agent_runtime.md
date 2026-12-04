@@ -642,6 +642,8 @@ tool, leaving Stop-owned terminalization authoritative.
 2. Registers `ProcessTreeHandle` cleanup on the run scope before awaiting output.
 3. Races natural exit, `timeout_ms`, and `whenCancelled` with one terminal compare-and-set.
 4. Returns `Command cancelled by user.` for Stop and keeps timeout messaging separate.
+   The Stop-class result is the shared `{isError, output, duration_ms, terminal_reason}`
+   envelope, so the phrase is the `output` value and the elapsed time travels with it.
 
 `ProcessTreeController` performs `TERM → bounded grace → KILL → verify` and
 records typed cleanup outcomes (`exited`, `escalated`, `ownershipLost`, `failed`).
@@ -658,6 +660,28 @@ history message to `SessionExecutionStateCoordinator`, which validates the
 exact work item, run, generation, and non-terminal tool state and commits both
 records in one SQLite transaction. Only records returned as newly committed
 are appended to live runner history and published by `SessionRunOrchestrator`.
+
+### Timed Stop-class result envelope
+
+A Stop-class terminal (`cancelled`, and `interrupted` after a daemon crash)
+must tell the model how long the call ran. `ToolTerminalRecord` owns one
+serializer for that: `toResultEnvelope()` emits
+`{isError, output, duration_ms, terminal_reason}` — the same keys
+`DirectExecutionBackend.finishWith` and `ShellExecuteTool._refusal` already
+emit — and `resultContent` is its serialized form. `output` is the canonical
+phrase (`Command cancelled by user.`), `duration_ms` is the integer
+`terminal_at - started_at` difference taken from the durable `started_at`, and
+`terminal_reason` is `cancelled_by_user` for a user Stop or `daemon_interrupted`
+for recovered interruption, whose partial output stays in `output`.
+
+Every site that can emit a Stop-class result reads that serializer, so one
+event never has two shapes: the durable checkpoint `result`, the committed tool
+history message content, the gateway tool message content, the restart-recovery
+history message, and the late-result isolation that rewrites a result arriving
+after Stop. `fromCheckpointOutput` inverts the envelope back to the record
+message, and a legacy plain-string record still restores unchanged. No prose is
+appended, no new wire field or protocol message is added, and an ordinary
+`shell_execute` outcome keeps its existing result shape.
 Repeated calls, a stale owner, or a tool that already has a terminal result are
 no-ops and do not mint another revision.
 
