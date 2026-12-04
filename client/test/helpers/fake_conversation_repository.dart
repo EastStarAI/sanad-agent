@@ -104,6 +104,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   WorkspaceTreeSnapshot? workspaceTreeSnapshot;
   Future<SessionQueryResult> Function(DeviceConfig agent, SessionQueryRequest? query)? refreshSessionsHandler;
 
+  /// Queries received by [refreshSessions], in arrival order. Section
+  /// refreshes (first pages) are the only production caller, so this list is
+  /// the per-section request log used by fetch-admission tests.
+  final List<SessionQueryRequest?> refreshSessionQueries = [];
+
   /// Awaited by [deleteSession] before the session leaves the fake inventory, so
   /// a test can hold the delete round-trip open or refuse it.
   Future<void> Function(DeviceConfig agent, String sessionId)? deleteSessionHandler;
@@ -598,6 +603,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Future<SessionQueryResult> refreshSessions(DeviceConfig agent, {SessionQueryRequest? query}) async {
+    refreshSessionQueries.add(query);
     final handler = refreshSessionsHandler;
     if (handler != null) return handler(agent, query);
     return getSessions(agent, query: query);
