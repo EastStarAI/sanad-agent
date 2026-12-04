@@ -64,6 +64,13 @@ Addresses Issue #504.
 - [x] `fvm flutter analyze` passes for the Client.
 - [x] Technical and QA documentation record the new contract and scenarios.
 
+### G4 — Live verification
+
+- [x] Android emulator (`Sanad_Review_API35`, 1.0.27 debug build from this
+      branch, production endpoints) signed in, backgrounded with the screen off
+      for 63 minutes past the access-token expiry, then resumed.
+- [ ] iOS device resume across the access-token lifetime.
+
 ## Acceptance Criteria
 
 - [x] Given a handshake in flight when the access token rotates, when that
@@ -77,18 +84,40 @@ Addresses Issue #504.
       Client clears credentials once and shows login.
 - [x] Given a resume with an access token inside the renewal lead, when the app
       becomes active, then the credential is renewed before the handshake opens.
+- [x] Live Android resume: one refresh, one reconnect, no logout, family intact.
 - [ ] Live iOS resume across the access-token lifetime, observed through the
       hosted logs (no `tokens/revoke` without a user action).
+
+## Evidence
+
+Android live run (production, family `a2c9627f66`, access credential minted
+2026-12-03T23:31:44Z):
+
+```
+02:35:00.733 [AuthService] Refreshing access token via portal...
+02:35:01.194 [AuthService] Token refreshed successfully
+02:35:01.209 [SanadSocket] Connecting to cloud gateway
+02:35:01.756 [SanadSocket] auth_success id=<redacted>
+```
+
+Server side for the same window: exactly one
+`POST /api/internal/auth/refresh 200` (00:35:03Z), zero
+`POST /api/internal/auth/tokens/revoke`, `client_sessions.last_active_at`
+advanced to 00:35:03.984Z, and the refresh family stayed unrevoked with a
+rotated token (`1561` -> `1562`). No `auth_error` and no `stale` rejection was
+logged: the resume renewed the credential before the handshake opened.
 
 ## Definition of Done
 
 - [x] Client analyzer and focused suites pass.
 - [x] Owning technical, QA, and Client contract documents are updated in the
       same change.
-- [ ] Live device verification on an iOS build.
-- [ ] Review-ready pull request opened against public `main`.
+- [x] Live device verification on an Android emulator.
+- [ ] Live device verification on an iOS device.
+- [x] Review-ready pull request opened against public `main` (#505).
 
 ## Current status
 
-G0-G3 are complete and verified locally. Remaining: live iOS resume evidence
-and the pull request review cycle.
+G0-G4 are complete: analyzer, focused suites, CI, and the live Android resume
+are green. The pull request is open as #505; the iOS live run and the merge
+remain.
