@@ -465,6 +465,27 @@ void main() {
       expect(wrappers[1], contains('Invoke-Setup \$true \$true'));
       expect(wrappers[1], contains('Invoke-Setup \$true \$false'));
     });
+
+    test('the daemon projects exactly the verdict keys the tool writes', () {
+      // A detached attempt has one surviving artifact — its log. The daemon reads
+      // the same three keys the launcher already reads, so readiness can never
+      // report an attempt as idle that actually ran and failed.
+      final tool = repositoryFile('agent/tool/ensure_native_stt.dart');
+      final source = tool.readAsStringSync();
+
+      expect(source, contains('writeln(\'$sttPreparationStageKey=\$stage\')'));
+      expect(
+        source,
+        contains('writeln(\'$sttPreparationResultKey=\$result\')'),
+      );
+      expect(
+        source,
+        contains('writeln(\'$sttPreparationFailureKey=\$cause\')'),
+      );
+      expect(source, contains('writeln(\'$sttPreparationResultKey=busy\')'));
+      expect(sttPreparationFailedResult, 'failed');
+      expect(sttPreparationFailedReason, 'native_runtime_prepare_failed');
+    });
   });
 }
 

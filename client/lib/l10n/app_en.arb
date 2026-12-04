@@ -90,6 +90,10 @@
   "renameConversation": "Rename conversation",
   "deleteConversation": "Delete conversation",
   "deleteConversationConfirm": "Are you sure you want to delete this conversation?",
+  "conversationDeleteFailed": "Could not delete the conversation. Try again.",
+  "@conversationDeleteFailed": {
+    "description": "Reported when a confirmed conversation deletion is refused by the Agent"
+  },
   "devices": "Devices",
   "addDevice": "Add Device",
   "connected": "Connected",
@@ -675,6 +679,8 @@
   "dictationRuntimePreparing": "Preparing the dictation engine (download or build in progress)…",
   "dictationRuntimeMissing": "The dictation engine is not installed yet. The Sanad launcher prepares it automatically; use Set up now to retry.",
   "dictationRuntimeInstallFailed": "The dictation engine could not be installed with this Agent. The Agent itself is installed and running; use Set up now to retry the download.",
+  "dictationRuntimePrepareFailed": "The dictation engine could not be prepared. The attempt that just ran left its exact cause in the Agent's preparation log; use Set up now to retry.",
+  "dictationEngineLoadFailed": "The dictation engine is installed but could not be loaded. Re-install it with Set up now, then try again.",
   "dictationUnsupportedPlatform": "This platform is not supported yet.",
   "dictationNotReadyTooltip": "Dictation is not ready · press for details",
   "dictationPrepareNow": "Set up now",
@@ -1390,6 +1396,10 @@
   "providerUsageRetry": "Retry",
   "providerUsageReconnect": "Reconnect",
   "providerUsageUpdateApiKey": "Update API key",
+  "askUserQuestionLabel": "Question:",
+  "askUserAnswerLabel": "User Answer:",
+  "askUserNoAnswerProvided": "No answer provided.",
+  "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
   "providerUsageWindowMonthly": "Monthly"

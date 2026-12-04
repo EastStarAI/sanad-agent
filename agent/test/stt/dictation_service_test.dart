@@ -304,14 +304,27 @@ stt:
         // readiness reason for it is asserted in the platform-gate test above.
         return;
       }
-      writeConfig('''
+      // Readiness also projects the preparation log a checkout writes, and a
+      // developer host may legitimately have one, so the working directory is
+      // moved to a clean one for this assertion instead of trusting the host.
+      final previous = Directory.current;
+      final clean = Directory.systemTemp.createTempSync(
+        'dictation-service-cwd-',
+      );
+      Directory.current = clean;
+      try {
+        writeConfig('''
 stt:
   model_id: egy-whisper-turbo-ggml-f16
 ''');
-      final readiness = service().readiness();
+        final readiness = service().readiness();
 
-      expect(readiness.isSupported, isTrue);
-      expect(readiness.reason, 'native_runtime_missing');
+        expect(readiness.isSupported, isTrue);
+        expect(readiness.reason, 'native_runtime_missing');
+      } finally {
+        Directory.current = previous;
+        clean.deleteSync(recursive: true);
+      }
     });
   });
 }

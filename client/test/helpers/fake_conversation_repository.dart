@@ -103,6 +103,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   List<SlashCommandEntry> slashCommandResults = const [];
   WorkspaceTreeSnapshot? workspaceTreeSnapshot;
   Future<SessionQueryResult> Function(DeviceConfig agent, SessionQueryRequest? query)? refreshSessionsHandler;
+
+  /// Awaited by [deleteSession] before the session leaves the fake inventory, so
+  /// a test can hold the delete round-trip open or refuse it.
+  Future<void> Function(DeviceConfig agent, String sessionId)? deleteSessionHandler;
   Future<List<DeviceWorkspace>> Function(DeviceConfig agent)? getWorkspacesHandler;
   Future<WorkspaceTreeSnapshot> Function({
     DeviceConfig? agent,
@@ -845,6 +849,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Future<void> deleteSession(DeviceConfig agent, String sessionId) async {
+    final handler = deleteSessionHandler;
+    if (handler != null) {
+      await handler(agent, sessionId);
+    }
     final sessions = _sessionsByAgentId[agent.id] ?? const <Session>[];
     _sessionsByAgentId[agent.id] = sessions.where((session) => session.id != sessionId).toList();
   }

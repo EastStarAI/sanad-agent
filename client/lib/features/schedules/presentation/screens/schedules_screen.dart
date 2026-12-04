@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/schedules/data/schedules_client.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
@@ -29,6 +30,12 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 /// the device chrome, so the sidebar marker, the conversation-delete warning,
 /// and this page share one `schedule.list` snapshot. A page built on its own (a
 /// focused test, or a route without the chrome) creates its own.
+///
+/// The chrome's content slot carries no app bar, so on a compact layout this
+/// header is the only place a way out of the page can appear. Compact widths
+/// therefore lead with `schedules_back_btn` — the counterpart of the detail
+/// page's `schedule_detail_back_btn` — while a wide layout, whose persistent
+/// sidebar already navigates, keeps its unchanged title-first header.
 class SchedulesScreen extends StatefulWidget {
   const SchedulesScreen({super.key, required this.deviceId, this.cubit});
 
@@ -42,6 +49,9 @@ class SchedulesScreen extends StatefulWidget {
 }
 
 class _SchedulesScreenState extends State<SchedulesScreen> {
+  /// The compact boundary the home shell uses to drop the persistent sidebar.
+  static const double _compactBreakpoint = SidebarBreakpoints.tablet;
+
   late final SchedulesCubit _cubit;
   late final bool _ownsCubit;
 
@@ -74,12 +84,26 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
     // A successful mutation re-reads inside the cubit; nothing is patched here.
   }
 
+  /// Leaves the page when the route has somewhere to return to, and otherwise
+  /// returns to the device's conversations — the surface the drawer's Schedules
+  /// entry was opened from, because these routes are reached with `go`.
+  void _leave() {
+    if (context.canPop()) {
+      context.pop();
+      return;
+    }
+    context.go(AppRoutes.conversationLocation(widget.deviceId));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
     final device = _device;
     final deviceOnline = device?.isOnline ?? false;
+    // Desktop keeps its current header: the persistent sidebar already exposes
+    // navigation, so no leading control is added there.
+    final isCompact = MediaQuery.sizeOf(context).width <= _compactBreakpoint;
 
     return BlocProvider<SchedulesCubit>.value(
       value: _cubit,
@@ -88,7 +112,7 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
         color: Colors.transparent,
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+            padding: EdgeInsetsDirectional.fromSTEB(isCompact ? 8 : 24, 20, 24, 12),
             child: BlocBuilder<SchedulesCubit, SchedulesState>(
               builder: (context, state) {
                 // One predicate for the banner, the create action, and every row
@@ -101,6 +125,15 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
                   children: [
                     Row(
                       children: [
+                        if (isCompact) ...[
+                          IconButton(
+                            key: const Key('schedules_back_btn'),
+                            tooltip: l10n.backToConversations,
+                            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                            onPressed: _leave,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

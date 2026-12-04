@@ -206,6 +206,30 @@ stop leaves the unit `failed` and `sanad service status` shows `Failed` until th
 next start, and `systemctl --user reset-failed <unit>` clears that state without
 reinstalling.
 
+### The daemon's PATH
+
+The unit exports `PATH` explicitly, with the Home's own `bin` directory first:
+`Environment="PATH=<sanadHome>/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"`.
+The tail is the `PATH` the macOS launchd job already carries; only the leading
+Home entry is Linux-specific and it is derived from the Home the unit runs with,
+never from a fixed account path. The value is quoted and escaped exactly like
+the `HOME` and `SANAD_HOME` entries beside it, so a Home containing spaces,
+backslashes, or `%` yields a valid unit, and the same line is written for user
+and system scope.
+
+This is the daemon's executable-resolution contract, not a shell convenience.
+systemd hands a service the manager's default `PATH` and reads no shell startup
+file, so `$HOME/.sanad/bin` — where the installer places the CLI — is absent
+unless the unit names it. A process the daemon spawns (`sanad run`,
+`host_capability_discovery`, a skill, a delegated task) resolves `sanad` by bare
+name only because of this line; editing `.bashrc` or `.profile` changes the
+human's terminal and nothing about the service. An installation that predates
+the line keeps the old unit until `sanad service install` runs again: the
+generated text is what the manager has on disk, so a manual edit is never the
+remedy and no running Agent is interrupted by rewriting it. The OpenRC script
+inherits its environment from the init manager and is not covered by this
+systemd-specific line.
+
 ## Ownership, conflicts, and transactions
 
 A successful installation writes non-secret `service.json` ownership metadata

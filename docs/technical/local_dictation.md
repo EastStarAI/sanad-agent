@@ -574,6 +574,27 @@ instead, which is the same setup action with a truthful reason: the runtime coul
 not be downloaded or verified, and `prepareRuntime` retries the verified download
 without touching the Agent itself.
 
+A runtime is **available only as a set**. `whisper.cpp` ships as a shim plus its
+whisper and ggml siblings, and the loader resolves them from that one directory,
+so `native_runtime_missing` covers both cases that cannot load: no shim at all,
+and a directory holding some of the set (the daemon logs which files are absent,
+once, instead of repeating it per status request). Reporting the shim alone as
+ready promised a runtime that could not load and moved the failure into the first
+press, which is the one answer readiness must never give.
+
+An attempt the user started that ran and failed reports
+`native_runtime_prepare_failed`. The preparation runs in a detached child that
+cannot push an event, so readiness projects the newest verdict the acquisition
+tool wrote to the durable log (`native/.stt-prepare.log`,
+`native_stt_stage`/`native_stt_result`/`native_stt_failure`) with one bounded
+tail read — no watcher, no second state file. The reason keeps the same retry
+action, because the alternative is what the defect looked like: press, fail,
+press again, and see exactly the state you started from.
+
+The precedence is fixed: preparing (an attempt is running), then a recorded
+packaged install failure (the more specific cause, and the one `prepareRuntime`
+retries directly), then a preparation verdict, then the plain disk fact.
+
 The second fact is the **model**. A device whose runtime is fine but which has no
 loadable model reports `supported: true, ready: false, reason:
 model_not_installed`; a streaming entry whose engine libraries cannot be resolved
@@ -596,19 +617,29 @@ daemon keeps running and the connection keeps answering — a `status` command
 right after the failure is served normally.
 
 This is the same contract a missing runtime already had (`native_runtime_missing`,
-`native_runtime_install_failed`): a device that cannot dictate says why. It used
-to be violated — v1.0.22's first arm64 install raised the load failure through
-the command path, the daemon exited `255`, every client socket died, and the
-clip that started the session received neither `dictation_ready` nor
-`dictation_error`.
+`native_runtime_install_failed`, `native_runtime_prepare_failed`): a device that
+cannot dictate says why. It used to be violated — v1.0.22's first arm64 install
+raised the load failure through the command path, the daemon exited `255`, every
+client socket died, and the clip that started the session received neither
+`dictation_ready` nor `dictation_error`.
+
+The typed code covers both ways a load fails. A shim the loader refuses is a
+failed `DynamicLibrary.open`; a shim that loads but predates one of the four
+exports (`sanad_whisper_load`, `sanad_whisper_free`,
+`sanad_whisper_audio_ctx`, `sanad_whisper_run`) is a failed lookup. Leaving the
+lookup unguarded reported the second case as `decode_failed`, so the Client could
+only answer with its generic start failure and the fact that the installed
+runtime was older than the Agent was lost on every press. Refusing a *stale but
+complete* runtime before it is used is a different problem — the shim's durable
+identity — and is tracked separately.
 
 The wire carries the code and a stable English sentence only. The detail — which
 library the loader refused — is written to the local log, because
 `dictation_error` also travels over the hosted relay and a host filesystem path
 is never part of a wire payload. Readiness keeps describing what is on disk: a
-later `status` request still reports `ready: true` for a runtime that exists,
-which is exactly what makes the next press retry the load instead of hiding the
-button. The cause of such a failure is the shipped runtime itself; see
+later `status` request still reports `ready: true` for a complete runtime that
+exists, which is exactly what makes the next press retry the load instead of
+hiding the button. The cause of such a failure is the shipped runtime itself; see
 [Native Dictation Runtime Platforms](native_stt_runtime_platforms.md#relocatable-runtime-every-member-carries-its-own-search-path).
 
 ### Where the streaming engine is loaded from
