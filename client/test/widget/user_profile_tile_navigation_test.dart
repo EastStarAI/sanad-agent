@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sanad_client/features/auth/domain/auth_repository.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/widgets/user_profile_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeAuthRepository implements IAuthRepository {
   @override
@@ -43,7 +44,11 @@ void main() {
     return tester.pumpWidget(
       BlocProvider<AuthCubit>.value(
         value: authCubit,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          routerConfig: router,
+        ),
       ),
     );
   }

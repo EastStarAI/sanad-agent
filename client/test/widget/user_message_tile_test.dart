@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_me
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('short user message does not show Read more', (tester) async {
@@ -26,6 +27,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -47,6 +50,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -83,6 +88,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -103,6 +110,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -125,6 +134,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -174,6 +185,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -196,6 +209,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -232,6 +247,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -284,6 +301,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -311,6 +330,8 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: UserMessageTile(event: event),
           ),
@@ -336,6 +357,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -360,6 +383,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -390,6 +415,8 @@ void main() {
     );
 
     Widget host() => MaterialApp(
+                       localizationsDelegates: AppLocalizations.localizationsDelegates,
+                       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: UserMessageTile(
           event: event,
@@ -427,6 +454,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -456,6 +485,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -481,6 +512,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -531,6 +564,8 @@ void main() {
       ]);
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SizedBox(
               width: 600,
@@ -576,7 +611,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(loader.loadedIds, ['image-1', 'file-1']);
 
-      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      await tester.pumpWidget(const MaterialApp(
+                                      localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                      supportedLocales: AppLocalizations.supportedLocales,home: SizedBox.shrink()));
       expect(loader.cancelCount, 2);
     },
   );
@@ -699,6 +736,8 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SizedBox(width: 600, child: UserMessageTile(event: event, attachmentMediaLoader: loader)),
         ),
@@ -730,6 +769,8 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(
             event: event,

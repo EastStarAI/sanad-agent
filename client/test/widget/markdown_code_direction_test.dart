@@ -5,12 +5,15 @@ import 'package:sanad_client/features/conversations/presentation/widgets/app_mar
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   const codeColor = Colors.green;
 
   Widget host(String code, {String? language}) {
     return MaterialApp(
+             localizationsDelegates: AppLocalizations.localizationsDelegates,
+             supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: SizedBox(
           width: 240,
@@ -102,6 +105,8 @@ void main() {
 
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: AppMarkdownRenderer(
             data: '```javascript\n$code\n```',

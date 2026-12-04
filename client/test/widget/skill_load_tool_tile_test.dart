@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/skill_load_tool_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets(
@@ -62,6 +63,8 @@ Follow the **review** workflow.
 Future<void> _pumpEvent(WidgetTester tester, CanonicalEvent event) async {
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: SizedBox(
           width: 700,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 
@@ -35,7 +36,7 @@ class _ConversationForkEventTileState extends State<ConversationForkEventTile> {
                 maxWidth: constraints.maxWidth * 0.75,
               ),
               child: Semantics(
-                label: 'Conversation forked',
+                label: AppLocalizations.of(context)!.conversationForked,
                 button: true,
                 child: Tooltip(
                   key: _tooltipKey,

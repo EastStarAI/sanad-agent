@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
@@ -78,7 +79,7 @@ class UserProfileTile extends StatelessWidget {
               ),
               IconButton(
                 key: const Key('sidebar_general_settings_destination'),
-                tooltip: 'General settings',
+                tooltip: AppLocalizations.of(context)!.generalSettingsTooltip,
                 onPressed: () => _openSettings(context, 'general'),
                 icon: Icon(
                   Icons.settings,

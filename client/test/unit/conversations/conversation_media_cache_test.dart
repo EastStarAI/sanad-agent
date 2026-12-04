@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/infrastructure/socket/hosted_conversation_media.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 final Uint8List _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -213,7 +214,9 @@ void main() {
       },
       timestamp: DateTime.utc(2026, 10, 21),
     );
-    Widget card() => MaterialApp(home: Scaffold(body: ViewImageToolCard(event: event, loader: repository)));
+    Widget card() => MaterialApp(
+                       localizationsDelegates: AppLocalizations.localizationsDelegates,
+                       supportedLocales: AppLocalizations.supportedLocales,home: Scaffold(body: ViewImageToolCard(event: event, loader: repository)));
 
     await tester.pumpWidget(card());
     for (var i = 0; i < 20 && find.byKey(const Key('view_image_thumbnail')).evaluate().isEmpty; i++) {
@@ -223,7 +226,9 @@ void main() {
     expect(find.byKey(const Key('view_image_thumbnail')), findsOneWidget);
 
     // Navigate away (dispose the card) and come back.
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpWidget(const MaterialApp(
+                                    localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                    supportedLocales: AppLocalizations.supportedLocales,home: SizedBox()));
     await tester.pumpWidget(card());
 
     expect(find.byKey(const Key('view_image_loading')), findsNothing, reason: 'no loading frame on return');

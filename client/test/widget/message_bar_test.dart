@@ -9,6 +9,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/message_bar.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   Future<Icon> renderButton(
@@ -18,6 +19,8 @@ void main() {
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue)),
         home: Scaffold(
           body: Center(
@@ -67,6 +70,8 @@ void main() {
   testWidgets('the composer renders one send arrow inside the message bar', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: MessageBar(),
         ),

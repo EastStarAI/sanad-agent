@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeRandom implements Random {
   final int fixedValue;
@@ -32,6 +33,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             activity: ConversationActivity.reasoning(reasoningEvent),
@@ -49,6 +52,8 @@ void main() {
   testWidgets('displays latest description when reasoning is absent', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             latestDescription: 'Opening terminal to list files',
@@ -64,6 +69,8 @@ void main() {
   testWidgets('displays rotating English phrases when app locale is English', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             random: _FakeRandom(0), // 0 + 3 = 3s
@@ -82,16 +89,12 @@ void main() {
   testWidgets('displays rotating Arabic phrases when app locale is Arabic', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: Localizations(
-          locale: Locale('ar'),
-          delegates: [
-            DefaultWidgetsLocalizations.delegate,
-            DefaultMaterialLocalizations.delegate,
-          ],
-          child: Scaffold(
-            body: ConversationActivityBar(
-              random: _FakeRandom(0), // 0 + 3 = 3s
-            ),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('ar'),
+        home: Scaffold(
+          body: ConversationActivityBar(
+            random: _FakeRandom(0), // 0 + 3 = 3s
           ),
         ),
       ),
@@ -115,6 +118,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ConversationActivityBar(
             activity: ConversationActivity.reasoning(reasoningEvent),

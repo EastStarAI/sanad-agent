@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -34,7 +35,7 @@ class ProviderSelectionDialog extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      'Continue With Provider',
+                      AppLocalizations.of(context)!.continueWithProvider,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const Spacer(),
@@ -56,7 +57,11 @@ class ProviderSelectionDialog extends StatelessWidget {
                         return Center(child: Text(state.error!));
                       }
                       if (state.groups.isEmpty) {
-                        return const Center(child: Text('No configured providers'));
+                        return Center(
+                          child: Text(
+                            AppLocalizations.of(context)!.noConfiguredProviders,
+                          ),
+                        );
                       }
                       return ListView.separated(
                         itemCount: state.groups.length,
@@ -83,7 +88,7 @@ class ProviderSelectionDialog extends StatelessWidget {
                             title: Text(group.displayName),
                             subtitle: Text(
                               group.models.selectedModel == null || group.models.selectedModel!.isEmpty
-                                  ? 'No default model'
+                                  ? AppLocalizations.of(context)!.noDefaultModel
                                   : group.models.selectedModel!,
                             ),
                             trailing: isSelected ? const Icon(Icons.check, size: 18) : null,

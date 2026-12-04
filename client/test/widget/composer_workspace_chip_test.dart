@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 const _projects = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
 const _sandbox = DeviceWorkspace(id: 'workspace-2', name: 'Sandbox', path: '/sandbox');
@@ -34,6 +35,8 @@ void main() {
     bool isLocked = false,
   }) {
     return MaterialApp(
+             localizationsDelegates: AppLocalizations.localizationsDelegates,
+             supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Center(
           child: ComposerWorkspaceChip(

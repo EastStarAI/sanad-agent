@@ -124,7 +124,7 @@ class ComposerSendStopButton extends StatelessWidget {
         height: 32,
         child: Tooltip(
           message: AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
-              'Press to stop',
+              AppLocalizations.of(context)!.pressToStop,
           child: Material(
             color: Theme.of(context).colorScheme.onSurface,
             borderRadius: BorderRadius.circular(8),
@@ -154,10 +154,8 @@ class ComposerSendStopButton extends StatelessWidget {
       return StopActionButton(
         buttonKey: const Key('stop_message_btn'),
         tooltip: isStopping
-            ? AppLocalizations.of(context)?.composerStoppingTooltip ??
-                'Stopping response'
-            : AppLocalizations.of(context)?.composerStopTooltip ??
-                'Stop response',
+            ? AppLocalizations.of(context)!.composerStoppingTooltip
+            : AppLocalizations.of(context)!.composerStopTooltip,
         onPressed: isStopping ? null : onStop,
         busy: isStopping,
         progressIndicatorKey: const Key('stop_message_progress_indicator'),
@@ -170,7 +168,7 @@ class ComposerSendStopButton extends StatelessWidget {
         height: 32,
         child: IconButton(
           key: const Key('send_message_acceptance_indicator'),
-          tooltip: 'Waiting for message acceptance',
+          tooltip: AppLocalizations.of(context)!.waitingForAcceptance,
           onPressed: null,
           style: IconButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.onSurface,
@@ -200,7 +198,9 @@ class ComposerSendStopButton extends StatelessWidget {
             final isConnecting = voiceState.status == VoiceSessionStatus.connecting;
             return IconButton(
               key: const Key('voice_chat_btn'),
-              tooltip: isActive ? 'Stop voice session' : 'Start voice session',
+              tooltip: isActive
+                  ? AppLocalizations.of(context)!.stopVoiceSession
+                  : AppLocalizations.of(context)!.startVoiceSession,
               onPressed: () async {
                 final voiceCubit = context.read<VoiceStreamCubit>();
                 if (isActive) {
@@ -238,10 +238,8 @@ class ComposerSendStopButton extends StatelessWidget {
       child: IconButton(
         key: const Key('send_message_btn'),
         tooltip: executionSnapshot?.isExecuting == true
-            ? AppLocalizations.of(context)?.composerSendSteerTooltip ??
-                'Press Enter to steer • Ctrl/Cmd+Enter to queue'
-            : AppLocalizations.of(context)?.composerSendTooltip ??
-                'Send message',
+            ? AppLocalizations.of(context)!.composerSendSteerTooltip
+            : AppLocalizations.of(context)!.composerSendTooltip,
         onPressed: canSend
             ? () => _send(context, isDictating: dictating)
             : null,

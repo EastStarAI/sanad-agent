@@ -71,8 +71,11 @@ class ComposerAttachmentRail extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              Text(
-                                '${formatAttachmentBytes(attachment.sizeBytes)} · ${attachment.status.name}',
+Text(
+          [
+            formatAttachmentBytes(attachment.sizeBytes),
+            attachment.status.name,
+          ].join(' · '),
                                 style: TextStyle(fontSize: 11, color: dimTextColor),
                               ),
                             ],
@@ -81,14 +84,14 @@ class ComposerAttachmentRail extends StatelessWidget {
                         if (attachment.status == DraftAttachmentStatus.failed)
                           IconButton(
                             key: ValueKey('retry_attachment_${attachment.id}'),
-                            tooltip: 'Retry attachment',
+                            tooltip: AppLocalizations.of(context)!.retryAttachment,
                             onPressed: () => context.read<ConversationInputCubit>().retryDraftAttachment(attachment.id),
                             icon: const Icon(Symbols.refresh, size: 18),
                             visualDensity: VisualDensity.compact,
                           ),
                         IconButton(
                           key: ValueKey('remove_attachment_${attachment.id}'),
-                          tooltip: 'Remove attachment',
+                          tooltip: AppLocalizations.of(context)!.removeAttachment,
                           onPressed: () => context.read<ConversationInputCubit>().removeDraftAttachment(attachment.id),
                           icon: const Icon(Symbols.close, size: 18),
                           visualDensity: VisualDensity.compact,

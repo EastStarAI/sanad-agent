@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart' show Provider, ProviderNotFoundException;
@@ -182,11 +183,17 @@ class _ScheduleRunRow extends StatelessWidget {
             runSpacing: 4,
             children: [
               Text(
-                '${l10n.scheduleRunTrigger}: ${scheduleRunTriggerLabel(run.trigger, l10n)}',
+                labelledValue(
+                  l10n.scheduleRunTrigger,
+                  scheduleRunTriggerLabel(run.trigger, l10n),
+                ),
                 style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11),
               ),
               Text(
-                '${l10n.scheduleDuration}: ${duration ?? l10n.scheduleNotSet}',
+                labelledValue(
+                  l10n.scheduleDuration,
+                  duration ?? l10n.scheduleNotSet,
+                ),
                 style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11),
               ),
             ],

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
@@ -125,7 +126,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
           ),
           const SizedBox(width: 12),
           Text(
-            'Executing tool...',
+            AppLocalizations.of(context)!.toolExecuting,
             style: AppTypography.text(context,
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
@@ -158,7 +159,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Image Inspection Failed',
+                  AppLocalizations.of(context)!.imageInspectionFailed,
                   style: AppTypography.text(context,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -202,7 +203,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
         }
         return Semantics(
           button: true,
-          label: 'Open View Image preview',
+          label: AppLocalizations.of(context)!.openViewImagePreview,
           child: InkWell(
             key: const Key('view_image_thumbnail'),
             borderRadius: BorderRadius.circular(12),
@@ -297,8 +298,8 @@ class UnavailableViewImage extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
     ),
     child: Semantics(
-      label: 'View Image unavailable',
-      child: const Text('Image unavailable'),
+      label: AppLocalizations.of(context)!.viewImageUnavailable,
+      child: Text(AppLocalizations.of(context)!.imageUnavailable),
     ),
   );
 }
