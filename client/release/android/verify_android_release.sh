@@ -147,7 +147,7 @@ apk_signer() {
     printf '%s\n' "$output" >&2
     return 0
   fi
-  digest="$(sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F:]+).*/\1/p' \
+  digest="$(sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F:]+).*/\1/p' \
     <<<"$output" | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
   if [ -z "$digest" ]; then
     echo "apksigner printed no signer digest; its output was:" >&2
