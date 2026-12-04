@@ -317,7 +317,7 @@ class _LocalBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        'local',
+        AppLocalizations.of(context)!.localBadge,
         style: TextStyle(
           fontSize: 9,
           fontWeight: FontWeight.w600,

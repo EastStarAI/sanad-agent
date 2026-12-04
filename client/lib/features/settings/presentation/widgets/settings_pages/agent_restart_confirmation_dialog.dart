@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 enum AgentRestartMode { safe, force }
 
@@ -12,6 +13,7 @@ class AgentRestartConfirmationDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final compact = MediaQuery.sizeOf(context).width < 600;
     return AlertDialog(
       constraints: const BoxConstraints(maxWidth: 560),
@@ -19,12 +21,8 @@ class AgentRestartConfirmationDialog extends StatelessWidget {
         horizontal: compact ? 16 : 40,
         vertical: 24,
       ),
-      title: const Text('Restart agent'),
-      content: Text(
-        'Restart $deviceName? Restart waits for a safe checkpoint. Force restart '
-        'may interrupt active work. The connection will drop until the agent '
-        'comes back online.',
-      ),
+      title: Text(l10n.deviceRestartAgent),
+      content: Text(l10n.restartAgentBody(deviceName)),
       buttonPadding: EdgeInsets.zero,
       actionsOverflowDirection: VerticalDirection.down,
       actions: [
@@ -35,7 +33,7 @@ class AgentRestartConfirmationDialog extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
           ),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           key: const Key('dialog_force_restart_button'),
@@ -46,7 +44,7 @@ class AgentRestartConfirmationDialog extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
           ),
           onPressed: () => Navigator.of(context).pop(AgentRestartMode.force),
-          child: const Text('Force restart'),
+          child: Text(l10n.forceRestart),
         ),
         FilledButton(
           key: const Key('dialog_confirm_restart_button'),
@@ -55,7 +53,7 @@ class AgentRestartConfirmationDialog extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
           ),
           onPressed: () => Navigator.of(context).pop(AgentRestartMode.safe),
-          child: const Text('Restart'),
+          child: Text(l10n.restart),
         ),
       ],
     );

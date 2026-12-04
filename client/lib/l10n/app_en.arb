@@ -1630,5 +1630,178 @@
   "providerUsageResetFailed": "Reset could not be completed. Please try again.",
   "providerSetupNoProviders": "No providers available.",
   "providerSetupLoading": "Loading...",
-  "providerSetupSomethingWentWrong": "Something went wrong."
+  "providerSetupSomethingWentWrong": "Something went wrong.",
+  "sessionsNoSessions": "No sessions are available.",
+  "sessionsTitle": "Sessions & Devices",
+  "sessionsSubtitle": "Review signed-in Sanad Clients and connected Agent devices.",
+  "sessionsCloudUnavailable": "Sanad Cloud is unavailable. Showing the last synchronized snapshot.",
+  "sessionsClientSessions": "Client Sessions",
+  "sessionsConnectedAgents": "Connected Agents",
+  "sessionsNoClientSessions": "No Client sessions are available.",
+  "sessionsNoAgents": "No connected Agents are available.",
+  "sessionsClientCurrent": "{client} · Current",
+  "@sessionsClientCurrent": {
+    "placeholders": {
+      "client": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsSanadVersion": "Sanad {version}",
+  "@sessionsSanadVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsSignOutTitle": "Sign out this Client?",
+  "sessionsRevokeTitle": "Revoke access?",
+  "sessionsSignOutBody": "This will sign out the current Client.",
+  "sessionsRevokeBody": "This Client or Agent will lose access until it is authorized again.",
+  "sessionsSignOut": "Sign out",
+  "sessionsRevoke": "Revoke",
+  "sessionsSignOutCurrentTooltip": "Sign out current Client",
+  "sessionsRevokeTooltip": "Revoke Client session",
+  "sessionsOpenAgentOverview": "Open Agent overview",
+  "sessionsRevokeAgent": "Revoke Agent device",
+  "sessionsConnectionStatus": "Connection status: {label}",
+  "@sessionsConnectionStatus": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionsUnknownPlatform": "Unknown platform",
+  "sessionsOnline": "Online",
+  "sessionsOffline": "Offline",
+  "sessionsStatusUnavailable": "Status unavailable",
+  "update": "Update",
+  "online": "Online",
+  "offline": "Offline",
+  "active": "Active",
+  "deviceUpdateAlreadyLatest": "The agent is already up to date.",
+  "deviceUpdateTitle": "Update agent",
+  "deviceUpdateBody": "Install version {version} on {name}? The agent will wait for a safe checkpoint, then the connection will drop until it comes back online.",
+  "@deviceUpdateBody": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceOverviewSubtitle": "Device overview and runtime preferences.",
+  "deviceRouteSummary": "{status} · {route}",
+  "@deviceRouteSummary": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "route": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLocalConnection": "Local connection",
+  "deviceSanadGateway": "Sanad Gateway",
+  "deviceSetActive": "Set as active",
+  "deviceDeviceId": "Device ID",
+  "deviceAgentVersion": "Agent version",
+  "deviceCurrentRoute": "Current route",
+  "deviceRouteLocal": "Local",
+  "deviceRouteCloud": "Cloud",
+  "deviceCheckForUpdates": "Check for updates",
+  "deviceRestartAgent": "Restart agent",
+  "deviceCloudConnection": "Cloud Connection",
+  "deviceManagedByEnvironment": "Managed by the process environment.",
+  "deviceGatewayBody": "Allow this agent to connect through Sanad Gateway. Changing this restarts the agent.",
+  "deviceComputerUse": "Computer Use",
+  "devicePermissionsGranted": "OS permissions are granted.",
+  "devicePermissionsRequired": "Accessibility and screen-recording permissions are required.",
+  "deviceWebSearch": "Web Search",
+  "deviceSearchProvider": "Provider",
+  "deviceSearchDuckDuckGo": "DuckDuckGo",
+  "deviceSearchSerper": "Serper",
+  "deviceSerperKey": "Serper API key",
+  "deviceSerperConfigured": "Configured — enter a replacement",
+  "deviceSerperEnterKey": "Enter API key",
+  "deviceClearKey": "Clear key",
+  "deviceSaveKey": "Save key",
+  "deviceDangerZone": "Danger zone",
+  "deviceRemoveBody": "Remove this device from your Sanad account.",
+  "deviceRemoveDevice": "Remove device",
+  "deviceRemoveTitle": "Remove device?",
+  "deviceRemoveConfirmBody": "{name} will be removed from your account.",
+  "@deviceRemoveConfirmBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "renameWorkspaceTitle": "Rename Workspace",
+  "workspaceNameLabel": "Workspace name",
+  "rename": "Rename",
+  "backToConversations": "Back to conversations",
+  "openSettingsMenu": "Open settings menu",
+  "restartAgentBody": "Restart {name}? Restart waits for a safe checkpoint. Force restart may interrupt active work. The connection will drop until the agent comes back online.",
+  "@restartAgentBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "forceRestart": "Force restart",
+  "restart": "Restart",
+  "renameDevice": "Rename device",
+  "deviceName": "Device name",
+  "providersTitle": "Providers",
+  "providersSubtitle": "Models, credentials, and recovery policy for {name}.",
+  "@providersSubtitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "providersAutoFailover": "Provider Auto Failover",
+  "providersAutoFailoverBody": "Allow eligible provider instances to replace a failed provider. Per-provider preferences are preserved while this is off.",
+  "skillsNoneFound": "No skills found.",
+  "skillsNoDescription": "No description",
+  "skillsShadowedBy": "Shadowed by {name}",
+  "@skillsShadowedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceTabOverview": "Overview",
+  "workspaceTabMcpServers": "MCP Servers",
+  "workspaceTabSkills": "Skills",
+  "workspaceOverview": "Workspace Overview",
+  "workspaceScope": "Configuration scope on {name}.",
+  "@workspaceScope": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceName": "Name",
+  "workspacePath": "Path",
+  "workspaceStatusField": "Status",
+  "workspaceAvailable": "Available",
+  "workspaceFolderMissing": "Folder missing",
+  "workspaceTrust": "Trust",
+  "changePath": "Change Path",
+  "removeWorkspaceTitle": "Remove workspace?",
+  "removeWorkspaceBody": "This removes only the workspace record from Sanad. The folder and its files will not be deleted, and existing conversations will remain in the database.",
+  "removeWorkspace": "Remove workspace",
+  "localBadge": "local"
 }

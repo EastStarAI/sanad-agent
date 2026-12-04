@@ -103,7 +103,30 @@ const List<String> excludedSourceSuffixes = <String>[
 /// tabular elapsed times, and protocol tokens belong here instead of being
 /// forced through the catalog; the guard and the generated inventory both
 /// drop these hits, so the list is the single honest record of the exception.
-const Map<String, String> intentionalEnglish = <String, String>{};
+const Map<String, String> intentionalEnglish = <String, String>{
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|JSON':
+      'macOS file-type filter label shown by the platform panel',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|English':
+      'native language name; it must stay readable from either locale',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|العربية':
+      'native language name; it must stay readable from either locale',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|System':
+      'font family proper name',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|Cairo':
+      'font family proper name',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|Inter':
+      'font family proper name',
+  'lib/features/settings/presentation/widgets/settings_pages/general_page.dart|Roboto':
+      'font family proper name',
+  'lib/features/settings/presentation/widgets/workspace_security_card.dart|workspace_security_mode_direct':
+      'stable widget key id, never rendered as copy',
+  'lib/features/settings/presentation/widgets/workspace_security_card.dart|workspace_security_mode_protected':
+      'stable widget key id, never rendered as copy',
+  'lib/features/settings/presentation/widgets/workspace_security_card.dart|workspace_security_discovery_owner_only':
+      'stable widget key id, never rendered as copy',
+  'lib/features/settings/presentation/widgets/workspace_security_card.dart|workspace_security_discovery_disabled':
+      'stable widget key id, never rendered as copy',
+};
 
 /// One literal attributed to a UI sink.
 class LiteralHit {
