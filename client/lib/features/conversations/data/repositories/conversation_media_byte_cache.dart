@@ -30,6 +30,7 @@ final class ConversationMediaByteCache {
   final LinkedHashMap<String, Uint8List> _entries = LinkedHashMap();
   int _bytes = 0;
   String? _accountId;
+  int _accountGeneration = 0;
 
   int get length => _entries.length;
   int get bytes => _bytes;
@@ -64,12 +65,19 @@ final class ConversationMediaByteCache {
     }
   }
 
+  /// Monotonic generation of the account binding, bumped on every sign-out or
+  /// account change. A hosted load captures it before fetching and writes only
+  /// while it is still current, so bytes that land after the account changed
+  /// never repopulate entries the previous owner held.
+  int get accountGeneration => _accountGeneration;
+
   /// Binds hosted entries to [accountId] (`null` when signed out). Any change
   /// of account, including sign-out, drops every hosted entry; local entries
   /// belong to this device and are kept.
   void bindAccount(String? accountId) {
     if (accountId != null && accountId == _accountId) return;
     _accountId = accountId;
+    _accountGeneration += 1;
     _removeTransport(hostedTransport);
   }
 

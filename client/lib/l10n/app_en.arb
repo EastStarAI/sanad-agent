@@ -587,6 +587,30 @@
   "@lightboxImageUnavailable": {
     "description": "Shown in the lightbox when the selected image's bytes could not be loaded."
   },
+  "mediaImageUnavailable": "Image unavailable",
+  "@mediaImageUnavailable": {
+    "description": "Generic sentence for a conversation image whose bytes could not be loaded for an unclassified reason."
+  },
+  "mediaImageNoLongerAvailable": "Image no longer available",
+  "@mediaImageNoLongerAvailable": {
+    "description": "Shown when the media descriptor or a definite 404 proves the image is gone; offers no action."
+  },
+  "mediaImageTemporaryFailure": "This image couldn't be loaded right now.",
+  "@mediaImageTemporaryFailure": {
+    "description": "Shown with a Retry action after a temporary image loading failure such as relay admission contention or a transport loss."
+  },
+  "mediaAttachmentUnavailable": "Attachment unavailable",
+  "@mediaAttachmentUnavailable": {
+    "description": "Generic sentence for an attached image whose bytes could not be loaded for an unclassified reason."
+  },
+  "mediaAttachmentNoLongerAvailable": "Attachment no longer available",
+  "@mediaAttachmentNoLongerAvailable": {
+    "description": "Shown when an attached image is known to be gone; offers no action."
+  },
+  "mediaAttachmentTemporaryFailure": "This attachment couldn't be loaded right now.",
+  "@mediaAttachmentTemporaryFailure": {
+    "description": "Shown with a Retry action after a temporary attachment image loading failure such as relay admission contention or a transport loss."
+  },
   "attachmentErrorUnsupported": "Attachments are not supported by this agent.",
   "@attachmentErrorUnsupported": {
     "description": "Composer feedback when the agent does not accept attachments."

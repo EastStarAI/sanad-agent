@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/data/repositories/view_image
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
@@ -25,7 +26,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -46,7 +47,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -82,7 +83,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -102,7 +103,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -124,7 +125,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -173,7 +174,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -195,7 +196,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -231,7 +232,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -283,7 +284,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -310,7 +311,7 @@ void main() {
         timestamp: DateTime.utc(2026, 7, 23),
       );
       await tester.pumpWidget(
-        MaterialApp(
+        _localizedApp(
           home: Scaffold(
             body: UserMessageTile(event: event),
           ),
@@ -335,7 +336,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -359,7 +360,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -389,7 +390,7 @@ void main() {
       timestamp: DateTime.utc(2026, 7, 23),
     );
 
-    Widget host() => MaterialApp(
+    Widget host() => _localizedApp(
       home: Scaffold(
         body: UserMessageTile(
           event: event,
@@ -426,7 +427,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -455,7 +456,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -480,7 +481,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -530,7 +531,7 @@ void main() {
         'image-2',
       ]);
       await tester.pumpWidget(
-        MaterialApp(
+        _localizedApp(
           home: Scaffold(
             body: SizedBox(
               width: 600,
@@ -550,9 +551,10 @@ void main() {
       expect(find.byKey(const ValueKey('user_attachment_image-2')), findsOneWidget);
       expect(find.byKey(const ValueKey('user_file_attachment_file-1')), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('user_attachment_unavailable_image-2')),
+        find.byKey(const ValueKey('user_attachment_no_longer_available_image-2')),
         findsOneWidget,
       );
+      expect(find.text('Attachment no longer available'), findsOneWidget);
       expect(loader.loadedIds, ['image-1']);
 
       await tester.tap(
@@ -576,7 +578,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(loader.loadedIds, ['image-1', 'file-1']);
 
-      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      await tester.pumpWidget(_localizedApp(home: const SizedBox.shrink()));
       expect(loader.cancelCount, 2);
     },
   );
@@ -698,7 +700,7 @@ void main() {
       },
     );
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SizedBox(width: 600, child: UserMessageTile(event: event, attachmentMediaLoader: loader)),
         ),
@@ -729,7 +731,7 @@ void main() {
       sessionId: 'session-1',
     );
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -805,3 +807,11 @@ class _FakeAttachmentLoader implements UserAttachmentMediaLoader {
     );
   }
 }
+
+/// The attachment and image surfaces resolve their copy through the app
+/// localization catalog, so this suite pumps the real delegates.
+Widget _localizedApp({required Widget home}) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: home,
+);

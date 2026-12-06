@@ -271,8 +271,14 @@ paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on
-activation. Local and remote routes present the same row; expired or pruned
-media leaves the row visible with `Image no longer available`.
+activation. Local and remote routes present the same row. On a remote device the
+client asks the hosted relay for at most two images at a time and queues the
+rest, so a conversation holding many images no longer loses a subset of them. A
+row states what it knows: media that is gone (a pruned or expired descriptor, or
+a definite not-found answer) reads `Image no longer available` with no action, a
+temporary failure reads that the image could not be loaded right now and offers
+`Retry`, and any other failure keeps the neutral `Image unavailable` state with
+no action. An attached image follows the same three states.
 
 When several images sit together (a gallery of consecutive View Image or
 screenshot results, or the images attached to one message), the lightbox shows
