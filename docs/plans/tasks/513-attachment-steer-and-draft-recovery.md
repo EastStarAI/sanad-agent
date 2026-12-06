@@ -4,7 +4,7 @@ description: "Deliver a text-and-file steer as one standalone row after the curr
 status: "in_progress"
 priority: "high"
 depends_on: "Task 36 authoritative steer, queue, and Stop recovery"
-file_budget: 14
+file_budget: 39
 reference_grounding: "recorded in docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md"
 design_contract: "docs/technical/communication_protocols.md"
 ---
@@ -69,7 +69,7 @@ Tests: `adapters_test` (mid-turn steer shapes).
 Tests: `pending_input_repository_test` (stop capture, restart claim,
 exactly-once).
 
-## Gate G5 — Client draft restore (open)
+## Gate G5 — Client draft restore (delivered)
 
 - [x] `RecoveredInput` parses the additive `attachments` array and keeps the
       original order.
@@ -82,14 +82,36 @@ exactly-once).
 - [x] The daemon returns the minted grant ids in an additive, correlated
       `session.stop_recovery_ack_result`; a repeated acknowledgement replays the
       same ids, and a different actor receives none.
-- [ ] The composer presents restored files as ordinary removable attachments
+- [x] The composer presents restored files as ordinary removable attachments
       and never auto-sends.
-- [ ] The client re-admits restored files with one zero-byte
+- [x] The client re-admits restored files with one zero-byte
       `attachment.admit` recovery entry per input; hosted clients use the same
       entry shape with no chunk envelope.
-- [ ] A recovered file that is no longer readable is reported as not restored
+- [x] A recovered file that is no longer readable is reported as not restored
       without dropping the text.
-- [ ] Every visible string is localized (`en`/`ar`).
+- [x] Every visible string is localized (`en`/`ar`).
+
+Delivered client slice: the spawned client subscribes to the correlated ack
+result, links each granted attachment id to its own surfaced row, and retires
+pending/owner/claim authority in the same atomic draft write that stores the
+grant and actor. A row without a grant is projected as *not restored*, is never
+admitted, and is reported while the rest of the draft still sends. A draft that
+mixes owners (or a claim with an owner row) is refused locally because one
+admission carries one authenticated actor. A turn that cannot be emitted after
+a successful admission reports `attachment_turn_not_sent` instead of returning a
+request id whose acceptance can never arrive, so the text and rows stay in the
+draft.
+
+Tests: `stop_recovery_ack_result_test`, `recovered_draft_attachment_codec_test`,
+`conversation_cache_store_test`, `device_conversation_commands_test` (local and
+hosted re-admission shapes, refusals, turn-not-sent),
+`session_messages_cubit_stop_recovery_test`, `conversation_input_cubit_test`
+(removal, refusals, old daemon, scope switch, failed turn),
+`recovered_attachment_rail_test`.
+
+Hosted limitation: the hosted relay has no metadata-only recovery entry path, so
+a hosted connection refuses restored files with `recovery_hosted_unavailable`
+and keeps the text and rows instead of dropping bytes. Closing that gap is G6.
 
 Gate G5 must not widen the pending-steer lifecycle payload or invent a second
 download protocol: restored metadata points at the existing attachment
@@ -103,12 +125,18 @@ admission, and an older daemon refuses the unknown shape so the client keeps
 its draft. The composer cannot reuse `DraftAttachment` (it requires bytes), so
 restored files need their own metadata-only list and removal action.
 
-## Gate G6 — Mixed versions and hosted parity
+## Gate G6 — Mixed versions and hosted parity (open)
 
 - [ ] A new daemon with an old client keeps today's text-only restore.
 - [ ] An old daemon with a new client never invents file metadata.
 - [ ] Local and hosted delivery expose the same recovery payload and the same
       exactly-once claim rules.
+
+Blocking gap for the last item: `hosted_media_relay_client` has no
+metadata-only recovery entry, so the client refuses restored files on a hosted
+connection (`recovery_hosted_unavailable`) and keeps the draft. Hosted parity
+needs a relay-side entry shape that carries `recovery.grant_id` without a chunk
+envelope; it is not a client-only change.
 
 ## Out of scope
 
