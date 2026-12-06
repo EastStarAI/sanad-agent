@@ -66,10 +66,20 @@ class AttachmentsSchema {
         expires_at TEXT NOT NULL,
         consumed_at TEXT,
         consumed_by_request_id TEXT,
+        stop_request_id TEXT NOT NULL DEFAULT '',
         FOREIGN KEY (session_id) REFERENCES sessions (session_id)
           ON DELETE CASCADE
       );
     ''');
+    final grantColumns = db.select(
+      'PRAGMA table_info(attachment_recovery_grants)',
+    );
+    if (!grantColumns.any((column) => column['name'] == 'stop_request_id')) {
+      db.execute(
+        "ALTER TABLE attachment_recovery_grants "
+        "ADD COLUMN stop_request_id TEXT NOT NULL DEFAULT ''",
+      );
+    }
     db.execute('''
       CREATE UNIQUE INDEX IF NOT EXISTS idx_attachment_recovery_grant_scope
       ON attachment_recovery_grants(session_id, grant_id);

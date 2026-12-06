@@ -24,37 +24,99 @@ class RecoveryGrantFailure implements Exception {
 const Duration recoveryGrantTtl = Duration(hours: 24);
 const _grantUuid = Uuid();
 
+class RecoveryGrantDelivery {
+  final String grantId;
+  final String sourceAdmissionId;
+  final List<String> attachmentIds;
+
+  const RecoveryGrantDelivery({
+    required this.grantId,
+    required this.sourceAdmissionId,
+    required this.attachmentIds,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'grant_id': grantId,
+    'attachment_ids': attachmentIds,
+  };
+}
+
 /// Creates one grant per recovered item that surfaced staged files.
 ///
 /// Must run inside the acknowledgement transaction: the acknowledgement wipes
 /// `items_json`, which is the only other proof of what was surfaced.
-void createRecoveryGrants(
+List<RecoveryGrantDelivery> createRecoveryGrants(
   AgentStateTransaction transaction, {
   required String sessionId,
+  required String stopRequestId,
   required String actorId,
   required List<StopRecoveryItem> items,
   DateTime? now,
 }) {
   final createdAt = (now ?? DateTime.now()).toUtc();
+  final created = <RecoveryGrantDelivery>[];
   for (final item in items.where((item) => item.attachments.isNotEmpty)) {
+    final grantId = _grantUuid.v4();
+    final attachmentIds = item.attachments
+        .map((attachment) => attachment.id)
+        .toList(growable: false);
     transaction.db.execute(
       '''
       INSERT INTO attachment_recovery_grants (
         grant_id, session_id, source_admission_id, actor_id,
-        attachment_ids_json, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        attachment_ids_json, created_at, expires_at, stop_request_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [
-        _grantUuid.v4(),
+        grantId,
         sessionId,
         item.requestId,
         actorId,
-        jsonEncode(item.attachments.map((attachment) => attachment.id).toList()),
+        jsonEncode(attachmentIds),
         createdAt.toIso8601String(),
         createdAt.add(recoveryGrantTtl).toIso8601String(),
+        stopRequestId,
       ],
     );
+    created.add(
+      RecoveryGrantDelivery(
+        grantId: grantId,
+        sourceAdmissionId: item.requestId,
+        attachmentIds: attachmentIds,
+      ),
+    );
   }
+  return created;
+}
+
+/// Replay-safe view of the grants minted for one acknowledged outcome.
+List<RecoveryGrantDelivery> recoveryGrantsForOutcome(
+  AgentStateTransaction transaction, {
+  required String sessionId,
+  required String stopRequestId,
+  required String actorId,
+}) {
+  return transaction.db
+      .select(
+        '''
+        SELECT grant_id, source_admission_id, attachment_ids_json
+        FROM attachment_recovery_grants
+        WHERE session_id = ? AND stop_request_id = ? AND actor_id = ?
+        ORDER BY rowid
+        ''',
+        [sessionId, stopRequestId, actorId],
+      )
+      .map(
+        (row) => RecoveryGrantDelivery(
+          grantId: row['grant_id'] as String,
+          sourceAdmissionId: row['source_admission_id'] as String,
+          attachmentIds:
+              (jsonDecode(row['attachment_ids_json'] as String) as List)
+                  .whereType<String>()
+                  .toList(growable: false),
+        ),
+      )
+      .toList(growable: false);
 }
 
 /// Moves still-staged rows from server-resolved grants to [targetAdmissionId].
