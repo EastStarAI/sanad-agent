@@ -4,7 +4,7 @@ description: "Deliver a text-and-file steer as one standalone row after the curr
 status: "in_progress"
 priority: "high"
 depends_on: "Task 36 authoritative steer, queue, and Stop recovery"
-file_budget: 39
+file_budget: 49
 reference_grounding: "recorded in docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md"
 design_contract: "docs/technical/communication_protocols.md"
 ---
@@ -102,16 +102,32 @@ a successful admission reports `attachment_turn_not_sent` instead of returning a
 request id whose acceptance can never arrive, so the text and rows stay in the
 draft.
 
+Delivered daemon slice: admission **reserves** a grant for the submitting
+`request_id` (`reserved_by_request_id`) instead of consuming it, so a refused
+turn, a socket that dies before `think`, or a lost reply stays retryable: the
+same grant re-reserves the rows from where the previous attempt left them. The
+grant is consumed only inside a transaction that durably accepts that turn (the
+committed user message, or the persisted pending steer) and the aggregate file
+count and byte limit spans every recovery entry plus the byte entries of the
+same admission, rolling the reservation back on refusal. The acknowledgement
+replay path is unchanged: a repeated ack returns the identical grants.
+
 Tests: `stop_recovery_ack_result_test`, `recovered_draft_attachment_codec_test`,
 `conversation_cache_store_test`, `device_conversation_commands_test` (local and
 hosted re-admission shapes, refusals, turn-not-sent),
 `session_messages_cubit_stop_recovery_test`, `conversation_input_cubit_test`
 (removal, refusals, old daemon, scope switch, failed turn),
-`recovered_attachment_rail_test`.
+`recovered_attachment_rail_test`, `attachment_recovery_grant_test`,
+`attachment_admission_recovery_handler_test` (refused turn, durably accepted
+turn, aggregate limit, old snapshot), `pending_input_repository_test`.
 
-Hosted limitation: the hosted relay has no metadata-only recovery entry path, so
-a hosted connection refuses restored files with `recovery_hosted_unavailable`
-and keeps the text and rows instead of dropping bytes. Closing that gap is G6.
+Hosted: a recovery entry is metadata-only, so it rides the existing
+authenticated command envelope (`execute_command` → the same
+`AttachmentAdmissionCommandHandler`) on hosted exactly as on local, with no
+private relay change and the same actor proof the acknowledgement already uses.
+A hosted input that mixes restored files with new bytes still cannot share one
+request id between the chunk relay and the command, so it stays refused
+(`recovery_hosted_mixed_unsupported`) with the draft preserved.
 
 Gate G5 must not widen the pending-steer lifecycle payload or invent a second
 download protocol: restored metadata points at the existing attachment
@@ -129,14 +145,19 @@ restored files need their own metadata-only list and removal action.
 
 - [ ] A new daemon with an old client keeps today's text-only restore.
 - [ ] An old daemon with a new client never invents file metadata.
+- [x] A metadata-only recovery entry dispatches on a hosted connection through\n      the existing authenticated command envelope into the same handler, with no\n      private relay change and no new public surface (verified by source path\n      `execute_command` → `handleIncomingCommand` → `protocolBridge`; not yet\n      exercised on a live hosted runtime).
 - [ ] Local and hosted delivery expose the same recovery payload and the same
       exactly-once claim rules.
 
-Blocking gap for the last item: `hosted_media_relay_client` has no
-metadata-only recovery entry, so the client refuses restored files on a hosted
-connection (`recovery_hosted_unavailable`) and keeps the draft. Hosted parity
-needs a relay-side entry shape that carries `recovery.grant_id` without a chunk
-envelope; it is not a client-only change.
+Remaining hosted gap: the chunk relay admits bytes only, and its upload and the
+command admission cannot share one `request_id`, so a hosted input that mixes
+restored files with new bytes is refused client-side
+(`recovery_hosted_mixed_unsupported`) and keeps the draft. Closing it needs a
+relay-side metadata-only entry for already-stored bytes; it is not a client-only
+change. The review's remaining evidence requirement before hosted ships is that
+the relay forbids unauthenticated public envelopes from routing these fields
+into the handler; the admission path itself adds no capability beyond the
+authentication the acknowledgement already requires.
 
 ## Out of scope
 
