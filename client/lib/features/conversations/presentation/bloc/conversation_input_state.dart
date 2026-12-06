@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
@@ -14,7 +15,25 @@ enum DraftAttachmentSource { picker, paste, drop }
 
 enum DraftAttachmentStatus { validating, uploading, ready, failed }
 
-enum DraftAttachmentErrorKind { unsupported, tooLarge, tooMany, totalTooLarge, sendFailed, readFailed }
+enum DraftAttachmentErrorKind {
+  unsupported,
+  tooLarge,
+  tooMany,
+  totalTooLarge,
+  sendFailed,
+  readFailed,
+
+  /// The daemon refused a recovered file's re-admission (an expired or
+  /// invalidated grant, or an ownership mismatch). The draft is kept intact.
+  recoveryRefused,
+
+  /// The hosted relay cannot re-admit a restored file yet; nothing was sent.
+  recoveryHostedUnavailable,
+
+  /// A surfaced file never received a replayable grant. The text and every
+  /// restorable file were sent; the skipped file stays removable.
+  recoveryNotRestored,
+}
 
 /// Transient, typed attachment rejection. Presentation localizes it with the
 /// [limit] that was actually enforced; it is never part of a cached draft.
@@ -127,6 +146,13 @@ class ConversationInputState extends Equatable {
   final SessionAttentionState? attentionState;
   final bool isAwaitingMessageAcceptance;
   final List<DraftAttachment> draftAttachments;
+
+  /// Metadata-only files restored with Stop draft recovery for this scope.
+  ///
+  /// Their bytes stay in the daemon; the composer renders and removes them and
+  /// never reads a file handle. A row whose grant was not linked yet renders as
+  /// not restored instead of being silently sent or dropped.
+  final List<RecoveredDraftAttachment> recoveredAttachments;
   final DraftAttachmentError? attachmentError;
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
@@ -155,6 +181,7 @@ class ConversationInputState extends Equatable {
     this.attentionState,
     this.isAwaitingMessageAcceptance = false,
     this.draftAttachments = const [],
+    this.recoveredAttachments = const [],
     this.attachmentError,
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
@@ -197,6 +224,7 @@ class ConversationInputState extends Equatable {
     bool clearAttentionState = false,
     bool? isAwaitingMessageAcceptance,
     List<DraftAttachment>? draftAttachments,
+    List<RecoveredDraftAttachment>? recoveredAttachments,
     DraftAttachmentError? attachmentError,
     bool clearAttachmentError = false,
     List<CanonicalEvent>? queuedMessages,
@@ -239,6 +267,7 @@ class ConversationInputState extends Equatable {
       attentionState: clearAttentionState ? null : attentionState ?? this.attentionState,
       isAwaitingMessageAcceptance: isAwaitingMessageAcceptance ?? this.isAwaitingMessageAcceptance,
       draftAttachments: draftAttachments ?? this.draftAttachments,
+      recoveredAttachments: recoveredAttachments ?? this.recoveredAttachments,
       attachmentError: clearAttachmentError ? null : attachmentError ?? this.attachmentError,
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
@@ -270,6 +299,7 @@ class ConversationInputState extends Equatable {
     attentionState,
     isAwaitingMessageAcceptance,
     draftAttachments,
+    recoveredAttachments,
     attachmentError,
     queuedMessages,
     queuedMutationRequestIds,

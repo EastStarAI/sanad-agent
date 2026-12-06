@@ -4,7 +4,9 @@ import 'package:sanad_client/features/conversations/domain/models/device_convers
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_context.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_resource_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -690,5 +692,120 @@ void main() {
       store.sessionDraft('device-1', 'session-1')?.stopRecoveryOwnerTokens,
       isEmpty,
     );
+  });
+
+  group('recovered draft files', () {
+    RecoveredDraftAttachment surfaced(String id, {required int order}) =>
+        RecoveredDraftAttachment.surfaced(
+          stopRequestId: 'stop-1',
+          attachmentId: id,
+          safeName: '$id.pdf',
+          mimeType: 'application/pdf',
+          kind: 'file',
+          byteSize: 100,
+          order: order,
+        );
+
+    void seedSurfacedFiles() {
+      store.markStopRecoveryPending(
+        'device-1',
+        'session-1',
+        'stop-1',
+        ownerToken: 'owner-1',
+      );
+      store.prependStopRecovery(
+        'device-1',
+        'session-1',
+        stopRequestId: 'stop-1',
+        texts: const ['explain this'],
+        attachments: [surfaced('att-1', order: 1), surfaced('att-2', order: 2)],
+      );
+    }
+
+    test('grants bind to surfaced rows and retire authority in one write', () {
+      seedSurfacedFiles();
+      final draft = store.sessionDraft('device-1', 'session-1')!;
+      expect(draft.recoveredAttachments.every((row) => !row.isRestorable), isTrue);
+      expect(draft.stopRecoveryOwnerTokens, {'stop-1': 'owner-1'});
+
+      final bound = store.applyStopRecoveryGrants(
+        'device-1',
+        'session-1',
+        stopRequestId: 'stop-1',
+        grants: const [
+          RecoveryGrantAssignment(
+            grantId: 'grant-1',
+            attachmentIds: ['att-1', 'att-2'],
+          ),
+        ],
+        actorToken: 'owner-1',
+        actorKind: RecoveredAttachmentActor.owner,
+      );
+
+      expect(bound, isTrue);
+      final recovered = store.sessionDraft('device-1', 'session-1')!;
+      expect(recovered.recoveredAttachments.every((row) => row.isRestorable), isTrue);
+      expect(
+        recovered.recoveredAttachments.map((row) => row.grantId).toSet(),
+        {'grant-1'},
+      );
+      expect(
+        recovered.recoveredAttachments.first.actorToken,
+        'owner-1',
+        reason: 'the actor that earned the grant is replayed on re-admission',
+      );
+      expect(recovered.stopRecoveryOwnerTokens, isEmpty);
+      expect(recovered.pendingStopRecoveryIds, isEmpty);
+      expect(recovered.text, 'explain this');
+    });
+
+    test('a grant for an id that never surfaced is not bound', () {
+      seedSurfacedFiles();
+
+      final bound = store.applyStopRecoveryGrants(
+        'device-1',
+        'session-1',
+        stopRequestId: 'stop-1',
+        grants: const [
+          RecoveryGrantAssignment(
+            grantId: 'grant-1',
+            attachmentIds: ['att-1', 'att-2', 'att-missing'],
+          ),
+        ],
+        actorToken: 'owner-1',
+        actorKind: RecoveredAttachmentActor.owner,
+      );
+
+      expect(bound, isFalse);
+      final draft = store.sessionDraft('device-1', 'session-1')!;
+      expect(
+        draft.recoveredAttachments.every((row) => !row.isRestorable),
+        isTrue,
+        reason: 'admission never advertises a grant it cannot show',
+      );
+      expect(draft.recoveredAttachments, hasLength(2));
+      expect(
+        draft.recoveredAttachments.every((row) => row.grantId.isEmpty),
+        isTrue,
+      );
+      expect(draft.recoveredAttachments, hasLength(2));
+      expect(draft.recoveredAttachments.first.safeName, 'att-1.pdf');
+    });
+
+    test('removing one recovered file keeps the rest and its position', () {
+      seedSurfacedFiles();
+
+      expect(
+        store.removeRecoveredAttachment('device-1', 'session-1', 'att-1'),
+        isTrue,
+      );
+      final draft = store.sessionDraft('device-1', 'session-1')!;
+      expect(draft.recoveredAttachments.map((row) => row.attachmentId), ['att-2']);
+      expect(draft.text, 'explain this');
+      expect(
+        store.removeRecoveredAttachment('device-1', 'session-1', 'nope'),
+        isFalse,
+      );
+    });
   });
 }

@@ -240,9 +240,12 @@ class ComposerContainer extends StatelessWidget {
     return BlocBuilder<ConversationInputCubit, ConversationInputState>(
       bloc: cubit,
       buildWhen: (previous, current) =>
-          previous.draftAttachments != current.draftAttachments || previous.attachmentError != current.attachmentError,
+          previous.draftAttachments != current.draftAttachments ||
+          previous.recoveredAttachments != current.recoveredAttachments ||
+          previous.attachmentError != current.attachmentError,
       builder: (context, state) => ComposerAttachmentRail(
         attachments: state.draftAttachments,
+        recovered: state.recoveredAttachments,
         error: state.attachmentError,
         borderColor: borderColor,
         dimTextColor: dimTextColor,

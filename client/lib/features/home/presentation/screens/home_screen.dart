@@ -198,6 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
             BlocProvider(
               create: (context) => ConversationInputCubit(
                 messagesCubit: context.read<SessionMessagesCubit>(),
+                conversationCacheRepository: context.read<ConversationCacheRepository>(),
               ),
             ),
           ],

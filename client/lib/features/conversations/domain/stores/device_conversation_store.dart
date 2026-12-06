@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/domain/stores/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_route_registry.dart';
 
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -96,6 +97,8 @@ class DeviceConversationStore {
   final StreamController<Map<String, SessionRouteSnapshot>> _routeController =
       StreamController<Map<String, SessionRouteSnapshot>>.broadcast();
   final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
+  final StreamController<StopRecoveryAckResult> _stopRecoveryAckController =
+      StreamController<StopRecoveryAckResult>.broadcast();
 
   String? _currentSessionId;
   bool _isDraftSession = false;
@@ -189,6 +192,7 @@ class DeviceConversationStore {
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots => _routeController.stream;
   Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryController.stream;
+  Stream<StopRecoveryAckResult> get stopRecoveryAckResults => _stopRecoveryAckController.stream;
   List<CanonicalEvent> get currentMessages => _conversation.events;
   List<CanonicalEvent> get currentQueuedMessages => List.unmodifiable(_queuedMessages);
   String? get currentSessionId => _currentSessionId;
@@ -544,6 +548,16 @@ class DeviceConversationStore {
     removeQueuedMessagesForSession(recovery.sessionId);
     if (!_stopRecoveryController.isClosed) {
       _stopRecoveryController.add(recovery);
+    }
+  }
+
+  /// Forwards the correlated acknowledgement answer to its single owner.
+  ///
+  /// It is not a timeline row and carries no bytes, so the store only relays it;
+  /// the draft owner links grants and retires the recovery authority.
+  void applyStopRecoveryAckResult(StopRecoveryAckResult result) {
+    if (!_stopRecoveryAckController.isClosed) {
+      _stopRecoveryAckController.add(result);
     }
   }
 

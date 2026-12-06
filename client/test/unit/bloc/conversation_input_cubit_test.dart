@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'dart:io';
 
 import 'dart:typed_data';
@@ -111,7 +114,10 @@ void main() {
       localToolRuntime: localToolRuntime,
       workspaceRuntimeContext: workspaceRuntimeContext,
     );
-    inputCubit = ConversationInputCubit(messagesCubit: messagesCubit);
+    inputCubit = ConversationInputCubit(
+      messagesCubit: messagesCubit,
+      conversationCacheRepository: conversationCacheRepository,
+    );
   });
 
   tearDown(() async {
@@ -168,7 +174,10 @@ void main() {
       workspaceRuntimeContext: workspaceRuntimeContext,
     );
     await inputCubit.close();
-    inputCubit = ConversationInputCubit(messagesCubit: messagesCubit);
+    inputCubit = ConversationInputCubit(
+      messagesCubit: messagesCubit,
+      conversationCacheRepository: conversationCacheRepository,
+    );
     await Future<void>.delayed(Duration.zero);
 
     expect(inputCubit.state.nextMessageThinkingMode, isNull);
@@ -1415,6 +1424,188 @@ void main() {
       expect(inputCubit.state.attachmentError, isNull);
     });
   });
+
+  group('restored draft files', () {
+    RecoveredDraftAttachment recovered({
+      required String id,
+      String grant = 'grant-1',
+      String actor = 'owner-1',
+      required int order,
+    }) => RecoveredDraftAttachment(
+      stopRequestId: 'stop-1',
+      grantId: grant,
+      actorToken: actor,
+      actorKind: grant.isEmpty ? null : RecoveredAttachmentActor.owner,
+      attachmentId: id,
+      safeName: '$id.pdf',
+      mimeType: 'application/pdf',
+      kind: 'file',
+      byteSize: 100,
+      order: order,
+    );
+
+    Future<void> seedDraft(List<RecoveredDraftAttachment> recovered) async {
+      conversationCacheStore.setSessionDraft(
+        agent.id,
+        'session-1',
+        ConversationDraft(
+          text: 'explain this file',
+          workspaceId: null,
+          providerId: null,
+          model: null,
+          thinkingMode: null,
+          permissionMode: null,
+          stopRecoveryOwnerTokens: const {'stop-1': 'owner-1'},
+          recoveredAttachments: recovered,
+          updatedAt: DateTime.utc(2026, 7, 15),
+        ),
+      );
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    Future<void> readyRoute() async {
+      messagesCubit.emitState(
+        const SessionMessagesState(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-1',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await inputCubit.selectModel(
+        scope: CapabilityValueScope.message,
+        providerId: 'provider-1',
+        model: 'model-1',
+      );
+      inputCubit.selectWorkspace(workspace);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('projects the restored files of the selected session and removes one', () async {
+      await seedDraft([
+        recovered(id: 'att-1', order: 1),
+        recovered(id: 'att-2', order: 2),
+      ]);
+
+      expect(inputCubit.state.recoveredAttachments, hasLength(2));
+
+      await inputCubit.removeRecoveredDraftAttachment('att-1');
+
+      expect(
+        inputCubit.state.recoveredAttachments.map((row) => row.attachmentId),
+        ['att-2'],
+      );
+      final draft = conversationCacheStore.sessionDraft(agent.id, 'session-1')!;
+      expect(draft.recoveredAttachments.map((row) => row.attachmentId), ['att-2']);
+      expect(draft.text, 'explain this file');
+    });
+
+    test('an old daemon without a correlated answer sends text and names the file', () async {
+      await readyRoute();
+      await seedDraft([
+        recovered(id: 'att-1', order: 1),
+        recovered(id: 'att-2', grant: '', order: 2),
+      ]);
+      messagesCubit.onSend = () async => true;
+
+      await inputCubit.sendMessage('explain this file');
+
+      expect(
+        messagesCubit.lastRecoveredAttachments.map((row) => row.attachmentId),
+        ['att-1'],
+        reason: 'a file without a replayable grant is never advertised',
+      );
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryNotRestored,
+      );
+    });
+
+    test('a refused re-admission keeps the text and the restored files', () async {
+      await readyRoute();
+      await seedDraft([
+        recovered(id: 'att-1', order: 1),
+        recovered(id: 'att-2', order: 2),
+      ]);
+      messagesCubit.onSend = () async =>
+          throw const AttachmentAdmissionException('recovery_grant_invalid');
+
+      await inputCubit.sendMessage('explain this file');
+
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryRefused,
+      );
+      expect(inputCubit.state.recoveredAttachments, hasLength(2));
+      expect(
+        conversationCacheStore.sessionDraft(agent.id, 'session-1')?.recoveredAttachments,
+        hasLength(2),
+      );
+      expect(
+        conversationCacheStore.sessionDraft(agent.id, 'session-1')?.text,
+        'explain this file',
+      );
+      expect(inputCubit.state.error, isNull);
+    });
+
+    test('a turn that never left keeps the whole draft', () async {
+      await readyRoute();
+      await seedDraft([recovered(id: 'att-1', order: 1)]);
+      messagesCubit.onSend = () async =>
+          throw const AttachmentAdmissionException('attachment_turn_not_sent');
+
+      await inputCubit.sendMessage('explain this file');
+
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryRefused,
+      );
+      expect(inputCubit.state.recoveredAttachments, hasLength(1));
+      final draft = conversationCacheStore.sessionDraft(agent.id, 'session-1')!;
+      expect(draft.text, 'explain this file', reason: 'text is never lost');
+      expect(draft.recoveredAttachments, hasLength(1));
+      expect(draft.pendingRequestId, isNull, reason: 'no acceptance is awaited');
+    });
+
+    test('a scope switch never leaks another session restored files', () async {
+      await seedDraft([recovered(id: 'att-1', order: 1)]);
+      conversationCacheStore.setSessionDraft(
+        agent.id,
+        'session-2',
+        ConversationDraft(
+          text: 'second session',
+          workspaceId: null,
+          providerId: null,
+          model: null,
+          thinkingMode: null,
+          permissionMode: null,
+          recoveredAttachments: [recovered(id: 'att-9', order: 1)],
+          updatedAt: DateTime.utc(2026, 7, 15),
+        ),
+      );
+
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-2');
+      expect(
+        inputCubit.state.recoveredAttachments.map((row) => row.attachmentId),
+        ['att-9'],
+      );
+
+      await inputCubit.removeRecoveredDraftAttachment('att-9');
+
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      expect(
+        inputCubit.state.recoveredAttachments.map((row) => row.attachmentId),
+        ['att-1'],
+        reason: 'removing in one session never touches another session draft',
+      );
+      expect(
+        conversationCacheStore
+            .sessionDraft(agent.id, 'session-2')!
+            .recoveredAttachments,
+        isEmpty,
+      );
+    });
+  });
 }
 
 SessionRouteSnapshot _route({
@@ -1449,19 +1640,23 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
   });
 
   Future<bool> Function()? onSend;
+  List<RecoveredDraftAttachment> lastRecoveredAttachments = const [];
 
   @override
   Future<bool> sendMessage(
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     bool omitThinkingMode = false,
   }) async {
+    lastRecoveredAttachments = recoveredAttachments;
     if (onSend != null) return onSend!();
     return super.sendMessage(
       text,
       intent: intent,
       attachments: attachments,
+      recoveredAttachments: recoveredAttachments,
       omitThinkingMode: omitThinkingMode,
     );
   }

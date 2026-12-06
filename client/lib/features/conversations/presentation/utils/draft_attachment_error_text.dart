@@ -11,6 +11,9 @@ abstract final class DraftAttachmentErrorText {
     DraftAttachmentErrorKind.totalTooLarge => l10n.attachmentErrorTotalTooLarge(formatLimit(error.limit)),
     DraftAttachmentErrorKind.sendFailed => l10n.attachmentErrorSendFailed,
     DraftAttachmentErrorKind.readFailed => l10n.attachmentErrorReadFailed,
+    DraftAttachmentErrorKind.recoveryRefused => l10n.attachmentErrorRecoveryRefused,
+    DraftAttachmentErrorKind.recoveryHostedUnavailable => l10n.attachmentErrorRecoveryHostedUnavailable,
+    DraftAttachmentErrorKind.recoveryNotRestored => l10n.attachmentErrorRecoveryNotRestored,
   };
 
   /// Formats a byte limit with binary units: whole MiB or KiB when exact,

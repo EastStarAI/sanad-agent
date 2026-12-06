@@ -1,18 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
@@ -27,14 +31,23 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   static const missingProviderModelError = 'Select a provider and model before sending a message.';
 
   final SessionMessagesCubit messagesCubit;
+
+  /// The conversation cache that owns persisted drafts. It supplies the
+  /// restored Stop-recovery files and their removal; a composer mounted without
+  /// a cache simply shows none.
+  final ConversationCacheRepository? conversationCacheRepository;
   StreamSubscription? _messagesSubscription;
   /// Draft attachments per device/session scope. The attachment error is
   /// transient feedback and is deliberately not part of this cache.
   final Map<String, List<DraftAttachment>> _draftsByScope = {};
   String _draftScope = '';
+  String? _boundDeviceId;
+  String? _boundSessionId;
+  StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
 
   ConversationInputCubit({
     required this.messagesCubit,
+    this.conversationCacheRepository,
   }) : super(_stateFromMessages(messagesCubit.state)) {
     _messagesSubscription = messagesCubit.stream.listen((state) {
       emit(
@@ -43,10 +56,20 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
           isAwaitingMessageAcceptance: this.state.isAwaitingMessageAcceptance,
         ).copyWith(
           draftAttachments: this.state.draftAttachments,
+          recoveredAttachments: this.state.recoveredAttachments,
           attachmentError: this.state.attachmentError,
         ),
       );
     });
+    _cacheSubscription = conversationCacheRepository?.snapshotStream
+        .listen((_) => _syncRecoveredAttachments());
+  }
+
+  @override
+  Future<void> close() async {
+    await _messagesSubscription?.cancel();
+    await _cacheSubscription?.cancel();
+    return super.close();
   }
 
   /// The draft scope key for a device/session (New conversation when
@@ -64,12 +87,64 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       _draftsByScope[_draftScope] = state.draftAttachments;
     }
     _draftScope = nextScope;
+    _boundDeviceId = deviceId;
+    _boundSessionId = sessionId;
     emit(
       state.copyWith(
         draftAttachments: _draftsByScope[nextScope] ?? const [],
+        recoveredAttachments: _recoveredForScope(),
         clearAttachmentError: true,
       ),
     );
+  }
+
+  /// Restored files belong to the persisted session draft, not to this cubit.
+  ///
+  /// Reading them from the cache keeps one owner and means a receipt, a removal,
+  /// or a grant link that lands while the composer is open is projected without
+  /// a second store.
+  List<RecoveredDraftAttachment> _recoveredForScope() {
+    final repository = conversationCacheRepository;
+    final deviceId = _boundDeviceId;
+    final sessionId = _boundSessionId;
+    if (repository == null ||
+        deviceId == null ||
+        sessionId == null ||
+        sessionId.isEmpty) {
+      return const [];
+    }
+    final draft = repository.sessionDraft(deviceId, sessionId);
+    final recovered = draft?.recoveredAttachments ?? const <RecoveredDraftAttachment>[];
+    if (recovered.length < 2) return recovered;
+    return [...recovered]..sort((left, right) => left.order.compareTo(right.order));
+  }
+
+  void _syncRecoveredAttachments() {
+    if (isClosed || _draftScope.isEmpty) return;
+    final recovered = _recoveredForScope();
+    if (listEquals(recovered, state.recoveredAttachments)) return;
+    emit(state.copyWith(recoveredAttachments: recovered));
+  }
+
+  /// Discards one restored file the user removed from the composer.
+  Future<void> removeRecoveredDraftAttachment(String attachmentId) async {
+    final repository = conversationCacheRepository;
+    final deviceId = _boundDeviceId;
+    final sessionId = _boundSessionId;
+    if (repository == null || deviceId == null || sessionId == null || sessionId.isEmpty) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        recoveredAttachments: List.unmodifiable(
+          state.recoveredAttachments.where(
+            (attachment) => attachment.attachmentId != attachmentId,
+          ),
+        ),
+        clearAttachmentError: true,
+      ),
+    );
+    await repository.removeRecoveredAttachmentAndFlush(deviceId, sessionId, attachmentId);
   }
 
   void setMessageAcceptancePending(bool isPending) {
@@ -203,6 +278,13 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   Future<void> sendMessage(String text, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) async {
     final trimmedText = text.trim();
     final attachments = state.draftAttachments;
+    final recovered = state.recoveredAttachments;
+    // A row whose grant was never linked stays visible and removable; it is
+    // reported as not restored instead of being invented or silently dropped.
+    final restorableRecovered = [
+      for (final attachment in recovered)
+        if (attachment.isRestorable) attachment,
+    ];
     final submittedScope = _draftScope;
     final submittedIds = attachments.map((attachment) => attachment.id).toSet();
     if (trimmedText.isEmpty && attachments.isEmpty) return;
@@ -239,6 +321,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
               'data_base64': base64Encode(attachment.bytes),
             },
         ],
+        recoveredAttachments: restorableRecovered,
       );
       if (!accepted && attachments.isNotEmpty) {
         // A refused first send in a New conversation has already created the
@@ -251,6 +334,13 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         if (_draftScope == submittedScope || _draftScope == createdScope) {
           emit(state.copyWith(attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed)));
         }
+      }
+      if (recovered.isNotEmpty && recovered.length != restorableRecovered.length) {
+        // The send is never blocked on an unreadable restored file: the text
+        // and every restorable file go, and the skipped files are named.
+        emit(state.copyWith(
+          attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.recoveryNotRestored),
+        ));
       }
       if (accepted && attachments.isNotEmpty) {
         final cached = _draftsByScope[submittedScope];
@@ -269,6 +359,22 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
           emit(state.copyWith(draftAttachments: List.unmodifiable(remaining), clearAttachmentError: remaining.isEmpty));
         }
       }
+      if (accepted && recovered.isNotEmpty && recovered.length != restorableRecovered.length) {
+        // The send is never blocked on an unreadable restored file: the text
+        // and every restorable file go, and the skipped files are named.
+        emit(state.copyWith(
+          attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.recoveryNotRestored),
+        ));
+      }
+    } on AttachmentAdmissionException catch (error) {
+      // The draft, its text, and every restored file stay exactly as they were.
+      emit(
+        state.copyWith(
+          attachmentError: error.code == 'recovery_hosted_unavailable'
+              ? const DraftAttachmentError(DraftAttachmentErrorKind.recoveryHostedUnavailable)
+              : const DraftAttachmentError(DraftAttachmentErrorKind.recoveryRefused),
+        ),
+      );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
     }
@@ -687,11 +793,5 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,
       error: state.error,
     );
-  }
-
-  @override
-  Future<void> close() async {
-    await _messagesSubscription?.cancel();
-    return super.close();
   }
 }
