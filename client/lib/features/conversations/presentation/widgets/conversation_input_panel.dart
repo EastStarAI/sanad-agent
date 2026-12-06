@@ -483,21 +483,20 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     if (sessionId != null && sessionId.isNotEmpty) {
       final existing = repo.sessionDraft(deviceId, sessionId);
+      // Reuse the persisted draft so recovery fields (surfaced files, grants,
+      // the actor that earned them, applied stop ids) survive every keystroke.
       repo.setSessionDraft(
         deviceId,
         sessionId,
-        ConversationDraft(
+        (existing ?? ConversationDraft.empty()).copyWith(
           text: text,
-          workspaceId: existing?.workspaceId,
-          providerId: preserveBoundContext
-              ? existing?.providerId
-              : inputState.nextMessageProviderId ?? existing?.providerId,
-          model: preserveBoundContext ? existing?.model : inputState.nextMessageModel ?? existing?.model,
+          providerId: preserveBoundContext ? null : inputState.nextMessageProviderId,
+          model: preserveBoundContext ? null : inputState.nextMessageModel,
           thinkingMode: preserveBoundContext
-              ? existing?.thinkingMode
-              : _inputCubit.explicitNextMessageThinkingMode ?? existing?.thinkingMode,
-          permissionMode: preserveBoundContext ? existing?.permissionMode : inputState.permissionMode.name,
-          pendingRequestId: null,
+              ? null
+              : _inputCubit.explicitNextMessageThinkingMode,
+          permissionMode: preserveBoundContext ? null : inputState.permissionMode.name,
+          clearPendingRequest: true,
           updatedAt: DateTime.now().toUtc(),
         ),
       );

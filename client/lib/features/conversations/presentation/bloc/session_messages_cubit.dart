@@ -12,7 +12,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -51,7 +51,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   StreamSubscription? _messageSubscription;
   StreamSubscription? _queuedMessagesSubscription;
   StreamSubscription? _attentionSubscription;
-  StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
   DeviceConfig? _currentAgent;
   String? _selectedSessionId;
   final Map<String, String> _nextMessageModelByAgentId = {};
@@ -161,8 +160,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       unawaited(_messageSubscription?.cancel());
       unawaited(_queuedMessagesSubscription?.cancel());
       unawaited(_attentionSubscription?.cancel());
-      unawaited(_stopRecoverySubscription?.cancel());
-      _interventionCoordinator.clearInFlightStopRecoveryAcks();
+      _interventionCoordinator.resetStopRecoveryStreams();
       _selectedSessionId = null;
       emit(const SessionMessagesState());
     }
@@ -635,7 +633,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     unawaited(_queuedMessagesSubscription?.cancel());
     unawaited(_attentionSubscription?.cancel());
     _workspaceCoordinator.cancelPolicySubscription();
-    unawaited(_stopRecoverySubscription?.cancel());
 
     _currentAgent = agent;
 
@@ -807,11 +804,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _attentionSubscription = conversationRepository
           .watchAttentionStates(agent)
           .listen((_) => _emitAuthoritativeAttention(agent));
-      _stopRecoverySubscription = conversationRepository
-          .watchStopRecoveries(agent)
-          .listen(
-            (recovery) => unawaited(_applyStopRecovery(agent, recovery)),
-          );
+      _interventionCoordinator.bindStopRecoveryStreams(agent, conversationRepository);
     }
   }
 
@@ -871,6 +864,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     bool omitThinkingMode = false,
   }) async {
     final agent = _currentAgent;
@@ -916,7 +910,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
       final repository = conversationRepository;
       final String? requestId;
-      if (attachments.isNotEmpty) {
+      if (attachments.isNotEmpty || recoveredAttachments.isNotEmpty) {
         if (repository is! AttachmentSendRepository) {
           throw StateError('Attachment admission is unavailable.');
         }
@@ -929,6 +923,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
           attachments: attachments,
+          recoveredAttachments: recoveredAttachments,
           intent: intent,
         );
       } else {
@@ -955,6 +950,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         return true;
       }
       return false;
+    } on AttachmentAdmissionException {
+      // A typed refusal is the composer's to localize: it keeps the draft and
+      // never replaces the user's text with a raw transport sentence.
+      rethrow;
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
       return false;
@@ -971,9 +970,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _interventionCoordinator.cancelPendingSteer(requestId: requestId);
 
   Future<void> stop() => _interventionCoordinator.stop();
-
-  Future<void> _applyStopRecovery(DeviceConfig agent, StopDraftRecovery recovery) =>
-      _interventionCoordinator.applyStopRecovery(agent, recovery);
 
   Future<TurnReplayResult> replayTurn({
     required String targetRequestId,
@@ -1557,7 +1553,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     await _sessionStateSubscription?.cancel();
     await _messageSubscription?.cancel();
     await _queuedMessagesSubscription?.cancel();
-    await _stopRecoverySubscription?.cancel();
+    await _interventionCoordinator.disposeStopRecoveryStreams();
     await _attentionSubscription?.cancel();
     await _workspaceCoordinator.dispose();
     return super.close();

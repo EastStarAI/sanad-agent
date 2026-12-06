@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/runtime_notice
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -105,6 +106,20 @@ class ConversationEventHandler {
         );
       } on FormatException {
         // Recovery remains durable on the daemon and can be requested again.
+      }
+      return;
+    }
+
+    if (eventType == 'session.stop_recovery_ack_result') {
+      try {
+        _conversationStore.applyStopRecoveryAckResult(
+          StopRecoveryAckResult.fromJson({
+            ...payload,
+            if (eventSessionId != null) 'session_id': eventSessionId,
+          }),
+        );
+      } on FormatException {
+        // The acknowledgement replay stays available for a later retry.
       }
       return;
     }

@@ -33,7 +33,10 @@ void main() {
       );
 
   const first = RecoveredDraftAttachment(
+    stopRequestId: 'stop-1',
     grantId: 'grant-1',
+    actorToken: 'owner-token',
+    actorKind: RecoveredAttachmentActor.owner,
     attachmentId: 'att-1',
     safeName: 'report.pdf',
     mimeType: 'application/pdf',
@@ -42,7 +45,10 @@ void main() {
     order: 0,
   );
   const second = RecoveredDraftAttachment(
+    stopRequestId: 'stop-1',
     grantId: 'grant-1',
+    actorToken: 'owner-token',
+    actorKind: RecoveredAttachmentActor.owner,
     attachmentId: 'att-2',
     safeName: 'photo.png',
     mimeType: 'image/png',
@@ -59,6 +65,15 @@ void main() {
     expect(restored.text, 'draft text');
     expect(restored.recoveredAttachments, const [first, second]);
     expect(restored.stopRecoveryOwnerTokens, {'stop-1': 'owner-token'});
+    // The replayable grant, its stop, and the actor that earned it all survive,
+    // so a restarted client can still re-admit without re-deriving authority.
+    expect(restored.recoveredAttachments.first.grantId, 'grant-1');
+    expect(restored.recoveredAttachments.first.actorToken, 'owner-token');
+    expect(
+      restored.recoveredAttachments.first.actorKind,
+      RecoveredAttachmentActor.owner,
+    );
+    expect(restored.recoveredAttachments.first.isRestorable, isTrue);
   });
 
   test('an older blob without recovered files restores text only', () {

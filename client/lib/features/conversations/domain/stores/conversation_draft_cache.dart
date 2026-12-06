@@ -1,6 +1,8 @@
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_context.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 
 /// Owns draft read, write, recovery, and clear operations for sessions and New Conversation.
 class ConversationDraftCache {
@@ -125,21 +127,149 @@ class ConversationDraftCache {
     return true;
   }
 
+  /// Prepends a recovered Stop's text and file metadata to the draft.
+  ///
+  /// Idempotent per [stopRequestId]: a replayed event never duplicates text or
+  /// rows. A file whose metadata arrives after the text (an older partial write)
+  /// is still appended, so the visible draft never loses a surfaced file. The
+  /// rows carry no grant yet; the correlated acknowledgement links it.
   bool prependStopRecovery(
     String deviceId,
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    Iterable<RecoveredDraftAttachment> attachments = const [],
   }) {
     final key = DeviceConversationCacheSnapshot.sessionDraftKey(deviceId, sessionId);
     final current = _sessionDrafts[key] ?? ConversationDraft.empty();
-    if (current.appliedStopRecoveryIds.contains(stopRequestId)) return false;
+    final alreadyApplied = current.appliedStopRecoveryIds.contains(stopRequestId);
+    final knownIds = current.recoveredAttachments
+        .map((attachment) => attachment.attachmentId)
+        .toSet();
+    final surfaced = <RecoveredDraftAttachment>[
+      for (final attachment in attachments)
+        if (attachment.attachmentId.isNotEmpty &&
+            !knownIds.contains(attachment.attachmentId))
+          attachment,
+    ];
+    if (alreadyApplied && surfaced.isEmpty) return false;
     final recovered = texts.map((text) => text.trim()).where((text) => text.isNotEmpty).join('\n');
-    final nextText = [recovered, current.text].where((text) => text.isNotEmpty).join('\n');
+    final nextText = alreadyApplied
+        ? current.text
+        : [recovered, current.text].where((text) => text.isNotEmpty).join('\n');
     _sessionDrafts[key] = current.copyWith(
       text: nextText,
       appliedStopRecoveryIds: {...current.appliedStopRecoveryIds, stopRequestId},
       pendingStopRecoveryIds: {...current.pendingStopRecoveryIds}..remove(stopRequestId),
+      recoveredAttachments: surfaced.isEmpty
+          ? current.recoveredAttachments
+          : [...current.recoveredAttachments, ...surfaced],
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _notify();
+    return true;
+  }
+
+  /// Links the acknowledged grants to the surfaced rows of [stopRequestId].
+  ///
+  /// The draft write is one atomic state: the grant, the actor that earned it,
+  /// and the retired recovery authority (pending marker, owner token, claim id)
+  /// change together, so a crash can never leave a row without its grant or
+  /// discard the authority before the row owns a replayable grant.
+  ///
+  /// Returns false without writing when a granted attachment id has no surviving
+  /// row, because admitting a partial grant would delete the bytes the user was
+  /// never shown. The caller reports the files as not restored instead.
+  bool applyStopRecoveryGrants(
+    String deviceId,
+    String sessionId, {
+    required String stopRequestId,
+    required Iterable<RecoveryGrantAssignment> grants,
+    required String actorToken,
+    required RecoveredAttachmentActor actorKind,
+  }) {
+    final key = DeviceConversationCacheSnapshot.sessionDraftKey(deviceId, sessionId);
+    final current = _sessionDrafts[key];
+    if (current == null) return false;
+    final surfacedIds = {
+      for (final attachment in current.recoveredAttachments)
+        if (attachment.stopRequestId == stopRequestId && attachment.grantId.isEmpty)
+          attachment.attachmentId,
+    };
+    final grantByAttachment = <String, String>{};
+    for (final grant in grants) {
+      for (final attachmentId in grant.attachmentIds) {
+        grantByAttachment[attachmentId] = grant.grantId;
+      }
+    }
+    final everyGrantedIdSurvives =
+        grantByAttachment.isNotEmpty &&
+        grantByAttachment.keys.every(surfacedIds.contains);
+    final bound = everyGrantedIdSurvives
+        ? [
+            for (final attachment in current.recoveredAttachments)
+              if (attachment.stopRequestId == stopRequestId &&
+                  attachment.grantId.isEmpty &&
+                  grantByAttachment.containsKey(attachment.attachmentId))
+                attachment.withGrant(
+                  grantId: grantByAttachment[attachment.attachmentId]!,
+                  actorToken: actorToken,
+                  actorKind: actorKind,
+                )
+              else
+                attachment,
+          ]
+        : current.recoveredAttachments;
+    _sessionDrafts[key] = current.copyWith(
+      recoveredAttachments: bound,
+      pendingStopRecoveryIds: {...current.pendingStopRecoveryIds}..remove(stopRequestId),
+      stopRecoveryOwnerTokens: {...current.stopRecoveryOwnerTokens}..remove(stopRequestId),
+      stopRecoveryClaimIds: {...current.stopRecoveryClaimIds}..remove(stopRequestId),
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _notify();
+    return everyGrantedIdSurvives;
+  }
+
+  /// Retires a recovery's authority when the daemon acknowledged it without
+  /// surfacing any file (text-only recovery), so nothing needs a grant.
+  bool clearStopRecoveryAuthority(
+    String deviceId,
+    String sessionId,
+    String stopRequestId,
+  ) {
+    final key = DeviceConversationCacheSnapshot.sessionDraftKey(deviceId, sessionId);
+    final current = _sessionDrafts[key];
+    if (current == null) return false;
+    final hadPending = current.pendingStopRecoveryIds.contains(stopRequestId) ||
+        current.stopRecoveryOwnerTokens.containsKey(stopRequestId) ||
+        current.stopRecoveryClaimIds.containsKey(stopRequestId);
+    if (!hadPending) return false;
+    _sessionDrafts[key] = current.copyWith(
+      pendingStopRecoveryIds: {...current.pendingStopRecoveryIds}..remove(stopRequestId),
+      stopRecoveryOwnerTokens: {...current.stopRecoveryOwnerTokens}..remove(stopRequestId),
+      stopRecoveryClaimIds: {...current.stopRecoveryClaimIds}..remove(stopRequestId),
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _notify();
+    return true;
+  }
+
+  /// Removes one restored file the user explicitly discarded.
+  bool removeRecoveredAttachment(
+    String deviceId,
+    String sessionId,
+    String attachmentId,
+  ) {
+    final key = DeviceConversationCacheSnapshot.sessionDraftKey(deviceId, sessionId);
+    final current = _sessionDrafts[key];
+    if (current == null) return false;
+    final remaining = current.recoveredAttachments
+        .where((attachment) => attachment.attachmentId != attachmentId)
+        .toList(growable: false);
+    if (remaining.length == current.recoveredAttachments.length) return false;
+    _sessionDrafts[key] = current.copyWith(
+      recoveredAttachments: remaining,
       updatedAt: DateTime.now().toUtc(),
     );
     _notify();
