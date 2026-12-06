@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../core/models/message.dart';
@@ -133,21 +134,12 @@ class SessionMessageRepository {
       alignedLength++;
     }
     if (alignedLength < existing.length) {
-      final replacementIds = <String>{
-        for (final message in assigned.skip(alignedLength))
-          MessageHistoryIdentity.read(message).messageId,
-      };
-      if (existing
-          .skip(alignedLength)
-          .any(
-            (row) => !replacementIds.contains(
-              MessageHistoryIdentity.read(row.message).messageId,
-            ),
-          )) {
-        // Displayed rows disappeared: a rewind, a delete, or a visible
-        // compaction that dropped or merged durable rows.
-        rewritesDisplayedRows = true;
-      }
+      // Every active row from the divergence onward is deleted and re-inserted
+      // with a new `messages.id`, even when the same `message_id`s survive (a
+      // healed tool result inserted mid-history keeps every surviving identity).
+      // That id is the ordering, pagination, and cursor-boundary key, so the
+      // displayed history was rewritten whether or not an identity disappeared.
+      rewritesDisplayedRows = true;
       // Exactly the active rows being replaced: `existing` is the ordered
       // active set, so every active row from the divergence onward.
       db.execute(
@@ -256,11 +248,37 @@ class SessionMessageRepository {
     String? cursor,
     int? anchorRowId,
     int maxPersistedBytes = defaultSessionHistoryPageBytes,
+    @visibleForTesting void Function()? debugBeforeGenerationRead,
   }) {
     if (limit <= 0 || limit > maxSessionHistoryPageSize) {
       throw RangeError.range(limit, 1, maxSessionHistoryPageSize, 'limit');
     }
+    // One read snapshot: the rows, the revision, and the generation token that
+    // describes them are all observed at the same durable state. A write that
+    // commits between two statements is therefore either fully before or fully
+    // after this page, so a page can never describe rows from one state with a
+    // token from the next.
+    return SqliteTransaction.readSnapshot(
+      _db,
+      () => _readPersistedMessagePage(
+        sessionId,
+        limit: limit,
+        cursor: cursor,
+        anchorRowId: anchorRowId,
+        maxPersistedBytes: maxPersistedBytes,
+        debugBeforeGenerationRead: debugBeforeGenerationRead,
+      ),
+    );
+  }
 
+  SessionHistoryPage _readPersistedMessagePage(
+    String sessionId, {
+    required int limit,
+    required String? cursor,
+    required int? anchorRowId,
+    required int maxPersistedBytes,
+    void Function()? debugBeforeGenerationRead,
+  }) {
     final revisionRows = _db.select(
       'SELECT history_revision FROM sessions WHERE session_id = ?',
       [sessionId],
@@ -414,9 +432,12 @@ class SessionMessageRepository {
       hasNewer: hasNewer,
       nextNewerCursor: nextNewerCursor,
       historyRevision: historyRevision,
-      // Read after the rows, so a generation observed here is never older than
-      // the rows it describes.
-      displayedHistoryGeneration: _displayedHistoryGeneration(sessionId),
+      // Read inside the same snapshot as the rows, so a generation observed here
+      // describes exactly the rows this page carries.
+      displayedHistoryGeneration: _displayedHistoryGeneration(
+        sessionId,
+        debugBeforeGenerationRead: debugBeforeGenerationRead,
+      ),
       persistedBytes: persistedBytes,
       followingMessage: newest == null
           ? null
@@ -424,8 +445,13 @@ class SessionMessageRepository {
     );
   }
 
-  int _displayedHistoryGeneration(String sessionId) =>
-      DisplayedHistoryGeneration.read(_db, sessionId) ?? 0;
+  int _displayedHistoryGeneration(
+    String sessionId, {
+    void Function()? debugBeforeGenerationRead,
+  }) {
+    debugBeforeGenerationRead?.call();
+    return DisplayedHistoryGeneration.read(_db, sessionId) ?? 0;
+  }
 
   Message? _firstActiveMessageAfter(String sessionId, int rowId) {
     final rows = _db.select(

@@ -60,6 +60,15 @@ class SqliteTransaction {
     run<void>(db, action, immediate: immediate);
   }
 
+  /// Runs [read] as one durable read snapshot.
+  ///
+  /// SQLite opens the read transaction at the callback's first statement and
+  /// keeps it until the commit, so every statement a read issues observes the
+  /// same state even when another connection commits in between (WAL keeps the
+  /// writer running while this snapshot stays open). Callers use this to keep a
+  /// page's rows and the token that describes them from two different states.
+  static T readSnapshot<T>(Database db, T Function() read) => run<T>(db, read);
+
   static Object? _invoke(Function action) => action();
 
   /// Ends the enclosing [run] transaction without committing and returns
