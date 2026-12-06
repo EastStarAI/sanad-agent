@@ -101,6 +101,12 @@ description: "QA scenarios for persistent conversation snapshots, draft acceptan
 | Switch session/device during request | Late command and Cubit generations are ignored; no foreign timeline mutation appears. |
 | Restore an old saved viewport event | Client sends only an Agent-issued `history:<session>:...` `anchor_event_id`; the bounded page begins at that row, includes newer context, and aligns the event near the visible top. An oldest-row anchor must not collapse the timeline to one message. |
 | Navigate away after exhausting older history, then return | The Client restores the fully loaded in-memory timeline, reconciles the authoritative tail by event id, and permits scrolling from the first message through the newest message without another anchor/tail race. |
+| Reconnect or foreground resume with many loaded pages | The shared reconcile keeps every already-loaded page, keeps the oldest event id, and keeps the older cursor byte-identical; the new tip row appears exactly once and a following scroll-up fetches the next older page from that cursor with no duplicate id. Newer history stays exhausted, and `hasOlderHistory` matches the store. |
+| Reconnect whose authoritative tail does not prove the loaded window (mid-slice view, genuine gap, or a compaction row the window never saw) | The Client adopts the authoritative page as before, never splices the retained rows into the gap, and leaves no stale row below the new tip. |
+| Reconnect after durable rows were rewritten but the window still overlaps | The Agent reports a changed `displayed_history_generation`, so the Client replaces the window instead of merging rows the rewrite invalidated; no duplicate or resurrected row appears. |
+| Reconnect where the loaded window and the page share no row | The Client repairs the gap with at most four consecutive page requests; a page that then touches the window merges, an exhausted repair adopts the page, and the older cursor stays valid for a following scroll-up. |
+| Reconnect against a daemon that sends no generation | The Client anchors a `history` probe on its retained oldest row: a coherent answer merges, a refusal adopts the page, and no answer keeps the retained window until the next reconnect. |
+| Restart the daemon between a save and the next reconnect | The generation is unchanged by the restart, so an unchanged window still merges and a rewritten one still replaces. |
 | Restore an anchor with more than one forward page | Short content auto-fills newer pages; otherwise downward intent prefetches one newer cursor at a time before the loaded edge. Tool uses split from terminal rows only transiently and reconcile when the next bounded page arrives. |
 | Transient or legacy display anchor | `user_req_*`, model-step, live-event, and group ids are never sent to history lookup; Client replaces a stored legacy value with the nearest loaded `history:<session>:...` event. |
 | Missing/deleted/compacted durable anchor | Agent returns `anchor_not_found`; Client retains the newest tail without repeated requests. |
@@ -120,5 +126,8 @@ description: "QA scenarios for persistent conversation snapshots, draft acceptan
 | Agent keyset/cursor/anchor/10k bounds | `agent/test/evolution/session_history_pagination_test.dart` |
 | Canonical fan-out and compaction page placement | `agent/test/interfaces/sanad_bridge_test.dart`, `agent/test/interfaces/compaction_history_parity_test.dart` |
 | Client coalescing/merge/failure/stale generation | `client/test/unit/services/device_conversation_commands_test.dart`, `client/test/unit/bloc/session_cubit_test.dart` |
+| Resume/reconnect tail reconcile: window, cursor, fallbacks, compaction, live tail row | `client/test/unit/services/conversation_history_reconcile_test.dart` |
+| Displayed-history generation law: earlier-row rewrite, append, newest-row-only rewrite, dropped rows, restart | `agent/test/evolution/displayed_history_generation_test.dart` |
+| Pagination mirrors recomputed from a store publication | `client/test/unit/bloc/session_messages_cubit_history_flags_test.dart` |
 | Pixel anchoring, auto-fill, manual action, saved anchor | `client/test/widget/brain_activity_view_scroll_test.dart` |
 | Spawned-daemon local socket pagination | `client/e2e_test/local_dual_connection_e2e_test.dart` |
