@@ -279,7 +279,7 @@ void main() {
     });
   });
 
-  group('unversioned daemon (mixed versions)', () {
+  group('unproven window revalidation (mixed versions)', () {
     Future<void> loadVersionlessWindow() async {
       final tail = commands.loadSessionHistory('session-1');
       answer(
@@ -300,7 +300,7 @@ void main() {
       expect(store.currentMessages, hasLength(300));
     }
 
-    test('revalidates the oldest displayed row before keeping the window', () async {
+    test('upgrades a restored window only from a matching authoritative range', () async {
       await loadVersionlessWindow();
 
       final request = commands.loadSessionHistory(
@@ -308,27 +308,75 @@ void main() {
         intent: HistoryHydrationIntent.reconcileTail,
       );
       answer(
-        rows: [for (var id = 202; id <= 300; id++) _historyRow(id), _historyRow(301)],
+        rows: [
+          for (var id = 202; id <= 300; id++) _historyRow(id),
+          _historyRow(301),
+        ],
         hasMore: true,
         nextCursor: 'cursor-202',
-        generation: null,
+        generation: 3,
       );
       await Future<void>.delayed(Duration.zero);
-      expect(socket.capturedCommands.last['payload']['anchor_event_id'], _historyEventId(1));
+
+      // The window was restored from disk, so it carries no generation. Identity
+      // overlap alone cannot prove it: the daemon's bounded range from the
+      // oldest displayed row must report the same generation and reach the merge
+      // boundary.
+      expect(
+        socket.capturedCommands.last['payload']['anchor_event_id'],
+        _historyEventId(1),
+      );
       answer(
         rows: [for (var id = 1; id <= 100; id++) _historyRow(id)],
         hasMore: true,
         nextCursor: 'cursor-1',
-        generation: null,
+        hasNewer: true,
+        nextNewerCursor: 'newer-100',
+        generation: 3,
+      );
+      await Future<void>.delayed(Duration.zero);
+      answer(
+        rows: [for (var id = 101; id <= 200; id++) _historyRow(id)],
+        hasNewer: true,
+        nextNewerCursor: 'newer-200',
+        generation: 3,
+      );
+      await Future<void>.delayed(Duration.zero);
+      answer(
+        rows: [for (var id = 201; id <= 300; id++) _historyRow(id)],
+        generation: 3,
       );
       await request;
 
       expect(store.currentMessages, hasLength(301));
       expect(store.currentMessages.first.id, _historyEventId(1));
-      expect(store.displayedHistoryGeneration, isNull);
+      expect(store.currentMessages.last.id, _historyEventId(301));
+      expect(store.displayedHistoryGeneration, 3);
+
+      // Proven once, the window carries the daemon's generation, so the next
+      // reconnect compares generations and needs no range read at all.
+      final issuedBefore = socket.capturedCommands.length;
+      final second = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      answer(
+        rows: [
+          for (var id = 202; id <= 300; id++) _historyRow(id),
+          _historyRow(301),
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-202',
+        generation: 3,
+      );
+      await second;
+
+      expect(socket.capturedCommands.length - issuedBefore, 1);
+      expect(store.currentMessages, hasLength(301));
+      expect(store.displayedHistoryGeneration, 3);
     });
 
-    test('resets when revalidation refuses the oldest displayed row', () async {
+    test('adopts the page when the range reports another generation', () async {
       await loadVersionlessWindow();
 
       final request = commands.loadSessionHistory(
@@ -339,7 +387,36 @@ void main() {
         rows: [for (var id = 202; id <= 300; id++) _historyRow(id)],
         hasMore: true,
         nextCursor: 'cursor-202',
-        generation: null,
+        generation: 3,
+      );
+      await Future<void>.delayed(Duration.zero);
+      // The range was read after another rewrite, so it cannot prove the window
+      // at the page's generation.
+      answer(
+        rows: [for (var id = 1; id <= 100; id++) _historyRow(id)],
+        hasNewer: true,
+        nextNewerCursor: 'newer-100',
+        generation: 4,
+      );
+      await request;
+
+      expect(store.currentMessages, hasLength(99));
+      expect(store.currentMessages.first.id, _historyEventId(202));
+      expect(store.displayedHistoryGeneration, 3);
+    });
+
+    test('adopts the page when the range refuses the oldest row', () async {
+      await loadVersionlessWindow();
+
+      final request = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      answer(
+        rows: [for (var id = 202; id <= 300; id++) _historyRow(id)],
+        hasMore: true,
+        nextCursor: 'cursor-202',
+        generation: 3,
       );
       await Future<void>.delayed(Duration.zero);
       final probe = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
@@ -358,7 +435,7 @@ void main() {
       expect(store.currentMessages.first.id, _historyEventId(202));
     });
 
-    test('keeps the window when revalidation cannot answer', () async {
+    test('holds the displayed window while the range read is pending', () async {
       await loadVersionlessWindow();
 
       final request = commands.loadSessionHistory(
@@ -369,16 +446,21 @@ void main() {
         rows: [for (var id = 202; id <= 300; id++) _historyRow(id)],
         hasMore: true,
         nextCursor: 'cursor-202',
-        generation: null,
+        generation: 3,
       );
       await Future<void>.delayed(Duration.zero);
 
-      // The anchor probe is never answered: an unanswered read is not evidence
-      // that anything changed, so the window must survive.
-      await request.timeout(const Duration(milliseconds: 50), onTimeout: () => store.currentMessages);
+      // The range read is still in flight, so nothing is merged or promoted: the
+      // window keeps its previous untagged state. The transport's own timeout
+      // resolves `null` to the authoritative page.
+      await request.timeout(
+        const Duration(milliseconds: 50),
+        onTimeout: () => store.currentMessages,
+      );
 
       expect(store.currentMessages, hasLength(300));
       expect(store.currentMessages.first.id, _historyEventId(1));
+      expect(store.displayedHistoryGeneration, isNull);
     });
 
     test('adopts the page when the oldest displayed row has no durable anchor', () async {
@@ -405,25 +487,94 @@ void main() {
         ],
         hasMore: true,
         nextCursor: 'cursor-202',
-        generation: null,
+        generation: 3,
       );
 
-      // No probe is possible, so the window is limited to what the page proves:
-      // the page's durable tip is installed instead of being dropped with the
-      // unverifiable prefix.
+      // Nothing can prove the window, so the coherent authoritative page replaces
+      // it: no unverified older row survives under any generation.
       expect(
         socket.capturedCommands.where(
           (command) => (command['payload'] as Map).containsKey('anchor_event_id'),
         ),
         isEmpty,
       );
-      expect(store.currentMessages, hasLength(301));
-      expect(store.currentMessages.first.id, 'evt-local-1');
+      expect(store.currentMessages, hasLength(100));
+      expect(store.currentMessages.first.id, _historyEventId(202));
       expect(store.currentMessages.last.id, _historyEventId(301));
-      expect(
-        store.currentMessages.where((event) => event.id == _historyEventId(301)),
-        hasLength(1),
+      expect(store.displayedHistoryGeneration, 3);
+    });
+
+    test('adopts the page when no side publishes a generation', () async {
+      await loadVersionlessWindow();
+
+      final issuedBefore = socket.capturedCommands.length;
+      await reconcile(
+        rows: [for (var id = 202; id <= 300; id++) _historyRow(id)],
+        hasMore: true,
+        nextCursor: 'cursor-202',
+        generation: null,
       );
+
+      // The peer served no provenance at all, so there is nothing to compare and
+      // the window is not kept on identity overlap.
+      expect(
+        socket.capturedCommands.length - issuedBefore,
+        1,
+      );
+      expect(store.currentMessages, hasLength(99));
+      expect(store.currentMessages.first.id, _historyEventId(202));
+      expect(store.displayedHistoryGeneration, isNull);
+    });
+
+    test('a rewritten boundary row adopts the page so no cursor stays stuck', () async {
+      // A restored window whose oldest row was rewritten in place: the row id
+      // survives, so the anchor and the ordered overlap still resolve, but the
+      // cursor fingerprint the daemon validates no longer matches that row and the
+      // page does not cover it.
+      final tail = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [_historyRow(1), _historyRow(2), _historyRow(3)],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+        generation: null,
+      );
+      await tail;
+      expect(store.displayedHistoryGeneration, isNull);
+
+      final request = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      answer(
+        rows: [_historyRow(2), _historyRow(3), _historyRow(4)],
+        hasMore: true,
+        nextCursor: 'cursor-2',
+        generation: 2,
+      );
+      await Future<void>.delayed(Duration.zero);
+      answer(
+        rows: [
+          {..._historyRow(1), 'content': 'rewritten 1'},
+          _historyRow(2),
+          _historyRow(3),
+        ],
+        generation: 2,
+      );
+      await request;
+
+      expect(store.currentMessages, hasLength(3));
+      expect(store.currentMessages.first.id, _historyEventId(2));
+      expect(store.currentMessages.last.id, _historyEventId(4));
+      expect(store.historyNextCursor, 'cursor-2');
+      expect(store.displayedHistoryGeneration, 2);
+
+      // Paging continues from the page's own cursor, so the rewrite cannot leave
+      // an older request bound to a boundary the daemon would refuse.
+      final older = commands.loadOlderSessionHistory('session-1');
+      expect(socket.capturedCommands.last['payload']['cursor'], 'cursor-2');
+      answer(rows: [_historyRow(1)]);
+      await older;
+      expect(store.currentMessages.first.id, _historyEventId(1));
     });
   });
 

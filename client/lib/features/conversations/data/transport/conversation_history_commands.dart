@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
@@ -39,6 +41,9 @@ class ConversationHistoryCommands {
   /// past the retained tip. Bounded because each page is a real transport read;
   /// exceeding it resets instead of showing a hole.
   static const int _maxGapRepairPages = 4;
+
+  /// Upper bound on the authoritative pages one unproven window may revalidate.
+  static const int _maxProvenancePages = 4;
 
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
@@ -290,68 +295,118 @@ class ConversationHistoryCommands {
     return _revalidateRetainedTail(
       sessionId: sessionId,
       retained: retained,
-      merged: merged,
-      page: page,
+      page: repaired,
       generation: generation,
     );
   }
 
-  /// Re-proves an unversioned retained window with one supported history read.
+  /// Proves an unversioned retained window from the daemon's own rows.
   ///
-  /// The read is anchored at the oldest displayed row, so its answer proves that
-  /// row still exists and that the daemon's rows from there still match the
-  /// retained prefix in order. A refusal resets, and a window whose oldest row is
-  /// not an Agent-issued row cannot be probed at all: it is limited to what the
-  /// page itself proves. Only an unanswered read keeps the window, because an
-  /// unanswered request is not evidence that anything changed.
+  /// A retained window whose generation is unknown can never be upgraded by
+  /// identity overlap alone: matching ids prove existence and order, not
+  /// content. It is proven only by a bounded authoritative range read that
+  /// starts at the oldest displayed row, every page of which reports the same
+  /// generation as the reconcile page and which reaches far enough forward to
+  /// cover every retained row the merge would keep. That range's rows become the
+  /// displayed prefix, so the window carries no content the daemon did not just
+  /// serve.
+  ///
+  /// Every unproven outcome — no generation on either side, no durable anchor, a
+  /// refused or unanswered read, a different generation, insufficient coverage,
+  /// a compaction row the window never saw, or a rewritten boundary row whose
+  /// cursor fingerprint would no longer match — returns the coherent
+  /// authoritative page instead of keeping unverified rows.
   Future<_HistorySlice> _revalidateRetainedTail({
     required String sessionId,
     required _HistorySlice retained,
-    required _HistorySlice merged,
     required _HistorySlice page,
     required int generation,
   }) async {
+    final pageGeneration = page.displayedHistoryGeneration;
     final anchorEventId = retained.events.first.eventId;
-    if (anchorEventId == null || !anchorEventId.startsWith('history:')) {
-      // The oldest displayed row is an optimistic or live event with no durable
-      // position, so there is nothing to revalidate against. Keep only what the
-      // page proves: `merged` is page-authoritative on every overlapping row and
-      // installs the page's durable tip, cursors, and generation, instead of
-      // keeping an unverifiable prefix and dropping rows the page just delivered.
-      return merged;
-    }
-
-    Map<String, dynamic>? result;
-    try {
-      result = await _requestHistoryPage(
-        sessionId: sessionId,
-        anchorEventId: anchorEventId,
-      );
-    } catch (error, stackTrace) {
-      _logger.warning(
-        'History revalidation failed phase=anchor_probe session_id=$sessionId',
-        error,
-        stackTrace,
-      );
-      result = null;
-    }
-    if (_hydrationIsStale(generation, sessionId)) return _captureHistorySlice();
-    if (result == null) return retained;
-    if (responseError(result) != null) return page;
-
-    final payload = Map<String, dynamic>.from(result['payload'] as Map? ?? {});
-    final probeRows = _mapper.mapHistory(payload['messages'] as List? ?? const []);
-    if (probeRows.isEmpty) return retained;
-    if (_introducesCompactionLifecycle(probeRows, retained.events)) return page;
-    if (CanonicalTimelineReconciler.proveOrderedOverlap(
-          retained.events,
-          probeRows,
-        ) ==
-        null) {
+    if (pageGeneration == null ||
+        anchorEventId == null ||
+        !anchorEventId.startsWith('history:')) {
+      // Nothing the daemon served can prove these rows.
       return page;
     }
-    return merged;
+    final pageOverlap = CanonicalTimelineReconciler.proveOrderedOverlap(
+      retained.events,
+      page.events,
+    );
+    if (pageOverlap == null) return page;
+    final mergeBoundary = pageOverlap.lastRetainedIndex;
+
+    var rangeRows = const <CanonicalEvent>[];
+    var covered = -1;
+    String? cursor;
+    for (var attempt = 0; attempt <= _maxProvenancePages; attempt++) {
+      final Map<String, dynamic>? result;
+      try {
+        result = attempt == 0
+            ? await _requestHistoryPage(
+                sessionId: sessionId,
+                anchorEventId: anchorEventId,
+              )
+            : await _requestHistoryPage(sessionId: sessionId, cursor: cursor);
+      } catch (error, stackTrace) {
+        _logger.warning(
+          'History revalidation failed phase=anchor_probe session_id=$sessionId',
+          error,
+          stackTrace,
+        );
+        return page;
+      }
+      if (_hydrationIsStale(generation, sessionId)) {
+        return _captureHistorySlice();
+      }
+      if (result == null || responseError(result) != null) return page;
+      final payload = Map<String, dynamic>.from(result['payload'] as Map? ?? {});
+      if (_displayedHistoryGenerationOf(payload) != pageGeneration) return page;
+      final rows = _mapper.mapHistory(
+        payload['messages'] as List? ?? const [],
+      );
+      if (rows.isEmpty) return page;
+      rangeRows = CanonicalTimelineReconciler.fold(
+        [...rangeRows, ...rows],
+        allowLegacyUserFallback: true,
+      );
+      final rangeOverlap = CanonicalTimelineReconciler.proveOrderedOverlap(
+        retained.events,
+        rangeRows,
+      );
+      if (rangeOverlap == null) return page;
+      covered = rangeOverlap.lastRetainedIndex;
+      if (covered >= mergeBoundary) break;
+      final nextCursor = payload['next_newer_cursor']?.toString();
+      if (payload['has_newer'] != true || nextCursor == null) return page;
+      cursor = nextCursor;
+    }
+    if (covered < mergeBoundary) return page;
+    if (_introducesCompactionLifecycle(rangeRows, retained.events)) return page;
+    // The retained older cursor is only reusable while the row it points at is
+    // unchanged: a rewrite that edited that row in place keeps its row id but
+    // changes the fingerprint the daemon validates.
+    if (!_sameDurableRow(retained.events.first, rangeRows.first)) return page;
+
+    final proven = (
+      events: [
+        ...rangeRows,
+        ...retained.events.skip(covered + 1),
+      ],
+      hasMore: retained.hasMore,
+      nextCursor: retained.nextCursor,
+      hasNewer: page.hasNewer,
+      nextNewerCursor: page.nextNewerCursor,
+      displayedHistoryGeneration: pageGeneration,
+    );
+    return _mergeProvenTail(retained: proven, page: page) ?? page;
   }
+
+  /// True when two canonical events describe the same durable row content.
+  bool _sameDurableRow(CanonicalEvent retained, CanonicalEvent authoritative) =>
+      retained.text == authoritative.text &&
+      jsonEncode(retained.metadata) == jsonEncode(authoritative.metadata);
 
   /// Bridges a page that slid past the retained tip by appends only.
   ///
