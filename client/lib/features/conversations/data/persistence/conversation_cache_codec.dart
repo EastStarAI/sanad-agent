@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/features/conversations/domain/models/cached_workspace_section.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_resource_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_section_page.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
@@ -17,7 +18,7 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 /// (treated as empty) rather than crashing. Forward-only migrations can be
 /// added here as the schema evolves.
 class ConversationCacheCodec {
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
   static const int maxPersistedSessionsPerSection = 50;
 
   const ConversationCacheCodec();
@@ -312,6 +313,9 @@ class ConversationCacheCodec {
     'pendingStopRecoveryIds': d.pendingStopRecoveryIds.toList(growable: false),
     'stopRecoveryClaimIds': d.stopRecoveryClaimIds,
     'stopRecoveryOwnerTokens': d.stopRecoveryOwnerTokens,
+    'recoveredAttachments': d.recoveredAttachments
+        .map((attachment) => attachment.toJson())
+        .toList(growable: false),
     'updatedAt': d.updatedAt.toIso8601String(),
   };
 
@@ -337,6 +341,10 @@ class ConversationCacheCodec {
       stopRecoveryOwnerTokens: (json['stopRecoveryOwnerTokens'] as Map? ?? const {}).map(
         (key, value) => MapEntry(key.toString(), value.toString()),
       ),
+      recoveredAttachments: (json['recoveredAttachments'] as List? ?? const [])
+          .map(RecoveredDraftAttachment.tryParse)
+          .whereType<RecoveredDraftAttachment>()
+          .toList(growable: false),
       updatedAt: _parseDate(json['updatedAt']) ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
