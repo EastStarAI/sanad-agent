@@ -191,6 +191,46 @@ void main() {
       expect(store.displayedHistoryGeneration, 0);
     });
 
+    test('a bridged gap whose pages disagree on the generation resets', () async {
+      await loadWindow();
+
+      final request = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      answer(
+        rows: [for (var id = 401; id <= 500; id++) _row(id)],
+        hasMore: true,
+        nextCursor: 'cursor-401',
+        generation: 0,
+      );
+      await Future<void>.delayed(Duration.zero);
+      answer(
+        rows: [for (var id = 301; id <= 400; id++) _row(id)],
+        hasMore: true,
+        nextCursor: 'cursor-301',
+        generation: 0,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // A rewrite commits between the tail read and this bridge, so the slice
+      // that finally touches the retained window describes a different state.
+      // Folding it in would label mixed rows with the tail page's generation.
+      answer(
+        rows: [for (var id = 201; id <= 300; id++) _row(id)],
+        hasMore: true,
+        nextCursor: 'cursor-201',
+        generation: 1,
+      );
+      await request;
+
+      expect(store.currentMessages, hasLength(100));
+      expect(store.currentMessages.first.id, 'evt-401');
+      expect(store.currentMessages.last.id, 'evt-500');
+      expect(store.historyNextCursor, 'cursor-401');
+      expect(store.displayedHistoryGeneration, 0);
+    });
+
     test('a gap past the repair bound resets instead of showing a hole', () async {
       await loadWindow();
 
@@ -339,6 +379,51 @@ void main() {
 
       expect(store.currentMessages, hasLength(300));
       expect(store.currentMessages.first.id, _historyEventId(1));
+    });
+
+    test('adopts the page when the oldest displayed row has no durable anchor', () async {
+      // A foreground resume can land while the oldest visible row is still an
+      // optimistic event, so the retained window has no Agent-issued anchor to
+      // probe.
+      final tail = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [
+          _localRow(1),
+          for (var id = 2; id <= 300; id++) _historyRow(id),
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-local',
+        generation: null,
+      );
+      await tail;
+      expect(store.currentMessages.first.id, 'evt-local-1');
+
+      await reconcile(
+        rows: [
+          for (var id = 202; id <= 300; id++) _historyRow(id),
+          _historyRow(301),
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-202',
+        generation: null,
+      );
+
+      // No probe is possible, so the window is limited to what the page proves:
+      // the page's durable tip is installed instead of being dropped with the
+      // unverifiable prefix.
+      expect(
+        socket.capturedCommands.where(
+          (command) => (command['payload'] as Map).containsKey('anchor_event_id'),
+        ),
+        isEmpty,
+      );
+      expect(store.currentMessages, hasLength(301));
+      expect(store.currentMessages.first.id, 'evt-local-1');
+      expect(store.currentMessages.last.id, _historyEventId(301));
+      expect(
+        store.currentMessages.where((event) => event.id == _historyEventId(301)),
+        hasLength(1),
+      );
     });
   });
 
@@ -582,6 +667,17 @@ Map<String, dynamic> _historyRow(int id) => {
   'sender': 'user',
   'type': 'user_message',
   'content': 'message $id',
+  'created_at': '2026-01-01T00:00:00.000Z',
+  'session_id': 'session-1',
+};
+
+Map<String, dynamic> _localRow(int id) => {
+  'id': 'evt-local-$id',
+  'event_id': 'evt-local-$id',
+  'message_id': 'msg-local-$id',
+  'sender': 'user',
+  'type': 'user_message',
+  'content': 'optimistic $id',
   'created_at': '2026-01-01T00:00:00.000Z',
   'session_id': 'session-1',
 };

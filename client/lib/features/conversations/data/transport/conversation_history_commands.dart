@@ -300,8 +300,10 @@ class ConversationHistoryCommands {
   ///
   /// The read is anchored at the oldest displayed row, so its answer proves that
   /// row still exists and that the daemon's rows from there still match the
-  /// retained prefix in order. A refusal resets; an inconclusive read keeps the
-  /// window, because an unanswered request is not evidence that anything changed.
+  /// retained prefix in order. A refusal resets, and a window whose oldest row is
+  /// not an Agent-issued row cannot be probed at all: it is limited to what the
+  /// page itself proves. Only an unanswered read keeps the window, because an
+  /// unanswered request is not evidence that anything changed.
   Future<_HistorySlice> _revalidateRetainedTail({
     required String sessionId,
     required _HistorySlice retained,
@@ -311,9 +313,12 @@ class ConversationHistoryCommands {
   }) async {
     final anchorEventId = retained.events.first.eventId;
     if (anchorEventId == null || !anchorEventId.startsWith('history:')) {
-      // No Agent-issued anchor to revalidate against: keep what is shown rather
-      // than clearing on a guess.
-      return retained;
+      // The oldest displayed row is an optimistic or live event with no durable
+      // position, so there is nothing to revalidate against. Keep only what the
+      // page proves: `merged` is page-authoritative on every overlapping row and
+      // installs the page's durable tip, cursors, and generation, instead of
+      // keeping an unverifiable prefix and dropping rows the page just delivered.
+      return merged;
     }
 
     Map<String, dynamic>? result;
@@ -339,8 +344,8 @@ class ConversationHistoryCommands {
     if (probeRows.isEmpty) return retained;
     if (_introducesCompactionLifecycle(probeRows, retained.events)) return page;
     if (CanonicalTimelineReconciler.proveOrderedOverlap(
-          probeRows,
           retained.events,
+          probeRows,
         ) ==
         null) {
       return page;
@@ -351,8 +356,11 @@ class ConversationHistoryCommands {
   /// Bridges a page that slid past the retained tip by appends only.
   ///
   /// This is only legal while both sides carry the same non-null generation,
-  /// because that proves the missing rows are appends and not deletions. A
-  /// refusal, a failed read, or exceeding the page bound resets instead of
+  /// because that proves the missing rows are appends and not deletions, and
+  /// every bridged slice must carry that same generation too: a rewrite that
+  /// commits between two reads would otherwise be folded into a window this
+  /// method labels with the tail page's generation. A refusal, a failed read, a
+  /// generation that moved, or exceeding the page bound resets instead of
   /// showing a hole.
   Future<_HistorySlice> _repairTailGap({
     required String sessionId,
@@ -383,6 +391,9 @@ class ConversationHistoryCommands {
         generation: generation,
       );
       if (older == null) return page;
+      if (older.displayedHistoryGeneration != repaired.displayedHistoryGeneration) {
+        return page;
+      }
       repaired = (
         events: CanonicalTimelineReconciler.fold(
           [...older.events, ...repaired.events],
