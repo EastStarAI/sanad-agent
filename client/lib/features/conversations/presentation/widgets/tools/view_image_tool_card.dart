@@ -7,6 +7,8 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/media_failure_surface.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Reusable card widget for presenting image media results (view_image and
 /// media-bearing system_screenshot).
@@ -38,6 +40,10 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
   ViewImageMediaLoad? _load;
   LightboxImage? _lightboxImage;
 
+  /// Why this row has no load at all, so a permanent condition is stated as
+  /// such instead of being reported like a transport failure.
+  MediaLoadFailure? _blocked;
+
   @override
   void initState() {
     super.initState();
@@ -64,9 +70,18 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
   void _startLoad() {
     _load = null;
     _lightboxImage = null;
+    _blocked = null;
     final media = widget.event.viewImageMedia;
     final sessionId = widget.event.sessionId ?? '';
-    if (media == null || !media.isAvailable || sessionId.isEmpty) return;
+    if (media == null || sessionId.isEmpty) {
+      _blocked = MediaLoadFailure.unavailable;
+      return;
+    }
+    if (!media.isAvailable) {
+      // The descriptor is the authoritative statement that the media is gone.
+      _blocked = MediaLoadFailure.permanentlyMissing;
+      return;
+    }
     final loader = widget.loader ?? ViewImageMediaRepository.local();
     final load = loader.load(media: media, sessionId: sessionId);
     _load = load;
@@ -77,6 +92,25 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
     );
     _register();
   }
+
+  /// Re-runs hydration after a temporary failure. The retry is user-initiated
+  /// and goes through the same loader, so it is admitted like any other load.
+  void _retry() {
+    if (!mounted) return;
+    _unregister(widget.lightboxGroup, widget.event.id);
+    _load?.cancel();
+    setState(_startLoad);
+  }
+
+  Widget _failureSurface(BuildContext context, MediaLoadFailure failure) => switch (failure) {
+    MediaLoadFailure.temporarilyUnavailable => TemporaryMediaSurface(
+      message: AppLocalizations.of(context)!.mediaImageTemporaryFailure,
+      retryKey: const Key('view_image_retry'),
+      onRetry: _retry,
+    ),
+    MediaLoadFailure.permanentlyMissing => const UnavailableViewImage(permanentlyMissing: true),
+    MediaLoadFailure.unavailable => const UnavailableViewImage(),
+  };
 
   void _register() {
     final image = _lightboxImage;
@@ -185,13 +219,14 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
 
   Widget _buildMediaContent(BuildContext context, ViewImageMedia media) {
     final load = _load;
-    if (load == null) return const UnavailableViewImage();
+    if (load == null) return _failureSurface(context, _blocked ?? MediaLoadFailure.unavailable);
 
     return FutureBuilder<Uint8List>(
       future: load.bytes,
       initialData: load.cachedBytes,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return const UnavailableViewImage();
+        final error = snapshot.error;
+        if (error != null) return _failureSurface(context, classifyMediaLoadFailure(error));
         final bytes = snapshot.data;
         if (bytes == null) {
           return const SizedBox(
@@ -285,20 +320,27 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
 }
 
 class UnavailableViewImage extends StatelessWidget {
-  const UnavailableViewImage({super.key});
+  const UnavailableViewImage({super.key, this.permanentlyMissing = false});
+
+  /// States a known permanent absence instead of a generic unavailable answer.
+  final bool permanentlyMissing;
 
   @override
-  Widget build(BuildContext context) => Container(
-    key: const Key('view_image_unavailable'),
-    constraints: const BoxConstraints(minHeight: 96),
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Semantics(
-      label: 'View Image unavailable',
-      child: const Text('Image unavailable'),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final label = permanentlyMissing ? l10n.mediaImageNoLongerAvailable : l10n.mediaImageUnavailable;
+    return Container(
+      key: Key(permanentlyMissing ? 'view_image_no_longer_available' : 'view_image_unavailable'),
+      constraints: const BoxConstraints(minHeight: 96),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Semantics(
+        label: label,
+        child: Text(label),
+      ),
+    );
+  }
 }
