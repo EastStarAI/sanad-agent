@@ -42,7 +42,8 @@ class ConversationHistoryCommands {
   /// exceeding it resets instead of showing a hole.
   static const int _maxGapRepairPages = 4;
 
-  /// Upper bound on the authoritative pages one unproven window may revalidate.
+  /// Total authoritative reads one unproven window may spend proving itself:
+  /// the anchored range read plus three forward pages.
   static const int _maxProvenancePages = 4;
 
   final ConversationCommandGateway _gateway;
@@ -340,7 +341,7 @@ class ConversationHistoryCommands {
     var rangeRows = const <CanonicalEvent>[];
     var covered = -1;
     String? cursor;
-    for (var attempt = 0; attempt <= _maxProvenancePages; attempt++) {
+    for (var attempt = 0; attempt < _maxProvenancePages; attempt++) {
       final Map<String, dynamic>? result;
       try {
         result = attempt == 0

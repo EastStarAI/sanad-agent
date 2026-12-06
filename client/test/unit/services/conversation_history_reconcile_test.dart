@@ -376,6 +376,68 @@ void main() {
       expect(store.displayedHistoryGeneration, 3);
     });
 
+    test('stops the provenance range at four reads and adopts the page', () async {
+      // A 450-row restored window needs five 100-row reads to cover it, so the
+      // fourth read still leaves the range short of the merge boundary.
+      final tail = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [for (var id = 401; id <= 450; id++) _historyRow(id)],
+        hasMore: true,
+        nextCursor: 'cursor-401',
+        generation: null,
+      );
+      await tail;
+      for (final range in [(301, 400), (201, 300), (101, 200), (1, 100)]) {
+        final older = commands.loadOlderSessionHistory('session-1');
+        answer(
+          rows: [for (var id = range.$1; id <= range.$2; id++) _historyRow(id)],
+          hasMore: range.$1 > 1,
+          nextCursor: range.$1 > 1 ? 'cursor-${range.$1}' : null,
+          generation: null,
+        );
+        await older;
+      }
+      expect(store.currentMessages, hasLength(450));
+      expect(store.currentMessages.first.id, _historyEventId(1));
+
+      final issuedBefore = socket.capturedCommands.length;
+      final request = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      answer(
+        rows: [
+          for (var id = 351; id <= 450; id++) _historyRow(id),
+          _historyRow(451),
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-351',
+        generation: 3,
+      );
+      for (final range in [(1, 100), (101, 200), (201, 300), (301, 400)]) {
+        await Future<void>.delayed(Duration.zero);
+        answer(
+          rows: [for (var id = range.$1; id <= range.$2; id++) _historyRow(id)],
+          hasNewer: true,
+          nextNewerCursor: 'newer-${range.$1}',
+          generation: 3,
+        );
+      }
+
+      // The fifth read is never spent: with the range still short of the merge
+      // boundary the authoritative page replaces the window.
+      await request.timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () => store.currentMessages,
+      );
+
+      // One reconcile read plus exactly four provenance reads.
+      expect(socket.capturedCommands.length - issuedBefore, 5);
+      expect(store.currentMessages, hasLength(101));
+      expect(store.currentMessages.first.id, _historyEventId(351));
+      expect(store.displayedHistoryGeneration, 3);
+    });
+
     test('adopts the page when the range reports another generation', () async {
       await loadVersionlessWindow();
 
