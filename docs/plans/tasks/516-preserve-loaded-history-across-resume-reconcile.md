@@ -187,9 +187,10 @@ a durable token rather than content comparison.
 
 - [x] An unknown prior generation is never upgraded to proven by identity or edge
       overlap. The window is proven only by a bounded authoritative range read
-      (≤ 4 pages) from its oldest displayed row, where every page reports the
-      reconcile page's generation and the range reaches the merge boundary; that
-      range's rows become the displayed prefix.
+      (at most four reads: the anchored one plus three forward) from its oldest
+      displayed row, where every read reports the reconcile page's generation and
+      the range reaches the merge boundary; that range's rows become the displayed
+      prefix.
 - [x] Every unproven case adopts the coherent authoritative page instead of
       keeping unverified rows: no provenance on either side, no Agent-issued
       anchor, a refused or timed-out read, another generation, insufficient
@@ -270,7 +271,9 @@ a durable token rather than content comparison.
 
 Phase 1 and Phase 2 are both implemented and verified in this worktree. The
 residual identity-proof risk from Phase 1 is closed by the rewrite-only
-generation, and the anchored probe covers daemons that do not publish it.
+generation, and a window with no generation of its own is proven only by a
+bounded authoritative range read (at most four reads) that carries the reconcile
+page's generation; every unproven outcome adopts the authoritative page.
 Verification is code-level only: no Client, Agent, runtime, or Home was launched.
 The desktop acceptance run (real daemon restart plus reconnect over a loaded
 window) is staged for the coordinator and is not run from this session.
