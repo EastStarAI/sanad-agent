@@ -7,6 +7,7 @@ import '../../core/models/tool_call.dart';
 import '../compaction/model_context_projection.dart';
 import '../models/session_history_page.dart';
 import 'agent_state_database.dart';
+import 'displayed_history_generation.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
 import 'sqlite_transaction.dart';
@@ -93,20 +94,29 @@ class SessionMessageRepository {
     ];
     MessageHistoryIdentity.requireUniqueMessageIds(assigned);
     var alignedLength = 0;
+    var rewritesDisplayedRows = false;
     final comparableLength = existing.length < assigned.length
         ? existing.length
         : assigned.length;
     while (alignedLength < comparableLength) {
       final existingId = existingIdentities[alignedLength].messageId;
       final replacement = assigned[alignedLength];
+      final replacementIdentity = MessageHistoryIdentity.read(replacement);
       final aligned = existingId.isEmpty
           // A legacy row without durable identity aligns only by position
           // with a message that carried no explicit identity of its own.
           ? MessageHistoryIdentity.read(
               messages[alignedLength],
             ).messageId.isEmpty
-          : existingId == MessageHistoryIdentity.read(replacement).messageId;
+          : existingId == replacementIdentity.messageId;
       if (!aligned) break;
+      if (existingIdentities[alignedLength].historyStatus !=
+              MessageHistoryIdentity.superseded &&
+          replacementIdentity.historyStatus ==
+              MessageHistoryIdentity.superseded) {
+        // A displayed row left the visible set without being deleted.
+        rewritesDisplayedRows = true;
+      }
       final current = existing[alignedLength];
       if (jsonEncode(current.message.toJson()) !=
           jsonEncode(replacement.toJson())) {
@@ -116,10 +126,28 @@ class SessionMessageRepository {
           replacement,
           sqliteId: current.rowId,
         );
+        // Updating the newest displayed row is how a turn stamps its terminal
+        // result; rewriting any earlier row changes history already shown.
+        if (alignedLength != existing.length - 1) rewritesDisplayedRows = true;
       }
       alignedLength++;
     }
     if (alignedLength < existing.length) {
+      final replacementIds = <String>{
+        for (final message in assigned.skip(alignedLength))
+          MessageHistoryIdentity.read(message).messageId,
+      };
+      if (existing
+          .skip(alignedLength)
+          .any(
+            (row) => !replacementIds.contains(
+              MessageHistoryIdentity.read(row.message).messageId,
+            ),
+          )) {
+        // Displayed rows disappeared: a rewind, a delete, or a visible
+        // compaction that dropped or merged durable rows.
+        rewritesDisplayedRows = true;
+      }
       // Exactly the active rows being replaced: `existing` is the ordered
       // active set, so every active row from the divergence onward.
       db.execute(
@@ -135,6 +163,9 @@ class SessionMessageRepository {
     for (final message in assigned.skip(alignedLength)) {
       MessageHistoryIdentity.persist(db, sessionId, message);
     }
+    if (rewritesDisplayedRows) {
+      DisplayedHistoryGeneration.bump(db, sessionId);
+    }
     SessionHistoryRevisionRepository.bumpDatabase(db, sessionId);
     return getPersistedMessages(
       sessionId,
@@ -149,16 +180,30 @@ class SessionMessageRepository {
       messages,
       existingActive: existingActive,
     );
+    final visibleStatusById = <String, String?>{
+      for (final identity in existingActive) identity.messageId: identity.historyStatus,
+    };
+    var rewritesDisplayedRows = false;
     final incomingIds = <String>{};
     for (final message in assigned) {
       final persisted = MessageHistoryIdentity.persist(_db, sessionId, message);
-      incomingIds.add(MessageHistoryIdentity.read(persisted).messageId);
+      final identity = MessageHistoryIdentity.read(persisted);
+      if (identity.historyStatus == MessageHistoryIdentity.superseded &&
+          visibleStatusById[identity.messageId] !=
+              MessageHistoryIdentity.superseded) {
+        // A rewind hides already displayed rows without deleting them.
+        rewritesDisplayedRows = true;
+      }
+      incomingIds.add(identity.messageId);
     }
     if (incomingIds.isEmpty) {
       _db.execute(
         "DELETE FROM messages WHERE session_id = ? AND history_status = 'active'",
         [sessionId],
       );
+      if (existingActive.isNotEmpty) {
+        DisplayedHistoryGeneration.bump(_db, sessionId);
+      }
       return;
     }
     final placeholders = List.filled(incomingIds.length, '?').join(', ');
@@ -171,6 +216,10 @@ class SessionMessageRepository {
       ''',
       [sessionId, ...incomingIds],
     );
+    if (_db.updatedRows > 0) rewritesDisplayedRows = true;
+    if (rewritesDisplayedRows) {
+      DisplayedHistoryGeneration.bump(_db, sessionId);
+    }
   }
 
   List<Message> getMessages(
@@ -365,12 +414,18 @@ class SessionMessageRepository {
       hasNewer: hasNewer,
       nextNewerCursor: nextNewerCursor,
       historyRevision: historyRevision,
+      // Read after the rows, so a generation observed here is never older than
+      // the rows it describes.
+      displayedHistoryGeneration: _displayedHistoryGeneration(sessionId),
       persistedBytes: persistedBytes,
       followingMessage: newest == null
           ? null
           : _firstActiveMessageAfter(sessionId, newest.rowId),
     );
   }
+
+  int _displayedHistoryGeneration(String sessionId) =>
+      DisplayedHistoryGeneration.read(_db, sessionId) ?? 0;
 
   Message? _firstActiveMessageAfter(String sessionId, int rowId) {
     final rows = _db.select(
