@@ -932,6 +932,15 @@ commit. Refusals are typed (`recovery_grant_invalid`, `recovery_grant_expired`,
 back. An older daemon treats the unknown shape as `invalid_request`; the client
 keeps its draft and must never send text silently without the files.
 
+The acknowledgement emits an additive `session.stop_recovery_ack_result`
+correlated by `stop_request_id` with `acknowledged` and, only on success, the
+opaque `grants` (`grant_id` plus its ordered `attachment_ids`). The daemon
+stores the acknowledged stop id on each grant, so a lost response is recovered
+by repeating the same acknowledgement and receiving the identical ids; it never
+mints a second set. Only the actor that passes the existing claimed-by
+comparison receives grants: another actor gets `acknowledged: false` with no
+ids and no owner material. Existing clients ignore the event.
+
 A daemon restart has no surviving initiating socket, so recovered pending input
 uses an explicit first-writer claim instead of exposing text to every client:
 
