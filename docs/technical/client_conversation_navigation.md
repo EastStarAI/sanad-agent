@@ -209,13 +209,20 @@ The Client makes the generation authoritative for the retained window:
   touches the retained window, otherwise it replaces. Every bridged request must
   report that same generation: a rewrite that lands between two reads otherwise
   folds rows from two states into a window the tail page's generation mislabels;
-- a missing generation (an older daemon) or a rejected ordering check falls back
-  to an anchored probe: a `history` request anchored on the retained oldest row
-  proves both sides still share durable history, and only a coherent probe merges;
-  a refused probe replaces, and an unanswered probe keeps the retained window
-  untouched until the next reconnect. A retained window whose oldest row is not
-  Agent-issued cannot be probed, so it keeps only what the page proves — the
-  page-authoritative merge, never the unverifiable window alone.
+- a missing generation (an older peer, a window restored from disk, or a merged
+  navigation window) is never upgraded by the ordered overlap alone: identity
+  proves existence and order, not content. The window is proven only by a bounded
+  authoritative range read from its oldest displayed row — up to four pages, each
+  reporting the same generation as the reconcile page and each reaching the merge
+  boundary — and that range's rows become the displayed prefix, so the kept rows
+  are exactly the rows the daemon just served at that generation. Anything that
+  cannot prove it (no provenance from either side, no Agent-issued anchor, a
+  refused or timed-out read, another generation, insufficient coverage, a
+  compaction row the window never saw, or a boundary row whose content changed and
+  would invalidate the retained cursor) adopts the coherent authoritative page
+  instead of keeping unverified rows. A reconcile whose range read is still in
+  flight keeps the previously displayed, still untagged window until the transport
+  resolves it.
 
 Finalised orders are never merged twice: a response superseded by a newer
 hydrate, session switch, or transport reconnect is dropped before it can touch

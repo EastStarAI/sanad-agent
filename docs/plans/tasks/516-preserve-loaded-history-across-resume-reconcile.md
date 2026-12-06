@@ -183,6 +183,25 @@ a durable token rather than content comparison.
       `a page reads its rows and its generation from one snapshot`, which commits a
       rewrite from a second connection between the two reads.
 
+### G7 — Provenance for unproven windows (re-review W2 residual)
+
+- [x] An unknown prior generation is never upgraded to proven by identity or edge
+      overlap. The window is proven only by a bounded authoritative range read
+      (≤ 4 pages) from its oldest displayed row, where every page reports the
+      reconcile page's generation and the range reaches the merge boundary; that
+      range's rows become the displayed prefix.
+- [x] Every unproven case adopts the coherent authoritative page instead of
+      keeping unverified rows: no provenance on either side, no Agent-issued
+      anchor, a refused or timed-out read, another generation, insufficient
+      coverage, a compaction row the window never saw, or a boundary row whose
+      content changed.
+- [x] The proven window carries the page's generation, so `restored null →`
+      `current non-null` is proven once and the next reconnect needs no range read
+      (`upgrades a restored window only from a matching authoritative range`).
+- [x] Rewritten boundary rows never leave a refused cursor behind: the page's own
+      cursor replaces the retained one
+      (`a rewritten boundary row adopts the page so no cursor stays stuck`).
+
 ## Acceptance Criteria
 
 - [x] Reconciling a tail-anchored 300-message window against a page that contains
@@ -222,6 +241,10 @@ a durable token rather than content comparison.
       resets instead of publishing a mixed window.
 - [x] A page's rows and its generation are read from one snapshot, proven by a
       write committed from a second connection between the two reads.
+- [x] An unknown generation is proven only by a bounded authoritative range whose
+      pages all report the page's generation and cover the merge boundary; no
+      overlap-only upgrade exists, and a changed boundary row adopts the page so
+      paging never stays refused.
 
 ## Definition of Done
 
@@ -229,7 +252,7 @@ a durable token rather than content comparison.
       clean in `agent/`.
 - [x] Focused suites green: agent 114 tests (pagination, message identity,
       compaction activation and boundary, schema snapshot, projection builder,
-      generation law, repository decomposition), client 128 tests (reconcile,
+      generation law, repository decomposition), client 131 tests (reconcile 23,
       device commands, history-flag mirrors, reconciler, brain-activity scroll and
       latch).
 - [x] `client/test/guards/file_size_ratchet_guard_test.dart` and
