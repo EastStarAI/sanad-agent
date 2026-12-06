@@ -17,6 +17,7 @@ import 'adapters/llm_request_options.dart';
 import '../core/di.dart';
 import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
+import '../evolution/attachments/attachment_recovery_grant.dart';
 import '../evolution/db/message_history_identity.dart';
 import '../evolution/session_manager.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
@@ -654,6 +655,14 @@ class AgentRunner
               .map((attachment) => attachment.id)
               .toList(),
           persist: (transaction, admitted) {
+            // The committed user message is this request id's durable
+            // acceptance: spend the recovery reservation in the same
+            // transaction, never at admission time.
+            consumeRecoveryReservations(
+              transaction,
+              sessionId: sessionId,
+              requestId: requestId,
+            );
             history[index] = history[index].copyWith(attachments: admitted);
             return sessionManager.saveSessionHistoryInTransaction(
               sessionId,

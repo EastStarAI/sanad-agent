@@ -66,6 +66,7 @@ class AttachmentsSchema {
         expires_at TEXT NOT NULL,
         consumed_at TEXT,
         consumed_by_request_id TEXT,
+        reserved_by_request_id TEXT,
         stop_request_id TEXT NOT NULL DEFAULT '',
         FOREIGN KEY (session_id) REFERENCES sessions (session_id)
           ON DELETE CASCADE
@@ -78,6 +79,12 @@ class AttachmentsSchema {
       db.execute(
         "ALTER TABLE attachment_recovery_grants "
         "ADD COLUMN stop_request_id TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!grantColumns.any((column) => column['name'] == 'reserved_by_request_id')) {
+      db.execute(
+        'ALTER TABLE attachment_recovery_grants '
+        'ADD COLUMN reserved_by_request_id TEXT',
       );
     }
     db.execute('''
@@ -95,6 +102,11 @@ class AttachmentsSchema {
       CREATE INDEX IF NOT EXISTS idx_attachment_recovery_grant_unconsumed
       ON attachment_recovery_grants(expires_at)
       WHERE consumed_at IS NULL;
+    ''');
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_attachment_recovery_grant_reservation
+      ON attachment_recovery_grants(session_id, reserved_by_request_id)
+      WHERE reserved_by_request_id IS NOT NULL;
     ''');
   }
 

@@ -247,4 +247,179 @@ void main() {
     expect(result['outcome'], 'accepted');
     expect((result['attachment_ids'] as List).last, recovered);
   });
+
+  test('a refused turn keeps the grant re-admittable', () async {
+    final first = await stageFile('source-1', 'one.txt');
+    final grantId = mintGrant('stop-1', 'source-1');
+
+    Future<Map<String, dynamic>> submit(String requestId) => admit({
+      'request_id': requestId,
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': grantId},
+          'attachment_ids': [first],
+        },
+      ],
+    });
+
+    expect((await submit('request-2'))['outcome'], 'accepted');
+    // The daemon refused the turn (busy), the socket died before `think`, or
+    // the reply was lost: nothing durable accepted request-2.
+    expect(
+      state.db.select(
+        'SELECT consumed_at, reserved_by_request_id '
+        'FROM attachment_recovery_grants WHERE grant_id = ?',
+        [grantId],
+      ).single['consumed_at'],
+      isNull,
+    );
+
+    final retry = await submit('request-3');
+    expect(
+      retry['outcome'],
+      'accepted',
+      reason: 'a turn that never became durable must not burn the grant',
+    );
+    expect(retry['attachment_ids'], [first]);
+    expect(
+      state.db.select(
+        'SELECT admitted.admission_id FROM user_attachments admitted '
+        'WHERE admitted.attachment_id = ?',
+        [first],
+      ).single['admission_id'],
+      'request-3',
+    );
+  });
+
+  test('a durably accepted turn spends the grant exactly once', () async {
+    final first = await stageFile('source-1', 'one.txt');
+    final grantId = mintGrant('stop-1', 'source-1');
+
+    final result = await admit({
+      'request_id': 'request-2',
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': grantId},
+          'attachment_ids': [first],
+        },
+      ],
+    });
+    expect(result['outcome'], 'accepted');
+
+    runtime.pendingInputs.insertPending(
+      sessionId: 'session-a',
+      requestId: 'request-2',
+      runId: 'run-1',
+      generation: 1,
+      text: 'hello',
+      receivedAt: DateTime.utc(2026, 7, 15, 10),
+    );
+    final consumed = state.db.select(
+      'SELECT consumed_at, consumed_by_request_id '
+      'FROM attachment_recovery_grants WHERE grant_id = ?',
+      [grantId],
+    ).single;
+    expect(consumed['consumed_at'], isNotNull);
+    expect(consumed['consumed_by_request_id'], 'request-2');
+
+    final retry = await admit({
+      'request_id': 'request-3',
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': grantId},
+          'attachment_ids': [first],
+        },
+      ],
+    });
+    expect(retry['outcome'], 'recovery_grant_invalid');
+  });
+
+  test('the aggregate limit spans every grant and byte entry', () async {
+    final first = await stageFile('source-1', 'one.txt');
+    final second = await stageFile('source-1', 'two.txt');
+    final third = await stageFile('source-1', 'three.txt');
+    final otherOne = await stageFile('source-2', 'four.txt');
+    final otherTwo = await stageFile('source-2', 'five.txt');
+    final firstGrant = mintGrant('stop-1', 'source-1');
+    final secondGrant = mintGrant('stop-2', 'source-2');
+
+    final refused = await admit({
+      'request_id': 'request-2',
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': firstGrant},
+          'attachment_ids': [first, second, third],
+        },
+        {
+          'recovery': {'grant_id': secondGrant},
+          'attachment_ids': [otherOne, otherTwo],
+        },
+      ],
+    });
+    expect(refused['outcome'], 'recovery_limit_exceeded');
+    // The refusal rolls the reservation back; no row or grant state is lost.
+    expect(
+      state.db
+          .select(
+            'SELECT admission_id FROM user_attachments WHERE attachment_id = ?',
+            [first],
+          )
+          .single['admission_id'],
+      'source-1',
+    );
+    expect(
+      state.db.select(
+        'SELECT consumed_at, reserved_by_request_id '
+        'FROM attachment_recovery_grants WHERE grant_id = ?',
+        [firstGrant],
+      ).single['reserved_by_request_id'],
+      isNull,
+    );
+
+    final retry = await admit({
+      'request_id': 'request-3',
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': firstGrant},
+          'attachment_ids': [first, second, third],
+        },
+      ],
+    });
+    expect(retry['outcome'], 'accepted');
+    expect(retry['attachment_ids'], [first, second, third]);
+  });
+
+  test('an old snapshot after re-admission resolves text only', () async {
+    final first = await stageFile('source-1', 'one.txt');
+    final grantId = mintGrant('stop-1', 'source-1');
+
+    expect(
+      (await admit({
+        'request_id': 'request-2',
+        'recovery_owner_token': 'owner-token',
+        'attachments': [
+          {
+            'recovery': {'grant_id': grantId},
+            'attachment_ids': [first],
+          },
+        ],
+      }))['outcome'],
+      'accepted',
+    );
+
+    // A later Stop built from the original snapshot may not re-list moved rows.
+    expect(
+      recoveryAttachmentsForAdmission(
+        state.db,
+        sessionId: 'session-a',
+        admissionId: 'source-1',
+      ),
+      isEmpty,
+    );
+  });
 }

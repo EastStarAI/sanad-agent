@@ -207,20 +207,60 @@ void main() {
       isFalse,
     );
     final grant = state.db.select(
-      'SELECT consumed_at, consumed_by_request_id '
+      'SELECT consumed_at, consumed_by_request_id, reserved_by_request_id '
       'FROM attachment_recovery_grants WHERE grant_id = ?',
       [grantId],
     ).single;
-    expect(grant['consumed_at'], isNotNull);
-    expect(grant['consumed_by_request_id'], 'request-2');
+    expect(
+      grant['consumed_at'],
+      isNull,
+      reason: 'admission reserves; only a durably accepted turn consumes',
+    );
+    expect(grant['reserved_by_request_id'], 'request-2');
 
+    // A retry before any durable acceptance re-reserves the same rows from the
+    // previous reservation instead of failing, so a refused or lost turn is
+    // recoverable.
+    final retried = admitRecoveryGrants(
+      state: state,
+      store: store,
+      sessionId: 'session-a',
+      actorId: 'owner-token',
+      targetAdmissionId: 'request-3',
+      entries: [
+        (grantId: grantId, keptIds: [first]),
+      ],
+    );
+    expect(retried.map((attachment) => attachment.id), [first]);
+    expect(
+      state.db
+          .select(
+            'SELECT admission_id FROM user_attachments WHERE attachment_id = ?',
+            [first],
+          )
+          .single['admission_id'],
+      'request-3',
+    );
+
+    // Durably accepting the turn is what spends the grant.
+    state.transaction((tx) {
+      expect(
+        consumeRecoveryReservations(
+          tx,
+          sessionId: 'session-a',
+          requestId: 'request-3',
+        ),
+        1,
+      );
+      return null;
+    });
     expect(
       () => admitRecoveryGrants(
         state: state,
         store: store,
         sessionId: 'session-a',
         actorId: 'owner-token',
-        targetAdmissionId: 'request-3',
+        targetAdmissionId: 'request-4',
         entries: [
           (grantId: grantId, keptIds: [first]),
         ],
