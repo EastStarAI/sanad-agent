@@ -1,6 +1,6 @@
 ---
 title: "Preserve loaded history across resume and reconnect reconciliation"
-status: in-progress
+status: "completed"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/516"
 ---
 
