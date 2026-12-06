@@ -11,15 +11,13 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
-import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
+import 'package:sanad_agent/interfaces/runtime/steer_delivery_commit.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -885,89 +883,13 @@ class SessionTurnExecutor {
     required ActiveRun owner,
     required List<Message> history,
     required List<PendingSteerPlacement> placements,
-  }) {
-    final state = getIt<AgentStateDatabase>();
-    final persistedState = getIt<PersistedRuntimeStateRepository>();
-    final sessionManager = getIt<SessionManager>();
-    return state.transaction((transaction) {
-      final persisted = sessionManager.saveSessionHistoryInTransaction(
-        owner.sessionId,
-        history,
-        transaction,
-      );
-      final historyRevision = SessionHistoryRevisionRepository(state)
-          .readInTransaction(transaction, owner.sessionId)
-          ?.value;
-      if (historyRevision == null) {
-        throw StateError(
-          'Session history revision is missing after steer commit.',
-        );
-      }
-      final records = <PendingSteerRecord>[];
-      for (final placement in placements) {
-        final requestId = placement.steer.requestId;
-        if (requestId == null ||
-            placement.anchorIndex < 0 ||
-            placement.anchorIndex >= persisted.length) {
-          continue;
-        }
-        final deliveredAt = persisted[placement.anchorIndex];
-        final deliveredIdentity = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? MessageHistoryIdentity.read(deliveredAt)
-            : _embeddedSteerIdentity(deliveredAt, requestId);
-        if (deliveredIdentity == null || deliveredIdentity.messageId.isEmpty) {
-          throw StateError('Persisted steer identity is missing after commit.');
-        }
-        final anchorIndex = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? placement.anchorIndex - 1
-            : placement.anchorIndex;
-        final anchor = anchorIndex >= 0 ? persisted[anchorIndex] : null;
-        final anchorIdentity = anchor == null
-            ? null
-            : MessageHistoryIdentity.read(anchor);
-        final record = persistedState.pendingInputs.markDelivered(
-          sessionId: owner.sessionId,
-          requestId: requestId,
-          runId: owner.runId,
-          generation: owner.generation,
-          messageId: deliveredIdentity.messageId,
-          turnId: deliveredIdentity.turnId,
-          anchorMessageId: anchorIdentity?.messageId,
-          anchorToolCallId:
-              anchor?.toolCallId ??
-              anchor?.metadata?['tool_call_id']?.toString(),
-          historyRevision: historyRevision,
-          transaction: transaction,
-        );
-        if (record == null) {
-          throw StateError(
-            'Pending steer owner changed during delivery commit.',
-          );
-        }
-        records.add(record);
-      }
-      return PendingSteerDeliveryCommit(history: persisted, records: records);
-    });
-  }
-
-  MessageHistoryIdentity? _embeddedSteerIdentity(
-    Message anchor,
-    String requestId,
-  ) {
-    final raw = anchor.metadata?['steer_messages'];
-    if (raw is! List) return null;
-    for (final item in raw) {
-      if (item is! Map || item['request_id']?.toString() != requestId) continue;
-      return MessageHistoryIdentity.read(
-        Message(
-          role: MessageRole.user,
-          content: item['text']?.toString(),
-          metadata: Map<String, dynamic>.from(item),
-        ),
-      );
-    }
-    return null;
-  }
+  }) => commitSteerDelivery(
+    sessionId: owner.sessionId,
+    runId: owner.runId,
+    generation: owner.generation,
+    history: history,
+    placements: placements,
+  );
 
   String? _findLatestDurableTurnId(String sessionId) {
     final messages = getIt<SessionManager>().getMessages(sessionId);

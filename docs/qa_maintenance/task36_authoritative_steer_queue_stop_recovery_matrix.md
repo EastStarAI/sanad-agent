@@ -32,6 +32,13 @@ draft without loss or duplication.
 | Repeat the same admission | No second record, buffer entry, or timeline bubble is created and revision does not advance. |
 | Receive duplicate or older lifecycle events | The client retains the highest revision and never resurrects cancelled input. |
 | A long tool is executing | One `Pending` user bubble appears, but the text is absent from model context until a safe delivery boundary. |
+| An admitted steer carries attachments while a tool batch is executing | After the complete batch it is delivered as one standalone owned user row whose attachments are claimed in the same transaction; nothing injects its files or text as marker content. |
+| A text-only steer precedes an attachment steer in the buffer | The text-only prefix keeps the marker channel; the attachment steer and everything behind it wait for the row path and follow the tool message in send order. |
+| The next model request boundary is reached while an attachment steer is pending | The pre-API drain neither injects it as marker text nor overtakes a row already delivered; it stays pending for its row boundary. |
+| A text-only steer arrives after an attachment row was delivered | It waits for the continuation point after the next answer instead of being injected before that row; nothing is lost. |
+| An attachment claim disagrees with the delivered row | The transaction rolls back, the attachment stays staged, and no delivery is reported. |
+| The process dies immediately after an attachment steer row commits | The durable resume checkpoint already covers the row, so resume includes it and restart reconciliation marks it delivered instead of returning it to a draft. |
+| Restart recovery returns an undelivered attachment steer | Its text is recoverable but the Client draft path restores text only; its files remain staged under the same admission, are reported as not restored, and are never auto-sent or discarded. |
 | Delivery reserves the input and history save succeeds | State advances `pending -> delivering -> delivered`; the same bubble loses its badge and delete action without duplication. |
 | History save fails after reservation | No false delivered event is published; the text remains recoverable. |
 | Reconnect with delivered history and a pending snapshot | The client merges by raw request id and shows exactly one bubble in the latest state. |
@@ -79,6 +86,10 @@ draft without loss or duplication.
 | The winning client restarts between claim and recovered payload | Its draft-persisted claim id still matches `claimed_by`, so it applies the outcome once and acknowledges it. |
 | A delivering steer is already present in durable history at daemon restart | Reconciliation marks it delivered instead of returning the same text to a draft. |
 | Recovery acknowledgement succeeds | The daemon timestamps the outcome and clears stored item text; repeating the acknowledgement is harmless. |
+| A captured pending steer or queued message has staged files | Its recovery item carries the ordered attachment metadata through the same admission link; no bytes, paths, or second download identity enter the payload. |
+| A recovered admission already has an `attached` row | Only still-staged rows are restored; delivered history is never returned to a draft. |
+| Restart recovery is claimed and acknowledged | Text and file metadata are revealed once to the claim winner and cleared with the acknowledged outcome. |
+| A new daemon meets an old client, or an old daemon meets a new client | Text-only restore is unchanged and neither side invents a missing `attachments` field. |
 
 ## Presentation and accessibility
 
@@ -99,6 +110,9 @@ draft without loss or duplication.
   does not accidentally inject text into an absent runner.
 - Tool-result steering markers remain model-only; neither logs nor visible tool
   output reveal marker internals or pending user text.
+- Attachment steer delivery is one row channel: FIFO order is preserved across
+  text-only and attachment steers, marker text never carries attachment ids,
+  and a pre-API drain cannot overtake a delivered row.
 - Live events, history hydration, navigation, reconnect, and restart converge on
   one queue/pending projection per raw request id.
 

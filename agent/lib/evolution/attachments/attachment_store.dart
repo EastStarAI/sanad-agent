@@ -545,6 +545,45 @@ final class AttachmentStore {
     return List<String>.unmodifiable(paths);
   }
 
+  /// Claims the staged rows of one admission for [messageId] inside the
+  /// caller's transaction.
+  ///
+  /// The predicate is the ownership boundary: the row must belong to this
+  /// session, this admission, and either still be staged or already point at
+  /// the same message (an idempotent retry). Exactly one row per id must
+  /// change, so a foreign, missing, or doubly claimed id fails the whole
+  /// transaction.
+  int claimAdmissionRows(
+    AgentStateTransaction transaction, {
+    required String sessionId,
+    required String admissionId,
+    required List<String> attachmentIds,
+    required String messageId,
+  }) {
+    if (messageId.isEmpty) {
+      throw const AttachmentStoreException(
+        AttachmentStoreErrorCode.ownershipMismatch,
+      );
+    }
+    for (final attachmentId in attachmentIds) {
+      transaction.db.execute(
+        '''
+        UPDATE user_attachments
+        SET message_id = ?, status = 'attached'
+        WHERE attachment_id = ? AND session_id = ? AND admission_id = ?
+          AND (status = 'staged' OR message_id = ?)
+        ''',
+        [messageId, attachmentId, sessionId, admissionId, messageId],
+      );
+      if (transaction.db.updatedRows != 1) {
+        throw const AttachmentStoreException(
+          AttachmentStoreErrorCode.ownershipMismatch,
+        );
+      }
+    }
+    return attachmentIds.length;
+  }
+
   List<Message> claimAdmissionAndPersist({
     required String sessionId,
     required String admissionId,
@@ -581,22 +620,13 @@ final class AttachmentStore {
             AttachmentStoreErrorCode.ownershipMismatch,
           );
         }
-        for (final attachmentId in attachmentIds) {
-          transaction.db.execute(
-            '''
-          UPDATE user_attachments
-          SET message_id = ?, status = 'attached'
-          WHERE attachment_id = ? AND session_id = ? AND admission_id = ?
-            AND (status = 'staged' OR message_id = ?)
-          ''',
-            [messageId, attachmentId, sessionId, admissionId, messageId],
-          );
-          if (transaction.db.updatedRows != 1) {
-            throw const AttachmentStoreException(
-              AttachmentStoreErrorCode.ownershipMismatch,
-            );
-          }
-        }
+        claimAdmissionRows(
+          transaction,
+          sessionId: sessionId,
+          admissionId: admissionId,
+          attachmentIds: attachmentIds,
+          messageId: messageId,
+        );
         return persisted;
       });
     } on AttachmentStoreException {
