@@ -2418,19 +2418,61 @@ void main() {
       );
     });
 
-    test('a hosted connection refuses restored files without reading bytes', () async {
+    test('a hosted connection re-admits restored files over the command channel', () async {
+      final send = commands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: const [],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // The daemon already owns the bytes: no relay upload is attempted, and
+      // the recovery entry rides the same authenticated command envelope that
+      // carries `think` and the recovery acknowledgement.
+      expect(socket.capturedHostedAttachments, isNull);
+      final command = socket.capturedCommands.single;
+      expect(command['command'], 'attachment.admit');
+      final payload = command['payload'] as Map<String, dynamic>;
+      expect(payload['recovery_owner_token'], 'owner-1');
+      final entries = payload['attachments'] as List;
+      expect(entries.single, {
+        'recovery': {'grant_id': 'grant-1'},
+        'attachment_ids': ['att-1'],
+      });
+
+      final requestId = payload['request_id'] as String;
+      socket.debugEmitEvent({
+        'event': 'attachment.admission_result',
+        'device_id': 'agent-1',
+        'request_id': requestId,
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': requestId,
+          'outcome': 'accepted',
+          'attachment_ids': ['att-1'],
+        },
+      }, route: true);
+      await send;
+      expect(
+        socket.capturedCommands.where((c) => c['command'] == 'think'),
+        hasLength(1),
+      );
+    });
+
+    test('a hosted mixed submit is refused without uploading or dropping files', () async {
       await expectLater(
         commands.sendMessageWithAttachments(
           'again',
           sessionId: 'session-1',
-          attachments: const [],
+          attachments: [bytesEntry('new.txt')],
           recoveredAttachments: [row(id: 'att-1', order: 1)],
         ),
         throwsA(
           isA<AttachmentAdmissionException>().having(
             (error) => error.code,
             'code',
-            'recovery_hosted_unavailable',
+            'recovery_hosted_mixed_unsupported',
           ),
         ),
       );

@@ -368,9 +368,13 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       }
     } on AttachmentAdmissionException catch (error) {
       // The draft, its text, and every restored file stay exactly as they were.
+      // A hosted refusal is either a connection that cannot carry the recovery
+      // entry or a mixed submit that cannot share one admission.
       emit(
         state.copyWith(
-          attachmentError: error.code == 'recovery_hosted_unavailable'
+          attachmentError:
+              error.code == 'recovery_hosted_unavailable' ||
+                  error.code == 'recovery_hosted_mixed_unsupported'
               ? const DraftAttachmentError(DraftAttachmentErrorKind.recoveryHostedUnavailable)
               : const DraftAttachmentError(DraftAttachmentErrorKind.recoveryRefused),
         ),
