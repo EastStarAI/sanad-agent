@@ -91,6 +91,28 @@ draft without loss or duplication.
 | Restart recovery is claimed and acknowledged | Text and file metadata are revealed once to the claim winner and cleared with the acknowledged outcome. |
 | A new daemon meets an old client, or an old daemon meets a new client | Text-only restore is unchanged and neither side invents a missing `attachments` field. |
 
+## Client file-aware recovery (Task 513 G5)
+
+| Scenario | Expected result |
+|---|---|
+| A correlated `session.stop_recovery_ack_result` arrives for the draft that recorded that stop | The composer links each granted id to its surfaced row, binds the authenticated actor, and retires the pending/owner/claim fields atomically; a repeated result is idempotent and a result for another stop or session is ignored. |
+| Only some surfaced ids are granted, or a granted id was never surfaced | No grant is advertised; the rows stay visible as not restored and are never sent as bytes. |
+| `acknowledged: false` or no ack result ever arrives (old daemon) | Text sends; the remaining rows are reported as not restored and stay in the draft. |
+| A restored file is removed from the composer | Only that row leaves the draft; the text and every other row stay, and the change is persisted before the next send. |
+| A draft mixes an owner row with a claim row, or two actors | Send is refused locally with a typed error instead of admitting under one actor; text and rows stay. |
+| Admission succeeds but the transport drops before the turn command is emitted | The send fails as `attachment_turn_not_sent`; no acceptance is awaited and the whole draft stays. |
+| A hosted connection tries to re-admit a restored file | It is refused as hosted-unavailable; no blank or re-uploaded body is sent and the draft is kept. |
+| The user switches sessions while a removal and an ack are in flight | Each session's projection and draft are independent; no row moves between sessions. |
+
+Verified focused coverage (2026-12-07, client package, `fvm flutter test`):
+`stop_recovery_ack_result_test` 4, `recovered_draft_attachment_codec_test` 3,
+`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 6,
+`device_conversation_commands_test` 73, `conversation_input_cubit_test` 55,
+`recovered_attachment_rail_test` 2. Adjacent regression batches:
+composer routing/panel rebuild/flow/socket repository 70, session and messages
+cubit 83. `fvm flutter analyze` clean; the size ratchet is green with
+`session_messages_cubit.dart` at 1567 (allowlist 1571, unchanged).
+
 ## Presentation and accessibility
 
 | Scenario | Expected result |

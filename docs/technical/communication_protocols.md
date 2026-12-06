@@ -939,7 +939,31 @@ stores the acknowledged stop id on each grant, so a lost response is recovered
 by repeating the same acknowledgement and receiving the identical ids; it never
 mints a second set. Only the actor that passes the existing claimed-by
 comparison receives grants: another actor gets `acknowledged: false` with no
-ids and no owner material. Existing clients ignore the event.
+ids and no owner material.
+
+The receiving client applies a result only to the draft that recorded the same
+`stop_request_id` and still holds an owner token or claim id for it; anything
+else is ignored, so a stale or foreign ack can neither restore nor delete files.
+It links a grant only when every granted id matches a row it surfaced for that
+stop; the same atomic draft write stores each `grant_id` beside its row, binds
+the authenticated actor kind (`recovery_owner_token` or the claimant/claim id),
+and retires the pending/owner/claim fields that no longer authorize anything. A
+grant that does not map is never advertised, while the surfaced row stays
+visible as not restored. An `acknowledged: false` result is terminal for that
+attempt: the rows and text stay and are reported as not restored. A draft that
+would carry two different actors, or an owner row beside a claim row, is refused
+locally because one admission carries exactly one actor proof.
+
+Re-admission emits the recovery entries before any byte attachment, and groups
+by actor. A row without a grant, a grant the daemon refuses, or a connection
+that cannot express the recovery entry is reported as not restored (or
+`recovery_hosted_unavailable` for the hosted relay) and is never silently
+dropped; the text and the remaining rows stay in the draft. When admission
+succeeds but the turn cannot be emitted because the transport dropped between
+the two commands, the send fails as `attachment_turn_not_sent` instead of
+returning a `request_id` no acceptance can ever clear, and the composer keeps the
+whole draft.
+
 
 A daemon restart has no surviving initiating socket, so recovered pending input
 uses an explicit first-writer claim instead of exposing text to every client:
