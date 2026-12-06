@@ -757,15 +757,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         emit(
           state.copyWith(
             messages: List.from(messages),
+            hasOlderHistory: conversationRepository.historyHasMore(agent), hasNewerHistory: conversationRepository.historyHasNewer(agent),
             pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds
-                .where(
-                  (requestId) => messages.any(
-                    (event) =>
-                        event.requestId == requestId &&
-                        event.metadata?['pending_steer_state'] == 'pending' &&
-                        event.metadata?['pending_cancel_outcome'] == null,
-                  ),
-                )
+                .where((requestId) => messages.any((event) => event.requestId == requestId && event.awaitsSteerCancellation))
                 .toSet(),
             isProcessing: attention?.executionSnapshot.isExecuting ?? false,
             activeSessionId: activeSessionId,

@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/domain/conversation_client.d
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -684,7 +685,12 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     await getSessions();
     final activeSessionId = _store.currentSessionId;
     if (activeSessionId != null && activeSessionId.isNotEmpty && isConnected) {
-      await loadSessionHistory(activeSessionId);
+      // The shared resume/reconnect reconciliation re-anchors an already open
+      // conversation, so it must never discard the pages the user loaded.
+      await _commands!.loadSessionHistory(
+        activeSessionId,
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
     }
   }
 

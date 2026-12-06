@@ -349,6 +349,7 @@ class SessionQueryHandler {
           if (page.nextNewerCursor != null)
             'next_newer_cursor': page.nextNewerCursor,
           'history_revision': page.historyRevision,
+          'displayed_history_generation': page.displayedHistoryGeneration,
           'messages': historyMessages,
           if (includesRuntimeState) ...{
             'execution_snapshot': _executionSnapshot(sessionId).toPayload(),

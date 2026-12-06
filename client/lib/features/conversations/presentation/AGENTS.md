@@ -98,6 +98,7 @@ This contract applies to `client/lib/features/conversations/presentation/`.
 - Fresh locally created sessions may swap immediately without history round-trip.
 - Show delayed loading only after the centralized threshold and cancel its timer on success, failure, supersession, or disposal.
 - Failed loads retain the prior presentation, keep stream gating, expose retry, and retry with a new generation.
+- Pagination guards follow the store, not the navigation that created them: recompute `hasOlderHistory` and `hasNewerHistory` from the repository on every message publication, and release an older/newer prefetch latch from the request's returned future, because a cubit that short-circuits never reports a loading transition. A resume/reconnect tail reconcile never bumps `historyOpenRevision`, so the same timeline view, controller, and reading position survive it.
 - During a transition, timeline ownership follows the presented active session while draft ownership follows the requested session immediately.
 - Render App Bar session metadata only when its session id equals the presented active session id.
 - Choose a session's opening timeline anchor once: authoritative active work opens at the latest event; otherwise restore the persisted manual-scroll event when valid, then fall back to the latest user message.
