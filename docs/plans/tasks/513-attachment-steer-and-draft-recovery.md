@@ -79,10 +79,9 @@ exactly-once).
 - [x] The draft cache persists the restored file metadata with the text and
       survives a client restart before send, dropping malformed rows
       individually and restoring older text-only blobs unchanged.
-- [ ] The daemon must return the minted grant ids in its acknowledgement
-      response; today `session.stop_recovery_ack` emits nothing, so the client
-      has no `grant_id` to echo. This is an open contract gap, not something
-      the client may infer.
+- [x] The daemon returns the minted grant ids in an additive, correlated
+      `session.stop_recovery_ack_result`; a repeated acknowledgement replays the
+      same ids, and a different actor receives none.
 - [ ] The composer presents restored files as ordinary removable attachments
       and never auto-sends.
 - [ ] The client re-admits restored files with one zero-byte
