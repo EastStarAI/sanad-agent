@@ -164,6 +164,25 @@ a durable token rather than content comparison.
 - [x] Both client `lib/` files that had to grow were kept inside the file-size
       ratchet (the cubit now fits below its allowlist).
 
+### G6 — Review fixes (Phase 3)
+
+- [x] W1: a suffix replacement moves the generation even when every surviving
+      `message_id` reappears, because the re-inserted rows take new `messages.id`
+      values (ordering, pagination, and cursor-boundary key). Pinned red→green by
+      `a mid-history insert moves the generation when every surviving id remains`.
+- [x] W2: an unversioned window whose oldest row is not Agent-issued returns the
+      page-authoritative merge instead of the unverifiable window, so the durable
+      tip is installed and no unverified prefix is kept. Pinned by
+      `adopts the page when the oldest displayed row has no durable anchor`.
+- [x] W3: every bridged gap page must report the tail page's generation; a moved
+      generation replaces instead of folding two states into one window. Pinned by
+      `a bridged gap whose pages disagree on the generation resets`.
+- [x] W4: a history page is assembled inside one read snapshot
+      (`SqliteTransaction.readSnapshot`), so rows and the generation describe the
+      same state. Pinned by
+      `a page reads its rows and its generation from one snapshot`, which commits a
+      rewrite from a second connection between the two reads.
+
 ## Acceptance Criteria
 
 - [x] Reconciling a tail-anchored 300-message window against a page that contains
@@ -195,15 +214,24 @@ a durable token rather than content comparison.
 - [x] A superseded response never mutates the store.
 - [x] An append-only save and a newest-row-only rewrite keep the generation, so an
       ordinary turn or streaming update never forces a reset.
+- [x] A mid-history insert that keeps every surviving `message_id` still moves the
+      generation and changes the suffix row ids, so no retained cursor is reused
+      against a dead boundary.
+- [x] An unversioned window with no probeable oldest row keeps only the
+      page-authoritative merge, and a gap bridge that sees a moved generation
+      resets instead of publishing a mixed window.
+- [x] A page's rows and its generation are read from one snapshot, proven by a
+      write committed from a second connection between the two reads.
 
 ## Definition of Done
 
 - [x] `fvm flutter analyze` clean (`No issues found!`), and `fvm dart analyze`
       clean in `agent/`.
-- [x] Focused suites green: agent 106 tests (pagination, message identity,
+- [x] Focused suites green: agent 114 tests (pagination, message identity,
       compaction activation and boundary, schema snapshot, projection builder,
-      generation law), client 126 tests (reconcile, device commands, history-flag
-      mirrors, reconciler, brain-activity scroll and latch).
+      generation law, repository decomposition), client 128 tests (reconcile,
+      device commands, history-flag mirrors, reconciler, brain-activity scroll and
+      latch).
 - [x] `client/test/guards/file_size_ratchet_guard_test.dart` and
       `agent/test/guards/file_size_ratchet_guard_test.dart` green.
 - [x] The schema snapshot fixtures were regenerated deliberately with

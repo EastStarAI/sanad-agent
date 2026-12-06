@@ -190,9 +190,14 @@ rewritten rather than extended:
 
 It never moves for an append-only save, for a rewrite confined to the newest
 displayed row, or for a projection write, so ordinary turns and streaming stay
-free of resets. The value lives in `sessions.displayed_history_generation`, is
+free of resets. A structural divergence always moves it even when every
+surviving `message_id` reappears (a healed tool result inserted mid-history): the
+suffix is deleted and re-inserted, so `messages.id` — the ordering, pagination,
+and cursor-boundary key — changed underneath any retained cursor. The value lives
+in `sessions.displayed_history_generation`, is
 monotonic per session, survives a daemon restart, and is therefore the durable
-token the Client compares across a reconnect.
+token the Client compares across a reconnect. The page is assembled inside one
+read snapshot, so the rows and the generation always describe the same state.
 
 The Client makes the generation authoritative for the retained window:
 
@@ -201,12 +206,16 @@ The Client makes the generation authoritative for the retained window:
 - equal generations keep the ordered-overlap proof above as the merge condition;
   when the retained window shares no row with the page, the Client repairs the gap
   with at most four consecutive page requests and merges only if a page then
-  touches the retained window, otherwise it replaces;
+  touches the retained window, otherwise it replaces. Every bridged request must
+  report that same generation: a rewrite that lands between two reads otherwise
+  folds rows from two states into a window the tail page's generation mislabels;
 - a missing generation (an older daemon) or a rejected ordering check falls back
   to an anchored probe: a `history` request anchored on the retained oldest row
   proves both sides still share durable history, and only a coherent probe merges;
   a refused probe replaces, and an unanswered probe keeps the retained window
-  untouched until the next reconnect.
+  untouched until the next reconnect. A retained window whose oldest row is not
+  Agent-issued cannot be probed, so it keeps only what the page proves — the
+  page-authoritative merge, never the unverifiable window alone.
 
 Finalised orders are never merged twice: a response superseded by a newer
 hydrate, session switch, or transport reconnect is dropped before it can touch
