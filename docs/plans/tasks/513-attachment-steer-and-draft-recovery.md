@@ -76,8 +76,13 @@ exactly-once).
 - [x] The daemon mints a one-use opaque recovery grant inside the
       acknowledgement transaction, before `items_json` is wiped, and admits
       only a server-resolved snapshot scoped to that session and actor.
-- [ ] The draft cache persists the restored file metadata with the text and
-      survives a client restart before send.
+- [x] The draft cache persists the restored file metadata with the text and
+      survives a client restart before send, dropping malformed rows
+      individually and restoring older text-only blobs unchanged.
+- [ ] The daemon must return the minted grant ids in its acknowledgement
+      response; today `session.stop_recovery_ack` emits nothing, so the client
+      has no `grant_id` to echo. This is an open contract gap, not something
+      the client may infer.
 - [ ] The composer presents restored files as ordinary removable attachments
       and never auto-sends.
 - [ ] The client re-admits restored files with one zero-byte
