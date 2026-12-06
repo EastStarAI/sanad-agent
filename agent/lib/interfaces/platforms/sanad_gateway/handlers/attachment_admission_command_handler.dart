@@ -55,6 +55,9 @@ final class AttachmentAdmissionCommandHandler {
         }
       }
       if (recoveryEntries.isNotEmpty) {
+        // Aggregate file-count and byte limits are enforced inside the same
+        // transaction that reserves the rows, so a refusal rolls the
+        // reservation back instead of discarding recovered bytes.
         final actorId =
             (event.payload['recovery_owner_token'] ??
                     event.payload['claimant_id'])

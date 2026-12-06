@@ -39,6 +39,13 @@ class PendingInputRepository {
           DateTime.now().toUtc().toIso8601String(),
         ],
       );
+      // The durable pending row is the acceptance point of this request id:
+      // only now may a recovery grant that was reserved by admission be spent.
+      consumeRecoveryReservations(
+        tx,
+        sessionId: sessionId,
+        requestId: requestId,
+      );
       return find(sessionId, requestId, transaction: tx)!;
     }
 

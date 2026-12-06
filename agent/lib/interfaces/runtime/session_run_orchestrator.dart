@@ -252,21 +252,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _drainNextQueuedEvent(sessionId);
   }
 
-  bool acknowledgeStopRecovery(
-    String sessionId,
-    String stopRequestId, {
-    String? claimantId,
-    String? recoveryOwnerToken,
-  }) {
-    return persistedState?.pendingInputs.acknowledgeStopOutcome(
-          sessionId,
-          stopRequestId,
-          claimantId: claimantId,
-          recoveryOwnerToken: recoveryOwnerToken,
-        ) ??
-        false;
-  }
-
   bool isSessionBusy(String sessionId) {
     return _busySessions.contains(sessionId) ||
         _suspendedEvents.containsKey(sessionId) ||

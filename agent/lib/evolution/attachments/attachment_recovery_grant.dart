@@ -119,12 +119,19 @@ List<RecoveryGrantDelivery> recoveryGrantsForOutcome(
       .toList(growable: false);
 }
 
-/// Moves still-staged rows from server-resolved grants to [targetAdmissionId].
+/// Reserves the still-staged rows behind [entries] for [targetAdmissionId].
 ///
 /// Every grant is resolved by its opaque id, the authenticated session and the
 /// authenticated actor. The client never names a source admission. The whole
 /// batch is one transaction; a discarded id is deleted (its bytes are unlinked
 /// after commit) and an omitted id is never silently retained.
+///
+/// The grant is **not** consumed here: admission only records
+/// `reserved_by_request_id`. A turn that is refused, never arrives, or whose
+/// reply is lost leaves the grant re-usable, and a retry with the same grant
+/// re-reserves the rows from wherever the previous attempt left them.
+/// [consumeRecoveryReservations] finalizes the grant in the transaction that
+/// durably accepts the turn.
 List<UserAttachment> admitRecoveryGrants({
   required AgentStateDatabase state,
   required AttachmentStore store,
@@ -136,6 +143,11 @@ List<UserAttachment> admitRecoveryGrants({
   DateTime? now,
 }) {
   if (entries.isEmpty) {
+    throw const RecoveryGrantFailure(recoveryGrantInvalid);
+  }
+  if (entries.map((entry) => entry.grantId).toSet().length != entries.length) {
+    // The same grant cannot fund two entries of one admission; accepting it
+    // would advertise one staged row twice.
     throw const RecoveryGrantFailure(recoveryGrantInvalid);
   }
   final committedAt = (now ?? DateTime.now()).toUtc();
@@ -151,16 +163,52 @@ List<UserAttachment> admitRecoveryGrants({
           actorId: actorId,
           targetAdmissionId: targetAdmissionId,
           entry: entry,
-          additionalAttachments: additionalAttachments,
           now: committedAt,
           discardPaths: discardPaths,
         ),
       );
     }
+    // The message limit spans every recovery entry plus the byte entries of
+    // the same admission; the per-entry check alone can miss the combination.
+    if (UserAttachmentPolicy.validate([
+          ...admitted,
+          ...additionalAttachments,
+        ])
+        is AttachmentAdmissionFailure) {
+      throw const RecoveryGrantFailure(recoveryLimitExceeded);
+    }
     return null;
   });
   store.deleteRelativePaths(discardPaths);
   return List<UserAttachment>.unmodifiable(admitted);
+}
+
+/// Consumes every reservation held by [requestId].
+///
+/// Must run inside the transaction that durably accepts that turn (a persisted
+/// pending steer or a committed user message), so a request that never became
+/// durable cannot burn the user's recovery grant.
+int consumeRecoveryReservations(
+  AgentStateTransaction transaction, {
+  required String sessionId,
+  required String requestId,
+  DateTime? now,
+}) {
+  transaction.db.execute(
+    '''
+    UPDATE attachment_recovery_grants
+    SET consumed_at = ?, consumed_by_request_id = ?
+    WHERE session_id = ? AND reserved_by_request_id = ?
+      AND consumed_at IS NULL
+    ''',
+    [
+      (now ?? DateTime.now()).toUtc().toIso8601String(),
+      requestId,
+      sessionId,
+      requestId,
+    ],
+  );
+  return transaction.db.updatedRows;
 }
 
 List<UserAttachment> _admitOne(
@@ -171,13 +219,13 @@ List<UserAttachment> _admitOne(
   required String actorId,
   required String targetAdmissionId,
   required ({String grantId, List<String> keptIds}) entry,
-  required List<UserAttachment> additionalAttachments,
   required DateTime now,
   required List<String> discardPaths,
 }) {
   final grants = transaction.db.select(
     '''
-    SELECT grant_id, source_admission_id, attachment_ids_json, expires_at
+    SELECT grant_id, source_admission_id, attachment_ids_json, expires_at,
+           reserved_by_request_id
     FROM attachment_recovery_grants
     WHERE grant_id = ? AND session_id = ? AND actor_id = ?
       AND consumed_at IS NULL
@@ -198,6 +246,12 @@ List<UserAttachment> _admitOne(
       .whereType<String>()
       .toList(growable: false);
   final sourceAdmissionId = grant['source_admission_id'] as String;
+  // A retry after a refused or lost turn finds the rows where the previous
+  // attempt reserved them, not at the original source admission.
+  final reservedBy = grant['reserved_by_request_id'] as String?;
+  final currentAdmissionId = reservedBy == null || reservedBy.isEmpty
+      ? sourceAdmissionId
+      : reservedBy;
 
   final stagedRows = transaction.db.select(
     '''
@@ -206,7 +260,7 @@ List<UserAttachment> _admitOne(
     WHERE session_id = ? AND admission_id = ? AND status = 'staged'
     ORDER BY created_at, attachment_id
     ''',
-    [sessionId, sourceAdmissionId],
+    [sessionId, currentAdmissionId],
   );
   final staged = {
     for (final row in stagedRows)
@@ -233,20 +287,13 @@ List<UserAttachment> _admitOne(
     try {
       return store.loadAdmission(
         sessionId: sessionId,
-        admissionId: sourceAdmissionId,
+        admissionId: currentAdmissionId,
         attachmentIds: kept,
       );
     } on AttachmentStoreException {
       throw const RecoveryGrantFailure(recoveryOwnershipMismatch);
     }
   }();
-  if (UserAttachmentPolicy.validate([
-        ...keptAttachments,
-        ...additionalAttachments,
-      ])
-      is AttachmentAdmissionFailure) {
-    throw const RecoveryGrantFailure(recoveryLimitExceeded);
-  }
 
   for (final attachmentId in kept) {
     transaction.db.execute(
@@ -255,7 +302,7 @@ List<UserAttachment> _admitOne(
       WHERE session_id = ? AND admission_id = ? AND attachment_id = ?
         AND status = 'staged'
       ''',
-      [targetAdmissionId, sessionId, sourceAdmissionId, attachmentId],
+      [targetAdmissionId, sessionId, currentAdmissionId, attachmentId],
     );
     if (transaction.db.updatedRows != 1) {
       throw const RecoveryGrantFailure(recoveryOwnershipMismatch);
@@ -268,7 +315,7 @@ List<UserAttachment> _admitOne(
       WHERE session_id = ? AND admission_id = ? AND attachment_id = ?
         AND status = 'staged'
       ''',
-      [sessionId, sourceAdmissionId, attachmentId],
+      [sessionId, currentAdmissionId, attachmentId],
     );
     if (transaction.db.updatedRows != 1) {
       throw const RecoveryGrantFailure(recoveryOwnershipMismatch);
@@ -280,15 +327,10 @@ List<UserAttachment> _admitOne(
   transaction.db.execute(
     '''
     UPDATE attachment_recovery_grants
-    SET consumed_at = ?, consumed_by_request_id = ?
+    SET reserved_by_request_id = ?
     WHERE grant_id = ? AND session_id = ? AND consumed_at IS NULL
     ''',
-    [
-      now.toIso8601String(),
-      targetAdmissionId,
-      entry.grantId,
-      sessionId,
-    ],
+    [targetAdmissionId, entry.grantId, sessionId],
   );
   if (transaction.db.updatedRows != 1) {
     throw const RecoveryGrantFailure(recoveryGrantInvalid);
