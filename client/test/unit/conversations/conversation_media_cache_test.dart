@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -91,6 +92,21 @@ void main() {
       expect(cache.length, 1);
     });
 
+    test('account binding bumps the generation only when the binding changes', () {
+      final cache = ConversationMediaByteCache(maximumBytes: 1024);
+      final initial = cache.accountGeneration;
+
+      cache.bindAccount('user-a');
+      final bound = cache.accountGeneration;
+      expect(bound, greaterThan(initial));
+
+      cache.bindAccount('user-a');
+      expect(cache.accountGeneration, bound, reason: 're-binding the same account is not a change');
+
+      cache.bindAccount(null);
+      expect(cache.accountGeneration, greaterThan(bound), reason: 'sign-out is a change');
+    });
+
     test('the shared default is bounded by configuration', () {
       expect(ConversationMediaByteCache.shared.maximumBytes, 64 * 1024 * 1024);
     });
@@ -181,6 +197,44 @@ void main() {
       expect(repository.loadAttachment(attachment: valid, sessionId: 's').cachedBytes, isNotNull);
       expect(socket.fetches.length, 2);
     });
+
+    test('hosted bytes that land after an account switch are never cached', () async {
+      final cache = ConversationMediaByteCache(maximumBytes: 1024);
+      cache.bindAccount('user-a');
+      final socket = _DeferredSocket();
+      final repository = HostedViewImageMediaRepository(
+        socketService: socket,
+        deviceId: 'cloud-1',
+        cache: cache,
+      );
+
+      final load = repository.load(media: media, sessionId: 'session-1');
+      // The account ends while the fetch is still in flight.
+      cache.bindAccount(null);
+      socket.completer.complete(HostedConversationMedia(bytes: _png, mimeType: 'image/png'));
+
+      expect(await load.bytes, _png, reason: 'the caller that asked still receives its bytes');
+      expect(cache.length, 0, reason: 'the previous account\'s media is not resurrected');
+      expect(repository.load(media: media, sessionId: 'session-1').cachedBytes, isNull);
+    });
+
+    test('hosted bytes stay cached while the account binding is unchanged', () async {
+      final cache = ConversationMediaByteCache(maximumBytes: 1024);
+      cache.bindAccount('user-a');
+      final socket = _DeferredSocket();
+      final repository = HostedViewImageMediaRepository(
+        socketService: socket,
+        deviceId: 'cloud-1',
+        cache: cache,
+      );
+
+      final load = repository.load(media: media, sessionId: 'session-1');
+      cache.bindAccount('user-a');
+      socket.completer.complete(HostedConversationMedia(bytes: _png, mimeType: 'image/png'));
+
+      expect(await load.bytes, _png);
+      expect(repository.load(media: media, sessionId: 'session-1').cachedBytes, isNotNull);
+    });
   });
 
   testWidgets('returning to an image paints it on the first frame without a second request', (tester) async {
@@ -247,6 +301,24 @@ class _FakeSocket implements SanadSocketService {
     fetches.add(deviceId);
     return HostedConversationMedia(bytes: _png, mimeType: 'image/png');
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A socket whose hosted media answer is released by the test, so the account
+/// binding can change while a fetch is still in flight.
+class _DeferredSocket implements SanadSocketService {
+  final completer = Completer<HostedConversationMedia>();
+
+  @override
+  Future<HostedConversationMedia> fetchHostedConversationMedia({
+    required String deviceId,
+    required String sessionId,
+    required String mediaId,
+    required String purpose,
+    void Function(void Function())? registerCancel,
+  }) => completer.future;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

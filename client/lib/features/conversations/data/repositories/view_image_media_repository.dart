@@ -7,6 +7,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_byte_cache.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/infrastructure/local_gateway/local_gateway_credential_provider.dart';
+import 'package:sanad_client/infrastructure/socket/hosted_conversation_media.dart';
 
 class ViewImageMedia {
   const ViewImageMedia({
@@ -386,6 +387,42 @@ class ViewImageMediaException implements Exception {
 
   @override
   String toString() => 'ViewImageMediaException($code)';
+}
+
+/// What a failed conversation media load means for the surface that shows it.
+enum MediaLoadFailure {
+  /// The media is known to be gone: its descriptor says unavailable, or the
+  /// route answered a definite `404`. No action can change it.
+  permanentlyMissing,
+
+  /// The load failed for a condition that can pass: relay admission contention
+  /// (`rate_limited`, after its one bounded retry) or a transport loss during
+  /// the load. The surface offers a user-initiated retry.
+  temporarilyUnavailable,
+
+  /// Anything else, including the ambiguous `unavailable` answer, integrity
+  /// failures, authentication, and cancellation. It never claims deletion and
+  /// never offers a retry.
+  unavailable,
+}
+
+/// Classifies a failed load from its typed outcome.
+///
+/// The two transports report distinct typed errors, so this is the one place
+/// that decides presentation; no surface reads or matches an error message.
+MediaLoadFailure classifyMediaLoadFailure(Object error) {
+  if (error is HostedMediaFailure) {
+    return switch (error.kind) {
+      HostedMediaFailureKind.rateLimited ||
+      HostedMediaFailureKind.disconnected ||
+      HostedMediaFailureKind.deadlineExceeded => MediaLoadFailure.temporarilyUnavailable,
+      _ => MediaLoadFailure.unavailable,
+    };
+  }
+  if (error is ViewImageMediaException && error.code == 'http_404') {
+    return MediaLoadFailure.permanentlyMissing;
+  }
+  return MediaLoadFailure.unavailable;
 }
 
 class _SharedMediaRequest {
