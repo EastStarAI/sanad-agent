@@ -925,12 +925,31 @@ the same actor proof it used for acknowledgement; it never names a source
 admission or a target admission. The daemon resolves the grant by opaque id,
 session, actor, unconsumed state, and expiry, then verifies `kept` is a
 positional subset of the still-staged snapshot. In one transaction it moves the
-kept rows to the submitting command's `request_id`, deletes the omitted rows,
-and consumes the grant exactly once; discarded bytes are unlinked only after
-commit. Refusals are typed (`recovery_grant_invalid`, `recovery_grant_expired`,
-`recovery_limit_exceeded`, `ownership_mismatch`) and roll the whole admission
-back. An older daemon treats the unknown shape as `invalid_request`; the client
-keeps its draft and must never send text silently without the files.
+kept rows to the submitting command's `request_id`, records
+`reserved_by_request_id`, deletes the omitted rows, and checks the aggregate
+file-count and byte limit across every recovery entry and byte entry of the same
+admission; discarded bytes are unlinked only after commit. Admission only
+**reserves**: the grant stays unconsumed until a transaction durably accepts
+that turn — the committed user message for a first turn, the persisted pending
+steer for a steer — spends it through `consumed_at`/`consumed_by_request_id`.
+A refused turn, a socket that dies between admission and `think`, or a lost
+reply therefore leaves the grant re-usable: a retry with the same grant
+re-reserves the rows from `reserved_by_request_id` (where the previous attempt
+left them) instead of failing, and the limit refusal rolls the reservation back
+so no recovered row is lost. Refusals are typed (`recovery_grant_invalid`,
+`recovery_grant_expired`, `recovery_limit_exceeded`, `ownership_mismatch`) and
+roll the whole admission back. An older daemon treats the unknown shape as
+`invalid_request`; the client keeps its draft and must never send text silently
+without the files.
+
+A recovery entry is metadata-only, so it travels in the ordinary authenticated
+command envelope rather than the chunk relay: the same `attachment.admit`
+command is dispatched by the local gateway and by the hosted
+`execute_command` path into the same handler, with the same actor proof that
+already authorizes acknowledgement. No private relay endpoint or new public
+surface is involved. A hosted input that combines restored files with new bytes
+cannot share one `request_id` across the chunk relay and the command, so it is
+refused client-side (`recovery_hosted_mixed_unsupported`) and the draft is kept.
 
 The acknowledgement emits an additive `session.stop_recovery_ack_result`
 correlated by `stop_request_id` with `acknowledged` and, only on success, the

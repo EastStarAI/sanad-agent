@@ -101,16 +101,24 @@ draft without loss or duplication.
 | A restored file is removed from the composer | Only that row leaves the draft; the text and every other row stay, and the change is persisted before the next send. |
 | A draft mixes an owner row with a claim row, or two actors | Send is refused locally with a typed error instead of admitting under one actor; text and rows stay. |
 | Admission succeeds but the transport drops before the turn command is emitted | The send fails as `attachment_turn_not_sent`; no acceptance is awaited and the whole draft stays. |
-| A hosted connection tries to re-admit a restored file | It is refused as hosted-unavailable; no blank or re-uploaded body is sent and the draft is kept. |
+| A `think` is refused or lost after a successful recovery admission | The grant is only reserved, so the same grant is re-admitted on retry without `recovery_grant_invalid`; the rows follow the new request id. |
+| The turn becomes durable after a reserved admission | The pending-steer or committed-message transaction consumes the grant; a later admission with that grant is refused and the delivered rows stay attached. |
+| Two recovery entries plus byte entries exceed the message limit | The whole admission is refused with `recovery_limit_exceeded`, the reservation rolls back, and a retry with one entry succeeds. |
+| A stop outcome is captured after its files were re-admitted | The old source snapshot resolves text only; moved rows are never re-listed or duplicated. |
+| A hosted connection sends restored files | The metadata-only entry rides the authenticated command envelope; no relay upload is attempted and the same actor proof is required. |
+| A hosted input mixes restored files with new bytes | Refused as `recovery_hosted_mixed_unsupported`; nothing is uploaded or dropped and the draft is kept. |
+| A repeated acknowledgement after a reserved admission | It replays the identical grant ids, so a lost response is recoverable. |
 | The user switches sessions while a removal and an ack are in flight | Each session's projection and draft are independent; no row moves between sessions. |
 
-Verified focused coverage (2026-12-07, client package, `fvm flutter test`):
+Verified focused coverage (2026-12-07). Client (`fvm flutter test`):
 `stop_recovery_ack_result_test` 4, `recovered_draft_attachment_codec_test` 3,
 `conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 6,
-`device_conversation_commands_test` 73, `conversation_input_cubit_test` 55,
-`recovered_attachment_rail_test` 2. Adjacent regression batches:
-composer routing/panel rebuild/flow/socket repository 70, session and messages
-cubit 83. `fvm flutter analyze` clean; the size ratchet is green with
+`device_conversation_commands_test` 74, `conversation_input_cubit_test` 55,
+`recovered_attachment_rail_test` 2, size ratchet 3. Agent (`fvm dart test`):
+`attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 8,
+`pending_input_repository_test` 8, `session_execution_state_coordinator_test` 3 +
+`steer_coordinator_test` 8, `agent_runner_test --name attachment` 3, agent size
+ratchet 3. Analyzers clean in both packages; the client ratchet keeps
 `session_messages_cubit.dart` at 1567 (allowlist 1571, unchanged).
 
 ## Presentation and accessibility
