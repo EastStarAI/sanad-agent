@@ -71,7 +71,7 @@ exactly-once).
 
 ## Gate G5 — Client draft restore (open)
 
-- [ ] `RecoveredInput` parses the additive `attachments` array and keeps the
+- [x] `RecoveredInput` parses the additive `attachments` array and keeps the
       original order.
 - [ ] The draft cache persists the restored file metadata with the text and
       survives a client restart before send.
@@ -85,7 +85,12 @@ exactly-once).
 
 Gate G5 must not widen the pending-steer lifecycle payload or invent a second
 download protocol: restored metadata points at the existing attachment
-identity and the existing admission/download surfaces.
+identity and the existing admission/download surfaces. Resubmitting restored
+files requires one additive `attachment.admit` entry shape that rebinds the
+already-staged ids to the new request id atomically; a daemon that does not
+know it refuses the admission and the client keeps the draft with explicit
+feedback. The composer cannot reuse `DraftAttachment` (it requires bytes), so
+restored files need their own metadata-only list and removal action.
 
 ## Gate G6 — Mixed versions and hosted parity
 
