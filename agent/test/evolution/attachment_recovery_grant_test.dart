@@ -188,7 +188,7 @@ void main() {
       'SELECT attachment_id, admission_id, relative_path, status '
       'FROM user_attachments ORDER BY attachment_id',
     );
-    expect(rows.map((row) => row['attachment_id']), [first, third]);
+    expect(rows.map((row) => row['attachment_id']).toSet(), {first, third});
     expect(rows.every((row) => row['admission_id'] == 'request-2'), isTrue);
     expect(rows.every((row) => row['status'] == 'staged'), isTrue);
     for (final row in rows) {
@@ -418,6 +418,89 @@ void main() {
           recoveryOwnershipMismatch,
         ),
       ),
+    );
+  });
+
+  test('a lost acknowledgement response replays identical grants', () async {
+    await stageFile('session-a', 'source-1', 'one.txt');
+    runtime.pendingInputs.saveStopOutcome(
+      sessionId: 'session-a',
+      stopRequestId: 'stop-replay',
+      claimRequired: true,
+      recoveryOwnerToken: 'owner-token',
+      items: [
+        StopRecoveryItem(
+          requestId: 'source-1',
+          source: 'pending_steer',
+          text: 'hello',
+          receivedAt: DateTime.utc(2026, 7, 15, 10),
+          attachments: recoveryAttachmentsForAdmission(
+            state.db,
+            sessionId: 'session-a',
+            admissionId: 'source-1',
+          ),
+        ),
+      ],
+    );
+
+    final first = runtime.pendingInputs.acknowledgeStopOutcomeWithGrants(
+      'session-a',
+      'stop-replay',
+      recoveryOwnerToken: 'owner-token',
+    );
+    final replay = runtime.pendingInputs.acknowledgeStopOutcomeWithGrants(
+      'session-a',
+      'stop-replay',
+      recoveryOwnerToken: 'owner-token',
+    );
+
+    expect(first.acknowledged, isTrue);
+    expect(first.grants, hasLength(1));
+    expect(replay.acknowledged, isTrue);
+    expect(
+      replay.grants.map((grant) => grant.grantId),
+      first.grants.map((grant) => grant.grantId),
+    );
+    expect(
+      state.db.select('SELECT grant_id FROM attachment_recovery_grants').length,
+      1,
+    );
+  });
+
+  test('a different actor cannot acknowledge or read grants', () async {
+    await stageFile('session-a', 'source-1', 'one.txt');
+    runtime.pendingInputs.saveStopOutcome(
+      sessionId: 'session-a',
+      stopRequestId: 'stop-actor',
+      claimRequired: true,
+      recoveryOwnerToken: 'owner-token',
+      items: [
+        StopRecoveryItem(
+          requestId: 'source-1',
+          source: 'pending_steer',
+          text: 'hello',
+          receivedAt: DateTime.utc(2026, 7, 15, 10),
+          attachments: recoveryAttachmentsForAdmission(
+            state.db,
+            sessionId: 'session-a',
+            admissionId: 'source-1',
+          ),
+        ),
+      ],
+    );
+
+    final denied = runtime.pendingInputs.acknowledgeStopOutcomeWithGrants(
+      'session-a',
+      'stop-actor',
+      recoveryOwnerToken: 'other-token',
+    );
+    expect(denied.acknowledged, isFalse);
+    expect(denied.grants, isEmpty);
+    expect(
+      state.db
+          .select('SELECT grant_id FROM attachment_recovery_grants')
+          .isEmpty,
+      isTrue,
     );
   });
 

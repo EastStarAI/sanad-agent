@@ -386,6 +386,8 @@ class CanonicalEventTypes {
   static const String sessionStopDraftRecovery = 'session.stop_draft_recovery';
   static const String sessionStopRecoveryAck = 'session.stop_recovery_ack';
   static const String sessionStopRecoveryClaim = 'session.stop_recovery_claim';
+  static const String sessionStopRecoveryAckResult =
+      'session.stop_recovery_ack_result';
 
   // ── Task 49: historical turn edit/retry ────────────────────────────────
   static const String sessionTurnReplay = 'session.turn_replay';
