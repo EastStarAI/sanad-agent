@@ -141,7 +141,17 @@ class ConversationCommands {
         recoveredAttachments.where((row) => row.isRestorable).length;
     final requestId = generateConversationRequestId();
     final List<String> attachmentIds;
-    if (_gateway.isLocalTransport) {
+    // A recovery entry is metadata-only: the rows already live on the daemon,
+    // so the authenticated command envelope carries it on both transports.
+    // Hosted bytes still use the chunk relay, which cannot share one request
+    // id with a command admission, so mixing stays refused (fail closed).
+    final commandAdmission = _gateway.isLocalTransport || recoveryActor != null;
+    if (commandAdmission) {
+      if (!_gateway.isLocalTransport && attachments.isNotEmpty) {
+        throw const AttachmentAdmissionException(
+          'recovery_hosted_mixed_unsupported',
+        );
+      }
       final response = await _gateway.request(
         command: 'attachment.admit',
         requestId: requestId,
@@ -168,11 +178,6 @@ class ConversationCommands {
         );
       }
     } else {
-      if (recoveryActor != null) {
-        // The hosted relay admits bytes only today; claiming otherwise would
-        // drop restored files or invent an unverified re-admission path.
-        throw const AttachmentAdmissionException('recovery_hosted_unavailable');
-      }
       attachmentIds = await _gateway.admitHostedAttachments(
         sessionId: sessionId,
         requestId: requestId,
@@ -183,9 +188,9 @@ class ConversationCommands {
       throw const AttachmentAdmissionException('attachment_count_mismatch');
     }
     if (!_gateway.isConnected) {
-      // Admission already moved the files; the turn never reached the daemon.
-      // Refuse instead of returning a request id whose acceptance never comes,
-      // so the composer keeps the user's text and reports the attempt.
+      // Admission only reserved the files; the turn never reached the daemon,
+      // so the grant stays re-usable. Refuse instead of returning a request id
+      // whose acceptance never comes, and the composer keeps the draft.
       throw const AttachmentAdmissionException('attachment_turn_not_sent');
     }
 
