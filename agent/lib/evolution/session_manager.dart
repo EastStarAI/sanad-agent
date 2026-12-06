@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:uuid/uuid.dart';
 
 import 'attachments/attachment_store.dart';
+import 'media/tool_result_media_store.dart';
 import 'cron_scheduler.dart';
 import 'db/agent_state_database.dart';
 import 'db/session_db.dart';
@@ -149,11 +150,23 @@ class SessionManager {
     // ProviderInstanceRepository so state.db is never opened twice. Falls back
     // to a standalone SessionDB when DI is not initialized (isolated tests).
     if (getIt.isRegistered<AgentStateDatabase>()) {
-      _db = SessionDB.fromState(getIt<AgentStateDatabase>());
+      _db = SessionDB.fromState(
+        getIt<AgentStateDatabase>(),
+        attachmentStore: _registeredAttachmentStore,
+        toolResultMediaStore: _registeredToolResultMediaStore,
+      );
     } else {
       _db = SessionDB();
     }
   }
+
+  static AttachmentStore? _registeredAttachmentStore() =>
+      getIt.isRegistered<AttachmentStore>() ? getIt<AttachmentStore>() : null;
+
+  static ToolResultMediaStore? _registeredToolResultMediaStore() =>
+      getIt.isRegistered<ToolResultMediaStore>()
+      ? getIt<ToolResultMediaStore>()
+      : null;
 
   @visibleForTesting
   static void resetForTesting() {
@@ -247,11 +260,21 @@ class SessionManager {
     }
     if (getIt.isRegistered<AttachmentStore>()) {
       getIt<AttachmentStore>().deleteSessionSync(sessionId);
+      _releaseDurableToolMedia(sessionId);
       _historySnapshots.remove(sessionId);
       return;
     }
     _db.deleteSession(sessionId);
+    _releaseDurableToolMedia(sessionId);
     _historySnapshots.remove(sessionId);
+  }
+
+  /// Releases only the durable media this conversation owns. A surviving fork
+  /// keeps its own copied bytes, so nothing another message references is lost.
+  void _releaseDurableToolMedia(String sessionId) {
+    if (getIt.isRegistered<ToolResultMediaStore>()) {
+      getIt<ToolResultMediaStore>().deleteSessionSync(sessionId);
+    }
   }
 
   void updateSessionModel(String sessionId, String model) {

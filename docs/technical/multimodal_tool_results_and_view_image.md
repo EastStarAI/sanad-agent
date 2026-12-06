@@ -11,7 +11,7 @@ description: "Provider-neutral tool results, secure user attachments, tool-chose
 - `capabilities` owns result construction, image validation, path authorization, image policy, and `view_image` execution.
 - `engine` owns execution ordering, text/image batch budgets, canonical history insertion, and provider-facing projection selection.
 - provider adapters own wire translation only.
-- evolution/runtime persistence owns atomic message/checkpoint mutation, user-attachment ownership, and history pruning.
+- evolution/runtime persistence owns atomic message/checkpoint mutation, user-attachment ownership, the durable tool-media store, and history pruning.
 - interfaces expose binary-free events/history plus authenticated attachment/media admission and retrieval contracts.
 - the agent owns attachment bytes and executable paths. The client owns draft selection and transient rendering only; it never becomes durable media or filesystem authority.
 
@@ -171,7 +171,7 @@ The tool catalog is source-scope stable for a turn: `view_image` is present when
 
 ## Persistence and recovery
 
-Rich tool-image content is inline JSON in `Message.toolResult`; v1 adds no blob table for tool results. User attachment files are different: they live in an owner-protected agent attachment store and user messages retain typed references. An owner-bound completed tool result first enters `completed_tool_results_v2` in continuation metadata under a schema-v2 envelope carrying session, work-item, run, generation, and tool-call identity. The legacy `completed_tool_results` parser remains for text and non-owned checkpoints during migration.
+Rich tool-image content is inline JSON in `Message.toolResult`; v1 adds no blob table for tool results. The conversation copy of that image lives in the Agent-owned tool-media store referenced from binary-free message metadata (see Durable conversation media). User attachment files are different: they live in an owner-protected agent attachment store and user messages retain typed references. An owner-bound completed tool result first enters `completed_tool_results_v2` in continuation metadata under a schema-v2 envelope carrying session, work-item, run, generation, and tool-call identity. The legacy `completed_tool_results` parser remains for text and non-owned checkpoints during migration.
 
 `SessionExecutionStateCoordinator` owns the transaction that validates exact typed-result equality, appends the canonical tool message, bumps the history revision, removes its suspended checkpoint, and removes its rich checkpoint copy. A retry is idempotent only when that same typed result is already durable. `completed_tool_outputs` contains only bounded redacted text/status metadata and never rich bytes/base64. Each typed completion is saved immediately and the aggregate batch guard is saved again before promotion, so the checkpoint and canonical message cannot diverge. After a completed result is durable, restart/retry uses that inline snapshot and never reopens a changed or deleted path. A structurally malformed persisted result becomes `[Tool result unavailable: stored rich result is corrupt.]` and is not re-executed; an owner mismatch fails closed.
 
@@ -183,11 +183,41 @@ Pruning runs after a successful assistant-message persistence:
 
 1. protect every image in the current/incomplete tool loop;
 2. preserve images belonging to the latest three completed assistant turns;
-3. replace older image blocks with `[image data removed after model processing]`;
-4. if retained base64 still exceeds 24 MiB, prune oldest completed-turn images until under the cap;
-5. persist only when the idempotent transform changed history.
+3. select older image blocks and, while retained base64 exceeds 24 MiB, the oldest completed-turn images until under the cap;
+4. verify any already-recorded reference for a selected block, then persist a verified durable copy and record its binary-free reference;
+5. replace only the blocks that now own a verified durable copy with `[image data removed after model processing]`;
+6. persist only when the idempotent transform changed history.
 
-Surrounding text, order, tool-call identity, error state, and compatibility content remain valid. Pruning never produces an orphan tool result.
+Surrounding text, order, tool-call identity, error state, and compatibility content remain valid. Pruning never produces an orphan tool result, and it never destroys a displayed image the Agent cannot re-supply: a selected block whose durable write fails, whose store is not wired at all, or whose recorded reference no longer reads back verified bytes keeps its inline payload even when retained inline bytes stay above the cap. A stale reference is not trusted: the surviving inline payload is persisted under the same published identity, and if that also fails the inline bytes and the original metadata stay. Metadata that cannot be read as a complete reference list is never rebuilt from a partial read, so a valid sibling entry is not silently dropped. The model request is bounded separately, never by deleting the only copy.
+
+### Bounded model-facing projection
+
+`RunnerContextProjector.providerConversationMessages` applies the same policy window to a **copy** of the provider conversation: selected image blocks become the marker in the request while canonical history keeps its payload. Projection never mutates history, never writes a reference, and never removes one, so a row that still holds its only copy is byte-free for the model and intact for the user. Compaction and other projection-only paths compose with it; the canonical rows they read are untouched.
+
+### Durable conversation media
+
+Pruning removes pixels from the **model-facing** history only. A conversation image stays available for the lifetime of its owning message, so the Agent keeps one protected durable copy of the verified bytes and records a binary-free reference in that message:
+
+- `ToolResultMediaStore` stores at `<SANAD_STATE_HOME>/tool-media/<session_id>/<media_id>` with `0700`/`0600` permissions on Unix-like hosts. It never enlarges, re-encodes, or re-reads a source file; it accepts only bytes whose magic signature matches the declared `image/png`, `image/jpeg`, or `image/webp` MIME, and it recomputes SHA-256 and length on write and on every read.
+- `PersistedToolImageMedia` (`Message.metadata['tool_media']`) carries `media_id`, MIME, dimensions, block position, size, and digest. `media_id` is the identity the Client already received from the live event (`SHA-256(session_id NUL tool_call_id NUL block_index)`); retrieval uses that recorded identity and never falls back to a recomputed block index.
+- Bytes are written at the moment the pruner decides to remove the inline payload: `pruneHistoryWithDurableMedia` persists the verified block through `ToolResultMediaStore`, then the transform replaces the block and records the reference, then the transformed history is saved. The write is idempotent per identity, uses a private `.partial` staging file followed by an atomic rename, and applies only to a verified media-tool image; any other image block keeps its payload because the Agent cannot re-supply it.
+- A recorded reference is proven before it authorizes deletion: the transform reads the stored bytes back through the store's digest, length, and signature checks. A stale or unreadable reference never removes surviving inline bytes; the inline payload is persisted instead under the same published identity, and a failure keeps both the bytes and the original metadata untouched.
+- A failed store write never fails the turn and never destroys the only copy: no reference is invented, the inline bytes stay in canonical history, and the provider copy is still bounded by the projection. A configured store that later succeeds persists those same bytes under the identity the conversation already published.
+- Session deletion releases only that conversation's media. A bounded, best-effort sweep removes session directories with no owning session row and interrupted partials; media a durable message still references is never deleted, and no public surface can list the store or learn a path.
+
+Conversation retrieval resolves through the same identity on both transports: the authenticated local media route and the hosted relay call one resolver that prefers the inline block while it exists and otherwise reads the durable reference through the exact owning session. Authorization, response headers, range handling, and the binary-free event/history projections are unchanged.
+
+Context compaction is a projection concern: compaction never deletes or rewrites canonical `messages` rows, so a summarized-away image keeps both its inline-or-durable copy and its reference while the provider input omits it.
+
+Media bytes already pruned before this guarantee existed cannot be recovered, and no downgrade contract is offered: a runtime that predates the durable store renders those rows exactly as it did before.
+
+A fork materializes a child that must survive independently of its parent. Fork copies each referenced durable tool image into the child's media scope and adopts each copied user attachment as a child-owned row and payload, so deleting the source conversation cannot destroy bytes the child still shows. Fork creation is atomic on bytes, not only on rows: when an available persisted image or attachment cannot be given its own verified copy (refused copy, unwired store, or unreadable source bytes), the fork fails and publishes no child, releasing only the files that attempt promoted; the public result stays the existing generic `failed` outcome. A reference that was already honestly unavailable is copied as-is and promises no restoration. Deleting either conversation then releases only its own bytes.
+
+### Reviewed boundaries
+
+- Disk use grows by at most one durable copy per image that is still in canonical history, bounded by the same per-image ceilings as the inline payload; the conversation copy is released with the owning session.
+- The provider payload does not grow: nothing in the durable reference is projected onto the wire.
+- No base message schema, public envelope, attachment store, cache policy, or control policy changes. The store adds files only, plus one optional metadata key on tool messages.
 
 ## Binary-safe projections
 
@@ -205,6 +235,7 @@ Surrounding text, order, tool-call identity, error state, and compatibility cont
 - Exact Responses/Anthropic payloads and text-only adapter fallback for sync/stream paths.
 - Sequential/parallel/batch budgets, atomic checkpoint promotion, crash recovery, stale-run isolation, and changed/deleted source file.
 - Three-turn and 24-MiB pruning, corrupt payload degradation, request-dump redaction, and binary-free interface projections.
+- Durable conversation media: both prune triggers, stable recorded identity across block layouts, reopen/restart from persisted JSON, store rejection retaining the only copy with a bounded byte-free projection, stale-reference re-verification from surviving inline bytes, a later successful prune of those same bytes, session release, atomic fork refusal with rollback of promoted files, the unchanged public `failed` wire outcome, and local/hosted retrieval parity over the same identity.
 - Composer `+`/picker, paste/drop parity, 5 MiB and 4/20 MiB boundaries, upload interruption, edit restoration, and local/remote capability failure.
 - User-message and `View Image` live/history rendering, authenticated hydration, expiry, and cross-user/device/session denial.
 - Daemon-backed path-only local/remote fixtures prove no pixels before the explicit tool choice and answers derived from pixels unavailable in filename/prompt. Supported direct-image production paths separately prove verified pixels on first dispatch; unsupported/unknown routes prove zero lossy dispatch.
