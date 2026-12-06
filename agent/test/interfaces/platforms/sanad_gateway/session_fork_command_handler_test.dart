@@ -1,6 +1,9 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/llm_finish_reason.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/persisted_tool_media.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
@@ -216,6 +219,77 @@ void main() {
       (envelope) async => envelopes.add(envelope),
     );
     expect(envelopes.single['payload']['outcome'], 'target_not_found');
+    expect(sessions.getAllSessions(), hasLength(1));
+  });
+
+  test('an unbacked copied image reports the existing failed outcome', () async {
+    const callId = 'call-image';
+    final ref = PersistedToolImageMedia(
+      mediaId: 'a' * 64,
+      mimeType: 'image/png',
+      width: 1,
+      height: 1,
+      blockIndex: 1,
+      sha256: 'b' * 64,
+      sizeBytes: 3,
+    );
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'look',
+        metadata: const {
+          'message_id': 'm-user-image',
+          'turn_id': 'turn-image',
+          'request_id': 'req-image',
+          'input_kind': MessageHistoryIdentity.rootTurn,
+        },
+      ),
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(id: callId, name: 'view_image', arguments: const {}),
+        ],
+        metadata: const {
+          'message_id': 'm-call-image',
+          'turn_id': 'turn-image',
+        },
+      ),
+      Message(
+        role: MessageRole.tool,
+        toolCallId: callId,
+        metadata: {
+          'message_id': 'm-tool-image',
+          'turn_id': 'turn-image',
+          'tool_call_id': callId,
+          PersistedToolImageMedia.metadataKey: [ref.toJson()],
+        },
+        toolResult: ToolExecutionResult.text('screenshot'),
+      ),
+      Message(
+        role: MessageRole.assistant,
+        content: 'done',
+        finishReason: LLMFinishReason.stop,
+        metadata: const {
+          'message_id': 'm-final-image',
+          'turn_id': 'turn-image',
+        },
+      ),
+    ]);
+
+    final envelopes = <Map<String, dynamic>>[];
+    await handler.handle(
+      command(
+        requestId: 'fork-image',
+        targetMessageId: 'm-final-image',
+        targetTurnId: 'turn-image',
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+
+    final payload = envelopes.single['payload'] as Map<String, dynamic>;
+    // The public vocabulary is closed: an internal media failure is `failed`.
+    expect(payload['outcome'], 'failed');
+    expect(payload.containsKey('child'), isFalse);
     expect(sessions.getAllSessions(), hasLength(1));
   });
 }

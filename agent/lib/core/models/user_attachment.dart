@@ -197,6 +197,21 @@ final class UserAttachment {
     'status': status.name,
   };
 
+  /// Returns this attachment with a different durable availability, preserving
+  /// every immutable identity field.
+  UserAttachment withStatus(UserAttachmentStatus next) => UserAttachment(
+    schemaVersion: schemaVersion,
+    id: id,
+    safeName: safeName,
+    mimeType: mimeType,
+    sizeBytes: sizeBytes,
+    sha256: sha256,
+    kind: kind,
+    agentLocalReference: agentLocalReference,
+    mediaId: mediaId,
+    status: next,
+  );
+
   Map<String, dynamic> toPublicJson() => UnmodifiableMapView({
     'schemaVersion': schemaVersion,
     'id': id,

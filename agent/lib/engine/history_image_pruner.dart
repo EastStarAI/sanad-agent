@@ -1,7 +1,10 @@
 import '../core/models/message.dart';
+import '../core/models/persisted_tool_media.dart';
 import '../core/models/tool_execution_result.dart';
 
-/// Visible replacement for pixels removed after their model-processing window.
+/// Visible replacement for pixels omitted from a model request after their
+/// processing window. Canonical history only carries it once the bytes are
+/// durably secured.
 const String prunedHistoryImageMarker =
     '[image data removed after model processing]';
 
@@ -9,29 +12,190 @@ const String prunedHistoryImageMarker =
 const int retainedCompletedImageTurns = 3;
 const int maxRetainedHistoryImageBytes = 24 * 1024 * 1024;
 
+/// Durable-byte writer for an image block that is about to leave canonical
+/// history. Returning null means no durable copy exists, so the block keeps its
+/// inline payload and the model-facing projection bounds it separately.
+typedef PersistPrunedImage =
+    PersistedToolImageMedia? Function(
+      int messageIndex,
+      int blockIndex,
+      ToolImageBlock block,
+    );
+
+/// Proof that a recorded durable reference still reads back verified bytes.
+/// A reference that fails must never cost the surviving inline payload.
+typedef VerifyPersistedImage =
+    bool Function(int messageIndex, PersistedToolImageMedia media);
+
 class HistoryImagePruneResult {
   final List<Message> messages;
   final bool changed;
   final int retainedImageBytes;
 
+  /// Out-of-window blocks kept because their durable copy could not be proven
+  /// (stale reference, failed write, unreadable metadata, or an unwired store).
+  final int skippedBlocks;
+
   const HistoryImagePruneResult({
     required this.messages,
     required this.changed,
     required this.retainedImageBytes,
+    this.skippedBlocks = 0,
   });
 }
 
-/// Pure deterministic transform for processed images in canonical history.
+/// Bounded retention for images inside canonical conversation history.
+///
+/// Two owners share one policy window:
+/// * [prune] is the only transform allowed to rewrite canonical history, and it
+///   replaces an out-of-window payload only when a verified durable copy exists
+///   or [PersistPrunedImage] just secured one. A displayed image the Agent
+///   cannot re-supply is never destroyed, even when that crosses the cap.
+/// * [projectForModel] bounds a provider request on a copy: out-of-window
+///   payloads are omitted from the request while canonical history keeps them.
 class HistoryImagePruner {
   static HistoryImagePruneResult prune(
     List<Message> history, {
     int recentCompletedTurns = retainedCompletedImageTurns,
     int maxRetainedBytes = maxRetainedHistoryImageBytes,
+    PersistPrunedImage? persistImage,
+    VerifyPersistedImage? verifyPersisted,
   }) {
-    if (recentCompletedTurns < 0 || maxRetainedBytes < 0) {
-      throw ArgumentError(
-        'History image retention limits must be non-negative',
+    final plan = _plan(history, recentCompletedTurns, maxRetainedBytes);
+    if (plan.targets.isEmpty) {
+      return HistoryImagePruneResult(
+        messages: List<Message>.unmodifiable(history),
+        changed: false,
+        retainedImageBytes: plan.retainedImageBytes,
       );
+    }
+
+    var retainedImageBytes = plan.retainedImageBytes;
+    var skippedBlocks = 0;
+    final replacedByMessage = <int, Set<int>>{};
+    final metadataByMessage = <int, Map<String, dynamic>>{};
+    for (final target in plan.targets) {
+      final message = history[target.messageIndex];
+      final block = message.toolResult!.blocks[target.blockIndex];
+      if (block is! ToolImageBlock) continue;
+      if (PersistedToolImageMedia.hasUnreadableMetadata(message.metadata)) {
+        // Rebuilding the reference list from a partial read would drop a sibling
+        // entry this writer cannot parse. Keep the bytes and the metadata as-is.
+        retainedImageBytes += _decodedBytes(block.dataBase64);
+        skippedBlocks++;
+        continue;
+      }
+      var durable = _persistedAt(message, target.blockIndex);
+      if (durable != null &&
+          verifyPersisted != null &&
+          !verifyPersisted(target.messageIndex, durable)) {
+        // A recorded reference that no longer reads back verified bytes is not a
+        // durable copy; fall through so the surviving inline payload is tried.
+        durable = null;
+      }
+      if (durable == null && persistImage != null) {
+        try {
+          durable = persistImage(target.messageIndex, target.blockIndex, block);
+        } on Object {
+          durable = null;
+        }
+      }
+      if (durable == null) {
+        // The inline payload is the only surviving copy of a displayed image.
+        retainedImageBytes += _decodedBytes(block.dataBase64);
+        skippedBlocks++;
+        continue;
+      }
+      replacedByMessage
+          .putIfAbsent(target.messageIndex, () => <int>{})
+          .add(target.blockIndex);
+      metadataByMessage[target.messageIndex] =
+          PersistedToolImageMedia.withMedia(
+            metadataByMessage[target.messageIndex] ?? message.metadata,
+            durable,
+          );
+    }
+    if (replacedByMessage.isEmpty) {
+      return HistoryImagePruneResult(
+        messages: List<Message>.unmodifiable(history),
+        changed: false,
+        retainedImageBytes: retainedImageBytes,
+        skippedBlocks: skippedBlocks,
+      );
+    }
+
+    final transformed = List<Message>.of(history);
+    for (final entry in replacedByMessage.entries) {
+      transformed[entry.key] = _replacement(
+        history[entry.key],
+        entry.value,
+        metadata: metadataByMessage[entry.key],
+      );
+    }
+    return HistoryImagePruneResult(
+      messages: List<Message>.unmodifiable(transformed),
+      changed: true,
+      retainedImageBytes: retainedImageBytes,
+      skippedBlocks: skippedBlocks,
+    );
+  }
+
+  /// Provider-visible copy of [history] with every out-of-window image payload
+  /// omitted.
+  ///
+  /// This never mutates [history], never writes a reference, and never removes a
+  /// durable reference: it only replaces pixels the model no longer needs with
+  /// [prunedHistoryImageMarker]. Returns the exact input list when nothing is out
+  /// of window, so the common turn allocates nothing.
+  static List<Message> projectForModel(
+    List<Message> history, {
+    int recentCompletedTurns = retainedCompletedImageTurns,
+    int maxRetainedBytes = maxRetainedHistoryImageBytes,
+  }) {
+    final plan = _plan(history, recentCompletedTurns, maxRetainedBytes);
+    if (plan.targets.isEmpty) return history;
+    final byMessage = <int, Set<int>>{};
+    for (final target in plan.targets) {
+      byMessage
+          .putIfAbsent(target.messageIndex, () => <int>{})
+          .add(target.blockIndex);
+    }
+    final projected = List<Message>.of(history);
+    for (final entry in byMessage.entries) {
+      projected[entry.key] = _replacement(history[entry.key], entry.value);
+    }
+    return List<Message>.unmodifiable(projected);
+  }
+
+  static Message _replacement(
+    Message message,
+    Set<int> blockIndexes, {
+    Map<String, dynamic>? metadata,
+  }) {
+    final result = message.toolResult!;
+    final blocks = <ToolResultBlock>[
+      for (var index = 0; index < result.blocks.length; index++)
+        if (blockIndexes.contains(index))
+          ToolTextBlock(text: prunedHistoryImageMarker)
+        else
+          result.blocks[index],
+    ];
+    final replacement = ToolExecutionResult(
+      schemaVersion: result.schemaVersion,
+      blocks: blocks,
+      isError: result.isError,
+      errorCode: result.errorCode,
+    );
+    return message.copyWith(toolResult: replacement, metadata: metadata);
+  }
+
+  static _ImagePrunePlan _plan(
+    List<Message> history,
+    int recentCompletedTurns,
+    int maxRetainedBytes,
+  ) {
+    if (recentCompletedTurns < 0 || maxRetainedBytes < 0) {
+      throw ArgumentError('History image retention limits must be non-negative');
     }
 
     final completedTurnByMessage = List<int?>.filled(history.length, null);
@@ -46,7 +210,7 @@ class HistoryImagePruner {
       turnStart = index + 1;
     }
 
-    final prune = <({int messageIndex, int blockIndex})>{};
+    final targets = <({int messageIndex, int blockIndex})>{};
     final retained =
         <({int messageIndex, int blockIndex, int bytes, int turn})>[];
     final oldestPreservedTurn = completedTurns - recentCompletedTurns;
@@ -62,7 +226,7 @@ class HistoryImagePruner {
         final block = result.blocks[blockIndex];
         if (block is! ToolImageBlock) continue;
         if (turn != null && turn < oldestPreservedTurn) {
-          prune.add((messageIndex: messageIndex, blockIndex: blockIndex));
+          targets.add((messageIndex: messageIndex, blockIndex: blockIndex));
         } else {
           retained.add((
             messageIndex: messageIndex,
@@ -74,63 +238,41 @@ class HistoryImagePruner {
       }
     }
 
-    var retainedBytes = retained.fold<int>(
+    var retainedImageBytes = retained.fold<int>(
       0,
       (sum, image) => sum + image.bytes,
     );
     for (final image in retained) {
-      if (retainedBytes <= maxRetainedBytes) break;
+      if (retainedImageBytes <= maxRetainedBytes) break;
       // Images in the uncompleted current loop are never eligible for the cap.
       if (completedTurnByMessage[image.messageIndex] == null) continue;
-      prune.add((
+      targets.add((
         messageIndex: image.messageIndex,
         blockIndex: image.blockIndex,
       ));
-      retainedBytes -= image.bytes;
+      retainedImageBytes -= image.bytes;
     }
-    if (prune.isEmpty) {
-      return HistoryImagePruneResult(
-        messages: List<Message>.unmodifiable(history),
-        changed: false,
-        retainedImageBytes: retainedBytes,
-      );
-    }
-
-    final transformed = List<Message>.of(history);
-    final byMessage = <int, Set<int>>{};
-    for (final target in prune) {
-      byMessage
-          .putIfAbsent(target.messageIndex, () => <int>{})
-          .add(target.blockIndex);
-    }
-    for (final entry in byMessage.entries) {
-      final message = history[entry.key];
-      final result = message.toolResult!;
-      final blocks = <ToolResultBlock>[
-        for (var index = 0; index < result.blocks.length; index++)
-          if (entry.value.contains(index))
-            ToolTextBlock(text: prunedHistoryImageMarker)
-          else
-            result.blocks[index],
-      ];
-      final replacement = ToolExecutionResult(
-        schemaVersion: result.schemaVersion,
-        blocks: blocks,
-        isError: result.isError,
-        errorCode: result.errorCode,
-      );
-      transformed[entry.key] = message.copyWith(toolResult: replacement);
-    }
-    return HistoryImagePruneResult(
-      messages: List<Message>.unmodifiable(transformed),
-      changed: true,
-      retainedImageBytes: retainedBytes,
+    return _ImagePrunePlan(
+      targets: targets,
+      retainedImageBytes: retainedImageBytes,
     );
   }
 
   static bool _isCompletedAssistant(Message message) =>
       message.role == MessageRole.assistant &&
       (message.toolCalls == null || message.toolCalls!.isEmpty);
+
+  static PersistedToolImageMedia? _persistedAt(
+    Message message,
+    int blockIndex,
+  ) {
+    for (final media in PersistedToolImageMedia.readFromMetadata(
+      message.metadata,
+    )) {
+      if (media.blockIndex == blockIndex) return media;
+    }
+    return null;
+  }
 
   static int _decodedBytes(String base64) {
     final padding = base64.endsWith('==')
@@ -140,4 +282,14 @@ class HistoryImagePruner {
         : 0;
     return (base64.length * 3 ~/ 4) - padding;
   }
+}
+
+final class _ImagePrunePlan {
+  const _ImagePrunePlan({
+    required this.targets,
+    required this.retainedImageBytes,
+  });
+
+  final Set<({int messageIndex, int blockIndex})> targets;
+  final int retainedImageBytes;
 }

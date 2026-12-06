@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
@@ -1647,6 +1648,16 @@ void main() {
 
       final pruned = HistoryImagePruner.prune(
         sessions.getMessages('session-1'),
+        persistImage: (messageIndex, blockIndex, block) =>
+            PersistedToolImageMedia(
+              mediaId: 'c' * 64,
+              mimeType: block.mimeType,
+              width: block.width,
+              height: block.height,
+              blockIndex: blockIndex,
+              sha256: 'd' * 64,
+              sizeBytes: 4,
+            ),
       );
       expect(pruned.changed, isTrue);
       sessions.replaceMessages('session-1', pruned.messages);

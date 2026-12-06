@@ -1,5 +1,7 @@
 import '../../core/models/message.dart';
+import '../attachments/attachment_store.dart';
 import '../compaction/model_context_projection.dart';
+import '../media/tool_result_media_store.dart';
 import '../models/session_history_page.dart';
 import '../models/session_query.dart';
 import '../models/session_search.dart';
@@ -52,47 +54,68 @@ class SessionDB {
   /// ownership. The caller disposes [state]; this [SessionDB] will not close
   /// it. Used by the DI production path so `SessionDB` and
   /// `ProviderInstanceRepository` share one `state.db` connection.
-  SessionDB.fromState(AgentStateDatabase state) : this._create(state, null);
+  SessionDB.fromState(
+    AgentStateDatabase state, {
+    AttachmentStore? Function()? attachmentStore,
+    ToolResultMediaStore? Function()? toolResultMediaStore,
+  }) : this._create(
+         state,
+         null,
+         attachmentStore: attachmentStore,
+         toolResultMediaStore: toolResultMediaStore,
+       );
 
   SessionDB._create(
     AgentStateDatabase state,
-    AgentStateDatabase? disposeOwnedState,
-  ) : this._wire(
-          state,
-          disposeOwnedState,
-          SessionMessageRepository(state),
-        );
+    AgentStateDatabase? disposeOwnedState, {
+    AttachmentStore? Function()? attachmentStore,
+    ToolResultMediaStore? Function()? toolResultMediaStore,
+  }) : this._wire(
+         state,
+         disposeOwnedState,
+         SessionMessageRepository(state),
+         attachmentStore: attachmentStore,
+         toolResultMediaStore: toolResultMediaStore,
+       );
 
   SessionDB._wire(
     AgentStateDatabase state,
     AgentStateDatabase? disposeOwnedState,
-    SessionMessageRepository messages,
-  ) : this._wireWithSessions(
-          state,
-          disposeOwnedState,
-          messages,
-          SessionRepository(state, messages),
-        );
+    SessionMessageRepository messages, {
+    AttachmentStore? Function()? attachmentStore,
+    ToolResultMediaStore? Function()? toolResultMediaStore,
+  }) : this._wireWithSessions(
+         state,
+         disposeOwnedState,
+         messages,
+         SessionRepository(state, messages),
+         attachmentStore: attachmentStore,
+         toolResultMediaStore: toolResultMediaStore,
+       );
 
   SessionDB._wireWithSessions(
     AgentStateDatabase state,
     AgentStateDatabase? disposeOwnedState,
     SessionMessageRepository messages,
-    SessionRepository sessions,
-  ) : this._internal(
-          state: state,
-          disposeOwnedState: disposeOwnedState,
-          sessionRepository: sessions,
-          messageRepository: messages,
-          scheduledTaskRepository: ScheduledTaskRepository(state),
-          scheduledTaskRunRepository: ScheduledTaskRunRepository(state),
-          suspendedCheckpointRepository: SuspendedCheckpointRepository(state),
-          forkCommitRepository: SessionForkCommitRepository(
-            state: state,
-            sessions: sessions,
-            messages: messages,
-          ),
-        );
+    SessionRepository sessions, {
+    AttachmentStore? Function()? attachmentStore,
+    ToolResultMediaStore? Function()? toolResultMediaStore,
+  }) : this._internal(
+         state: state,
+         disposeOwnedState: disposeOwnedState,
+         sessionRepository: sessions,
+         messageRepository: messages,
+         scheduledTaskRepository: ScheduledTaskRepository(state),
+         scheduledTaskRunRepository: ScheduledTaskRunRepository(state),
+         suspendedCheckpointRepository: SuspendedCheckpointRepository(state),
+         forkCommitRepository: SessionForkCommitRepository(
+           state: state,
+           sessions: sessions,
+           messages: messages,
+           attachmentStore: attachmentStore,
+           toolResultMediaStore: toolResultMediaStore,
+         ),
+       );
 
   SessionDB._internal({
     required this.state,

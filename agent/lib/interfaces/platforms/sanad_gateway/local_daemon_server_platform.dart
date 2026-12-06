@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/auth/colocated_auth_coupling.dart';
@@ -158,7 +159,16 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         localDeviceId: () => _localDeviceId,
         attachmentStore: () => getIt<AttachmentStore>(),
         viewImageMediaHistoryLoader: viewImageMediaHistoryLoader,
+        toolResultMediaStore: _toolResultMediaStore,
       );
+
+  final ToolResultMediaStore? _injectedToolResultMediaStore;
+
+  ToolResultMediaStore? get _toolResultMediaStore =>
+      _injectedToolResultMediaStore ??
+      (getIt.isRegistered<ToolResultMediaStore>()
+          ? getIt<ToolResultMediaStore>()
+          : null);
 
   LocalDaemonServerPlatform({
     LocalGatewaySecurity? security,
@@ -167,9 +177,11 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     this.deliveryPresence,
     this.viewImageMediaHistoryLoader,
     PlatformRuntimeBridge? platformRuntimeBridge,
+    ToolResultMediaStore? toolResultMediaStore,
   }) : _security = security,
        _injectedAuthCoupling = authCoupling,
-       _injectedPlatformRuntimeBridge = platformRuntimeBridge;
+       _injectedPlatformRuntimeBridge = platformRuntimeBridge,
+       _injectedToolResultMediaStore = toolResultMediaStore;
 
   @override
   Future<void> initialize() async {

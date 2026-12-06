@@ -1,5 +1,6 @@
 import '../../../../core/models/view_image_media_metadata.dart';
 import '../../../../core/models/message.dart';
+import '../../../../core/models/persisted_tool_media.dart';
 import '../../../../core/models/user_attachment.dart';
 import '../../../../evolution/db/message_history_identity.dart';
 import '../../../models/gateway_event.dart';
@@ -80,6 +81,9 @@ class AgentToCanonical {
             toolName: response.toolName,
             toolCallId: response.toolCallId,
             result: response.message.toolResult,
+            persisted: PersistedToolImageMedia.readFromMetadata(
+              terminalMetadata,
+            ),
           ) ??
           (ViewImageMediaMetadata.isMediaTool(response.toolName) &&
                   !response.isToolError &&

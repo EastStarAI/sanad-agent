@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -228,6 +229,7 @@ class SessionHistoryProjector {
           toolName: resolvedToolContext.toolName,
           toolCallId: resolvedToolContext.toolCallId,
           result: message.toolResult,
+          persisted: PersistedToolImageMedia.readFromMetadata(message.metadata),
         );
 
         final startedAt = message.metadata?['started_at']?.toString();
