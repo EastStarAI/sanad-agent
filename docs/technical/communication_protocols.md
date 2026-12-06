@@ -837,15 +837,41 @@ pending -> recovered
 
 If tools are running, delivery waits for the complete tool batch and appends
 the established out-of-band steering marker to the last tool result before the
-next model request. A late steer after the final tool boundary becomes a user
-continuation and supersedes the pre-steer terminal assistant projection without
-releasing the session owner. Persisted `steer_messages` metadata reconstructs
-the chronology `tool_use/tool_result -> steer user_message -> post-steer
-final_answer`; internal marker text is never exposed in visible tool output.
+next model request. A steer that carries admitted attachments is never
+injected as marker text: it is delivered as one standalone owned user history
+row with its raw request id and ordered attachments, after the complete tool
+batch and before the next model request, and the row and its attachment claims
+commit in one transaction. One FIFO buffer decides the channel: when the head
+steer has attachments, the whole buffer drains as ordered rows, so a text-only
+steer behind it becomes a row instead of marker text; a text-only prefix keeps
+the marker channel. A pre-API drain never injects an attachment steer, never
+overtakes a row already delivered, and never adds marker text after that row.
+The durable resume checkpoint advances over each delivered row synchronously,
+so a restart resume includes it.
+
+A late steer after the final tool boundary becomes a user continuation and
+supersedes the pre-steer terminal assistant projection without releasing the
+session owner; an attachment continuation row claims its files the same way.
+Persisted `steer_messages` metadata reconstructs the marker-channel chronology
+`tool_use/tool_result -> steer user_message -> post-steer final_answer`;
+internal marker text is never exposed in visible tool output, and a delivered
+attachment row is ordinary user history that hydrates as such.
 
 Reconnect/history hydration returns durable pending steers with their latest
 revision alongside delivered history. A stale run or generation cannot deliver,
-cancel, or resurrect a steer owned by a newer run.
+cancel, or resurrect a steer owned by a newer run. Undelivered input stays
+whole at the data layer — the pending steer keeps its request id, state, and
+staged bytes under the same admission — and its recovery item carries the
+staged attachment metadata linked by that same admission id. Only `staged`
+rows are restored; an `attached` row is delivered history and is never offered
+to a draft again. The current client restores the text and leaves the files
+staged until file-aware draft restore ships; nothing auto-sends, auto-retries,
+or discards the bytes.
+
+A text-only steer that arrives after a delivered attachment row waits for the
+continuation point after the next answer. Injecting it into the earlier tool
+message would place it before that row, so the delay is the ordering cost, not
+a lost input.
 
 ### 4.5. Stop draft recovery
 
@@ -862,6 +888,16 @@ the same durable outcome. The Stop request id makes replay idempotent across
 local/cloud duplicate delivery. Other clients may observe authoritative queue
 and pending-state changes, but must not copy the recovered text into their own
 local drafts merely because they observed Stop.
+
+A recovery item may carry an additive `attachments` array with the still-staged
+files of that input, ordered by staging time. Each entry carries the attachment
+id, safe display name, MIME type, kind, and byte size — never bytes, paths, or
+a second download identity. The daemon links the entries through the same
+admission id as the recovered request and includes only `staged` rows. An older
+daemon omits the field, an older client ignores it, and an outcome stored
+before the field existed restores text only. Claim and acknowledgement are
+unchanged, so text and file metadata are revealed and cleared together; a
+losing claimant and an unacknowledged replay never see either.
 
 The same `session.stop_draft_recovery` payload atomically retires captured UI
 projections. Every item with `source = pending_steer` removes the matching

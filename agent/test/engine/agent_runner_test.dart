@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 import 'package:logging/logging.dart';
 import 'package:get_it/get_it.dart';
@@ -37,6 +38,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/session_queue_provider_override.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
@@ -45,7 +47,11 @@ import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/provider_state_rejected_exception.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:sanad_agent/engine/runtime/deferred_tool_result.dart';
+import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/evolution/attachments/steer_attachment_claim.dart';
+import 'package:sanad_agent/engine/runtime/runner_context_projector.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 
 class MockAdapter implements LLMAdapter {
@@ -240,6 +246,22 @@ class DelayedTool extends BaseTool with _TypedTextTestTool {
     return 'delayed tool result';
   }
 }
+
+/// Minimal PNG header so the attachment store classifies the staged payload
+/// as an image on the provider-projection path.
+List<int> _steerImageBytes() => const [
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  1,
+  2,
+  3,
+];
 
 class DelayedToolCallAdapter implements LLMAdapter {
   final Completer<void> started = Completer<void>();
@@ -2583,6 +2605,615 @@ void main() {
         expect(
           deliveredToolMessage.metadata?['steer_original_content'],
           'delayed tool result',
+        );
+      },
+    );
+
+    test(
+      'delivers a text-and-image steer as one owned user row after the tool batch',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final sessionId = session.sessionId;
+        final repo = PersistedRuntimeStateRepository.fromState(stateDb);
+        GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        GetIt.I.registerSingleton<SessionManager>(sessionManager);
+        final store = AttachmentStore(stateDb, stateHome: tempDir.path);
+        await store.initialize();
+        GetIt.I.registerSingleton<AttachmentStore>(store);
+
+        final imageBytes = _steerImageBytes();
+        final upload = await store.create(
+          fileName: 'steer.png',
+          expectedSize: imageBytes.length,
+          expectedSha256: sha256.convert(imageBytes).toString(),
+        );
+        await store.write(upload, imageBytes);
+        final attachment = await store.commit(
+          upload,
+          sessionId: sessionId,
+          admissionId: 'steer-with-image',
+        );
+
+        repo.enqueueWorkItem(
+          workItemId: 'work-steer-image',
+          sessionId: sessionId,
+          requestId: 'root-request',
+          state: SessionWorkState.running,
+          continuationMetadata: const {
+            'owner_run_id': 'run-steer-image',
+            'owner_generation': 1,
+          },
+        );
+        repo.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: 'steer-with-image',
+          runId: 'run-steer-image',
+          generation: 1,
+          text: 'Also inspect the attached image',
+          receivedAt: DateTime.utc(2026, 7, 15),
+        );
+
+        final delayedTool = DelayedTool();
+        registry.registerTool(delayedTool);
+        final adapter = MockAdapter([
+          AgentResponse(
+            isToolCall: true,
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'delayed-image-call',
+                  name: 'delayed_tool',
+                  arguments: const {},
+                ),
+              ],
+            ),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Used the attached image',
+            ),
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+          attachmentStore: store,
+        );
+        runner.beginAuthoritativeRun(
+          'run-steer-image',
+          workItemId: 'work-steer-image',
+          generation: 1,
+        );
+        final executor = SessionTurnExecutor(
+          emitResponse: (_) {},
+          getPersistedState: () => repo,
+        );
+        final activeRun = ActiveRun(
+          sessionId: sessionId,
+          generation: 1,
+          runId: 'run-steer-image',
+          workItemId: 'work-steer-image',
+          completer: Completer<void>(),
+          agentRunner: runner,
+        );
+        runner.configurePendingSteerLifecycle(
+          runId: 'run-steer-image',
+          generation: 1,
+          onCommitDelivery: (history, placements) =>
+              executor.commitPendingSteerDelivery(
+                owner: activeRun,
+                history: history,
+                placements: placements,
+              ),
+        );
+
+        final responseFuture = runner.streamMessage('Use the tool').toList();
+        await delayedTool.started.future;
+        runner.steerEvent(
+          'Also inspect the attached image',
+          requestId: 'steer-with-image',
+          receivedAt: DateTime.utc(2026, 7, 15, 10),
+          attachmentIds: [attachment.id],
+        );
+        delayedTool.release.complete();
+        await responseFuture;
+
+        final steerRowIndex = runner.history.indexWhere(
+          (message) =>
+              message.metadata?['request_id'] == 'steer-with-image',
+        );
+        expect(steerRowIndex, greaterThan(0));
+        final steerRow = runner.history[steerRowIndex];
+        expect(steerRow.role, MessageRole.user);
+        expect(steerRow.content, 'Also inspect the attached image');
+        expect(steerRow.attachments.single.id, attachment.id);
+        expect(steerRow.metadata?['input_kind'], 'steer');
+        final lastToolIndex = runner.history.lastIndexWhere(
+          (message) => message.role == MessageRole.tool,
+        );
+        expect(steerRowIndex, greaterThan(lastToolIndex));
+        expect(
+          runner.history[lastToolIndex].content,
+          isNot(contains(steerMarkerOpen)),
+        );
+        expect(runner.history.last.role, MessageRole.assistant);
+
+        expect(adapter.histories, hasLength(2));
+        final providerHistory = adapter.histories.last;
+        final providerSteerIndex = providerHistory.indexWhere(
+          (message) =>
+              message.role == MessageRole.user &&
+              (message.content?.contains('Also inspect the attached image') ??
+                  false),
+        );
+        final providerToolIndex = providerHistory.lastIndexWhere(
+          (message) => message.role == MessageRole.tool,
+        );
+        expect(providerSteerIndex, greaterThan(providerToolIndex));
+        expect(providerHistory[providerSteerIndex].attachments, isEmpty);
+        expect(
+          providerHistory[providerSteerIndex].content,
+          contains('steer.png'),
+        );
+        expect(
+          providerHistory[providerSteerIndex].content,
+          isNot(contains('unavailable')),
+        );
+        expect(
+          providerHistory[providerSteerIndex].content,
+          contains(attachment.id),
+        );
+
+        final persistedAttachment = stateDb.db.select(
+          'SELECT status, message_id FROM user_attachments '
+          'WHERE attachment_id = ?',
+          [attachment.id],
+        ).single;
+        final steerMessageId = MessageHistoryIdentity.read(steerRow).messageId;
+        expect(persistedAttachment['status'], 'attached');
+        expect(persistedAttachment['message_id'], steerMessageId);
+
+        // The same delivered row projects as a native image part on an
+        // image-capable route and as a resolved owned path otherwise.
+        final nativeProjection =
+            await RunnerContextProjector.projectUserAttachmentsForProvider(
+              store: store,
+              sessionId: sessionId,
+              messages: [steerRow],
+              supportsImageInput: true,
+            );
+        expect(nativeProjection.single.attachments.single.id, attachment.id);
+        expect(
+          nativeProjection.single.content,
+          'Also inspect the attached image',
+        );
+        final pathProjection =
+            await RunnerContextProjector.projectUserAttachmentsForProvider(
+              store: store,
+              sessionId: sessionId,
+              messages: [steerRow],
+              supportsImageInput: false,
+            );
+        expect(pathProjection.single.attachments, isEmpty);
+        expect(pathProjection.single.content, contains(attachment.id));
+        final delivered = repo.pendingInputs.find(
+          sessionId,
+          'steer-with-image',
+        );
+        expect(delivered?.state.name, 'delivered');
+        expect(delivered?.messageId, steerMessageId);
+        expect(
+          repo
+              .findActiveWorkItem(sessionId)!
+              .continuationMetadata['resume_history_length'],
+          greaterThanOrEqualTo(steerRowIndex + 1),
+        );
+      },
+    );
+
+    test(
+      'the delivered steer row advances the durable resume checkpoint',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final sessionId = session.sessionId;
+        final repo = PersistedRuntimeStateRepository.fromState(stateDb);
+        GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        GetIt.I.registerSingleton<SessionManager>(sessionManager);
+        final store = AttachmentStore(stateDb, stateHome: tempDir.path);
+        await store.initialize();
+        GetIt.I.registerSingleton<AttachmentStore>(store);
+
+        final imageBytes = _steerImageBytes();
+        final upload = await store.create(
+          fileName: 'checkpoint.png',
+          expectedSize: imageBytes.length,
+          expectedSha256: sha256.convert(imageBytes).toString(),
+        );
+        await store.write(upload, imageBytes);
+        final attachment = await store.commit(
+          upload,
+          sessionId: sessionId,
+          admissionId: 'steer-checkpoint',
+        );
+
+        repo.enqueueWorkItem(
+          workItemId: 'work-steer-checkpoint',
+          sessionId: sessionId,
+          requestId: 'root-request',
+          state: SessionWorkState.running,
+          continuationMetadata: const {
+            'owner_run_id': 'run-steer-checkpoint',
+            'owner_generation': 1,
+          },
+        );
+        repo.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: 'steer-checkpoint',
+          runId: 'run-steer-checkpoint',
+          generation: 1,
+          text: 'checkpoint delivery',
+          receivedAt: DateTime.utc(2026, 7, 15),
+        );
+
+        final runner = AgentRunner(
+          MockAdapter(const []),
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+          attachmentStore: store,
+        );
+        runner.beginAuthoritativeRun(
+          'run-steer-checkpoint',
+          workItemId: 'work-steer-checkpoint',
+          generation: 1,
+        );
+        runner.history = [
+          Message(role: MessageRole.user, content: 'Use the tool'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'checkpoint-call',
+                name: 'test_tool',
+                arguments: const {},
+              ),
+            ],
+          ),
+          Message(
+            role: MessageRole.tool,
+            toolCallId: 'checkpoint-call',
+            content: 'tool output',
+          ),
+        ];
+        final executor = SessionTurnExecutor(
+          emitResponse: (_) {},
+          getPersistedState: () => repo,
+        );
+        final activeRun = ActiveRun(
+          sessionId: sessionId,
+          generation: 1,
+          runId: 'run-steer-checkpoint',
+          workItemId: 'work-steer-checkpoint',
+          completer: Completer<void>(),
+          agentRunner: runner,
+        );
+        runner.configurePendingSteerLifecycle(
+          runId: 'run-steer-checkpoint',
+          generation: 1,
+          onCommitDelivery: (history, placements) =>
+              executor.commitPendingSteerDelivery(
+                owner: activeRun,
+                history: history,
+                placements: placements,
+              ),
+        );
+        runner.steerEvent(
+          'checkpoint delivery',
+          requestId: 'steer-checkpoint',
+          receivedAt: DateTime.utc(2026, 7, 15, 10),
+          attachmentIds: [attachment.id],
+        );
+
+        runner.steerCoordinator.applyPendingSteerToToolResults(
+          1,
+          runner.steerCallbacks,
+        );
+
+        expect(runner.history, hasLength(4));
+        expect(runner.history.last.metadata?['request_id'], 'steer-checkpoint');
+        final item = repo.findActiveWorkItem(sessionId)!;
+        expect(
+          item.continuationMetadata['resume_history_length'],
+          runner.history.length,
+        );
+      },
+    );
+
+    test(
+      'rejects an inconsistent attachment steer claim and rolls the commit back',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final sessionId = session.sessionId;
+        final repo = PersistedRuntimeStateRepository.fromState(stateDb);
+        GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        GetIt.I.registerSingleton<SessionManager>(sessionManager);
+        final store = AttachmentStore(stateDb, stateHome: tempDir.path);
+        await store.initialize();
+        GetIt.I.registerSingleton<AttachmentStore>(store);
+
+        final imageBytes = _steerImageBytes();
+        final upload = await store.create(
+          fileName: 'claim.png',
+          expectedSize: imageBytes.length,
+          expectedSha256: sha256.convert(imageBytes).toString(),
+        );
+        await store.write(upload, imageBytes);
+        final attachment = await store.commit(
+          upload,
+          sessionId: sessionId,
+          admissionId: 'steer-claim',
+        );
+        repo.enqueueWorkItem(
+          workItemId: 'work-steer-claim',
+          sessionId: sessionId,
+          requestId: 'root-request',
+          state: SessionWorkState.running,
+          continuationMetadata: const {
+            'owner_run_id': 'run-steer-claim',
+            'owner_generation': 1,
+          },
+        );
+        repo.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: 'steer-claim',
+          runId: 'run-steer-claim',
+          generation: 1,
+          text: 'claim',
+          receivedAt: DateTime.utc(2026, 7, 15),
+        );
+        final runner = AgentRunner(
+          MockAdapter(const []),
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+          attachmentStore: store,
+        );
+        runner.beginAuthoritativeRun(
+          'run-steer-claim',
+          workItemId: 'work-steer-claim',
+          generation: 1,
+        );
+        final executor = SessionTurnExecutor(
+          emitResponse: (_) {},
+          getPersistedState: () => repo,
+        );
+        final activeRun = ActiveRun(
+          sessionId: sessionId,
+          generation: 1,
+          runId: 'run-steer-claim',
+          workItemId: 'work-steer-claim',
+          completer: Completer<void>(),
+          agentRunner: runner,
+        );
+        final steer = PendingSteer(
+          text: 'claim',
+          requestId: 'steer-claim',
+          receivedAt: DateTime.utc(2026, 7, 15),
+          attachmentIds: [attachment.id],
+        );
+
+        void commit(Message delivered) => executor.commitPendingSteerDelivery(
+          owner: activeRun,
+          history: [delivered],
+          placements: [PendingSteerPlacement(steer: steer, anchorIndex: 0)],
+        );
+
+        final unmarkedRow = Message(
+          role: MessageRole.user,
+          content: 'claim',
+          attachments: [attachment],
+          metadata: const {'request_id': 'steer-claim'},
+        );
+        expect(() => commit(unmarkedRow), throwsA(isA<SteerAttachmentClaimException>()));
+
+        final foreignRequestRow = Message(
+          role: MessageRole.user,
+          content: 'claim',
+          attachments: [attachment],
+          metadata: const {'steer': true, 'request_id': 'foreign-request'},
+        );
+        expect(() => commit(foreignRequestRow), throwsA(isA<SteerAttachmentClaimException>()));
+
+        final missingAttachmentRow = Message(
+          role: MessageRole.user,
+          content: 'claim',
+          metadata: const {'steer': true, 'request_id': 'steer-claim'},
+        );
+        expect(() => commit(missingAttachmentRow), throwsA(isA<SteerAttachmentClaimException>()));
+
+        expect(sessionManager.getMessages(sessionId), isEmpty);
+        final row = stateDb.db.select(
+          'SELECT status, message_id FROM user_attachments '
+          'WHERE attachment_id = ?',
+          [attachment.id],
+        ).single;
+        expect(row['status'], 'staged');
+        expect(row['message_id'], isNull);
+        expect(
+          repo.pendingInputs.find(sessionId, 'steer-claim')?.state.name,
+          'pending',
+        );
+      },
+    );
+
+    test(
+      'a refused attachment claim keeps the turn answering and the steer pending',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final sessionId = session.sessionId;
+        final repo = PersistedRuntimeStateRepository.fromState(stateDb);
+        GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        GetIt.I.registerSingleton<SessionManager>(sessionManager);
+        final store = AttachmentStore(stateDb, stateHome: tempDir.path);
+        await store.initialize();
+        GetIt.I.registerSingleton<AttachmentStore>(store);
+
+        final imageBytes = _steerImageBytes();
+        final upload = await store.create(
+          fileName: 'refused.png',
+          expectedSize: imageBytes.length,
+          expectedSha256: sha256.convert(imageBytes).toString(),
+        );
+        await store.write(upload, imageBytes);
+        final attachment = await store.commit(
+          upload,
+          sessionId: sessionId,
+          admissionId: 'steer-refused',
+        );
+        // Simulate a client that re-bound the row between staging and the
+        // batch boundary: the admission is no longer claimable by this steer.
+        // Simulate a client that re-bound the row between staging and the
+        // batch boundary: the admission is no longer claimable by this steer.
+        stateDb.db.execute(
+          'UPDATE user_attachments SET admission_id = ? WHERE attachment_id = ?',
+          ['other-admission', attachment.id],
+        );
+        repo.enqueueWorkItem(
+          workItemId: 'work-steer-refused',
+          sessionId: sessionId,
+          requestId: 'root-request',
+          state: SessionWorkState.running,
+          continuationMetadata: const {
+            'owner_run_id': 'run-steer-refused',
+            'owner_generation': 1,
+          },
+        );
+        repo.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: 'steer-refused',
+          runId: 'run-steer-refused',
+          generation: 1,
+          text: 'Use the refused file',
+          receivedAt: DateTime.utc(2026, 7, 15),
+        );
+
+        final delayedTool = DelayedTool();
+        registry.registerTool(delayedTool);
+        final adapter = MockAdapter([
+          AgentResponse(
+            isToolCall: true,
+            message: Message(
+              role: MessageRole.assistant,
+              toolCalls: [
+                ToolCall(
+                  id: 'refused-call',
+                  name: 'delayed_tool',
+                  arguments: const {},
+                ),
+              ],
+            ),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Answered despite the refused steer',
+            ),
+            finishReason: LLMFinishReason.stop,
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: sessionId,
+          attachmentStore: store,
+        );
+        runner.beginAuthoritativeRun(
+          'run-steer-refused',
+          workItemId: 'work-steer-refused',
+          generation: 1,
+        );
+        final executor = SessionTurnExecutor(
+          emitResponse: (_) {},
+          getPersistedState: () => repo,
+        );
+        final activeRun = ActiveRun(
+          sessionId: sessionId,
+          generation: 1,
+          runId: 'run-steer-refused',
+          workItemId: 'work-steer-refused',
+          completer: Completer<void>(),
+          agentRunner: runner,
+        );
+        runner.configurePendingSteerLifecycle(
+          runId: 'run-steer-refused',
+          generation: 1,
+          onCommitDelivery: (history, placements) =>
+              executor.commitPendingSteerDelivery(
+                owner: activeRun,
+                history: history,
+                placements: placements,
+              ),
+        );
+
+        final responses = await () async {
+          final future = runner.streamMessage('Use the tool').toList();
+          await delayedTool.started.future;
+          runner.steerEvent(
+            'Use the refused file',
+            requestId: 'steer-refused',
+            receivedAt: DateTime.utc(2026, 7, 15, 10),
+            attachmentIds: [attachment.id],
+          );
+          delayedTool.release.complete();
+          return future;
+        }();
+
+        expect(adapter.histories, hasLength(2));
+        expect(responses, isNotEmpty);
+        expect(
+          runner.history.last.content,
+          'Answered despite the refused steer',
+        );
+        expect(
+          runner.history.any(
+            (message) => message.metadata?['request_id'] == 'steer-refused',
+          ),
+          isFalse,
+          reason: 'a refused attachment steer never becomes a row',
+        );
+        final lastAssistant = runner.history.lastWhere(
+          (message) => message.role == MessageRole.assistant,
+        );
+        expect(
+          lastAssistant.metadata?['superseded_by_steer'],
+          isNull,
+          reason: 'the answer is not superseded when nothing was delivered',
+        );
+        expect(
+          repo.pendingInputs.find(sessionId, 'steer-refused')?.state.name,
+          'pending',
+          reason: 'the refused steer stays recoverable',
+        );
+        final row = stateDb.db.select(
+          'SELECT status, message_id, admission_id, relative_path '
+          'FROM user_attachments WHERE attachment_id = ?',
+          [attachment.id],
+        ).single;
+        expect(row['status'], 'staged');
+        expect(row['message_id'], isNull);
+        expect(row['admission_id'], 'other-admission');
+        expect(
+          Directory('${tempDir.path}/attachments')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .any((file) => file.path.endsWith('/payload')),
+          isTrue,
+          reason: 'refusal must not destroy the staged bytes',
         );
       },
     );

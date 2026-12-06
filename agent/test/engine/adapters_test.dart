@@ -554,6 +554,91 @@ void main() {
     );
 
     test(
+      'keeps a steer user row after every tool result for OpenAI and Gemini routes',
+      () async {
+        for (final providerName in ['openai', 'gemini']) {
+          late Map<String, dynamic> requestBody;
+          final mockClient = MockClient((request) async {
+            requestBody = (jsonDecode(request.body) as Map)
+                .cast<String, dynamic>();
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': 'Done'},
+                    'finish_reason': 'stop',
+                  },
+                ],
+              }),
+              200,
+            );
+          });
+          final adapter = BaseOpenAIAdapter(
+            config,
+            ProviderRegistry.findByNameOrAlias(providerName)!,
+            client: mockClient,
+          );
+
+          await adapter.generateResponse([
+            Message(role: MessageRole.user, content: 'Search for two things'),
+            Message(
+              role: MessageRole.assistant,
+              content: 'Searching',
+              toolCalls: [
+                ToolCall(id: 'call_a', name: 'search', arguments: const {'q': 'a'}),
+                ToolCall(id: 'call_b', name: 'search', arguments: const {'q': 'b'}),
+              ],
+            ),
+            Message(
+              role: MessageRole.tool,
+              toolCallId: 'call_a',
+              content: 'result a',
+            ),
+            Message(
+              role: MessageRole.tool,
+              toolCallId: 'call_b',
+              content: 'result b',
+            ),
+            Message(
+              role: MessageRole.user,
+              content: 'Also inspect the attached file',
+              metadata: const {'steer': true, 'request_id': 'steer-shape'},
+            ),
+          ]);
+
+          final messages = requestBody['messages'] as List;
+          final steerIndex = messages.lastIndexWhere(
+            (message) =>
+                message is Map &&
+                message['role'] == 'user' &&
+                message['content'].toString().contains(
+                  'Also inspect the attached file',
+                ),
+          );
+          expect(steerIndex, isNot(-1), reason: providerName);
+          final toolIndices = [
+            for (var i = 0; i < messages.length; i++)
+              if ((messages[i] as Map)['role'] == 'tool') i,
+          ];
+          expect(toolIndices, hasLength(2), reason: providerName);
+          expect(
+            toolIndices.every((index) => index < steerIndex),
+            isTrue,
+            reason: '$providerName must keep the row after the tool block',
+          );
+          expect(
+            messages
+                .skip(toolIndices.first)
+                .take(2)
+                .map((message) => (message as Map)['tool_call_id']),
+            ['call_a', 'call_b'],
+            reason: '$providerName must answer every tool call exactly once',
+          );
+        }
+      },
+    );
+
+    test(
       'prefers structured reasoning and preserves guarded provider state',
       () async {
         late Map<String, dynamic> requestBody;
@@ -2176,6 +2261,82 @@ void main() {
             .where((b) => b is Map && b['type'] == 'tool_result')
             .toList();
         expect(toolResults, hasLength(2));
+      },
+    );
+
+    test(
+      'keeps a mid-turn steer user row after the complete tool-result block',
+      () async {
+        late Map<String, dynamic> capturedBody;
+        final mockClient = MockClient((request) async {
+          capturedBody = (jsonDecode(request.body) as Map)
+              .cast<String, dynamic>();
+          return http.Response(
+            jsonEncode({
+              'content': [
+                {'type': 'text', 'text': 'Done'},
+              ],
+              'stop_reason': 'end_turn',
+              'usage': {'input_tokens': 10, 'output_tokens': 5},
+            }),
+            200,
+          );
+        });
+        final adapter = BaseAnthropicAdapter(
+          config,
+          profile,
+          client: mockClient,
+        );
+
+        await adapter.generateResponse(
+          [
+            Message(role: MessageRole.user, content: 'Search for one thing'),
+            Message(
+              role: MessageRole.assistant,
+              content: 'Let me search',
+              toolCalls: [
+                ToolCall(id: 'tool_steer', name: 'search', arguments: {'q': 'a'}),
+              ],
+            ),
+            Message(
+              role: MessageRole.tool,
+              toolCallId: 'tool_steer',
+              content: 'result',
+            ),
+            Message(
+              role: MessageRole.user,
+              content: 'Also inspect the attached file',
+              metadata: const {'steer': true, 'request_id': 'steer-wire'},
+            ),
+          ],
+          options: const LLMRequestOptions(
+            maxOutputTokens: 16384,
+            thinkingDirective: AnthropicBudgetDirective(8192),
+          ),
+        );
+
+        final messages = capturedBody['messages'] as List;
+        final toolResultUserMessages = messages.where((message) {
+          if (message['role'] != 'user' || message['content'] is! List) {
+            return false;
+          }
+          return (message['content'] as List).any(
+            (block) => block is Map && block['type'] == 'tool_result',
+          );
+        }).toList();
+        expect(toolResultUserMessages, hasLength(1));
+        final blocks = toolResultUserMessages.single['content'] as List;
+        final toolResultIndex = blocks.indexWhere(
+          (block) => block is Map && block['type'] == 'tool_result',
+        );
+        final steerTextIndex = blocks.indexWhere(
+          (block) =>
+              block is Map &&
+              block['type'] == 'text' &&
+              block['text'].toString().contains('Also inspect the attached file'),
+        );
+        expect(toolResultIndex, isNot(-1));
+        expect(steerTextIndex, greaterThan(toolResultIndex));
       },
     );
 
