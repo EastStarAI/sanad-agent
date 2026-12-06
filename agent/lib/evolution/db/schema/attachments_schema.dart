@@ -54,6 +54,38 @@ class AttachmentsSchema {
         SELECT RAISE(ABORT, 'attachment message/session ownership mismatch');
       END;
     ''');
+    // ── one-use recovery grants ────────────────────────────────────────
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS attachment_recovery_grants (
+        grant_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        source_admission_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        attachment_ids_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        consumed_by_request_id TEXT,
+        FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+          ON DELETE CASCADE
+      );
+    ''');
+    db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_attachment_recovery_grant_scope
+      ON attachment_recovery_grants(session_id, grant_id);
+    ''');
+    db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_attachment_recovery_grant_consumption
+      ON attachment_recovery_grants(
+        session_id, grant_id, consumed_by_request_id
+      );
+    ''');
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_attachment_recovery_grant_unconsumed
+      ON attachment_recovery_grants(expires_at)
+      WHERE consumed_at IS NULL;
+    ''');
   }
 
   static void _migrateUserAttachmentsV2(Database db) {

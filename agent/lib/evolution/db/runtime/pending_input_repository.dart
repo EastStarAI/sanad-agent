@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../models/pending_steer_record.dart';
 import '../../models/stop_recovery_outcome.dart';
+import '../../attachments/attachment_recovery_grant.dart';
 import '../../attachments/recovery_attachments.dart';
 import '../agent_state_database.dart';
 
@@ -415,7 +416,16 @@ class PendingInputRepository {
            WHERE session_id = ? AND stop_request_id = ? AND acknowledged_at IS NULL''',
         [DateTime.now().toUtc().toIso8601String(), sessionId, stopRequestId],
       );
-      return tx.db.updatedRows == 1;
+      if (tx.db.updatedRows != 1) return false;
+      // Insert after the wipe succeeded and inside the same transaction: the
+      // grant is the only surviving proof of what this actor was surfaced.
+      createRecoveryGrants(
+        tx,
+        sessionId: sessionId,
+        actorId: presentedOwner!,
+        items: current.items,
+      );
+      return true;
     });
   }
 
