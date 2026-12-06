@@ -85,6 +85,13 @@ class CanonicalEvent {
     return pending != null && pending.isNotEmpty;
   }
 
+  /// A steer whose cancellation is still awaited: the published turn still
+  /// reports a pending steer and no cancel outcome has settled yet.
+  bool get awaitsSteerCancellation {
+    return metadata?['pending_steer_state']?.toString() == 'pending' &&
+        metadata?['pending_cancel_outcome'] == null;
+  }
+
   bool get isReplayableRootTurn {
     return kind == EventKind.userMessage &&
         requestId != null &&

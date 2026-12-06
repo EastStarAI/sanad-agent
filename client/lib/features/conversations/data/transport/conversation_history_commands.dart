@@ -4,10 +4,23 @@ import 'package:sanad_client/features/conversations/data/transport/command_respo
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+
+/// One authoritative history slice: the rows plus the pagination truth that
+/// describes their older and newer edges, and the daemon's rewrite-only
+/// generation for exactly those rows.
+typedef _HistorySlice = ({
+  List<CanonicalEvent> events,
+  bool hasMore,
+  String? nextCursor,
+  bool hasNewer,
+  String? nextNewerCursor,
+  int? displayedHistoryGeneration,
+});
 
 /// Owns conversation history hydration for `ConversationCommands`: the
 /// initial and anchored snapshot, the older and newer page loads, the opaque
@@ -21,6 +34,11 @@ class ConversationHistoryCommands {
   /// Keeps the façade's log category so the history diagnostics stream is
   /// identical before and after the owner split.
   static final _logger = Logger('ConversationCommands');
+
+  /// How many older pages a reconcile may request to bridge a page that slid
+  /// past the retained tip. Bounded because each page is a real transport read;
+  /// exceeding it resets instead of showing a hole.
+  static const int _maxGapRepairPages = 4;
 
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
@@ -42,19 +60,22 @@ class ConversationHistoryCommands {
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
     String? anchorEventId,
+    HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
   }) async {
     final generation = ++_historyHydrationGeneration;
+    final reconcilingTail =
+        intent == HistoryHydrationIntent.reconcileTail && anchorEventId == null;
     final restoredRetainedHistory = _conversationStore.activateSession(
       sessionId,
     );
-    final retainedEvents = List<CanonicalEvent>.from(
-      _conversationStore.currentMessages,
-    );
+    final retained = _captureHistorySlice();
+    final retainedEvents = retained.events;
     final retainedHistoryIsComplete =
+        !reconcilingTail &&
         restoredRetainedHistory &&
         retainedEvents.isNotEmpty &&
-        !_conversationStore.historyHasMore &&
-        !_conversationStore.historyHasNewer;
+        !retained.hasMore &&
+        !retained.hasNewer;
     final baselineEventIds = retainedEvents.map((event) => event.id).toSet();
 
     final requestId = generateConversationRequestId();
@@ -121,15 +142,43 @@ class ConversationHistoryCommands {
         return events;
       }
 
-      final hydratedEvents = retainedHistoryIsComplete
-          ? _mergeRetainedHistoryWithHydration(retainedEvents, events)
-          : events;
+      final page = (
+        events: events,
+        hasMore: payload['has_more'] == true,
+        nextCursor: payload['next_cursor']?.toString(),
+        hasNewer: payload['has_newer'] == true,
+        nextNewerCursor: payload['next_newer_cursor']?.toString(),
+        displayedHistoryGeneration: _displayedHistoryGenerationOf(payload),
+      );
+      final resolved = reconcilingTail
+          ? await _reconcileRetainedTail(
+              sessionId: sessionId,
+              retained: retained,
+              page: page,
+              generation: generation,
+            )
+          : retainedHistoryIsComplete
+          ? (
+              events: _mergeRetainedHistoryWithHydration(
+                retainedEvents,
+                events,
+              ),
+              hasMore: false,
+              nextCursor: null,
+              hasNewer: false,
+              nextNewerCursor: null,
+              // A merged navigation window mixes two reads, so it carries no
+              // single provenance.
+              displayedHistoryGeneration: null,
+            )
+          : page;
       _conversationStore.setHistory(
-        hydratedEvents,
-        hasMore: retainedHistoryIsComplete ? false : payload['has_more'] == true,
-        nextCursor: retainedHistoryIsComplete ? null : payload['next_cursor']?.toString(),
-        hasNewer: retainedHistoryIsComplete ? false : payload['has_newer'] == true,
-        nextNewerCursor: retainedHistoryIsComplete ? null : payload['next_newer_cursor']?.toString(),
+        resolved.events,
+        hasMore: resolved.hasMore,
+        nextCursor: resolved.nextCursor,
+        hasNewer: resolved.hasNewer,
+        nextNewerCursor: resolved.nextNewerCursor,
+        displayedHistoryGeneration: resolved.displayedHistoryGeneration,
       );
       _conversationStore.setQueuedMessages(queuedEvents);
       final rawStopRecovery = payload['stop_draft_recovery'];
@@ -174,6 +223,308 @@ class ConversationHistoryCommands {
     retained,
     hydrated,
   );
+
+  _HistorySlice _captureHistorySlice() => (
+    events: List<CanonicalEvent>.from(_conversationStore.currentMessages),
+    hasMore: _conversationStore.historyHasMore,
+    nextCursor: _conversationStore.historyNextCursor,
+    hasNewer: _conversationStore.historyHasNewer,
+    nextNewerCursor: _conversationStore.historyNextNewerCursor,
+    displayedHistoryGeneration: _conversationStore.displayedHistoryGeneration,
+  );
+
+  /// The daemon's rewrite-only generation, or `null` when the peer does not
+  /// publish it (an older Agent). Unknown always fails closed toward
+  /// revalidation, never toward "merge anyway".
+  int? _displayedHistoryGenerationOf(Map<String, dynamic> payload) {
+    final raw = payload['displayed_history_generation'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '');
+  }
+
+  bool _hydrationIsStale(int generation, String sessionId) =>
+      generation != _historyHydrationGeneration ||
+      _conversationStore.currentSessionId != sessionId;
+
+  /// Decides what a resume/reconnect reconcile may keep.
+  ///
+  /// The generation is the only rewrite proof that separates an append from a
+  /// rewrite, so it is compared strictly for equality and never interpreted:
+  ///
+  /// - equal generation, ordered overlap (or a bounded, fully repaired gap):
+  ///   merge and keep the older edge;
+  /// - different generation: a rewrite is proven, so every retained row is
+  ///   unverifiable and the authoritative page replaces the window;
+  /// - generation absent on either side: revalidate the retained window against
+  ///   the daemon's own rows before keeping any of it;
+  /// - a mid-slice window, an empty window, or a gap that cannot be repaired
+  ///   inside the bound: adopt the authoritative page;
+  /// - an inconclusive revalidation, or a response a newer hydration already
+  ///   superseded: keep what the store shows and never clear for it.
+  Future<_HistorySlice> _reconcileRetainedTail({
+    required String sessionId,
+    required _HistorySlice retained,
+    required _HistorySlice page,
+    required int generation,
+  }) async {
+    if (retained.events.isEmpty || page.events.isEmpty) return page;
+    if (retained.hasNewer) return page;
+
+    final repaired = await _repairTailGap(
+      sessionId: sessionId,
+      retained: retained,
+      page: page,
+      generation: generation,
+    );
+    if (_hydrationIsStale(generation, sessionId)) return _captureHistorySlice();
+
+    final merged = _mergeProvenTail(retained: retained, page: repaired);
+    if (merged == null) return page;
+
+    final retainedGeneration = retained.displayedHistoryGeneration;
+    final pageGeneration = repaired.displayedHistoryGeneration;
+    if (retainedGeneration != null && pageGeneration != null) {
+      return retainedGeneration == pageGeneration ? merged : page;
+    }
+    return _revalidateRetainedTail(
+      sessionId: sessionId,
+      retained: retained,
+      merged: merged,
+      page: page,
+      generation: generation,
+    );
+  }
+
+  /// Re-proves an unversioned retained window with one supported history read.
+  ///
+  /// The read is anchored at the oldest displayed row, so its answer proves that
+  /// row still exists and that the daemon's rows from there still match the
+  /// retained prefix in order. A refusal resets; an inconclusive read keeps the
+  /// window, because an unanswered request is not evidence that anything changed.
+  Future<_HistorySlice> _revalidateRetainedTail({
+    required String sessionId,
+    required _HistorySlice retained,
+    required _HistorySlice merged,
+    required _HistorySlice page,
+    required int generation,
+  }) async {
+    final anchorEventId = retained.events.first.eventId;
+    if (anchorEventId == null || !anchorEventId.startsWith('history:')) {
+      // No Agent-issued anchor to revalidate against: keep what is shown rather
+      // than clearing on a guess.
+      return retained;
+    }
+
+    Map<String, dynamic>? result;
+    try {
+      result = await _requestHistoryPage(
+        sessionId: sessionId,
+        anchorEventId: anchorEventId,
+      );
+    } catch (error, stackTrace) {
+      _logger.warning(
+        'History revalidation failed phase=anchor_probe session_id=$sessionId',
+        error,
+        stackTrace,
+      );
+      result = null;
+    }
+    if (_hydrationIsStale(generation, sessionId)) return _captureHistorySlice();
+    if (result == null) return retained;
+    if (responseError(result) != null) return page;
+
+    final payload = Map<String, dynamic>.from(result['payload'] as Map? ?? {});
+    final probeRows = _mapper.mapHistory(payload['messages'] as List? ?? const []);
+    if (probeRows.isEmpty) return retained;
+    if (_introducesCompactionLifecycle(probeRows, retained.events)) return page;
+    if (CanonicalTimelineReconciler.proveOrderedOverlap(
+          probeRows,
+          retained.events,
+        ) ==
+        null) {
+      return page;
+    }
+    return merged;
+  }
+
+  /// Bridges a page that slid past the retained tip by appends only.
+  ///
+  /// This is only legal while both sides carry the same non-null generation,
+  /// because that proves the missing rows are appends and not deletions. A
+  /// refusal, a failed read, or exceeding the page bound resets instead of
+  /// showing a hole.
+  Future<_HistorySlice> _repairTailGap({
+    required String sessionId,
+    required _HistorySlice retained,
+    required _HistorySlice page,
+    required int generation,
+  }) async {
+    final retainedGeneration = retained.displayedHistoryGeneration;
+    if (retainedGeneration == null ||
+        retainedGeneration != page.displayedHistoryGeneration) {
+      return page;
+    }
+    if (CanonicalTimelineReconciler.proveOrderedOverlap(
+          retained.events,
+          page.events,
+        ) !=
+        null) {
+      return page;
+    }
+
+    var repaired = page;
+    for (var attempt = 0; attempt < _maxGapRepairPages; attempt++) {
+      final cursor = repaired.nextCursor;
+      if (!repaired.hasMore || cursor == null) return page;
+      final older = await _loadOlderSlice(
+        sessionId: sessionId,
+        cursor: cursor,
+        generation: generation,
+      );
+      if (older == null) return page;
+      repaired = (
+        events: CanonicalTimelineReconciler.fold(
+          [...older.events, ...repaired.events],
+          allowLegacyUserFallback: true,
+        ),
+        hasMore: older.hasMore,
+        nextCursor: older.nextCursor,
+        hasNewer: repaired.hasNewer,
+        nextNewerCursor: repaired.nextNewerCursor,
+        displayedHistoryGeneration: repaired.displayedHistoryGeneration,
+      );
+      if (CanonicalTimelineReconciler.proveOrderedOverlap(
+            retained.events,
+            repaired.events,
+          ) !=
+          null) {
+        return repaired;
+      }
+    }
+    return page;
+  }
+
+  Future<Map<String, dynamic>?> _requestHistoryPage({
+    required String sessionId,
+    String? cursor,
+    String? anchorEventId,
+  }) {
+    final requestId = generateConversationRequestId();
+    return _gateway.request(
+      command: 'get_session_history',
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'limit': 100,
+        if (cursor != null) 'cursor': cursor,
+        if (anchorEventId != null) 'anchor_event_id': anchorEventId,
+      },
+      requestId: requestId,
+    );
+  }
+
+  Future<_HistorySlice?> _loadOlderSlice({
+    required String sessionId,
+    required String cursor,
+    required int generation,
+  }) async {
+    final Map<String, dynamic>? result;
+    try {
+      result = await _requestHistoryPage(sessionId: sessionId, cursor: cursor);
+    } catch (error, stackTrace) {
+      _logger.warning(
+        'History revalidation failed phase=gap_repair session_id=$sessionId',
+        error,
+        stackTrace,
+      );
+      return null;
+    }
+    if (_hydrationIsStale(generation, sessionId)) return null;
+    if (result == null || responseError(result) != null) return null;
+    final payload = Map<String, dynamic>.from(result['payload'] as Map? ?? {});
+    return (
+      events: _mapper.mapHistory(payload['messages'] as List? ?? const []),
+      hasMore: payload['has_more'] == true,
+      nextCursor: payload['next_cursor']?.toString(),
+      hasNewer: payload['has_newer'] == true,
+      nextNewerCursor: payload['next_newer_cursor']?.toString(),
+      displayedHistoryGeneration: _displayedHistoryGenerationOf(payload),
+    );
+  }
+
+  /// Merges an authoritative tail page into the window the store already shows.
+  ///
+  /// Returns `null` when the retained window cannot prove the page describes the
+  /// same durable history: a window whose newest row is not in the page, a page
+  /// that introduces a compaction lifecycle row the window never saw, and a
+  /// window whose trailing rows are not live. A reconcile never splices an
+  /// unproven gap.
+  _HistorySlice? _mergeProvenTail({
+    required _HistorySlice retained,
+    required _HistorySlice page,
+  }) {
+    final overlap = CanonicalTimelineReconciler.proveOrderedOverlap(
+      retained.events,
+      page.events,
+    );
+    if (overlap == null) return null;
+
+    final window = retained.events.sublist(0, overlap.lastRetainedIndex + 1);
+    // Only a live row may trail the last proven durable row: it has no durable
+    // identity yet, so the authoritative page (and its in-flight snapshot) owns
+    // it instead of the merge.
+    final trailing = retained.events.skip(window.length);
+    if (trailing.any((event) => event.status != EventStatus.running)) {
+      return null;
+    }
+    if (_introducesCompactionLifecycle(page.events, window)) return null;
+
+    // The page is the durable tail, so its newer edge describes the merged
+    // window. The older edge stays with the retained window only while that
+    // window provably reaches further back than the page itself.
+    final pageCoversOldest = _pageCoversEvent(page.events, window.first);
+    return (
+      events: CanonicalTimelineReconciler.mergeAuthoritativeSlice(window, page.events),
+      hasNewer: page.hasNewer,
+      nextNewerCursor: page.nextNewerCursor,
+      hasMore: pageCoversOldest ? page.hasMore : retained.hasMore,
+      nextCursor: pageCoversOldest ? page.nextCursor : retained.nextCursor,
+      displayedHistoryGeneration: page.displayedHistoryGeneration,
+    );
+  }
+
+  bool _pageCoversEvent(
+    List<CanonicalEvent> page,
+    CanonicalEvent event,
+  ) => page.any(
+    (candidate) => CanonicalTimelineReconciler.matches(
+      candidate,
+      event,
+      allowLegacyUserFallback: true,
+    ),
+  );
+
+  /// A compaction rewrites durable rows, so a lifecycle row the retained window
+  /// never saw means the retained rows can no longer be proven current.
+  bool _introducesCompactionLifecycle(
+    List<CanonicalEvent> page,
+    List<CanonicalEvent> window,
+  ) {
+    String? compactionId(CanonicalEvent event) {
+      if (event.metadata?['compaction_event'] != true) return null;
+      return event.metadata?['compaction_id']?.toString();
+    }
+
+    final known = <String>{
+      for (final event in window)
+        if (compactionId(event) case final id?) id,
+    };
+    return page.any((event) {
+      final id = compactionId(event);
+      return id != null && !known.contains(id);
+    });
+  }
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,
