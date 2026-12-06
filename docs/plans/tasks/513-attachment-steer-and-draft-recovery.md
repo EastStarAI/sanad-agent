@@ -73,23 +73,30 @@ exactly-once).
 
 - [x] `RecoveredInput` parses the additive `attachments` array and keeps the
       original order.
+- [x] The daemon mints a one-use opaque recovery grant inside the
+      acknowledgement transaction, before `items_json` is wiped, and admits
+      only a server-resolved snapshot scoped to that session and actor.
 - [ ] The draft cache persists the restored file metadata with the text and
       survives a client restart before send.
 - [ ] The composer presents restored files as ordinary removable attachments
       and never auto-sends.
-- [ ] Local clients stage the restored bytes through the existing attachment
-      admission path; hosted clients use the existing relay upload path.
+- [ ] The client re-admits restored files with one zero-byte
+      `attachment.admit` recovery entry per input; hosted clients use the same
+      entry shape with no chunk envelope.
 - [ ] A recovered file that is no longer readable is reported as not restored
       without dropping the text.
 - [ ] Every visible string is localized (`en`/`ar`).
 
 Gate G5 must not widen the pending-steer lifecycle payload or invent a second
 download protocol: restored metadata points at the existing attachment
-identity and the existing admission/download surfaces. Resubmitting restored
-files requires one additive `attachment.admit` entry shape that rebinds the
-already-staged ids to the new request id atomically; a daemon that does not
-know it refuses the admission and the client keeps the draft with explicit
-feedback. The composer cannot reuse `DraftAttachment` (it requires bytes), so
+identity and the existing admission surfaces. Re-admission is a server-owned
+move, not a client-named rebind: the client echoes only an opaque `grant_id`
+and the kept attachment ids, while the source admission, the snapshot, and
+the actor binding are resolved by the daemon. The target admission is the
+submitting command's own `request_id`; `admission_id == request_id` is never
+relaxed. An entry that mixes `recovery` with bytes is refused as one whole
+admission, and an older daemon refuses the unknown shape so the client keeps
+its draft. The composer cannot reuse `DraftAttachment` (it requires bytes), so
 restored files need their own metadata-only list and removal action.
 
 ## Gate G6 — Mixed versions and hosted parity

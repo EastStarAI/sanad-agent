@@ -913,6 +913,25 @@ payload. The daemon stores it as the private owner but omits it—and omits
 `session.stop_recovery_ack` must carry the same `recovery_owner_token`; the
 public `stop_request_id` alone cannot acknowledge or clear the outcome.
 
+The acknowledgement transaction mints one durable `attachment_recovery_grants`
+row per item whose attachment snapshot is non-empty, before `items_json` is
+wiped, so an acknowledged outcome never destroys the proof of what was surfaced
+to which actor. The row stores the server-resolved source admission, the
+authenticated actor (the recovery owner token for `user_stop`, the claim id for
+`daemon_restart`), the ordered attachment snapshot, and a 24-hour expiry. The
+client echoes only `grant_id` in one zero-byte `attachment.admit` recovery
+entry (`{ "recovery": { "grant_id": … }, "attachment_ids": [kept…] }`) plus
+the same actor proof it used for acknowledgement; it never names a source
+admission or a target admission. The daemon resolves the grant by opaque id,
+session, actor, unconsumed state, and expiry, then verifies `kept` is a
+positional subset of the still-staged snapshot. In one transaction it moves the
+kept rows to the submitting command's `request_id`, deletes the omitted rows,
+and consumes the grant exactly once; discarded bytes are unlinked only after
+commit. Refusals are typed (`recovery_grant_invalid`, `recovery_grant_expired`,
+`recovery_limit_exceeded`, `ownership_mismatch`) and roll the whole admission
+back. An older daemon treats the unknown shape as `invalid_request`; the client
+keeps its draft and must never send text silently without the files.
+
 A daemon restart has no surviving initiating socket, so recovered pending input
 uses an explicit first-writer claim instead of exposing text to every client:
 

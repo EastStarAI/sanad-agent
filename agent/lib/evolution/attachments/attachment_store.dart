@@ -74,6 +74,8 @@ final class AttachmentStore {
   final bool _enforcePermissions;
   final Map<String, _PendingUpload> _pending = {};
 
+  AgentStateDatabase get state => _state;
+
   Directory get _partialRoot =>
       Directory(p.join(_root.path, _partialDirectoryName));
 
@@ -717,6 +719,30 @@ final class AttachmentStore {
           p.join(_root.path, p.dirname(row['relative_path'] as String)),
         ),
       );
+    }
+  }
+
+  /// Unlinks committed discard paths exactly once. Callers must invoke this
+  /// only after the owning transaction committed, so a rollback can never
+  /// destroy bytes whose rows still exist.
+  void deleteRelativePaths(Iterable<String> relativePaths) {
+    for (final relativePath in relativePaths) {
+      final target = File(p.join(_root.path, relativePath));
+      if (!p.isWithin(_root.path, target.path)) continue;
+      try {
+        if (target.existsSync()) target.deleteSync();
+      } on FileSystemException {
+        continue;
+      }
+      final directory = target.parent;
+      if (p.equals(directory.path, _root.path)) continue;
+      try {
+        if (directory.existsSync() && directory.listSync().isEmpty) {
+          directory.deleteSync();
+        }
+      } on FileSystemException {
+        // The orphan sweep owns any directory left behind.
+      }
     }
   }
 
