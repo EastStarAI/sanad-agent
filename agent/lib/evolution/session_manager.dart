@@ -29,6 +29,14 @@ class SessionManager {
   static const int _maxHistorySnapshotChars = 32 * 1024 * 1024;
 
   late final SessionDB _db;
+
+  /// Daemon-readiness hook for the search projection.
+  ///
+  /// Deliberately a fire-and-forget call: the build is chunked and yields between
+  /// chunks, so it starts behind the already-serving daemon instead of in front of
+  /// it. Returns whether a build was actually started, which is `false` for an
+  /// in-memory database and for one that is already fully projected.
+  bool startSearchPrewarmBeforeNeed() => _db.startSearchPrewarmBeforeNeed();
   final Map<String, Map<String, dynamic>> _inFlightSnapshots = {};
   final Map<String, _InFlightStream> _inFlightStreams = {};
   final LinkedHashMap<String, _SessionHistorySnapshot> _historySnapshots =

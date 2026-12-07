@@ -20,6 +20,7 @@ import 'schema/provider_schema.dart';
 import 'schema/runtime_work_schema.dart';
 import 'schema/scheduling_schema.dart';
 import 'schema/schema_migration_support.dart';
+import 'schema/search_projection_schema.dart';
 import 'schema/sessions_messages_schema.dart';
 import 'schema/user_secrets_schema.dart';
 import 'schema/workspaces_schema.dart';
@@ -43,6 +44,7 @@ import 'sqlite_transaction.dart';
 class AgentStateDatabase {
   late final Database _db;
   final void Function(Duration) _busyRetryWait;
+  String? _databasePath;
   bool _owned = false;
   int _transactionDepth = 0;
 
@@ -108,8 +110,43 @@ class AgentStateDatabase {
     }
   }
 
+  /// The file backing this connection, or null for an in-memory database.
+  ///
+  /// Only the off-pump search worker needs it: it opens its own read-only
+  /// connection to the same file. An in-memory connection has no file, so the
+  /// caller keeps the in-process search path.
+  String? get databasePath => _databasePath;
+
   /// File name of the agent-state database inside a state root.
   static const String stateDatabaseFileName = 'state.db';
+
+  /// Opens an explicit database file that no Home owns, applies the full
+  /// schema and every in-place migration, and owns the connection.
+  ///
+  /// This is the migration harness for an exported copy — the offline
+  /// conversation-search benchmark. It never resolves, creates, bootstraps, or
+  /// repairs a Sanad Home, and it never switches permissions; a production
+  /// runtime always opens state through [AgentStateDatabase] or
+  /// [AgentStateDatabase.atPath]. The unisolated-test-home guard still applies,
+  /// so a test cannot use it to reach the real Home either.
+  AgentStateDatabase.externalFile(String databaseFilePath)
+    : _busyRetryWait = sleep {
+    rejectUnisolatedTestHomeAccess(
+      'open an explicit agent-state database copy',
+      path: databaseFilePath,
+    );
+    ensureSqliteOverride();
+    _databasePath = databaseFilePath;
+    _db = sqlite3.open(databaseFilePath);
+    _owned = true;
+    try {
+      _init();
+    } catch (_) {
+      _db.dispose();
+      _owned = false;
+      rethrow;
+    }
+  }
 
   /// Opens an in-memory database. Used by tests and ephemeral runtimes.
   AgentStateDatabase.inMemory({
@@ -237,6 +274,7 @@ class AgentStateDatabase {
     // are secured immediately after open/schema initialization.
     final boundary = SanadHomeBootstrap.atRoot(stateHomePath);
     final dbPath = boundary.prepareDatabaseSync();
+    _databasePath = dbPath;
     _db = sqlite3.open(dbPath);
     _owned = true;
     try {
@@ -332,6 +370,10 @@ class AgentStateDatabase {
     // position the 138-05 snapshots pinned. One additive table, no migration
     // of any earlier table.
     UserSecretsSchema.apply(db);
+    // Issue 479: the write-time search projection is appended last for the same
+    // reason. Its tables are additive and empty on first open; the progressive
+    // backfill fills them after the database is serving, never during startup.
+    SearchProjectionSchema.apply(db);
   }
 
   /// Forwarder kept for the migration suites that migrate a bare legacy
