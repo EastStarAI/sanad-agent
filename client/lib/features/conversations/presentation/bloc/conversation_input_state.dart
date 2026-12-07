@@ -29,6 +29,7 @@ enum DraftAttachmentErrorKind {
 
   /// The hosted relay cannot re-admit a restored file yet; nothing was sent.
   recoveryHostedMixed,
+  recoveryHostedBlocked,
 
   /// A surfaced file never received a replayable grant. The text and every
   /// restorable file were sent; the skipped file stays removable.

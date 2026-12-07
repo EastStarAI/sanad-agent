@@ -69,6 +69,10 @@ class ComposerContainer extends StatelessWidget {
   final BuildContext context;
   final int maxLines;
 
+  /// Whether this composer is bound to the local gateway; the pre-admission
+  /// guard uses it so a hosted draft with restored files never opens a picker.
+  final bool isLocalTransport;
+
   const ComposerContainer({
     required this.chatController,
     required this.chatFocusNode,
@@ -91,6 +95,7 @@ class ComposerContainer extends StatelessWidget {
     required this.slashState,
     required this.context,
     required this.maxLines,
+    required this.isLocalTransport,
     this.sessionId,
   });
 
@@ -256,6 +261,8 @@ class ComposerContainer extends StatelessWidget {
   /// Desktop and web open the document dialog directly. Mobile first offers
   /// the camera, the photo library, or that same dialog as `Files`.
   Future<void> _handleAddAttachment(BuildContext context) async {
+    // Refuse before any dialog opens, on every platform.
+    if (_refuseRecoveredMix(context)) return;
     if (!AppPlatform.isMobile) {
       await _pickFiles(context);
       return;
@@ -304,8 +311,22 @@ class ComposerContainer extends StatelessWidget {
   }
 
   Future<void> _pickFiles(BuildContext context) async {
+    if (_refuseRecoveredMix(context)) return;
     final files = await (pickAttachmentFiles ?? openFiles)();
     await _routePickedFiles(context, files);
+  }
+
+  /// Refuses a new attachment before any picker dialog or file read.
+  bool _refuseRecoveredMix(BuildContext context) {
+    final cubit = maybeInputCubit(context);
+    if (cubit == null) return false;
+    final refusal = ComposerInputRouter.recoveredIngressRefusal(
+      hasRecoveredFiles: cubit.state.recoveredAttachments.isNotEmpty,
+      isLocalTransport: isLocalTransport,
+    );
+    if (refusal == null) return false;
+    cubit.setAttachmentError(refusal);
+    return true;
   }
 
   Future<void> _routePickedFiles(BuildContext context, List<XFile> files) async {
@@ -322,6 +343,7 @@ class ComposerContainer extends StatelessWidget {
         activeAgent: agentSlice.activeAgent,
         capability: capabilities,
         source: DraftAttachmentSource.picker,
+        isLocalTransport: isLocalTransport,
         draftScope: ConversationInputCubit.draftScopeKey(deviceId: agentSlice.activeAgent?.id, sessionId: sessionId),
       );
     }

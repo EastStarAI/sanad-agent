@@ -154,6 +154,20 @@ class ComposerInputRouter {
 
   static const int defaultMaxAttachmentBytes = Capability.defaultAttachmentMaxFileBytes;
 
+  /// The one pre-admission rule for adding new bytes beside restored files.
+  ///
+  /// A hosted connection admits new bytes through the chunk relay and restored
+  /// files through the metadata-only command, and one request id cannot own
+  /// both. Refusing here keeps the picker from opening and a paste from being
+  /// consumed; the send path keeps the same rule as its final guard.
+  static DraftAttachmentError? recoveredIngressRefusal({
+    required bool hasRecoveredFiles,
+    required bool isLocalTransport,
+  }) {
+    if (!hasRecoveredFiles || isLocalTransport) return null;
+    return const DraftAttachmentError(DraftAttachmentErrorKind.recoveryHostedBlocked);
+  }
+
   static ComposerItemFormatKind detectFormatKind(String fileName) {
     final ext = fileName.toLowerCase().split('.').lastOrNull ?? '';
     switch (ext) {
@@ -250,6 +264,7 @@ class ComposerInputRouter {
     required DeviceConfig? activeAgent,
     required Capability capability,
     required DraftAttachmentSource source,
+    required bool isLocalTransport,
     String? draftScope,
   }) async {
     final scope = draftScope ?? inputCubit.draftScope;
@@ -264,6 +279,14 @@ class ComposerInputRouter {
 
     switch (decision) {
       case ComposerRoutingDecision.attachment:
+        final refusal = recoveredIngressRefusal(
+          hasRecoveredFiles: inputCubit.state.recoveredAttachments.isNotEmpty,
+          isLocalTransport: isLocalTransport,
+        );
+        if (refusal != null) {
+          inputCubit.setAttachmentError(refusal);
+          break;
+        }
         final bytes = await item.loadBytes();
         await inputCubit.addDraftAttachment(
           name: item.name ?? 'attachment',
@@ -299,6 +322,7 @@ class ComposerInputRouter {
     required DeviceConfig? activeAgent,
     required Capability capability,
     required DraftAttachmentSource source,
+    required bool isLocalTransport,
     String? draftScope,
   }) async {
     // Bind every file of this paste/drop/pick to the scope it started in.
@@ -315,6 +339,7 @@ class ComposerInputRouter {
         activeAgent: activeAgent,
         capability: capability,
         source: source,
+        isLocalTransport: isLocalTransport,
         draftScope: scope,
       );
     }
