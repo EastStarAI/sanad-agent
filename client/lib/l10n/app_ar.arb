@@ -478,6 +478,7 @@
   "attachmentErrorSendFailed": "تعذّر إرسال الرسالة مع المرفقات. احتُفظ بالنص والملفات؛ حاول مرة أخرى.",
   "attachmentErrorRecoveryRefused": "رفض الوكيل الملفات المستعادة. احتُفظ بالنص والملفات؛ أزِل ملفًا مستعادًا أو حاول مرة أخرى.",
   "attachmentErrorRecoveryHostedMixed": "لا يمكن إرسال ملف مستعاد مع مرفق جديد على هذا الاتصال. أزل الملفات المستعادة أو المرفق الجديد ثم أرسل. احتُفظ بالنص والملفات.",
+  "attachmentErrorRecoveryHostedBlocked": "توجد ملفات مستعادة في هذه المسودة. لا يمكن إضافة مرفق جديد على هذا الاتصال قبل إزالة الملفات المستعادة أو إرسالها أولًا.",
   "attachmentErrorRecoveryNotRestored": "تعذّرت إعادة إرفاق بعض الملفات المستعادة، فأُرسلت الرسالة بدونها.",
   "recoveredAttachmentRestored": "مستعاد",
   "recoveredAttachmentNotRestored": "لم يُستعد",

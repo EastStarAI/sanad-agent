@@ -670,6 +670,10 @@
   "@attachmentErrorRecoveryHostedMixed": {
     "description": "A hosted submit that mixes files restored after Stop with newly attached bytes is refused because the chunk relay and the metadata-only admission cannot share one request id. Standalone restored files are sent normally on hosted."
   },
+  "attachmentErrorRecoveryHostedBlocked": "Restored files are waiting in this draft. On this connection you can't add a new attachment until you remove them or send the restored files first.",
+  "@attachmentErrorRecoveryHostedBlocked": {
+    "description": "Pre-admission guard: a hosted connection cannot combine newly attached bytes with files restored after Stop in one admission."
+  },
   "attachmentErrorRecoveryNotRestored": "Some restored files could not be reattached and were not sent with this message.",
   "@attachmentErrorRecoveryNotRestored": {
     "description": "A file surfaced by Stop recovery never received a re-admission grant; the message was sent without it."

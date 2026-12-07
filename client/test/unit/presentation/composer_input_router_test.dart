@@ -119,6 +119,33 @@ void main() {
     });
   });
 
+  group('recovered ingress refusal', () {
+    test('a hosted connection refuses new bytes beside restored files', () {
+      final refusal = ComposerInputRouter.recoveredIngressRefusal(
+        hasRecoveredFiles: true,
+        isLocalTransport: false,
+      );
+      expect(refusal?.kind, DraftAttachmentErrorKind.recoveryHostedBlocked);
+    });
+
+    test('local and fileless drafts are never refused early', () {
+      expect(
+        ComposerInputRouter.recoveredIngressRefusal(
+          hasRecoveredFiles: true,
+          isLocalTransport: true,
+        ),
+        isNull,
+      );
+      expect(
+        ComposerInputRouter.recoveredIngressRefusal(
+          hasRecoveredFiles: false,
+          isLocalTransport: false,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('ComposerInputRouter.decideRoute', () {
     const smallSize = 1024 * 1024; // 1 MiB
     const largeSize = 6 * 1024 * 1024; // 6 MiB
@@ -329,6 +356,7 @@ void main() {
         activeAgent: localAgent,
         capability: capability,
         source: DraftAttachmentSource.drop,
+          isLocalTransport: true,
       );
 
       // On local agent:
@@ -357,6 +385,7 @@ void main() {
         activeAgent: remoteAgent,
         capability: capability,
         source: DraftAttachmentSource.picker,
+          isLocalTransport: true,
       );
 
       expect(
@@ -388,6 +417,7 @@ void main() {
         activeAgent: remoteAgent,
         capability: capability,
         source: DraftAttachmentSource.paste,
+          isLocalTransport: true,
       );
       await Future<void>.delayed(Duration.zero);
       expect(inputCubit.state.draftAttachments.map((item) => item.name), ['img114_red.png']);

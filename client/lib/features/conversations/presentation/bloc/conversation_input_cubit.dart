@@ -45,6 +45,15 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   String? _boundSessionId;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
 
+  /// The files this composer submitted and the scope that now shows them.
+  ///
+  /// They stay visible and editable until the daemon durably accepts the whole
+  /// input: issuing a request id, admitting attachments, or writing to the
+  /// socket is dispatch, not acceptance. The record also carries the files
+  /// across the New-conversation rebind so the created session shows the same
+  /// previews instead of a fresh empty scope.
+  _SubmittedDraft? _submittedDraft;
+
   ConversationInputCubit({
     required this.messagesCubit,
     this.conversationCacheRepository,
@@ -61,8 +70,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         ),
       );
     });
-    _cacheSubscription = conversationCacheRepository?.snapshotStream
-        .listen((_) => _syncRecoveredAttachments());
+    _cacheSubscription = conversationCacheRepository?.snapshotStream.listen((_) {
+      _reconcileSubmittedDraft();
+      _syncRecoveredAttachments();
+    });
   }
 
   @override
@@ -124,6 +135,70 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     final recovered = _recoveredForScope();
     if (listEquals(recovered, state.recoveredAttachments)) return;
     emit(state.copyWith(recoveredAttachments: recovered));
+  }
+
+  /// Clears exactly the files that were submitted once their draft is gone.
+  ///
+  /// Canonical acceptance removes the owning draft; a released wait (a refused
+  /// or blocked turn) keeps it, so the files stay editable for the retry.
+  void _reconcileSubmittedDraft() {
+    final submitted = _submittedDraft;
+    final repository = conversationCacheRepository;
+    if (submitted == null || repository == null) return;
+    final separator = submitted.scope.indexOf('\u0000');
+    if (separator < 0) {
+      _submittedDraft = null;
+      return;
+    }
+    final deviceId = submitted.scope.substring(0, separator);
+    final sessionId = submitted.scope.substring(separator + 1);
+    final draft = sessionId.isEmpty
+        ? repository.newConversationDraft(deviceId)
+        : repository.sessionDraft(deviceId, sessionId);
+    final draftIsGone = sessionId.isEmpty
+        ? draft == null || draft.isEmpty
+        : draft == null;
+    if (!draftIsGone) return;
+    _submittedDraft = null;
+    _setScopeAttachments(
+      submitted.scope,
+      _scopeAttachments(submitted.scope)
+          .where((attachment) => !submitted.ids.contains(attachment.id))
+          .toList(growable: false),
+    );
+  }
+
+  /// The scope that should own the files of a send started at [submittedScope].
+  ///
+  /// A New-conversation send creates its session before admission, so the
+  /// composer may already be rebound when the send returns. The created session
+  /// is the durable owner in both cases.
+  String _submittedTargetScope(String submittedScope) {
+    final created = _createdSessionScope(submittedScope);
+    if (created != null) return created;
+    final submittedSeparator = submittedScope.indexOf('\u0000');
+    final boundSeparator = _draftScope.indexOf('\u0000');
+    final submittedIsNew =
+        submittedSeparator >= 0 && submittedSeparator == submittedScope.length - 1;
+    final boundIsNew =
+        boundSeparator >= 0 && boundSeparator == _draftScope.length - 1;
+    if (submittedIsNew &&
+        !boundIsNew &&
+        _draftScope.isNotEmpty &&
+        _draftScope.substring(0, boundSeparator) ==
+            submittedScope.substring(0, submittedSeparator)) {
+      return _draftScope;
+    }
+    return submittedScope;
+  }
+
+  /// Moves submitted files into the created session so a refusal or a remount
+  /// never strands them in the New-conversation scope.
+  void _carrySubmittedToCreatedScope(String submittedScope, Set<String> ids) {
+    final target = _submittedTargetScope(submittedScope);
+    if (target != submittedScope) {
+      _moveDraftAttachments(ids, from: submittedScope, to: target);
+    }
   }
 
   /// Discards one restored file the user removed from the composer.
@@ -305,6 +380,19 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       return;
     }
 
+    if (recovered.isNotEmpty && restorableRecovered.length != recovered.length) {
+      // Never auto-submit an incomplete draft: a requested restored file that
+      // cannot be reattached keeps the whole input here until the user removes
+      // that row explicitly or the daemon can restore it.
+      emit(
+        state.copyWith(
+          attachmentError: const DraftAttachmentError(
+            DraftAttachmentErrorKind.recoveryNotRestored,
+          ),
+        ),
+      );
+      return;
+    }
     // Sending is a new user action: earlier rejection feedback is stale.
     if (state.attachmentError != null) emit(state.copyWith(clearAttachmentError: true));
     try {
@@ -328,45 +416,31 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         // session and moved the text there: the attachments move with it, so
         // nothing submitted stays behind in the New draft.
         final createdScope = _createdSessionScope(submittedScope);
-        if (createdScope != null) _moveDraftAttachments(submittedIds, from: submittedScope, to: createdScope);
+        _carrySubmittedToCreatedScope(submittedScope, submittedIds);
         // Never refuse silently: the attachments stay in the draft and the
         // composer states that the send did not go through.
         if (_draftScope == submittedScope || _draftScope == createdScope) {
           emit(state.copyWith(attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed)));
         }
       }
-      if (recovered.isNotEmpty && recovered.length != restorableRecovered.length) {
-        // The send is never blocked on an unreadable restored file: the text
-        // and every restorable file go, and the skipped files are named.
-        emit(state.copyWith(
-          attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.recoveryNotRestored),
-        ));
-      }
       if (accepted && attachments.isNotEmpty) {
-        final cached = _draftsByScope[submittedScope];
-        if (cached != null) {
-          final remaining = cached.where((item) => !submittedIds.contains(item.id)).toList(growable: false);
-          if (remaining.isEmpty) {
-            _draftsByScope.remove(submittedScope);
-          } else {
-            _draftsByScope[submittedScope] = List.unmodifiable(remaining);
-          }
+        // A request id is dispatch, not acceptance: the submitted previews stay
+        // visible (and editable) until the daemon clears their draft.
+        final target = _submittedTargetScope(submittedScope);
+        if (target != submittedScope) {
+          _moveDraftAttachments(submittedIds, from: submittedScope, to: target);
         }
-        if (_draftScope == submittedScope) {
-          final remaining = state.draftAttachments
-              .where((item) => !submittedIds.contains(item.id))
-              .toList(growable: false);
-          emit(state.copyWith(draftAttachments: List.unmodifiable(remaining), clearAttachmentError: remaining.isEmpty));
-        }
-      }
-      if (accepted && recovered.isNotEmpty && recovered.length != restorableRecovered.length) {
-        // The send is never blocked on an unreadable restored file: the text
-        // and every restorable file go, and the skipped files are named.
-        emit(state.copyWith(
-          attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.recoveryNotRestored),
-        ));
+        _submittedDraft = _SubmittedDraft(scope: target, ids: submittedIds);
+        // The acceptance that matters may already have landed for an earlier
+        // send; reconcile now instead of waiting for the next snapshot.
+        _reconcileSubmittedDraft();
       }
     } on AttachmentAdmissionException catch (error) {
+      // A New send already created its session; the refusal must not strand the
+      // submitted files in the previous scope.
+      if (attachments.isNotEmpty) {
+        _carrySubmittedToCreatedScope(submittedScope, submittedIds);
+      }
       // The draft, its text, and every restored file stay exactly as they were.
       // Standalone restored files are re-admitted on every connection; the
       // only hosted-specific refusal is mixing them with new bytes.
@@ -796,4 +870,15 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       error: state.error,
     );
   }
+}
+
+/// The files of one submitted draft that are still waiting for acceptance.
+class _SubmittedDraft {
+  _SubmittedDraft({required this.scope, required this.ids});
+
+  /// The draft scope that currently owns the submitted files.
+  final String scope;
+
+  /// The draft attachment ids that belong to the submitted input.
+  final Set<String> ids;
 }

@@ -326,11 +326,14 @@ void main() {
       return false;
     };
     await inputCubit.sendMessage('inspect');
-    expect(inputCubit.state.draftAttachments.single.name, 'unrelated.png');
+    // The refusal keeps everything editable in the session that now owns the
+    // text, so the submitted file is not stranded in the New scope.
+    expect(
+      inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+      ['unrelated.png', 'submitted.png'],
+    );
     inputCubit.setDraftScope(deviceId: 'agent-1', sessionId: null);
-    expect(inputCubit.state.draftAttachments.single.name, 'submitted.png');
-    inputCubit.setDraftScope(deviceId: 'agent-1', sessionId: 'created-session');
-    expect(inputCubit.state.draftAttachments.single.name, 'unrelated.png');
+    expect(inputCubit.state.draftAttachments, isEmpty);
   });
 
   test('paste, picker, and drop share admission before send', () async {
@@ -387,7 +390,11 @@ void main() {
       admitted.map((entry) => entry['sha256']),
       everyElement(hasLength(64)),
     );
-    expect(inputCubit.state.draftAttachments, isEmpty);
+    expect(
+      inputCubit.state.draftAttachments,
+      hasLength(3),
+      reason: 'dispatch is not acceptance: the previews stay until the draft clears',
+    );
   });
 
   test('failed attachment admission retains the draft and does not send', () async {
@@ -1500,24 +1507,33 @@ void main() {
       expect(draft.text, 'explain this file');
     });
 
-    test('an old daemon without a correlated answer sends text and names the file', () async {
+    test('an old daemon without a correlated answer never auto-submits', () async {
       await readyRoute();
       await seedDraft([
         recovered(id: 'att-1', order: 1),
         recovered(id: 'att-2', grant: '', order: 2),
       ]);
-      messagesCubit.onSend = () async => true;
+      var dispatched = false;
+      messagesCubit.onSend = () async {
+        dispatched = true;
+        return true;
+      };
 
       await inputCubit.sendMessage('explain this file');
 
       expect(
-        messagesCubit.lastRecoveredAttachments.map((row) => row.attachmentId),
-        ['att-1'],
-        reason: 'a file without a replayable grant is never advertised',
+        dispatched,
+        isFalse,
+        reason: 'an incomplete recovered draft must not be sent silently',
       );
       expect(
         inputCubit.state.attachmentError?.kind,
         DraftAttachmentErrorKind.recoveryNotRestored,
+      );
+      expect(inputCubit.state.recoveredAttachments, hasLength(2));
+      expect(
+        conversationCacheStore.sessionDraft(agent.id, 'session-1')!.text,
+        'explain this file',
       );
     });
 
@@ -1603,6 +1619,190 @@ void main() {
             .sessionDraft(agent.id, 'session-2')!
             .recoveredAttachments,
         isEmpty,
+      );
+    });
+  });
+
+  group('submitted draft ownership', () {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 4,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+
+    Future<void> addImage(String name, int seed) => inputCubit.addDraftAttachment(
+      name: name,
+      bytes: Uint8List.fromList([seed, seed + 1, seed + 2]),
+      source: DraftAttachmentSource.picker,
+      capability: capability,
+    );
+
+    Future<void> readyRoute() async {
+      messagesCubit.emitState(
+        const SessionMessagesState(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-1',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await inputCubit.selectModel(
+        scope: CapabilityValueScope.message,
+        providerId: 'provider-1',
+        model: 'model-1',
+      );
+      inputCubit.selectWorkspace(workspace);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    // The panel persists the draft before dispatch; acceptance removes it.
+    void seedDraft(String sessionId, {String? pendingRequestId}) {
+      conversationCacheStore.setSessionDraft(
+        agent.id,
+        sessionId,
+        ConversationDraft(
+          text: 'inspect',
+          workspaceId: null,
+          providerId: null,
+          model: null,
+          thinkingMode: null,
+          permissionMode: null,
+          pendingRequestId: pendingRequestId,
+          updatedAt: DateTime.utc(2026, 7, 15),
+        ),
+      );
+    }
+
+    test('dispatch keeps every submitted preview until canonical acceptance', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('one.png', 1);
+      await addImage('two.png', 2);
+      expect(inputCubit.state.draftAttachments, hasLength(2));
+
+      final gate = Completer<bool>();
+      messagesCubit.onSend = () {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        return gate.future;
+      };
+      final send = inputCubit.sendMessage('inspect');
+      await settle();
+      expect(
+        inputCubit.state.draftAttachments,
+        hasLength(2),
+        reason: 'nothing clears while the send is still in flight',
+      );
+
+      gate.complete(true);
+      await send;
+      await settle();
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+        ['one.png', 'two.png'],
+        reason: 'a request id is dispatch, not canonical acceptance',
+      );
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'session-1');
+      await settle();
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('a New-conversation send carries its previews into the created scope', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      await addImage('one.png', 1);
+      await addImage('two.png', 2);
+
+      messagesCubit.onSend = () async {
+        inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'created-session');
+        seedDraft('created-session', pendingRequestId: 'req-new');
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+        ['one.png', 'two.png'],
+        reason: 'the created session shows the submitted previews immediately',
+      );
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      expect(
+        inputCubit.state.draftAttachments,
+        isEmpty,
+        reason: 'the New scope is not shredded into a duplicate draft',
+      );
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'created-session');
+      expect(inputCubit.state.draftAttachments, hasLength(2));
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'created-session');
+      await settle();
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('a refused New send keeps its files editable in the created scope', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      await addImage('one.png', 1);
+      await addImage('two.png', 2);
+
+      messagesCubit.onSend = () async {
+        inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'created-session');
+        throw const AttachmentAdmissionException('recovery_hosted_mixed_unsupported');
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      expect(inputCubit.state.draftAttachments, hasLength(2));
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryHostedMixed,
+      );
+    });
+
+    test('a file added after dispatch survives late acceptance', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('one.png', 1);
+      await addImage('two.png', 2);
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      await addImage('later.png', 3);
+      expect(inputCubit.state.draftAttachments, hasLength(3));
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'session-1');
+      await settle();
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+        ['later.png'],
+        reason: 'late acceptance clears only what was actually submitted',
+      );
+    });
+
+    test('a released wait keeps the submitted files for the retry', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('one.png', 1);
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      conversationCacheStore.releasePendingRequest(agent.id, 'session-1', 'req-1');
+      await settle();
+      expect(
+        inputCubit.state.draftAttachments,
+        hasLength(1),
+        reason: 'a released wait is not an acceptance; the file stays for retry',
       );
     });
   });

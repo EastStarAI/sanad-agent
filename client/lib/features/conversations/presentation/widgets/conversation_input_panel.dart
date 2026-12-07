@@ -20,6 +20,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/full_access_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart';
@@ -833,6 +834,15 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         final deviceState = context.read<DeviceCubit>().state;
         final activeAgent = deviceState is DeviceActive ? deviceState.activeAgent : null;
         final capabilities = context.read<DeviceCapabilitiesCubit>().state.getForAgent(activeAgent?.id ?? '');
+        final refusal = ComposerInputRouter.recoveredIngressRefusal(
+          hasRecoveredFiles: _inputCubit.state.recoveredAttachments.isNotEmpty,
+          isLocalTransport: composerIsLocalTransport(context, activeAgent),
+        );
+        if (refusal != null) {
+          _inputCubit.setAttachmentError(refusal);
+          _chatFocusNode.requestFocus();
+          return;
+        }
         await ComposerInputRouter.routeItems(
           items: items,
           controller: _chatController,
@@ -840,6 +850,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
           activeAgent: activeAgent,
           capability: capabilities,
           source: DraftAttachmentSource.drop,
+          isLocalTransport: composerIsLocalTransport(context, activeAgent),
           draftScope: ConversationInputCubit.draftScopeKey(deviceId: activeAgent?.id, sessionId: widget.sessionId),
         );
         _chatFocusNode.requestFocus();
