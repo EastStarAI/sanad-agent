@@ -191,12 +191,19 @@ class SessionInterventionCoordinator {
       return;
     }
     _initiatedStopRequestIds.add(requestId);
-    final acceptedRequestId = await conversationRepository.stop(
-      agent,
-      sessionId: sessionId,
-      requestId: requestId,
-      recoveryOwnerToken: recoveryOwnerToken,
-    );
+    String? acceptedRequestId;
+    try {
+      acceptedRequestId = await conversationRepository.stop(
+        agent,
+        sessionId: sessionId,
+        requestId: requestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      // A stop that never left this process can never produce a recovery; the
+      // pending marker must not outlive the attempt and pause later sends.
+      acceptedRequestId = null;
+    }
     if (acceptedRequestId == null) {
       _initiatedStopRequestIds.remove(requestId);
       await cache?.unmarkStopRecoveryPendingAndFlush(agent.id, sessionId, requestId);
@@ -221,12 +228,20 @@ class SessionInterventionCoordinator {
         _stopRecoveryClaimIds.remove(recovery.stopRequestId);
         return;
       }
-      final acceptedClaimId = await conversationRepository.claimStopRecovery(
-        agent,
-        sessionId: recovery.sessionId,
-        stopRequestId: recovery.stopRequestId,
-        commandRequestId: claimId,
-      );
+      String? acceptedClaimId;
+      try {
+        acceptedClaimId = await conversationRepository.claimStopRecovery(
+          agent,
+          sessionId: recovery.sessionId,
+          stopRequestId: recovery.stopRequestId,
+          commandRequestId: claimId,
+        );
+      } catch (_) {
+        // The claim never left this process; drop the local marker so the same
+        // recovery can be claimed again on its next delivery instead of being
+        // suppressed by an attempt that cannot settle.
+        acceptedClaimId = null;
+      }
       if (acceptedClaimId == null) {
         _stopRecoveryClaimIds.remove(recovery.stopRequestId);
         try {

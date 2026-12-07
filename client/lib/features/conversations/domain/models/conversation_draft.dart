@@ -82,6 +82,19 @@ class ConversationDraft extends Equatable {
 
   bool get hasCompleteRoute => isCompleteRoute(providerId, model);
 
+  /// Whether a Stop or restart recovery is recorded for this draft but has not
+  /// been projected into it yet.
+  ///
+  /// A pending marker covers a Stop this Client dispatched; a claim marker
+  /// covers a restart outcome whose atomic claim is still in flight. Once the
+  /// recovery is projected, its pending marker is gone and its claim counts as
+  /// projected, so the ordinary surfaced-row guards take over.
+  bool get hasUnprojectedStopRecovery =>
+      pendingStopRecoveryIds.isNotEmpty ||
+      stopRecoveryClaimIds.keys.any(
+        (stopRequestId) => !appliedStopRecoveryIds.contains(stopRequestId),
+      );
+
   bool get isEmpty =>
       text.trim().isEmpty &&
       workspaceId == null &&

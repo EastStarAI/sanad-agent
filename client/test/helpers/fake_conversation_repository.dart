@@ -409,6 +409,12 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     _queuedMessagesController(agent.id).add(currentQueuedMessages(agent));
   }
 
+  /// When set, the next stop throws before it can reach the daemon.
+  Object? stopError;
+
+  /// When set, the next restart-recovery claim throws before dispatch.
+  Object? claimStopRecoveryError;
+
   @override
   Future<String?> stop(
     DeviceConfig agent, {
@@ -416,6 +422,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? requestId,
     String? recoveryOwnerToken,
   }) async {
+    final error = stopError;
+    if (error != null) throw error;
     stopCalls += 1;
     stoppedSessionIds.add(sessionId);
     return requestId ?? 'stop-$stopCalls';
@@ -427,7 +435,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required String sessionId,
     required String stopRequestId,
     String? commandRequestId,
-  }) async => commandRequestId ?? 'claim-$stopRequestId';
+  }) async {
+    final error = claimStopRecoveryError;
+    if (error != null) throw error;
+    return commandRequestId ?? 'claim-$stopRequestId';
+  }
 
   @override
   Future<void> acknowledgeStopRecovery(

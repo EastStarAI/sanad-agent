@@ -678,6 +678,10 @@
   "@attachmentErrorRecoveryNotRestored": {
     "description": "A file surfaced by Stop recovery never received a re-admission grant; the message was sent without it."
   },
+  "attachmentErrorRecoveryProjectionPending": "The agent is still returning the input interrupted by Stop. Your text and files are kept; send again once the restored files appear.",
+  "@attachmentErrorRecoveryProjectionPending": {
+    "description": "Composer feedback when a send would re-admit files the daemon may already own under a Stop recovery that this Client has not surfaced yet; the send is paused and the draft is kept."
+  },
   "recoveredAttachmentRestored": "Restored",
   "@recoveredAttachmentRestored": {
     "description": "Composer chip state for a restored file whose re-admission grant is linked."

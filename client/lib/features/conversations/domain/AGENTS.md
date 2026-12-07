@@ -39,6 +39,7 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - User-stop recovery requires the separately persisted owner token and acknowledgment only after draft persistence succeeds.
 - A recovery grant is bound only when every granted attachment id matches a row this client already surfaced for that stop, and the same atomic draft write retires the pending/owner/claim authority. Grants, and the actor they were issued to, are replayed from the draft, so a restored file can be re-admitted after a client restart; a row without a grant is never admitted. The daemon only reserves a grant at admission, so a refused or lost turn is retried with the same grant instead of being permanently unusable.
 - Restart recovery requires an atomic claim; apply text only when `claimed_by` matches this client's claim id.
+- A draft with an unprojected Stop/restart recovery is known from its pending marker (a claim counts until its recovery is applied). The composer may only pause a resubmission that would re-admit a row it already admitted; the marker alone never blocks a fresh file, and an attempt that never left the Client clears its marker instead of leaving the draft paused.
 - A generic stopped event must not discard recoverable text.
 
 ## Canonical Identity

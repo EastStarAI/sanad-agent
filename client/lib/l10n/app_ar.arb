@@ -480,6 +480,7 @@
   "attachmentErrorRecoveryHostedMixed": "لا يمكن إرسال ملف مستعاد مع مرفق جديد على هذا الاتصال. أزل الملفات المستعادة أو المرفق الجديد ثم أرسل. احتُفظ بالنص والملفات.",
   "attachmentErrorRecoveryHostedBlocked": "توجد ملفات مستعادة في هذه المسودة. لا يمكن إضافة مرفق جديد على هذا الاتصال قبل إزالة الملفات المستعادة أو إرسالها أولًا.",
   "attachmentErrorRecoveryNotRestored": "تعذّرت إعادة إرفاق بعض الملفات المستعادة، فأُرسلت الرسالة بدونها.",
+  "attachmentErrorRecoveryProjectionPending": "لا يزال الوكيل يعيد المدخلات التي قاطعها الإيقاف. احتُفظ بالنص والملفات؛ أرسل مرة أخرى بعد ظهور الملفات المستعادة.",
   "recoveredAttachmentRestored": "مستعاد",
   "recoveredAttachmentNotRestored": "لم يُستعد",
   "recoveredAttachmentRemove": "إزالة الملف المستعاد",

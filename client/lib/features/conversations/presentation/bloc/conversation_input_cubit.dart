@@ -26,7 +26,6 @@ import 'package:sanad_client/features/conversations/presentation/utils/composer_
 
 import 'conversation_input_state.dart';
 import 'session_messages_cubit.dart';
-import 'session_messages_state.dart';
 
 class ConversationInputCubit extends Cubit<ConversationInputState> {
   static const missingProviderModelError = 'Select a provider and model before sending a message.';
@@ -62,10 +61,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   ConversationInputCubit({
     required this.messagesCubit,
     this.conversationCacheRepository,
-  }) : super(_stateFromMessages(messagesCubit.state)) {
+  }) : super(ConversationInputState.fromMessages(messagesCubit.state)) {
     _messagesSubscription = messagesCubit.stream.listen((state) {
       emit(
-        _stateFromMessages(
+        ConversationInputState.fromMessages(
           state,
           isAwaitingMessageAcceptance: this.state.isAwaitingMessageAcceptance,
         ).copyWith(
@@ -447,6 +446,16 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       return;
     }
 
+    final recoveryPause = _restoredLedger.recoveryProjectionPause(
+      scope: _draftScope,
+      attachments: attachments,
+      recoveryPending: _boundDraft?.hasUnprojectedStopRecovery ?? false,
+    );
+    if (recoveryPause != null) {
+      emit(state.copyWith(attachmentError: recoveryPause));
+      return;
+    }
+
     if (recovered.isNotEmpty && restorableRecovered.length != recovered.length) {
       // Never auto-submit an incomplete draft: a requested restored file that
       // cannot be reattached keeps the whole input here until the user removes
@@ -535,6 +544,21 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
     }
+  }
+
+  /// The persisted draft of the bound session, or `null` when the composer has
+  /// no session-scoped draft (New Conversation or an unbound surface).
+  ConversationDraft? get _boundDraft {
+    final repository = conversationCacheRepository;
+    final deviceId = _boundDeviceId;
+    final sessionId = _boundSessionId;
+    if (repository == null ||
+        deviceId == null ||
+        sessionId == null ||
+        sessionId.isEmpty) {
+      return null;
+    }
+    return repository.sessionDraft(deviceId, sessionId);
   }
 
   /// Records the daemon id of every admitted file of one send.
@@ -952,38 +976,6 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       emit(state.copyWith(error: e.toString()));
       return WorkspacePolicyChangeFailure.failed;
     }
-  }
-
-  static ConversationInputState _stateFromMessages(
-    SessionMessagesState state, {
-    bool isAwaitingMessageAcceptance = false,
-  }) {
-    return ConversationInputState(
-      isProcessing: state.isProcessing,
-      activeSessionId: state.activeSessionId,
-      nextMessageProviderId: state.nextMessageProviderId,
-      nextMessageModel: state.nextMessageModel,
-      confirmedNextMessageProviderId: state.confirmedNextMessageProviderId,
-      confirmedNextMessageModel: state.confirmedNextMessageModel,
-      pendingNextMessageProviderId: state.pendingNextMessageProviderId,
-      pendingNextMessageModel: state.pendingNextMessageModel,
-      nextMessageThinkingMode: state.nextMessageThinkingMode,
-      availableWorkspaces: state.availableWorkspaces,
-      selectedWorkspace: state.selectedWorkspace,
-      isLoadingWorkspaces: state.isLoadingWorkspaces,
-      requiresWorkspace: state.requiresWorkspace,
-      permissionMode: state.permissionMode,
-      isLoadingPermissionMode: state.isLoadingPermissionMode,
-      pendingSuspendedRequest: state.pendingSuspendedRequest,
-      runtimeNotice: state.runtimeNotice,
-      executionSnapshot: state.executionSnapshot,
-      attentionState: state.attentionState,
-      isAwaitingMessageAcceptance: isAwaitingMessageAcceptance,
-      queuedMessages: state.queuedMessages,
-      queuedMutationRequestIds: state.queuedMutationRequestIds,
-      pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,
-      error: state.error,
-    );
   }
 }
 

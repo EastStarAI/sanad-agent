@@ -1000,6 +1000,21 @@ removes a row, and a New-conversation draft hands its submitted ids to the
 created session before the composer remounts so the same previews survive the
 remount instead of blinking out.
 
+A resubmission of a row that was already admitted is not sent while the same
+draft holds a known Stop/restart recovery that has not been projected. The
+composer writes the pending marker (or the restart claim marker) before the
+command leaves, so the daemon may already own those staged bytes; admitting the
+same draft row again under a new request id would surface one file twice and
+let a later send carry both identities. The send is paused with localized
+`recoveryProjectionPending` feedback, nothing is dropped, and the files stay
+editable. The pause ends at the projection (the recovered row takes over the
+row it already owns, with its retained thumbnail), or at a failed stop/claim
+attempt: a command that never left the Client clears its pending marker instead
+of leaving the draft paused. A file this composer never admitted is not paused;
+a fresh-only send keeps working during the window. The admission identity and
+therefore the pause are process memory only, so a Client restart cannot inherit
+a stale pause from a persisted draft marker.
+
 The acknowledgement emits an additive `session.stop_recovery_ack_result`
 correlated by `stop_request_id` with `acknowledged` and, only on success, the
 opaque `grants` (`grant_id` plus its ordered `attachment_ids`). The daemon

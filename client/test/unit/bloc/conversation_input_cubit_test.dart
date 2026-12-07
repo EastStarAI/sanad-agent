@@ -2149,14 +2149,13 @@ void main() {
       );
     });
 
-    test('a send inside the Stop projection window re-admits its bytes and loses no row', () async {
+    test('a send inside the known Stop projection window is paused, then the recovery takes over once and sends once', () async {
       await readyRoute();
       inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
       await addPng('shot.png');
 
       var sends = 0;
-      var attachmentsOnRetry = -1;
-      var recoveredOnRetry = -1;
+      var recoveredOnLastSend = -1;
       messagesCubit.onSend = () async {
         sends++;
         if (sends == 1) {
@@ -2164,11 +2163,7 @@ void main() {
           messagesCubit.lastAdmissionCallback?.call(['att-img']);
           return true;
         }
-        // The Stop is durable in the daemon, but this Client has not projected
-        // it yet, so the retry can only carry the bytes it still holds.
-        attachmentsOnRetry = inputCubit.state.draftAttachments.length;
-        recoveredOnRetry = inputCubit.state.recoveredAttachments.length;
-        messagesCubit.lastAdmissionCallback?.call(['att-retry']);
+        recoveredOnLastSend = messagesCubit.lastRecoveredAttachments.length;
         return true;
       };
 
@@ -2176,45 +2171,165 @@ void main() {
       await settle();
       expect(inputCubit.state.draftAttachments, hasLength(1));
 
+      // The user pressed Stop: this client records the pending recovery before
+      // dispatching the command, so the daemon may already own the bytes.
+      conversationCacheStore.markStopRecoveryPending(
+        agent.id,
+        'session-1',
+        'stop-1',
+        ownerToken: 'owner-1',
+      );
+      await settle();
+
       await inputCubit.sendMessage('inspect');
       await settle();
       expect(
-        attachmentsOnRetry,
+        sends,
         1,
-        reason: 'the retained bytes are the only identity the window can replay',
+        reason: 'the resubmission never reaches admission while the known '
+            'recovery is unprojected',
       );
       expect(
-        recoveredOnRetry,
-        0,
-        reason: 'the durable Stop had not been projected when the retry left',
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryProjectionPending,
       );
-
-      // The delayed projection lands with the id the first admission returned.
-      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-2');
-      await settle();
-
-      expect(sends, 2, reason: 'a projection never sends or retries by itself');
       expect(
         inputCubit.state.draftAttachments,
         hasLength(1),
-        reason: 'the late projection never destroys the resubmitted bytes',
+        reason: 'the paused send keeps the text and the chosen bytes',
       );
+
+      // The delayed projection lands with the id the first admission returned.
+      conversationCacheStore.prependStopRecovery(
+        agent.id,
+        'session-1',
+        stopRequestId: 'stop-1',
+        texts: const ['inspect'],
+        attachments: [recoveredRow('att-img', 0)],
+      );
+      await settle();
+
+      expect(sends, 1, reason: 'a projection never sends or retries by itself');
       expect(
-        inputCubit.state.recoveredAttachments.single.attachmentId,
-        'att-img',
-        reason: 'the daemon-owned recovered row is surfaced exactly once',
+        inputCubit.state.draftAttachments,
+        isEmpty,
+        reason: 'the recovered row takes over the row it already owns',
       );
-      expect(
-        inputCubit.restoredPreview('att-retry'),
-        isNotNull,
-        reason: 'the resubmission owns the pixels retained for its own admission',
-      );
+      expect(inputCubit.state.recoveredAttachments.single.attachmentId, 'att-img');
       expect(
         inputCubit.restoredPreview('att-img'),
-        isNull,
-        reason: 'the replaced mapping releases the earlier thumbnail, so the '
-            'late row falls back to the labelled chip instead of a second copy',
+        isNotNull,
+        reason: 'the untouched admission keeps the bounded retained thumbnail',
       );
+
+      // Send is available again on the user's own action, with the grant only.
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(sends, 2);
+      expect(recoveredOnLastSend, 1);
+      expect(
+        messagesCubit.lastRecoveredAttachments.single.attachmentId,
+        'att-img',
+        reason: 'one recovered identity, never a second admission of the bytes',
+      );
+    });
+
+    test('the pause covers only rows this composer already admitted, never a fresh file', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+
+      var sends = 0;
+      messagesCubit.onSend = () async {
+        sends++;
+        if (sends == 1) {
+          seedDraft('session-1', pendingRequestId: 'req-1');
+          messagesCubit.lastAdmissionCallback?.call(['att-img']);
+          return true;
+        }
+        messagesCubit.lastAdmissionCallback?.call(['att-fresh']);
+        return true;
+      };
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      conversationCacheStore.markStopRecoveryPending(
+        agent.id,
+        'session-1',
+        'stop-1',
+        ownerToken: 'owner-1',
+      );
+      await settle();
+
+      // The user drops the submitted preview and sends only a file this
+      // composer never admitted: it cannot collide with the daemon's recovery.
+      inputCubit.removeDraftAttachment(inputCubit.state.draftAttachments.single.id);
+      await addPng('fresh.png');
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      expect(sends, 2, reason: 'a fresh row is admitted normally during the window');
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        isNot(DraftAttachmentErrorKind.recoveryProjectionPending),
+      );
+    });
+
+    test('a send during the restart claim round trip waits, then sends the claimed row once', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+
+      var sends = 0;
+      messagesCubit.onSend = () async {
+        sends++;
+        if (sends == 1) {
+          seedDraft('session-1', pendingRequestId: 'req-1');
+          messagesCubit.lastAdmissionCallback?.call(['att-img']);
+          return true;
+        }
+        return true;
+      };
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(sends, 1);
+
+      // The restart outcome asked this client to claim; the claim is in flight.
+      conversationCacheStore.setStopRecoveryClaim(
+        agent.id,
+        'session-1',
+        'stop-1',
+        'claim-1',
+      );
+      await settle();
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(sends, 1);
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.recoveryProjectionPending,
+      );
+
+      // The daemon re-emits the claimed outcome and the client projects it.
+      conversationCacheStore.prependStopRecovery(
+        agent.id,
+        'session-1',
+        stopRequestId: 'stop-1',
+        texts: const ['inspect'],
+        attachments: [recoveredRow('att-img', 0)],
+      );
+      await settle();
+
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.recoveredAttachments.single.attachmentId, 'att-img');
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(sends, 2);
+      expect(messagesCubit.lastRecoveredAttachments.single.attachmentId, 'att-img');
     });
   });
 }
