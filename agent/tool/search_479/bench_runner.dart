@@ -256,6 +256,9 @@ class BenchRunner {
     var coldMs = 0.0;
     var hits = 0;
     var errors = 0;
+    final pendingSamples = <int>[];
+    var shippedRowTerms = 0;
+    var pinnedRowTerms = 0;
     try {
       for (var index = 0; index < workload.length; index++) {
         final term = workload[index];
@@ -285,12 +288,19 @@ class BenchRunner {
           querySamples.add(stopwatch.elapsedMicroseconds);
           samples.add(stopwatch.elapsedMicroseconds);
           queryHits = last.rows.length;
+          final pending = last.pendingSessions;
+          if (pending != null) pendingSamples.add(pending);
         }
         hits += queryHits;
         // One ordered tuple stream per term, from the last measured execution.
         // Repeating it per sample would duplicate identical lines and say
         // nothing new.
-        hitTuples.addAll(_hitTuples(last!));
+        final measured = last!;
+        hitTuples.addAll(_hitTuples(measured));
+        // Aggregate proof that the term was answered by the arm's own row
+        // shape. A no-match term contributes to neither counter.
+        if (measured.shippedRows == true) shippedRowTerms++;
+        if (measured.shippedRows == false) pinnedRowTerms++;
         // The walk uses the measured page size, capped at five so a large page
         // still exercises pagination instead of collapsing into one page.
         pageTuples.addAll(
@@ -311,8 +321,15 @@ class BenchRunner {
     }
     final sorted = [...samples]..sort();
     final metrics = <String, Object?>{
-      'schema_version': 2,
+      'schema_version': 3,
       'arm': arm,
+      'read_path': arm == 'baseline' ? 'pinned' : 'shipped',
+      'shipped_row_terms': shippedRowTerms,
+      'pinned_row_terms': pinnedRowTerms,
+      if (pendingSamples.isNotEmpty) ...{
+        'pending_sessions_min': pendingSamples.reduce(min),
+        'pending_sessions_max': pendingSamples.reduce(max),
+      },
       'snapshot_sha256': manifest['snapshot_sha256'],
       'workload_sha256': workloadDigest,
       'workload_terms': workload.length,
@@ -427,6 +444,21 @@ class BenchRunner {
     final hitParity = baseline['hit_digest'] == candidate['hit_digest'];
     final pageParity = baseline['page_digest'] == candidate['page_digest'];
 
+    // 2b. The arms must have *run* the paths they claim. Without this, a
+    //     "partial" measurement that silently executed the pinned statement
+    //     would compare the pinned statement with itself and gates 4, 5, 8, and
+    //     8b would all be vacuous. The witnesses are aggregate only: the
+    //     engine's unprojected-session count and the shape of the returned rows.
+    int? intOf(Map<String, Object?> doc, String key) =>
+        (doc[key] as num?)?.toInt();
+    final candidatePendingMax = intOf(candidate, 'pending_sessions_max');
+    final candidateWitness =
+        baseline['read_path'] == 'pinned' &&
+        candidate['read_path'] == 'shipped' &&
+        candidatePendingMax == 0 &&
+        (intOf(candidate, 'pinned_row_terms') ?? -1) == 0 &&
+        (intOf(candidate, 'shipped_row_terms') ?? 0) > 0;
+
     // 3. Write cost: the same insert workload on both arms, at most 10% worse.
     final baselineWrite = baseline['write'];
     final candidateWrite = candidate['write'];
@@ -473,6 +505,21 @@ class BenchRunner {
           partialPendingAfter < partialSessionsTotal;
       partialCost = number(partial, 'wall_ms', 'p95') <= baselineP95;
     }
+    int? partialPendingMin;
+    int? partialPendingMax;
+    bool partialWitness = false;
+    if (partial != null) {
+      partialPendingMin = intOf(partial, 'pending_sessions_min');
+      partialPendingMax = intOf(partial, 'pending_sessions_max');
+      partialWitness =
+          partial['read_path'] == 'shipped' &&
+          partialPendingMin != null &&
+          partialPendingMin > 0 &&
+          partialPendingMin == partialPendingMax &&
+          partialPendingMin == partialPendingAfter &&
+          (intOf(partial, 'pinned_row_terms') ?? -1) == 0 &&
+          (intOf(partial, 'shipped_row_terms') ?? 0) > 0;
+    }
     bool? partialPerTermHits;
     if (partial != null) {
       final before = baseline['queries'];
@@ -497,15 +544,20 @@ class BenchRunner {
       'g1b_candidate_p99_le_3s': candidateP99 <= 3000,
       'g2_improvement_ge_10x': improvement >= 10,
       'g3_cold_le_3s': candidateCold <= 3000,
-      'g4_semantics_exact': hitParity && !errored,
-      'g5_pagination_exact': pageParity && !errored,
+      'g4_semantics_exact': hitParity && !errored && candidateWitness,
+      'g5_pagination_exact': pageParity && !errored && candidateWitness,
       'g6_concurrency_p95_le_200ms': concurrencyGate,
       'g7_write_regression_le_10pct': writeGate,
       'g8_partial_arm_exact_and_affordable':
           partial == null || partialArm == null
           ? null
-          : (partialExact == true && partialMix == true && partialCost == true),
-      'g8b_partial_arm_per_term_hits': partialPerTermHits,
+          : (partialExact == true &&
+                partialMix == true &&
+                partialCost == true &&
+                partialWitness),
+      'g8b_partial_arm_per_term_hits': partial == null
+          ? null
+          : (partialPerTermHits == true && partialWitness),
       'g9_index_capability_fallback': 'operator',
     };
     const gateSource = <String, String>{
@@ -548,7 +600,7 @@ class BenchRunner {
         ? 'tool gates not measured; see unmeasured_gates'
         : 'all tool gates pass; g9 remains an operator check';
     final verdict = <String, Object?>{
-      'schema_version': 2,
+      'schema_version': 3,
       'snapshot_sha256': baseline['snapshot_sha256'],
       'workload_sha256': baseline['workload_sha256'],
       'workload_terms': baseline['workload_terms'],
@@ -562,8 +614,19 @@ class BenchRunner {
       'errors': errors,
       'composition_mismatches': mismatched,
       'write_regression_fraction': writeRegression,
+      'candidate_read_path': candidate['read_path'],
+      'candidate_pending_sessions_max': candidatePendingMax,
+      'partial_read_path': partial?['read_path'],
+      'partial_pending_min': partialPendingMin,
+      'partial_pending_max': partialPendingMax,
       'partial_pending_after': partialPendingAfter,
       'partial_sessions_total': partialSessionsTotal,
+      'partial_shipped_row_terms': partial == null
+          ? null
+          : intOf(partial, 'shipped_row_terms'),
+      'partial_pinned_row_terms': partial == null
+          ? null
+          : intOf(partial, 'pinned_row_terms'),
       'gates': gates,
       'gate_source': gateSource,
       'failed_gates': failed,
@@ -867,13 +930,25 @@ class BenchRunner {
 
   // ── statement selection ───────────────────────────────────────────────────
 
+  /// Reads one page through the arm's *own* path.
+  ///
+  /// Only `baseline` runs the pinned pre-479 statement. Every arm that is
+  /// supposed to exercise the shipped read path — `candidate` and `partial` —
+  /// must go through `SessionSearchQueryEngine`, or a "partial" measurement would
+  /// compare the pinned statement with itself and gate 8 would be vacuous.
   List<Map<String, Object?>> _execute(
     Database database,
     String arm,
     SessionSearchRequest request,
+  ) => _executeWith(database, SessionSearchQueryEngine(database), arm, request);
+
+  List<Map<String, Object?>> _executeWith(
+    Database database,
+    SessionSearchQueryEngine engine,
+    String arm,
+    SessionSearchRequest request,
   ) {
-    final engine = SessionSearchQueryEngine(database);
-    if (arm == 'candidate') {
+    if (arm != 'baseline') {
       return engine.selectRows(request);
     }
     final cursorClause = request.cursor == null
@@ -1030,9 +1105,10 @@ class BenchRunner {
     String arm,
     SessionSearchRequest request,
   ) {
-    final rows = _execute(database, arm, request);
     final engine = SessionSearchQueryEngine(database);
-    final sources = arm == 'baseline'
+    final rows = _executeWith(database, engine, arm, request);
+    final pinned = arm == 'baseline';
+    final sources = pinned
         ? <String?>[for (final row in rows) row['match_content'] as String?]
         : engine.snippetSources(rows);
     return _BenchRead(
@@ -1043,6 +1119,14 @@ class BenchRunner {
         snippets: sources,
         request: request,
       ),
+      // Aggregate witnesses that this read really took the arm's own path:
+      // the unprojected-session count only exists on the shipped engine, and a
+      // shipped row carries `match_source_field` where a pinned row carries
+      // `match_content`. Both are counts/booleans, never content.
+      pendingSessions: pinned ? null : engine.lastPendingSessions,
+      shippedRows: rows.isEmpty
+          ? null
+          : rows.first.containsKey('match_source_field'),
     );
   }
 
@@ -1428,10 +1512,20 @@ class _BenchRead {
   final List<String?> sources;
   final SessionSearchResult result;
 
+  /// Unprojected sessions the shipped engine counted for this read, or null on
+  /// the pinned arm, which has no such counter.
+  final int? pendingSessions;
+
+  /// True when the page used the shipped row shape, false for the pinned shape,
+  /// and null when the page was empty.
+  final bool? shippedRows;
+
   const _BenchRead({
     required this.rows,
     required this.sources,
     required this.result,
+    this.pendingSessions,
+    this.shippedRows,
   });
 }
 

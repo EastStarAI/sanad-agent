@@ -29,13 +29,15 @@ a run's term set can be identified without being disclosed). Neither can be
 reversed into content; attach `compare.json` and `env`-level facts, never the
 snapshot or the term file.
 
-Two properties are enforced by tests rather than by review alone:
+Three properties are enforced by tests rather than by review alone:
 `agent/test/tool/search_479_bench_safety_test.dart` pins every path rule,
-including the fail-closed ones, and
-`agent/test/tool/search_479_bench_run_test.dart` runs the whole
-prepare/arm/run/compare flow on a synthetic database and rejects any artifact
-string outside a closed vocabulary. `SANAD_BENCH_DEBUG=1` prints a SQLite error's
-message (never its statement, bindings, or a path) and exists for diagnosis only.
+including the fail-closed ones, `agent/test/tool/search_479_bench_run_test.dart`
+runs the whole prepare/arm/run/compare flow on a synthetic database and rejects
+any artifact string outside a closed vocabulary, and
+`agent/test/tool/search_479_bench_cli_test.dart` drives the real entry point and
+requires the read-path witnesses below — it fails if the partial arm ever stops
+using the shipped read path. `SANAD_BENCH_DEBUG=1` prints a SQLite error's message
+(never its statement, bindings, or a path) and exists for diagnosis only.
 
 ## 2. Producing the input copy
 
@@ -44,12 +46,19 @@ the operator, and not by the harness. Two rules decide whether the numbers mean
 anything:
 
 1. **The Primary is never opened read-write and is never stopped.** The copy is
-taken *while it runs*, through SQLite's online backup API from a **read-only**
-connection. A plain `sqlite3 <home>/state.db ".backup ..."` is not that command:
-the CLI opens the file read-write by default, which can replay a hot journal,
-checkpoint the WAL, create `-wal`/`-shm` siblings, and take a write lock on a
-running Home.
-2. **The copy is validated on the destination**, never on the source.
+   taken *while it runs*, through SQLite's online backup API from a **read-only**
+   connection. A plain `sqlite3 <home>/state.db ".backup ..."` is not that
+   command: the CLI opens the file read-write by default, which can replay a hot
+   journal, checkpoint the WAL, create `-wal`/`-shm` siblings, and take a write
+   lock on a running Home.
+2. **The copy is validated without opening it read-write.** Any read-write open
+   of the copy — including a bare `PRAGMA integrity_check` — creates
+   `-wal`/`-shm` siblings for a WAL-mode database, and the harness refuses a file
+   that already has sidecars because it cannot then tell a clean copy from one a
+   writer touched. Open the copy with `mode=ro&immutable=1` instead: `immutable`
+   skips locking and WAL recovery, so the check reads the bytes it is given and
+   creates nothing. That is only safe because rule 1 already produced a finished
+   copy that no process is writing.
 
 Create a real directory outside this repository and outside any Sanad Home. It
 must not sit behind a symlinked path component: on macOS `/tmp` and `/var` are
@@ -63,9 +72,9 @@ mkdir -p "$OUT"
 # impossible: no journal replay, no checkpoint, no sidecar, no write lock.
 sqlite3 "file:$HOME/.sanad/state.db?mode=ro" ".backup '$OUT/operator-copy.db'"
 
-# Validate the copy itself, then prove it has no live journal sibling.
-sqlite3 "$OUT/operator-copy.db" "PRAGMA integrity_check;"   # expect: ok
-ls "$OUT"/operator-copy.db*                                # only operator-copy.db
+# Validate the copy itself without creating a journal or a sidecar.
+sqlite3 "file:$OUT/operator-copy.db?mode=ro&immutable=1" "PRAGMA integrity_check;"
+ls "$OUT"/operator-copy.db*    # expect `operator-copy.db` and nothing else
 ```
 
 If the read-only open fails with `unable to open database file`, the Home is not
@@ -73,6 +82,11 @@ in a state a read-only reader can use — typically a `-wal` left by a crashed
 writer with no `-shm`. Stop there and let the runtime recover the database. Do
 not fall back to a read-write open, and do not delete a `-wal` beside the
 Primary.
+
+A `-wal`/`-shm` beside `operator-copy.db` after the integrity check means
+something wrote to the copy. Throw the copy away and take it again; do not delete
+the sidecars and continue, because the harness then has no way to know what those
+pages are.
 
 ### What the harness can and cannot prove
 
@@ -93,39 +107,95 @@ proceeding with a partial rule set.
 
 ## 3. Running the benchmark
 
-All commands run from `agent/`. `--out` must be an absolute path outside this
-repository and outside any Sanad Home, with no symlinked directory component (so
-not `/tmp` on macOS), and it must not point at the Primary's own directory.
+There is one sequence. Run it in order, once, from `agent/`; do not reorder it and
+do not run `compare` before the last arm. `--out` must be an absolute path outside
+this repository and outside any Sanad Home, with no symlinked directory component
+(so not `/tmp` on macOS), and it must not point at the Primary's own directory.
 
 ```bash
-# 1. Pristine snapshot plus manifest. The path is read from stdin so it never
-#    enters shell history.
+OUT=$HOME/sanad-bench      # the same directory §2 filled
 cd agent
-printf '%s\n' '<out-dir>/operator-copy.db' | \
-  fvm dart run tool/search_479_bench.dart prepare --out <out-dir>
 
-# 2. Both arms from the same pristine snapshot, verified byte-identical first.
-fvm dart run tool/search_479_bench.dart arm --out <out-dir> --arm baseline
-fvm dart run tool/search_479_bench.dart arm --out <out-dir> --arm candidate
+# 0. The workload. One term per line; see "Term coverage" below.
+$EDITOR "$OUT/terms.txt"
 
-# 3. Measure. `--terms` is required: the workload is part of the experiment, and
-#    a run that invented its own terms could not be compared with another one.
-fvm dart run tool/search_479_bench.dart run --out <out-dir> --arm baseline \
-  --terms <out-dir>/terms.txt --repeat 10 --warmup 3 \
+# 1. Pristine snapshot plus manifest. The database path is read from stdin so it
+#    never enters shell history.
+printf '%s\n' "$OUT/operator-copy.db" | \
+  fvm dart run tool/search_479_bench.dart prepare --out "$OUT"
+
+# 2. The three arms, all from that one pristine snapshot, verified byte-identical
+#    before they are materialised.
+fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm baseline
+fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm candidate
+fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm partial --chunk 25
+
+# 3. The three measurements, each in its own process, with the same term file and
+#    the same limits. `--terms` is required: the workload is part of the
+#    experiment, and a run that invented its own terms could not be compared.
+fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm baseline \
+  --terms "$OUT/terms.txt" --repeat 10 --warmup 3 \
   --write-inserts 50 --concurrency-reads 500
-fvm dart run tool/search_479_bench.dart run --out <out-dir> --arm candidate \
-  --terms <out-dir>/terms.txt --repeat 10 --warmup 3 \
+fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm candidate \
+  --terms "$OUT/terms.txt" --repeat 10 --warmup 3 \
   --write-inserts 50 --concurrency-reads 500
+fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm partial \
+  --terms "$OUT/terms.txt" --repeat 10 --warmup 3
 
-# 4. Verdict.
-fvm dart run tool/search_479_bench.dart compare --out <out-dir>
+# 4. One verdict, after the last arm.
+fvm dart run tool/search_479_bench.dart compare --out "$OUT"
 ```
 
 `compare` writes `<out-dir>/compare.json` and prints the same document. Attach
 `compare.json` and `env`-level facts, never the snapshot, the term file, or a
 path.
 
-### Term file coverage
+### The three arms
+
+| Arm | Database | Read path |
+|---|---|---|
+| `baseline` | pristine copy, no projection tables | the pinned pre-479 statement |
+| `candidate` | pristine copy, backfill run to completion | the shipped engine |
+| `partial` | pristine copy, exactly one backfill chunk applied | the shipped engine |
+
+The partial arm has its own database and its own metrics file, so measuring it can
+never overwrite the completed candidate arm or its evidence. It is the arm that
+answers "what does a database that is still being projected cost", and it is the
+only arm where the shipped fallback and the projection serve the same page.
+
+`arm --arm partial` refuses to report unless the arm really is partly projected:
+it applies one chunk, then requires the number of still-unprojected sessions to be
+strictly between zero and the session count. A `--chunk` at or above the session
+count therefore fails the command instead of silently measuring the pure fallback.
+It reports `projection_pending_before`, `projection_pending_after`,
+`projection_sessions_total`, and `sessions_rebuilt`.
+
+`--arm candidate --mid-backfill` is refused on purpose: that sequence used to
+rebuild the candidate database in place and destroy its metrics.
+
+### Read-path witnesses
+
+`compare` must not trust the label on the arm; it has to know which statement
+answered the reads. Every `metrics-<arm>.json` therefore carries aggregate
+witnesses, and gates 4 and 5 require the candidate's while gates 8 and 8b require
+the partial arm's:
+
+- `read_path` — `pinned` or `shipped`, decided by the runner from the arm, and
+  cross-checked against the row shape;
+- `pending_sessions_min` / `pending_sessions_max` — the engine's unprojected
+  session count on each measured read (shipped arms only); it must be `0` on the
+  candidate arm, and constant, positive, and equal to
+  `arms/partial.json`'s `projection_pending_after` on the partial arm;
+- `shipped_row_terms` / `pinned_row_terms` — how many measured terms came back in
+  each row shape. A shipped row carries `match_source_field`, a pinned row
+  carries `match_content`, and a term that matched nothing counts in neither. The
+  partial arm must show zero pinned-shape terms and at least one shipped-shape
+  term.
+
+These are counts and booleans. No term, path, id, or content crosses the boundary,
+and a run whose page was empty cannot satisfy a gate by looking "clean".
+
+### Term coverage
 
 The term file is one term per line. Cover, in this order: a common Latin term of
 3+ characters, a Latin term of 1–2 characters, an Arabic term of 3+ characters
@@ -134,26 +204,38 @@ term that matches a title only, one that matches message text only, one that
 matches both, and one that matches nothing. The file's content is read once,
 hashed, and never echoed.
 
-### Mid-backfill arm
+At least one term must match, on every arm. The row-shape witnesses count matched
+terms, so a term file where nothing matches would leave the witness empty and the
+gates unmeasured rather than passed.
 
-Gate 8 asks what a partially backfilled database costs. It has its own arm, its
-own database, and its own metrics file, so measuring it can never overwrite the
-completed candidate arm or its evidence:
+### Phase profile (one command, decides the architecture)
+
+Run it after the arms exist; it reads the same term file:
 
 ```bash
-fvm dart run tool/search_479_bench.dart arm --out <out-dir> --arm partial --chunk 25
-fvm dart run tool/search_479_bench.dart run --out <out-dir> --arm partial \
-  --terms <out-dir>/terms.txt --repeat 10 --warmup 3
+# On the migrated arm; the build is measured on the baseline arm's copy.
+fvm dart run tool/search_479_bench.dart profile --out "$OUT" --arm candidate \
+  --terms "$OUT/terms.txt" --repeat 3
 ```
 
-`arm --arm partial` refuses to report `partial` unless the arm really is partly
-projected: it applies exactly one chunk, then requires the number of
-still-unprojected sessions to be strictly between zero and the session count. A
-`--chunk` at or above the session count therefore fails the command instead of
-silently measuring the pure fallback. It reports `projection_pending_before`,
-`projection_pending_after`, `projection_sessions_total`, and `sessions_rebuilt`.
-`--arm candidate --mid-backfill` is refused on purpose: that sequence used to
-rebuild the candidate database in place and destroy its metrics.
+`profile-candidate.json` carries, per term index, the split between the
+projection query, the incomplete-session scan, the message reads, the
+decode/classify/match reduction, and the merge — plus `build.wall_ms` (a full
+projection build on a copy of the same snapshot) and `search_after_build_ms`
+(one search on that built copy). Read it as follows:
+
+- `reduce_ms` dominant → the fallback's own CPU is the cost. A bounded worker
+  fanout was prototyped and measured earlier and is **not** in this tree; reviving
+  it would need spare cores and its own exactness proof, so it is not a lever this
+  runbook can pull.
+- `message_read_ms` dominant → the cost is bytes, every exact read path pays it,
+  and the answer is build-before-need or an explicitly stated floor.
+- `build.wall_ms` close to the fallback's total → build-before-need dominates,
+  because it pays once and leaves ~50 ms searches behind it.
+
+The profile does not and cannot report whether the page cache was warm: nothing
+in this harness drops or controls it. Run it twice and report both if coldness
+matters; never label a single run cold.
 
 ## 4. Acceptance gates
 
@@ -162,9 +244,9 @@ every gate this tool can measure and says which ones it cannot:
 
 - `gates` holds `true`, `false`, or `not_measured`; `gate_source` names the owner
   (`tool` or `operator`); `failed_gates` and `unmeasured_gates` list the rest.
-- `passed` is true only when the two documents describe the same snapshot,
-  workload, limits, repeats, and warmups, no arm recorded an error, and **every**
-  tool gate is true. A gate that was not measured is never a pass.
+- `passed` is true only when the documents describe the same snapshot, workload,
+  limits, repeats, and warmups, no arm recorded an error, and **every** tool gate
+  is true. A gate that was not measured is never a pass.
 - Gate 9 is an operator gate: this tool cannot run the index capability probe, so
   it reports `operator` and is never folded into `passed`.
 
@@ -174,12 +256,12 @@ every gate this tool can measure and says which ones it cannot:
 | 1b | tool | candidate p99 ≤ 3000 ms | performance verdict |
 | 2 | tool | candidate p95 ≥ 10× below baseline p95, same snapshot and run | performance verdict |
 | 3 | tool | candidate cold (`cold_ms`) ≤ 3000 ms, where cold is the **first** execution on the freshly opened connection, before any warmup | performance verdict |
-| 4 | tool | ordered hit digest exact between arms, every term | **design failure** |
-| 5 | tool | ordered three-page walk digest exact, page boundaries and cursors included | **design failure** |
+| 4 | tool | ordered hit digest exact between arms for every term, and the candidate arm proves it ran the shipped path with nothing unprojected | **design failure**, or a vacuous comparison |
+| 5 | tool | ordered three-page walk digest exact, page boundaries and cursors included, under the same candidate witness | **design failure**, or a vacuous comparison |
 | 6 | tool | concurrent short-read p95 ≤ 200 ms while a search runs (measured when `--concurrency-reads` is passed; `not_measured` otherwise) | off-pump regression |
 | 7 | tool | message insert p95 regression ≤ 10 % (measured when `--write-inserts` is passed on both arms; `not_measured` otherwise) | review the predecessor repair |
-| 8 | tool | the partial arm satisfies gates 4 and 5, reports both projected and unprojected sessions, and costs no more than the baseline arm on the same snapshot | the fallback design is wrong, the gate measured the wrong database, or the fallback is doing repeated work |
-| 8b | tool | every term on the partial arm answers with the baseline arm's exact hit count and order (nothing missing, nothing re-ranked), and the most common term's cost is recorded beside the baseline's same-copy figure; **the existing Client deadline may expire during this one-time preparation, which the owner accepted** | the fallback lost or re-ranked a hit, or a pre-completion figure was reported as steady-state latency |
+| 8 | tool | the partial arm satisfies gates 4 and 5, reports both projected and unprojected sessions, **proves it ran the shipped path over a constant positive backlog**, and costs no more than the baseline arm on the same snapshot | the fallback design is wrong, the gate measured the wrong database, or the fallback is doing repeated work |
+| 8b | tool | every term on the partial arm answers with the baseline arm's exact hit count and order (nothing missing, nothing re-ranked), under the same partial-arm witness, and the most common term's cost is recorded beside the baseline's same-copy figure; **the existing Client deadline may expire during this one-time preparation, which the owner accepted** | the fallback lost or re-ranked a hit, or a pre-completion figure was reported as steady-state latency |
 | 9 | operator | if an index arm is ever enabled and the capability probe lacks it, the run still satisfies gates 1 and 4 | fallback must fail closed |
 
 The two digests are ordered streams, not sets: each hit contributes its rank,
@@ -189,8 +271,13 @@ event id; each page contributes a boundary line and the digest of its cursor. A
 reordered page, a changed snippet window, or a different source field is
 therefore a different digest.
 
-A parity failure (gate 4 or 5) is never a timing result: it means the projection
-and the pinned statement disagree about the same database.
+A parity failure (gate 4, 5, 8, or 8b) is never a timing result: it means the
+projection and the pinned statement disagree about the same database. Note that
+the two digests are *designed* to be equal — the fixed path must return the pinned
+statement's answers. What separates a real parity pass from a vacuous one is the
+read path: before the witnesses existed, a `partial` arm that ran the pinned
+statement produced two identical digests and a green gate 8 that had compared the
+pinned statement with itself.
 
 Gate 8b is the first-run gate, and it is an **exactness** gate, not a p95 gate.
 The owner accepted one consequence of the write-time design: on a legacy database
@@ -213,93 +300,20 @@ term that rejected the raw-prefilter design (14.8 s mixed against a 12.4 s
 baseline). The shipped fallback reduces per-row cost instead of row count, so the
 common term is the number that has to move.
 
-### Phase profile (one command, decides the architecture)
-
-```bash
-# On the migrated arm; the build is measured on the baseline arm's copy.
-fvm dart run tool/search_479_bench.dart profile --out "$OUT" --arm candidate \
-  --terms state/terms.txt --repeat 3
-```
-
-`profile-candidate.json` carries, per term index, the split between the
-projection query, the incomplete-session scan, the message reads, the
-decode/classify/match reduction, and the merge — plus `build.wall_ms` (a full
-projection build on a copy of the same snapshot) and `search_after_build_ms`
-(one search on that built copy). Read it as follows:
-
-- `reduce_ms` dominant → the fallback's own CPU is the cost. A bounded worker
-  fanout was prototyped and measured earlier and is **not** in this tree; reviving
-  it would need spare cores and its own exactness proof, so it is not a lever this
-  runbook can pull.
-- `message_read_ms` dominant → the cost is bytes, every exact read path pays it,
-  and the answer is build-before-need or an explicitly stated floor.
-- `build.wall_ms` close to the fallback's total → build-before-need dominates,
-  because it pays once and leaves ~50 ms searches behind it.
-
-The profile does not and cannot report whether the page cache was warm: nothing
-in this harness drops or controls it. Run it twice and report both if coldness
-matters; never label a single run cold.
-
-### Steady-state gates (exact, unchanged)
-
-A run is acceptable only when all of these hold on the same copy:
-
-- `hit_digest_equal` and `page_digest_equal` — identical hits and identical page
-  sequence against the pinned statement, including cursors;
-- partial parity: the partial arm (`arm --arm partial --chunk 25`) answers
-  identically to a fully projected arm for the same terms, so the fallback and the
-  projection cannot disagree;
-- steady state: the candidate arm's p95 is inside the documented target, with the
-  baseline arm run on the same copy in the same session;
-- write overhead: the insert-latency gate (`g7`) unchanged;
-- `prewarm`: report `transaction_ms_max` — the concurrent-responsiveness number —
-  not just the total.
-
-Per-term proof recipe (aggregate-only artifacts, no content):
-
-```bash
-fvm dart run tool/search_479_bench.dart prepare --out "$OUT" < state/db-path.txt
-fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm baseline
-fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm candidate
-fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm baseline  --terms state/terms.txt --repeat 10
-fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm candidate --terms state/terms.txt --repeat 10
-fvm dart run tool/search_479_bench.dart prewarm --out "$OUT" --arm baseline
-fvm dart run tool/search_479_bench.dart compare --out "$OUT"
-```
-
-The term file must mix scripts and shapes: Latin lower and upper case, a multi-word
-phrase, a one- and a two-character term, and Arabic with and without diacritics.
-
-Evidence limits: single-run records are **not** percentiles, the harness does not
-control the page cache, and its copies have no concurrent writer. A figure from it
-may size a build or a merge; it may not be quoted as a first-run latency curve.
-
-### First-run recipe (adds one arm and one run, nothing new to attach)
-
-```bash
-# 1. Mixed database: one chunk only, in its own arm. `--chunk` must stay below
-#    the session count.
-fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm partial --chunk 25
-
-# 2. The same term file the timing pass used, so selectivity is comparable.
-fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm partial \
-  --terms "$OUT/terms.txt" --repeat 10 --warmup 3
-
-# 3. Nothing to restore: the candidate arm was never touched by step 1 or 2.
-fvm dart run tool/search_479_bench.dart compare --out "$OUT"
-```
-
-Report `arms/partial.json` (`projection_pending_after` strictly between 0 and
-total), `wall_ms.p95`, and the `hits` of the best and worst query. Never attach
-`metrics-partial.json` if the term file is not yours to disclose; the summary
-line and `compare.json` are enough.
-
 Gate 8 is deliberately not a p95 gate. While most sessions are unprojected the
-read path must still run the pinned scan for each of them, so a partly projected
-database costs about the baseline and cannot meet gate 1 by construction; the
-honest question there is whether the fallback costs *more* than the baseline on
-the same snapshot. Report the mid-backfill number as "fallback cost", never as
-the product's steady-state latency.
+read path must still walk each of them with the shared reducer, so a partly
+projected database costs about the baseline and cannot meet gate 1 by
+construction; the honest question there is whether the fallback costs *more* than
+the baseline on the same snapshot. Report the mid-backfill number as "fallback
+cost", never as the product's steady-state latency.
+
+### Evidence limits
+
+Single-run records are **not** percentiles, the harness does not control the page
+cache, and its copies have no concurrent writer. A figure from it may size a build
+or a merge; it may not be quoted as a first-run latency curve. Never attach
+`metrics-partial.json` if the term file is not yours to disclose; the summary line
+and `compare.json` are enough.
 
 ## 5. Hygiene
 
@@ -319,9 +333,25 @@ the product's steady-state latency.
 
 ## 6. Deterministic correctness lives elsewhere
 
-Timings are never taken from unit fixtures. The projection's semantics,
-parity with the pinned statement, write shape, delete/rewrite maintenance, title
-surfaces, snippets, privacy, and backfill resumability are proved by
-`agent/test/evolution/session_search_projection_test.dart`, and the off-pump
-queue contract by
+Timings are never taken from unit fixtures. The projection's semantics, write
+shape, delete/rewrite maintenance, title surfaces, snippets, privacy, and
+backfill resumability are proved by
+`agent/test/evolution/session_search_projection_test.dart`, the blocked-slice and
+deferral rules by `agent/test/evolution/search_projection_blocked_test.dart`, and
+the off-pump queue contract by
 `agent/test/interfaces/platforms/sanad_gateway/session_search_off_pump_test.dart`.
+
+Parity has two owners, and they are not interchangeable:
+
+- The unit suites prove the **shipped engine against the shared fallback**: the
+  projection arm, the fallback arm, and the merge are exercised in one process,
+  and the merged page is checked against the fallback's own answers for the same
+  database. They cannot prove parity with the pinned pre-479 SQL statement,
+  because that statement exists only in `agent/tool/search_479/` — it is not
+  shipped code, and it is not imported by `agent/lib`.
+- The benchmark's `baseline` arm *is* the pinned statement, and it is the only
+  place the two are compared. That is why gates 4, 5, 8, and 8b live in the
+  benchmark and why the read-path witnesses above have to be part of the verdict:
+  the harness is the sole owner of "the shipped path answers exactly like the
+  statement it replaced", and it can only claim that when the arm it measured
+  demonstrably ran the shipped path.
