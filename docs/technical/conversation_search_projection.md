@@ -217,26 +217,16 @@ same copy took 12 891 ms, and a search after that build took 47 ms: the build is
 worse than the search it would replace, so a synchronous full build is rejected.
 Cache state was not controlled, so none of these numbers is a p95.
 
-That split is exactly the case fanout targets: the `reduce` half is embarrassingly
-parallel, and the `message_read` half parallelises to the extent the storage does.
-
-**Bounded fanout (off the production path).** `tool/search_479/fanout_runner.dart`
-partitions the incomplete session ids deterministically (ordered, dealt
-round-robin), runs each slice in its own isolate with a read-only connection, and
-merges with the production comparator, keeping a fixed top-`limit + 1` per worker
-and a fixed top-`limit + 1` overall. Exactness has two independent arguments: a
-top-`k` of the union is always contained in the union of the per-worker top-`k`,
-and the merge uses the same `(match_rank, order_at DESC, session_id DESC)` key the
-read path uses, so worker completion order cannot change the page. The prototype
-reports a digest per term and refuses to be useful unless every worker count
-produces the same page.
-
-Snapshot semantics are explicit and are the reason this is offline-only: every
-worker opens the *same immutable file* read-only, and the benchmark copy has no
-writer for the duration, so all workers read one generation by construction. It
-never shares a connection's read transaction across isolates, because SQLite
-offers no portable way to do that. Against a live database this guarantee does not
-hold, so the prototype is not a production path.
+**Bounded fanout (archived, not in this tree).** A fanout prototype was built,
+measured, and removed. It partitioned incomplete session ids deterministically,
+ran each shard in its own isolate over the same immutable copy, and merged with
+the production comparator, proving exactness by digest at 1, 2, and 4 workers; its
+numbers are kept in the task record, not here, because the code and the `fanout`
+benchmark command no longer exist. It was archived rather than shipped because the
+gain holds only on a quiescent copy and only when `reduce_ms` dominates, and the
+deterministic contention matrix showed every in-window commit blocking at the
+attempt cap once two or more shards run. Reviving it would be a new design with
+its own exactness and liveness proof against a live writer.
 
 **Pre-warm before need (shipped).** The daemon starts the projection build after
 it signals readiness, through `SessionDB.startSearchPrewarmBeforeNeed()`. What the
@@ -274,34 +264,61 @@ path (~47 ms measured on the copy) and stay there, because completeness is durab
 
 **Correctness gates that do not relax with that acceptance:** identical hits,
 ranking, visibility, snippets (including Arabic diacritics and substring matches),
-and cursors versus the pinned statement; no partial or missing results at any point
-during the build; concurrent small reads and writes stay responsive; the build stays
-resumable and bounded per transaction.
+and cursors against the reference read path; no partial or missing results at any
+point during the build; concurrent small reads and writes stay responsive; the
+build stays resumable and bounded per transaction. The reference is the pinned
+pre-479 statement where it still exists — the offline benchmark's baseline arm —
+and, for the unit suites, the shipped fallback against the projection arm on the
+same database, which is the parity that has to hold on every query shape. The
+pinned statement is no longer in `agent/lib`, so no unit test can compare against
+it directly and none claims to.
 
 **A session that changes shape mid-rebuild is never marked complete.** A multi-slice
 rebuild reads a moving target, so it captures `(count, max id)` of the session's
-active rows before its first slice and re-checks the pair before writing
-`complete = 1`. A mismatch — a row inserted or removed during the rebuild — leaves
-the session on the exact fallback, and the next pass rebuilds it; it is counted as
-`invalidatedSessions` rather than silently accepted. Slices are also idempotent over
-their row range, because the write path projects rows in its own transaction while
-the rebuild is between slices.
+active rows before its first slice and re-checks the pair **inside the final
+slice's own write transaction**, immediately before writing `complete = 1`. The
+publish and the proof are therefore one atomic unit: a reader on a separate
+connection can never observe `complete = 1` over rows the rebuild did not cover,
+because either both commit or the session keeps `complete = 0` and stays on the
+exact fallback. A mismatch — a row inserted or removed during the rebuild — drops
+the watermark, leaves the session on the fallback, and is counted as
+`invalidatedSessions` rather than silently accepted. The token is a membership
+fingerprint, not a content digest: `messages.id` is `AUTOINCREMENT` and no code
+resets its sequence, so any insert raises the maximum and any delete or supersede
+lowers the count, which is what makes a missed membership change impossible; a
+content-only rewrite keeps the pair equal and is re-derived by the write path in
+its own transaction. The price is deliberate: a session being written during its
+rebuild is deferred to the next pass even when the later slices would have covered
+the new row, so an actively written conversation stays on the exact fallback until
+it goes quiet. Slices are idempotent over their row range, because the write path
+projects rows in its own transaction while the rebuild is between slices.
+
+**A stored row that cannot be decoded stops its slice, not the run.** The slice
+reports `blocked` without advancing, drops the partial surfaces it wrote, and the
+backfill defers the session for the rest of that run (`skippedSessions`,
+`deferred=` in the finish line) and retries it on the next start. A defensive
+guard defers any slice that reports more work without advancing, so no future
+defect can turn into an unbounded commit loop. The read path stays total too: the
+fallback skips an undecodable row for its own surfaces and treats it as an opaque
+successor, exactly as the pinned statement's NULL role does, so one corrupt legacy
+row can neither throw a search nor make its predecessor look terminal.
 
 **What the lifecycle line now carries.** `session_search` logs
 `arm=projection|fallback|mixed|none` and `pending_sessions=N` next to
 `duration_ms`, so a 47 ms and a 5 s measurement are distinguishable in a log and a
 readiness curve can be read against the unprojected fraction. Both are counts,
-never content.
+never content. `N` is the number of sessions the projection has not completed —
+the unprojected fraction of the database — not the number of incomplete sessions a
+given query happened to match, and it is read from the same scan the fallback arm
+already performs, so it costs no extra statement. The worker isolate carries both
+fields back with the page, so the daemon's line describes the search that actually
+ran; before that, both were constants in the daemon no matter which path served
+the query.
 
-**Why this and not fanout.** A projected search is 47 ms on one connection; the
-build that gets there is one pass over history, paid once and durably. Fanout's
-2.07 s holds only on a quiescent copy, and the deterministic matrix shows every
-in-window commit blocks at the attempt cap with two or more shards.
-
-**Weak-core hosts.** Worker count is `min(4, cores - 1)` with a floor of 1, so a
-1–2 core machine never fans out and never pays isolate overhead for no gain: it
-uses the single-worker path and leans on the prewarm instead. The probe is
-`Platform.numberOfProcessors`, and the choice is made per search, not stored.
+**Why this and not the archived fanout prototype.** A projected search is 47 ms on
+one connection; the build that gets there is one pass over history, paid once and
+durably. The prototype's best number held only on a quiescent copy, and its
+contention matrix blocked every in-window commit once two or more shards ran.
 
 **Proactive asynchronous backfill.** The alternative to reading history during a
 search is to finish projecting it before the first search needs it: on daemon

@@ -182,32 +182,77 @@ class BenchSafety {
       Process.runSync(executable, arguments, runInShell: false);
 
   /// Creates (or validates) an operator-owned output directory.
+  ///
+  /// The same rules apply to every command, not only to `prepare`: a run, an arm,
+  /// a profile, a prewarm, or a verdict must never be written into the repository,
+  /// one of its other worktrees, a Sanad Home, or the user's home directory
+  /// itself. [requireExists] separates "make me the out-dir" from "this must
+  /// already be the out-dir an earlier step used".
   static Directory requireOutputDirectory(
     String path, {
     required String repositoryRoot,
+    bool requireExists = false,
     List<String>? homeRoots,
+    List<String>? worktreeRoots,
   }) {
     if (!p.isAbsolute(path)) {
       throw const BenchSafetyException('output directory must be absolute');
     }
     requireNoSymlinkComponent(p.join(path, 'placeholder'));
     final resolved = p.canonicalize(path);
-    if (p.isWithin(p.canonicalize(repositoryRoot), resolved) ||
-        p.equals(p.canonicalize(repositoryRoot), resolved)) {
+    final forbidden = <String>[
+      p.canonicalize(repositoryRoot),
+      for (final root in worktreeRoots ?? _safeWorktreeRoots(repositoryRoot))
+        p.canonicalize(root),
+    ];
+    for (final root in forbidden) {
+      if (root.isEmpty) continue;
+      if (p.isWithin(root, resolved) || p.equals(root, resolved)) {
+        throw const BenchSafetyException(
+          'output directory must be outside the repository and its worktrees',
+        );
+      }
+    }
+    final environment = Platform.environment;
+    final userHome = environment['HOME']?.trim();
+    if (userHome != null &&
+        userHome.isNotEmpty &&
+        p.equals(p.canonicalize(userHome), resolved)) {
       throw const BenchSafetyException(
-        'output directory must be outside the repository',
+        'output directory must not be the user home directory',
       );
     }
     for (final home in homeRoots ?? sanadHomeRoots()) {
-      if (p.isWithin(p.canonicalize(home), resolved)) {
+      if (home.isEmpty) continue;
+      if (p.isWithin(p.canonicalize(home), resolved) ||
+          p.equals(p.canonicalize(home), resolved)) {
         throw const BenchSafetyException(
           'output directory must not live inside a Sanad Home',
         );
       }
     }
     final directory = Directory(path);
-    if (!directory.existsSync()) directory.createSync(recursive: true);
+    if (!directory.existsSync()) {
+      if (requireExists) {
+        throw const BenchSafetyException('output directory does not exist');
+      }
+      directory.createSync(recursive: true);
+    }
     return directory;
+  }
+
+  /// Worktree roots, or an empty list when Git cannot report them.
+  ///
+  /// The output-directory rule is a write boundary, and failing closed on a Git
+  /// problem would block every intended use of this tool on a machine whose Git
+  /// is unhappy. The database-copy rule keeps the strict version, because that
+  /// one decides whether a live Home may be read.
+  static List<String> _safeWorktreeRoots(String repositoryRoot) {
+    try {
+      return worktreeRoots(repositoryRoot);
+    } on BenchSafetyException {
+      return const <String>[];
+    }
   }
 
   /// SHA-256 of a file, streamed in bounded chunks so a large snapshot never
@@ -244,13 +289,34 @@ class BenchSafety {
       FileSystemEntityType.file;
 
   /// Writes a JSON document atomically inside the output directory.
-  static void writeJson(String path, Map<String, Object?> document) {
+  ///
+  /// An existing results file is never replaced without [overwrite]: evidence is
+  /// not silently rewritten by a later command that happened to reuse the same
+  /// out-dir.
+  static void writeJson(
+    String path,
+    Map<String, Object?> document, {
+    bool overwrite = false,
+  }) {
     final file = File(path);
+    if (!overwrite && file.existsSync()) {
+      throw const BenchSafetyException(
+        'results file already exists in the output directory',
+      );
+    }
     final temporary = File('$path.tmp');
     const encoder = JsonEncoder.withIndent('  ');
     temporary.writeAsStringSync('${encoder.convert(document)}\n', flush: true);
     temporary.renameSync(file.path);
   }
+
+  /// SHA-256 over an ordered tuple stream.
+  ///
+  /// Order is the point: a digest that sorts first cannot see a reordered page,
+  /// a swapped snippet, or a moved page boundary. Duplicates are kept for the
+  /// same reason.
+  static String digestTupleStream(Iterable<String> tuples) =>
+      sha256.convert(utf8.encode(tuples.join('\n'))).toString();
 
   /// Reads a JSON document produced by this tool.
   static Map<String, Object?> readJson(String path) {
