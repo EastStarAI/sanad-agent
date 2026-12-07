@@ -381,14 +381,24 @@ class SearchProjectionWriter {
   /// serves it from the exact fallback. Partial surface rows are therefore never
   /// visible as results — and the next rebuild deletes them before writing.
   ///
+  /// The last slice validates [expectedFingerprint] **inside its own write
+  /// transaction** and immediately before publishing the watermark, so the
+  /// publish and the proof are one atomic unit for a reader on another
+  /// connection. A mismatch drops the watermark instead of publishing it.
+  ///
+  /// A slice that meets a row whose stored payload cannot be decoded returns
+  /// [SearchRebuildSlice.blocked] without advancing, so the caller can defer the
+  /// session instead of retrying the same offset forever.
+  ///
   /// [afterRowId] resumes after the last row of the previous slice; pass `0` and
   /// [first] to start a session from scratch.
-  static ({bool done, int afterRowId, int inserted}) rebuildSessionSlice(
+  static SearchRebuildSlice rebuildSessionSlice(
     Database db,
     String sessionId, {
     required int afterRowId,
     required int maxMessages,
     required bool first,
+    ({int count, int maxId})? expectedFingerprint,
   }) {
     if (first) {
       db.execute(
@@ -422,10 +432,14 @@ class SearchProjectionWriter {
     }
     final insert = db.prepare(_insertSurfaceSql);
     var inserted = 0;
+    var blocked = false;
     try {
       for (var index = 0; index < emit; index++) {
         final message = decodeStoredMessage(rows[index]);
-        if (message == null) return (done: false, afterRowId: afterRowId, inserted: inserted);
+        if (message == null) {
+          blocked = true;
+          break;
+        }
         final next = index + 1 < rows.length
             ? decodeStoredMessage(rows[index + 1])
             : null;
@@ -440,9 +454,49 @@ class SearchProjectionWriter {
     } finally {
       insert.dispose();
     }
+    if (blocked) {
+      // A stored row whose payload cannot be decoded can never produce a
+      // surface, and retrying the same offset would never advance: that is a
+      // livelock, not a retry. Drop what this attempt wrote and report the
+      // slice as blocked, so the caller defers the whole session for this run.
+      // The completeness watermark is untouched, so the session keeps being
+      // answered by the exact fallback and is retried on the next pass.
+      db.execute(
+        "DELETE FROM $searchSurfacesTable WHERE session_id = ? AND surface_kind != ?",
+        [sessionId, SearchProjectionSchema.titleKind],
+      );
+      return SearchRebuildSlice(
+        done: false,
+        blocked: true,
+        afterRowId: afterRowId,
+        inserted: inserted,
+      );
+    }
     final lastRowId = emit == 0 ? afterRowId : rows[emit - 1]['id'] as int;
     final done = rows.length <= maxMessages;
-    if (!done) return (done: false, afterRowId: lastRowId, inserted: inserted);
+    if (!done) {
+      return SearchRebuildSlice(
+        done: false,
+        afterRowId: lastRowId,
+        inserted: inserted,
+      );
+    }
+    // The completeness watermark is published inside this transaction and only
+    // after the session's active row set is proven unchanged since the rebuild
+    // started. A separate reader connection therefore can never observe
+    // `complete = 1` over rows this rebuild did not cover: either the publish
+    // and the validation commit together, or the session keeps `complete = 0`
+    // and stays on the exact fallback.
+    if (expectedFingerprint != null &&
+        sessionFingerprint(db, sessionId) != expectedFingerprint) {
+      markSessionIncomplete(db, sessionId);
+      return SearchRebuildSlice(
+        done: false,
+        invalidated: true,
+        afterRowId: lastRowId,
+        inserted: inserted,
+      );
+    }
     final titleRows = db.select(
       'SELECT title FROM sessions WHERE session_id = ?',
       [sessionId],
@@ -453,7 +507,11 @@ class SearchProjectionWriter {
       titleRows.isEmpty ? null : titleRows.first['title'] as String?,
     );
     markSessionComplete(db, sessionId);
-    return (done: true, afterRowId: lastRowId, inserted: inserted);
+    return SearchRebuildSlice(
+      done: true,
+      afterRowId: lastRowId,
+      inserted: inserted,
+    );
   }
 
   /// Writes (or clears) the title surface of one session.
@@ -862,13 +920,46 @@ class SearchProjectionWriter {
 
 /// Decodes a stored message row, or null when its JSON payload is unusable.
 ///
-/// The projection never rewrites a row it cannot decode; the row keeps its old
-/// surface (if any) and the backfill leaves the session incomplete, so a
-/// malformed legacy row can never be reported as indexed.
+/// The projection never rewrites a row it cannot decode: a rebuild stops on it
+/// and reports the session as blocked, the backfill defers that session for the
+/// run, and the completeness watermark stays unpublished, so the session keeps
+/// being answered by the exact fallback rather than being reported as indexed.
 Message? decodeStoredMessage(Row row) {
   try {
     return MessageHistoryIdentity.fromRow(row);
   } on Object {
     return null;
   }
+}
+
+/// Outcome of one bounded projection rebuild slice.
+///
+/// Exactly one of the three terminal states holds: [done] published the
+/// completeness watermark, [blocked] stopped on a stored row that cannot be
+/// decoded (the caller defers the session for this run), or [invalidated]
+/// reached the end but found the session's active row set changed since the
+/// rebuild started, so the watermark was dropped instead of published.
+class SearchRebuildSlice {
+  /// The slice reached the end of the session and published `complete = 1`.
+  final bool done;
+
+  /// The slice stopped on an undecodable stored row and cannot advance.
+  final bool blocked;
+
+  /// The session changed shape during its rebuild, so completeness was dropped.
+  final bool invalidated;
+
+  /// The last row this slice covered, or the incoming offset when it covered none.
+  final int afterRowId;
+
+  /// Surface rows this slice wrote.
+  final int inserted;
+
+  const SearchRebuildSlice({
+    required this.done,
+    required this.afterRowId,
+    required this.inserted,
+    this.blocked = false,
+    this.invalidated = false,
+  });
 }

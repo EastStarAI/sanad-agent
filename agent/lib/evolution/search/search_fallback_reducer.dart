@@ -1,5 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../core/models/message.dart';
 import '../db/message_history_identity.dart';
 import 'session_search_projection.dart';
 
@@ -51,18 +52,16 @@ SearchFallbackHit? reduceSessionFallback(
   int? matchRowId;
   SearchSurface? matchSurface;
   for (var index = messages.length - 1; index >= 0 && matchSurface == null; index--) {
-    final message = MessageHistoryIdentity.fromRow(messages[index]);
-    final next = index + 1 < messages.length
-        ? MessageHistoryIdentity.fromRow(messages[index + 1])
-        : null;
+    final message = decodeStoredMessage(messages[index]);
+    // An undecodable stored row contributes no surface of its own, exactly as
+    // the pinned statement's `json_extract` yields NULL for it. It still counts
+    // as the successor of the row before it, and an unknown role can never be a
+    // root user input, so the same rule keeps that predecessor non-terminal.
+    if (message == null) continue;
+    final next = _nextRow(messages, index);
     final surfaces = SearchSurfaceDefinition.forMessage(
       message,
-      next: next == null
-          ? null
-          : SearchNextRow(
-              role: next.role,
-              steer: MessageHistoryIdentity.isSteer(next),
-            ),
+      next: next,
     );
     for (final surface in surfaces) {
       if (!surface.normalizedText.contains(needle)) continue;
@@ -83,5 +82,22 @@ SearchFallbackHit? reduceSessionFallback(
     ordinal: matchSurface?.anchorOrdinal,
     sourceField: matchSurface?.sourceField,
     content: matchSurface?.rawText,
+  );
+}
+
+/// The successor of `messages[index]` for terminality, or null at the end.
+///
+/// A row that cannot be decoded is opaque: it is not a root user input, so it
+/// behaves like the pinned statement's NULL role and leaves its predecessor
+/// non-terminal.
+SearchNextRow? _nextRow(List<Row> messages, int index) {
+  if (index + 1 >= messages.length) return null;
+  final next = decodeStoredMessage(messages[index + 1]);
+  if (next == null) {
+    return const SearchNextRow(role: MessageRole.assistant, steer: false);
+  }
+  return SearchNextRow(
+    role: next.role,
+    steer: MessageHistoryIdentity.isSteer(next),
   );
 }

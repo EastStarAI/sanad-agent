@@ -203,17 +203,24 @@ class SearchProjectionBackfill {
     }
   }
 
-  /// Rebuilds one session in its own transaction and counts the outcome.
   /// Rebuilds one session in bounded slices.
   ///
   /// Between slices the run yields, so the daemon's pump gets control every
   /// [sliceMessages] rows instead of every session. A cancelled run leaves the
   /// session incomplete, which the read path already handles by falling back.
+  ///
+  /// Three outcomes leave the session incomplete, and all of them are bounded:
+  /// a slice that cannot advance past an undecodable row (counted as deferred),
+  /// a slice that reaches the end without a proven-unchanged row set (counted as
+  /// invalidated), and cancellation. Only a slice that publishes the watermark
+  /// counts as rebuilt, so the run always terminates even when a stored session
+  /// can never be projected.
   Future<bool> _rebuildOneAsync(String sessionId) async {
     var after = 0;
     var first = true;
-    // Captured before the first slice; a session that changes shape during the
-    // rebuild is not allowed to claim completeness.
+    // Captured before the first slice; the last slice compares it inside its own
+    // transaction, so the watermark can never be published over a row set this
+    // rebuild did not cover.
     final expected = SearchProjectionWriter.sessionFingerprint(
       _state.db,
       sessionId,
@@ -228,6 +235,7 @@ class SearchProjectionBackfill {
           afterRowId: after,
           maxMessages: sliceMessages,
           first: first,
+          expectedFingerprint: expected,
         ),
       );
       watch.stop();
@@ -237,22 +245,35 @@ class SearchProjectionBackfill {
       _slices++;
       _sliceMicros += watch.elapsedMicroseconds;
       first = false;
-      after = result.afterRowId;
-      if (!result.done) {
-        if (_cancelled) return false;
-        await _yield();
-        continue;
-      }
-      final actual = SearchProjectionWriter.sessionFingerprint(
-        _state.db,
-        sessionId,
-      );
-      if (actual != expected) {
-        // A row arrived or left mid-rebuild, so the slices cannot prove they
-        // covered the session. Fall back rather than publish a partial index.
+      if (result.blocked) {
+        // The slice cannot advance past a stored row it cannot decode. Retrying
+        // the same offset would commit forever, so the session is deferred for
+        // this run and retried on the next one; it stays on the fallback path,
+        // which is exact. `markSessionIncomplete` is a no-op unless a previous
+        // pass had published completeness, and keeps that guarantee explicit.
         SearchProjectionWriter.markSessionIncomplete(_state.db, sessionId);
+        _skipped++;
+        return false;
+      }
+      if (result.invalidated) {
+        // The slice dropped the watermark itself when it proved the row set had
+        // changed, so there is nothing left to clear here.
         _invalidated++;
         return false;
+      }
+      if (!result.done) {
+        if (_cancelled) return false;
+        if (result.afterRowId <= after) {
+          // Defensive: a slice that reported more work without advancing is a
+          // defect, never a reason to keep committing. Defer it like a blocked
+          // one so the run always terminates.
+          SearchProjectionWriter.markSessionIncomplete(_state.db, sessionId);
+          _skipped++;
+          return false;
+        }
+        after = result.afterRowId;
+        await _yield();
+        continue;
       }
       _rebuilt++;
       return true;

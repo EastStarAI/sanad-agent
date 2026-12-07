@@ -40,6 +40,12 @@ class SessionSearchQueryEngine {
   SearchPhaseTimings? timings;
 
   /// Arm and pending count of the most recent read, for the lifecycle line.
+  ///
+  /// `lastPendingSessions` is the number of sessions the projection has not
+  /// completed yet — the unprojected fraction of the database — not the number
+  /// of incomplete sessions this query happened to match. It is read from the
+  /// same scan the fallback arm already performs, so it costs no extra
+  /// statement, and it is the number the readiness curve is plotted against.
   SessionSearchArm lastArm = SessionSearchArm.none;
   int lastPendingSessions = 0;
 
@@ -70,7 +76,6 @@ class SessionSearchQueryEngine {
     final projected = _projectedRows(request.query);
     final fallback = _fallbackRows(request.query);
     final rows = <Map<String, Object?>>[...projected, ...fallback];
-    lastPendingSessions = fallback.isEmpty ? 0 : fallback.length;
     lastArm = switch ((projected.isEmpty, fallback.isEmpty)) {
       (true, true) => SessionSearchArm.none,
       (false, true) => SessionSearchArm.projection,
@@ -118,6 +123,9 @@ class SessionSearchQueryEngine {
         ON p.session_id = s.session_id
       WHERE p.session_id IS NULL OR p.complete = 0
       ''');
+    // Every session this scan returned is pending, whether or not it matches
+    // this needle: that is the number the readiness line reports.
+    lastPendingSessions = sessions.length;
     if (timings != null) {
       timings!.incompleteSessions += sessions.length;
       timings!.sessionScanMicros += _elapsed(scanWatch);
