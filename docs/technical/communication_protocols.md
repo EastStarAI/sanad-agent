@@ -864,9 +864,20 @@ whole at the data layer — the pending steer keeps its request id, state, and
 staged bytes under the same admission — and its recovery item carries the
 staged attachment metadata linked by that same admission id. Only `staged`
 rows are restored; an `attached` row is delivered history and is never offered
-to a draft again. The current client restores the text and leaves the files
-staged until file-aware draft restore ships; nothing auto-sends, auto-retries,
-or discards the bytes.
+to a draft again. The client restores the text and surfaces each staged file as
+a grant-aware restored row; re-admission replays the files under the recovery
+actor before the turn can be sent, and nothing auto-sends, auto-retries, or
+discards the bytes.
+
+An explicit steer command never carries files. `steer`, `session.steer`, and
+`think` with `mode: steer` are explicit steers: when such a command carries
+`attachment_ids` (even a malformed list), both the local WebSocket and the
+hosted authenticated socket emit exactly one correlated canonical error with
+code `steer_attachments_unsupported` and dispatch no gateway event. Nothing is
+classified, admitted, queued, or widened into a new turn, and no pending-steer,
+queue, or ownership state changes. A text-only steer keeps its normal route and
+delivery semantics; files travel only on a new send, where attachment admission
+gives them their own durable row.
 
 A text-only steer that arrives after a delivered attachment row waits for the
 continuation point after the next answer. Injecting it into the earlier tool
@@ -985,11 +996,12 @@ chip. Re-admission preserves the staged id (the grant transaction moves the row
 without re-minting it), so a repeated Stop recovery still matches exactly; a row
 without a mapping stays a labelled chip and is never merged by name or size.
 
-Thumbnails are process memory only: they never enter the draft, the cache
-persistence, a log, or a message. A cold Client, a second Client, or another
-device therefore has no pixels for the same recovered row and renders the
-labelled chip, which still re-admits the file with its grant. A failed decode or
-an evicted entry degrades to that chip and never affects the send.
+Thumbnails live in a bounded process-wide cache shared by the composer cubits:
+they never enter the draft, the cache persistence, a log, or a message. A cold
+Client, a second Client, or another device therefore has no pixels for the same
+recovered row and renders the labelled chip, which still re-admits the file with
+its grant. A failed decode or an evicted entry degrades to that chip and never
+affects the send.
 
 Submitted previews belong to the composer until canonical acceptance. A send
 does not clear the attachment rail or the pending-file rows; the owning draft
@@ -1012,8 +1024,9 @@ row it already owns, with its retained thumbnail), or at a failed stop/claim
 attempt: a command that never left the Client clears its pending marker instead
 of leaving the draft paused. A file this composer never admitted is not paused;
 a fresh-only send keeps working during the window. The admission identity and
-therefore the pause are process memory only, so a Client restart cannot inherit
-a stale pause from a persisted draft marker.
+therefore the pause live in the composer cubit's process memory only and are
+never persisted, so a Client restart cannot inherit a stale pause from a draft
+marker.
 
 The acknowledgement emits an additive `session.stop_recovery_ack_result`
 correlated by `stop_request_id` with `acknowledged` and, only on success, the
@@ -1027,25 +1040,29 @@ ids and no owner material.
 The receiving client applies a result only to the draft that recorded the same
 `stop_request_id` and still holds an owner token or claim id for it; anything
 else is ignored, so a stale or foreign ack can neither restore nor delete files.
-It links a grant only when every granted id matches a row it surfaced for that
-stop; the same atomic draft write stores each `grant_id` beside its row, binds
-the authenticated actor kind (`recovery_owner_token` or the claimant/claim id),
-and retires the pending/owner/claim fields that no longer authorize anything. A
-grant that does not map is never advertised, while the surfaced row stays
+It links a grant to every row it surfaced for that stop and that still exists
+when the result arrives; a granted id whose row never surfaced, or that the user
+removed while the reply was in flight, is ignored and never revived. The same
+atomic draft write stores each `grant_id` beside its surviving row, binds the
+authenticated actor kind (`recovery_owner_token` or the claimant/claim id), and
+retires the pending/owner/claim fields that no longer authorize anything — also
+when every granted row is already gone. A surfaced row with no grant stays
 visible as not restored. An `acknowledged: false` result is terminal for that
 attempt: the rows and text stay and are reported as not restored. A draft that
 would carry two different actors, or an owner row beside a claim row, is refused
 locally because one admission carries exactly one actor proof.
 
 Re-admission emits the recovery entries before any byte attachment, and groups
-by actor. A row without a grant, a grant the daemon refuses, or a connection
-that cannot express the recovery entry is reported as not restored (or
-`recovery_hosted_unavailable` for the hosted relay) and is never silently
-dropped; the text and the remaining rows stay in the draft. When admission
-succeeds but the turn cannot be emitted because the transport dropped between
-the two commands, the send fails as `attachment_turn_not_sent` instead of
-returning a `request_id` no acceptance can ever clear, and the composer keeps the
-whole draft.
+by actor. A row without a grant, a recovery grant the daemon refuses, or a
+hosted relay that cannot mix recovered files with fresh bytes
+(`recovery_hosted_mixed_unsupported`) keeps the text and every remaining row in
+the draft and is reported as not restored; a daemon refusal that is not about
+recovery, or any admission failure with no restored rows on screen, is reported
+as an ordinary localized send failure. Nothing is silently dropped. When
+admission succeeds but the turn cannot be emitted because the transport dropped
+between the two commands, the daemon refuses with `attachment_turn_not_sent`
+instead of returning a `request_id` no acceptance can ever clear; the composer
+keeps the whole draft and shows the same ordinary send failure.
 
 
 A daemon restart has no surviving initiating socket, so recovered pending input

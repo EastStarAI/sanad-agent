@@ -38,7 +38,7 @@ draft without loss or duplication.
 | A text-only steer arrives after an attachment row was delivered | It waits for the continuation point after the next answer instead of being injected before that row; nothing is lost. |
 | An attachment claim disagrees with the delivered row | The transaction rolls back, the attachment stays staged, and no delivery is reported. |
 | The process dies immediately after an attachment steer row commits | The durable resume checkpoint already covers the row, so resume includes it and restart reconciliation marks it delivered instead of returning it to a draft. |
-| Restart recovery returns an undelivered attachment steer | Its text is recoverable but the Client draft path restores text only; its files remain staged under the same admission, are reported as not restored, and are never auto-sent or discarded. |
+| Restart recovery returns an undelivered attachment steer | Its text and ordered file metadata are recoverable under the same admission; the Client restores text plus grant-aware rows, is reported as not restored until a grant arrives, and is never auto-sent or discarded. |
 | Delivery reserves the input and history save succeeds | State advances `pending -> delivering -> delivered`; the same bubble loses its badge and delete action without duplication. |
 | History save fails after reservation | No false delivered event is published; the text remains recoverable. |
 | Reconnect with delivered history and a pending snapshot | The client merges by raw request id and shows exactly one bubble in the latest state. |
@@ -95,12 +95,12 @@ draft without loss or duplication.
 
 | Scenario | Expected result |
 |---|---|
-| A correlated `session.stop_recovery_ack_result` arrives for the draft that recorded that stop | The composer links each granted id to its surfaced row, binds the authenticated actor, and retires the pending/owner/claim fields atomically; a repeated result is idempotent and a result for another stop or session is ignored. |
-| Only some surfaced ids are granted, or a granted id was never surfaced | No grant is advertised; the rows stay visible as not restored and are never sent as bytes. |
-| `acknowledged: false` or no ack result ever arrives (old daemon) | Text sends; the remaining rows are reported as not restored and stay in the draft. |
+| A correlated `session.stop_recovery_ack_result` arrives for the draft that recorded that stop | The composer links each granted id to its surviving surfaced row, binds the authenticated actor, and retires the pending/owner/claim fields atomically; a repeated result is idempotent and a result for another stop or session is ignored. |
+| Only some surfaced ids are granted, or a granted id was never surfaced | Every surviving surfaced row still binds its grant; an id that never surfaced, or whose row was removed while the answer was in flight, is ignored and never revived. A surfaced row left without a grant stays visible as not restored. |
+| `acknowledged: false` or no ack result ever arrives (old daemon) | The text and rows stay in the draft and are reported as not restored; nothing is sent automatically. |
 | A restored file is removed from the composer | Only that row leaves the draft; the text and every other row stay, and the change is persisted before the next send. |
 | A draft mixes an owner row with a claim row, or two actors | Send is refused locally with a typed error instead of admitting under one actor; text and rows stay. |
-| Admission succeeds but the transport drops before the turn command is emitted | The send fails as `attachment_turn_not_sent`; no acceptance is awaited and the whole draft stays. |
+| Admission succeeds but the transport drops before the turn command is emitted | The daemon refuses with `attachment_turn_not_sent`; no acceptance is awaited, the whole draft stays, and the composer shows the ordinary localized send failure. |
 | A `think` is refused or lost after a successful recovery admission | The grant is only reserved, so the same grant is re-admitted on retry without `recovery_grant_invalid`; the rows follow the new request id. |
 | The turn becomes durable after a reserved admission | The pending-steer or committed-message transaction consumes the grant; a later admission with that grant is refused and the delivered rows stay attached. |
 | Two recovery entries plus byte entries exceed the message limit | The whole admission is refused with `recovery_limit_exceeded`, the reservation rolls back, and a retry with one entry succeeds. |
@@ -116,17 +116,29 @@ draft without loss or duplication.
 | A repeated acknowledgement after a reserved admission | It replays the identical grant ids, so a lost response is recoverable. |
 | The user switches sessions while a removal and an ack are in flight | Each session's projection and draft are independent; no row moves between sessions. |
 
+## Explicit steer refusal (Issue 513 acceptance)
+
+| Scenario | Expected result |
+|---|---|
+| `steer`, `session.steer`, or `think` with `mode: steer` carries `attachment_ids` on the local WebSocket | Exactly one correlated canonical `error` with `code = steer_attachments_unsupported`; no GatewayEvent is dispatched and no pending-steer, queue, or ownership state changes. |
+| The same attachment-bearing steer arrives on the hosted authenticated socket | The same single refusal, preserving the command's `session_id` and `request_id`. |
+| The same command targets another cloud device | The existing `wrong_device` guard answers first with one `wrong_device` reply; the steer refusal is not emitted. |
+| A text-only steer of any accepted shape | Not intercepted: it keeps its normal admission, queue, or marker delivery and produces no refusal. |
+
 Verified focused coverage (2026-12-07). Client (`fvm flutter test`):
 `stop_recovery_ack_result_test` 4, `recovered_draft_attachment_codec_test` 3,
-`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 8,
-`device_conversation_commands_test` 74, `conversation_input_cubit_test` 75,
+`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 9,
+`device_conversation_commands_test` 74, `conversation_input_cubit_test` 76,
 `recovered_attachment_rail_test` 2, size ratchet 3. Agent (`fvm dart test`):
 `attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 9,
 `pending_input_repository_test` 8, `session_execution_state_coordinator_test` 3 +
 `steer_coordinator_test` 8, `agent_runner_test --name attachment` 3,
-`server_sanad_gateway_platform_security_test --name "cloud attachment admission ingress"` 2,
+`sanad_bridge_test --name "attachment-bearing steer refusal"` 3,
+`server_sanad_gateway_platform_security_test --name "cloud attachment admission ingress"` 2 +
+`--name "cloud explicit steer ingress"` 4,
+`local_gateway_transport_test --name "attachment-bearing steer"` 1,
 agent size ratchet 3. Analyzers clean in both packages; the client ratchet keeps
-`session_messages_cubit.dart` at 1567 (allowlist 1571, unchanged).
+`session_messages_cubit.dart` at 1563 (allowlist 1571, unchanged).
 
 ## Presentation and accessibility
 

@@ -243,6 +243,95 @@ void main() {
       );
     });
 
+    group('explicit attachment-bearing steer refusal', () {
+      Future<List<Map<String, dynamic>>> refusalFor(
+        Map<String, dynamic> command,
+      ) async {
+        final emitted = <Map<String, dynamic>>[];
+        final handled = await SanadProtocolBridge().handleCommand(
+          command,
+          (envelope) async => emitted.add(envelope),
+        );
+        expect(handled, isTrue);
+        return emitted;
+      }
+
+      test('a steer with attachment ids yields one correlated typed error', () async {
+        final emitted = await refusalFor({
+          'command': 'steer',
+          'request_id': 'req-steer-attachments',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-steer-attachments',
+            'message': 'look at this',
+            'attachment_ids': ['att-1'],
+          },
+        });
+
+        expect(emitted, hasLength(1));
+        final envelope = emitted.single;
+        expect(envelope['type'], 'event');
+        expect(envelope['event'], 'error');
+        expect(envelope['session_id'], 'session-steer');
+        final payload = envelope['payload'] as Map<String, dynamic>;
+        expect(payload['session_id'], 'session-steer');
+        expect(payload['request_id'], 'req-steer-attachments');
+        expect(payload['code'], 'steer_attachments_unsupported');
+        expect(payload['is_fatal'], isFalse);
+      });
+
+      test('session.steer and think:steer use the same refusal', () async {
+        for (final command in <Map<String, dynamic>>[
+          {
+            'command': 'session.steer',
+            'payload': {
+              'session_id': 'session-steer',
+              'request_id': 'req-session-steer',
+              'message': 'look at this',
+              'attachment_ids': ['att-1'],
+            },
+          },
+          {
+            'command': 'think',
+            'payload': {
+              'session_id': 'session-steer',
+              'request_id': 'req-think-steer',
+              'message': 'look at this',
+              'mode': 'steer',
+              'attachment_ids': ['att-1'],
+            },
+          },
+        ]) {
+          final emitted = await refusalFor(command);
+          expect(emitted, hasLength(1));
+          final payload = emitted.single['payload'] as Map<String, dynamic>;
+          expect(payload['code'], 'steer_attachments_unsupported');
+        }
+      });
+
+      test('a text-only steer is not intercepted and still translates', () async {
+        final command = {
+          'command': 'steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-text-only',
+            'message': 'keep going',
+          },
+        };
+        final emitted = <Map<String, dynamic>>[];
+        final handled = await SanadProtocolBridge().handleCommand(
+          command,
+          (envelope) async => emitted.add(envelope),
+        );
+
+        expect(handled, isFalse);
+        expect(emitted, isEmpty);
+        final event = CanonicalToAgent.translate(command, 'sanad_gateway');
+        expect(event?.type, 'steer');
+        expect(event?.turnRequest?.requestId, 'req-text-only');
+      });
+    });
+
     test(
       'CanonicalToAgent translates create_session without session_id to a new UUID sessionId',
       () {

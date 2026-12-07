@@ -22,10 +22,11 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 /// A typed attachment-admission refusal.
 ///
-/// [code] is the daemon's own outcome (`recovery_grant_invalid`, `ownership_mismatch`,
-/// `recovery_limit_exceeded`, `invalid_request`, …) or a client-side preflight
-/// code (`recovery_hosted_unavailable`, `recovery_actor_conflict`). Presentation
-/// maps it to localized copy and always keeps the draft.
+/// [code] is the daemon's own outcome (`recovery_grant_invalid`,
+/// `recovery_capacity_exceeded`, `ownership_mismatch`, `invalid_request`,
+/// `attachment_turn_not_sent`, …) or a client-side preflight code
+/// (`recovery_actor_conflict`, `recovery_hosted_mixed_unsupported`).
+/// Presentation maps it to localized copy and always keeps the draft.
 final class AttachmentAdmissionException implements Exception {
   const AttachmentAdmissionException(this.code);
 

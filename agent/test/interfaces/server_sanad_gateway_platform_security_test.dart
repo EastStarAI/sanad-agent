@@ -1314,6 +1314,105 @@ void main() {
       expect(payload['request_id'], 'req-admit-same-device');
     });
   });
+
+  group('cloud explicit steer ingress', () {
+    Map<String, dynamic> attachmentSteer({
+      required String command,
+      required String deviceId,
+      String requestId = 'req-steer-attachments',
+    }) => {
+      'command': command,
+      'device_id': deviceId,
+      'request_id': requestId,
+      'payload': {
+        'session_id': 'sess-123',
+        'request_id': requestId,
+        'message': 'look at this',
+        'attachment_ids': ['att-1'],
+      },
+    };
+
+    test('refuses session.steer with attachments exactly once', () async {
+      await socket.trigger(
+        'execute_command',
+        attachmentSteer(command: 'session.steer', deviceId: 'test-device-id'),
+      );
+
+      _expectSingleSteerRefusal(
+        socket.emittedEvents,
+        requestId: 'req-steer-attachments',
+        sessionId: 'sess-123',
+      );
+    });
+
+    test('refuses think:steer with attachments exactly once', () async {
+      final command = attachmentSteer(
+        command: 'think',
+        deviceId: 'test-device-id',
+        requestId: 'req-think-steer',
+      );
+      (command['payload'] as Map<String, dynamic>)['mode'] = 'steer';
+
+      await socket.trigger('execute_command', command);
+
+      _expectSingleSteerRefusal(
+        socket.emittedEvents,
+        requestId: 'req-think-steer',
+        sessionId: 'sess-123',
+      );
+    });
+
+    test('keeps the wrong-device guard ahead of the steer refusal', () async {
+      await socket.trigger(
+        'execute_command',
+        attachmentSteer(
+          command: 'session.steer',
+          deviceId: 'other-device',
+          requestId: 'req-steer-wrong-device',
+        ),
+      );
+
+      _expectDisabledError(
+        socket.emittedEvents,
+        requestId: 'req-steer-wrong-device',
+        code: DeviceControlErrorCodes.wrongDevice,
+      );
+    });
+
+    test('does not refuse a text-only steer', () async {
+      await socket.trigger('execute_command', {
+        'command': 'steer',
+        'device_id': 'test-device-id',
+        'request_id': 'req-text-only-steer',
+        'payload': {
+          'session_id': 'sess-123',
+          'request_id': 'req-text-only-steer',
+          'message': 'keep going',
+        },
+      });
+
+      expect(socket.emittedEvents, isEmpty);
+    });
+  });
+}
+
+void _expectSingleSteerRefusal(
+  List<Map<String, dynamic>> emittedEvents, {
+  required String requestId,
+  required String sessionId,
+}) {
+  expect(emittedEvents, hasLength(1));
+  final emitted = emittedEvents.single;
+  expect(emitted['event'], 'device_event');
+  final data = emitted['data'] as Map<String, dynamic>;
+  expect(data['type'], 'event');
+  expect(data['event'], 'error');
+  expect(data['session_id'], sessionId);
+  final payload = data['payload'] as Map<String, dynamic>;
+  expect(payload['session_id'], sessionId);
+  expect(payload['request_id'], requestId);
+  expect(payload['code'], 'steer_attachments_unsupported');
+  expect(payload['is_fatal'], isFalse);
 }
 
 void _expectDisabledError(

@@ -510,7 +510,11 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         // Never refuse silently: the attachments stay in the draft and the
         // composer states that the send did not go through.
         if (_draftScope == submittedScope || _draftScope == createdScope) {
-          emit(state.copyWith(attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed)));
+          emit(
+            state.copyWith(
+              attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed),
+            ),
+          );
         }
       }
       if (accepted && attachments.isNotEmpty) {
@@ -532,15 +536,14 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         _carrySubmittedToCreatedScope(submittedScope, submittedIds);
       }
       // The draft, its text, and every restored file stay exactly as they were.
-      // Standalone restored files are re-admitted on every connection; the
-      // only hosted-specific refusal is mixing them with new bytes.
-      emit(
-        state.copyWith(
-          attachmentError: error.code == 'recovery_hosted_mixed_unsupported'
-              ? const DraftAttachmentError(DraftAttachmentErrorKind.recoveryHostedMixed)
-              : const DraftAttachmentError(DraftAttachmentErrorKind.recoveryRefused),
-        ),
-      );
+      // Only a recovery refusal with rows that actually came back can speak
+      // about restoration; a fresh-only send failure says the send failed.
+      final kind = error.code == 'recovery_hosted_mixed_unsupported'
+          ? DraftAttachmentErrorKind.recoveryHostedMixed
+          : error.isRecoveryRefusal && recovered.isNotEmpty
+          ? DraftAttachmentErrorKind.recoveryRefused
+          : DraftAttachmentErrorKind.sendFailed;
+      emit(state.copyWith(attachmentError: DraftAttachmentError(kind)));
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
     }

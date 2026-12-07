@@ -28,12 +28,17 @@ enum DraftAttachmentErrorKind {
   /// invalidated grant, or an ownership mismatch). The draft is kept intact.
   recoveryRefused,
 
-  /// The hosted relay cannot re-admit a restored file yet; nothing was sent.
+  /// The hosted relay cannot mix a recovered file with fresh bytes
+  /// (`recovery_hosted_mixed_unsupported`); nothing was sent.
   recoveryHostedMixed,
+
+  /// The hosted route cannot mix restored files with new bytes at all, so the
+  /// composer refuses before reading, assembling, or sending anything.
   recoveryHostedBlocked,
 
-  /// A surfaced file never received a replayable grant. The text and every
-  /// restorable file were sent; the skipped file stays removable.
+  /// A surfaced file has no replayable grant. The send is refused before
+  /// dispatch instead of going out incomplete; the text and rows stay, and the
+  /// blocked row remains removable.
   recoveryNotRestored,
 
   /// The daemon may already own a durable Stop/restart recovery for files this
