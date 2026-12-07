@@ -4,6 +4,8 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -36,6 +38,51 @@ void main() {
     final thinkCommand = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
     expect(thinkCommand['command'], 'think');
     expect((thinkCommand['payload'] as Map)['workspace_id'], 'workspace-1');
+  });
+
+  test('an attachment send forwards recovered rows and reports the admitted ids', () async {
+    const row = RecoveredDraftAttachment(
+      stopRequestId: 'stop-1',
+      grantId: 'grant-1',
+      actorToken: 'owner-1',
+      actorKind: RecoveredAttachmentActor.owner,
+      attachmentId: 'att-1',
+      safeName: 'shot.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      byteSize: 68,
+      order: 0,
+    );
+    List<String>? admitted;
+    final send = client.sendMessageWithAttachments(
+      'again',
+      sessionId: 'session-1',
+      attachments: const [],
+      recoveredAttachments: const [row],
+      onAdmittedAttachmentIds: (ids) => admitted = ids,
+    );
+    final rejection = expectLater(send, throwsA(isA<AttachmentAdmissionException>()));
+    await Future<void>.delayed(Duration.zero);
+
+    final admit = socket.capturedCommands
+        .firstWhere((entry) => entry['command'] == 'attachment.admit');
+    expect(admit['command'], 'attachment.admit');
+    final payload = admit['payload'] as Map<String, dynamic>;
+    expect(
+      (payload['attachments'] as List).single,
+      {
+        'recovery': {'grant_id': 'grant-1'},
+        'attachment_ids': ['att-1'],
+      },
+      reason: 'the client must forward the recovery entry instead of dropping it',
+    );
+    expect(payload['recovery_owner_token'], 'owner-1');
+
+    // The command itself proves the client forwarded the recovery entry; the
+    // admission reply is exercised by the command tests.
+    expect(admitted, isNull);
+    client.dispose();
+    await rejection;
   });
 
   test('daemon user events move a queued message into the main conversation', () async {

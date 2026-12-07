@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -21,6 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_restored_preview.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -136,7 +138,12 @@ void main() {
     hardwareId: 'test-device-id',
   );
 
+  final png = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=',
+  );
+
   setUp(() {
+    ComposerRestoredPreviewCache.shared.clear();
     socket = FakeSanadSocketService();
     socket.setConnected(true);
     conversationRepository = FakeConversationRepository();
@@ -208,6 +215,40 @@ void main() {
             mimeType: 'application/pdf',
             kind: 'file',
             byteSize: 100,
+            order: 0,
+          ),
+        ],
+        updatedAt: DateTime.utc(2026, 7, 15),
+      ),
+    );
+    inputCubit.setDraftScope(deviceId: agent.id, sessionId: sessionId);
+  }
+
+  /// A recovered file the daemon can re-admit: it owns a grant, so the row is
+  /// restorable and the composer may send it without any pixels.
+  void seedRestoredDraft(DeviceConfig agent, {String sessionId = 'session-1'}) {
+    cacheStore.setSessionDraft(
+      agent.id,
+      sessionId,
+      ConversationDraft(
+        text: 'explain this file',
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        stopRecoveryOwnerTokens: const {'stop-1': 'owner-1'},
+        recoveredAttachments: const [
+          RecoveredDraftAttachment(
+            stopRequestId: 'stop-1',
+            grantId: 'grant-1',
+            actorToken: 'owner-1',
+            actorKind: RecoveredAttachmentActor.owner,
+            attachmentId: 'att-1',
+            safeName: 'shot.png',
+            mimeType: 'image/png',
+            kind: 'image',
+            byteSize: 68,
             order: 0,
           ),
         ],
@@ -338,6 +379,45 @@ void main() {
     expect(inputCubit.state.draftAttachments, isEmpty, reason: 'the image is not admitted beside restored files');
     expect(inputCubit.state.attachmentError?.kind, DraftAttachmentErrorKind.recoveryHostedBlocked);
     expect(chatController.text, contains('see this screenshot'), reason: 'the paste is never silently consumed');
+  });
+
+  testWidgets('a restored row with retained pixels renders a marked thumbnail', (tester) async {
+    seedRestoredDraft(cloudAgent);
+    ComposerRestoredPreviewCache.shared.put(
+      ComposerRestoredPreviewCache.keyFor(
+        deviceId: cloudAgent.id,
+        sessionId: 'session-1',
+        attachmentId: 'att-1',
+      ),
+      png,
+    );
+
+    await pumpComposer(tester, activeAgent: cloudAgent);
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('restored_attachment_preview_att-1')),
+      findsOneWidget,
+      reason: 'the same Client kept the chosen bytes as a bounded thumbnail',
+    );
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.textContaining('Restored'), findsOneWidget);
+  });
+
+  testWidgets('a cold client shows the labelled chip and no pixels', (tester) async {
+    seedRestoredDraft(cloudAgent);
+
+    await pumpComposer(tester, activeAgent: cloudAgent);
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('restored_attachment_preview_att-1')),
+      findsNothing,
+      reason: 'a process restart has no retained pixels',
+    );
+    expect(find.byType(Image), findsNothing);
+    expect(find.byKey(const ValueKey('recovered_attachment_att-1')), findsOneWidget);
+    expect(find.textContaining('Restored'), findsOneWidget);
   });
 
   testWidgets('local draft with the same recovered file still opens the picker', (tester) async {

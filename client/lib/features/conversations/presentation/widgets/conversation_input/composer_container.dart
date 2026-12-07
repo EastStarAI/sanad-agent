@@ -247,10 +247,16 @@ class ComposerContainer extends StatelessWidget {
       buildWhen: (previous, current) =>
           previous.draftAttachments != current.draftAttachments ||
           previous.recoveredAttachments != current.recoveredAttachments ||
+          previous.restoredPreviewIds != current.restoredPreviewIds ||
           previous.attachmentError != current.attachmentError,
       builder: (context, state) => ComposerAttachmentRail(
         attachments: state.draftAttachments,
         recovered: state.recoveredAttachments,
+        restoredPreviews: {
+          for (final row in state.recoveredAttachments)
+            if (cubit.restoredPreview(row.attachmentId) case final bytes?)
+              row.attachmentId: bytes,
+        },
         error: state.attachmentError,
         borderColor: borderColor,
         dimTextColor: dimTextColor,

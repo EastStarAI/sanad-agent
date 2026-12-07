@@ -49,6 +49,7 @@ abstract interface class AttachmentSendClient {
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   });
 }
 
@@ -65,6 +66,7 @@ abstract interface class AttachmentSendRepository {
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   });
 }
 

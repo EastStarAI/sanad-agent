@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -15,6 +17,7 @@ class ComposerAttachmentRail extends StatelessWidget {
   const ComposerAttachmentRail({
     required this.attachments,
     required this.recovered,
+    this.restoredPreviews = const {},
     required this.error,
     required this.borderColor,
     required this.dimTextColor,
@@ -24,6 +27,10 @@ class ComposerAttachmentRail extends StatelessWidget {
 
   /// Metadata-only files restored with Stop draft recovery.
   final List<RecoveredDraftAttachment> recovered;
+
+  /// Retained thumbnails by daemon attachment id, for restored rows this
+  /// Client still holds pixels for. Absent entries render the labelled chip.
+  final Map<String, Uint8List> restoredPreviews;
   final DraftAttachmentError? error;
   final Color borderColor;
   final Color dimTextColor;
@@ -59,6 +66,7 @@ class ComposerAttachmentRail extends StatelessWidget {
                 for (final attachment in recovered)
                   _RecoveredAttachmentChip(
                     attachment: attachment,
+                    thumbnail: restoredPreviews[attachment.attachmentId],
                     borderColor: borderColor,
                     dimTextColor: dimTextColor,
                     restoredLabel: l10n.recoveredAttachmentRestored,
@@ -161,6 +169,7 @@ class _LocalAttachmentChip extends StatelessWidget {
 class _RecoveredAttachmentChip extends StatelessWidget {
   const _RecoveredAttachmentChip({
     required this.attachment,
+    required this.thumbnail,
     required this.borderColor,
     required this.dimTextColor,
     required this.restoredLabel,
@@ -169,6 +178,7 @@ class _RecoveredAttachmentChip extends StatelessWidget {
   });
 
   final RecoveredDraftAttachment attachment;
+  final Uint8List? thumbnail;
   final Color borderColor;
   final Color dimTextColor;
   final String restoredLabel;
@@ -193,7 +203,23 @@ class _RecoveredAttachmentChip extends StatelessWidget {
           SizedBox(
             width: 32,
             height: 32,
-            child: attachment.isImage
+            child: thumbnail != null
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Image.memory(
+                      thumbnail!,
+                      key: ValueKey(
+                        'restored_attachment_preview_${attachment.attachmentId}',
+                      ),
+                      width: 32,
+                      height: 32,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) =>
+                          const Icon(Symbols.image, size: 20),
+                    ),
+                  )
+                : attachment.isImage
                 ? const Center(child: Icon(Symbols.image, size: 20))
                 : Center(
                     child: FileExtensionIcon(

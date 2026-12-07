@@ -117,6 +117,7 @@ class ConversationCommands {
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) async {
     if (!_gateway.isConnected) return null;
     final wireAttachments = _wireAttachments(
@@ -187,6 +188,9 @@ class ConversationCommands {
     if (attachmentIds.length != expectedAttachmentCount) {
       throw const AttachmentAdmissionException('attachment_count_mismatch');
     }
+    // The count is the identity guarantee: the caller may now map each
+    // submitted file to the exact staged id the daemon returned.
+    onAdmittedAttachmentIds?.call(attachmentIds);
     if (!_gateway.isConnected) {
       // Admission only reserved the files; the turn never reached the daemon,
       // so the grant stays re-usable. Refuse instead of returning a request id
