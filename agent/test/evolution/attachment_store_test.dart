@@ -455,6 +455,70 @@ void main() {
     },
   );
 
+  test(
+    'claimAdmissionRows is retry-safe and rejects a second or foreign owner',
+    () async {
+      final upload = await store.create(fileName: 'claim.txt');
+      await store.write(upload, 'claim'.codeUnits);
+      final attachment = await store.commit(
+        upload,
+        sessionId: 'session-a',
+        admissionId: 'request-claim',
+      );
+
+      int claim({String sessionId = 'session-a', String messageId = 'message-a', String admissionId = 'request-claim'}) =>
+          state.transaction(
+            (transaction) => store.claimAdmissionRows(
+              transaction,
+              sessionId: sessionId,
+              admissionId: admissionId,
+              attachmentIds: [attachment.id],
+              messageId: messageId,
+            ),
+          );
+
+      expect(claim(), 1);
+      // The same owner is an idempotent retry, not a second claim.
+      expect(claim(), 1);
+      expect(
+        () => claim(messageId: 'message-other'),
+        throwsA(
+          isA<AttachmentStoreException>().having(
+            (error) => error.code,
+            'code',
+            AttachmentStoreErrorCode.ownershipMismatch,
+          ),
+        ),
+      );
+      expect(
+        () => claim(admissionId: 'request-foreign'),
+        throwsA(
+          isA<AttachmentStoreException>().having(
+            (error) => error.code,
+            'code',
+            AttachmentStoreErrorCode.ownershipMismatch,
+          ),
+        ),
+      );
+      expect(
+        () => claim(sessionId: 'session-b'),
+        throwsA(
+          isA<AttachmentStoreException>().having(
+            (error) => error.code,
+            'code',
+            AttachmentStoreErrorCode.ownershipMismatch,
+          ),
+        ),
+      );
+      final row = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [attachment.id],
+      ).single;
+      expect(row['status'], 'attached');
+      expect(row['message_id'], 'message-a');
+    },
+  );
+
   test('message-orphan cleanup removes metadata and bytes', () async {
     final upload = await store.create(fileName: 'message-owned.txt');
     await store.write(upload, 'owned'.codeUnits);

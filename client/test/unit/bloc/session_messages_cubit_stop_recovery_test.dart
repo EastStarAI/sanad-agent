@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_attachment.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -218,6 +221,271 @@ void main() {
 
       // Should be rejected because alreadyApplied == true
       expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(0));
+    });
+  });
+
+  group('SessionMessagesCubit stop recovery attempt failures', () {
+    test('a Stop that throws clears its pending marker instead of pausing sends forever', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.stopError = StateError('socket write failed');
+
+      await messagesCubit.stop();
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+      expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
+      expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
+    });
+
+    test('a claim that throws can be retried when the recovery is redelivered', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      const stopRequestId = 'stop-requiring-claim';
+      const recovery = StopDraftRecovery(
+        sessionId: 'session-1',
+        stopRequestId: stopRequestId,
+        recoveryReason: 'daemon_restart',
+        claimRequired: true,
+        inputs: [
+          RecoveredInput(
+            requestId: 'user-input-claim',
+            source: 'pending_steer',
+            text: 'recover me',
+            receivedAt: null,
+          ),
+        ],
+      );
+
+      conversationRepository.claimStopRecoveryError = StateError('socket write failed');
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        conversationCacheRepository
+                .sessionDraft(agent1.id, session.id)
+                ?.stopRecoveryClaimIds ??
+            const <String, String>{},
+        isEmpty,
+        reason: 'an attempt that cannot settle must not suppress the next claim',
+      );
+
+      conversationRepository.claimStopRecoveryError = null;
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        conversationCacheRepository
+            .sessionDraft(agent1.id, session.id)
+            ?.stopRecoveryClaimIds
+            .keys,
+        contains(stopRequestId),
+        reason: 'the redelivered recovery is claimed instead of being dropped',
+      );
+    });
+  });
+
+  group('SessionMessagesCubit correlated recovery grants', () {
+    const stopRequestId = 'stop-req-files';
+    const ownerToken = 'owner-files-1';
+
+    Future<void> beginFileRecovery({
+      List<RecoveredAttachment> attachments = const [
+        RecoveredAttachment(
+          id: 'att-1',
+          safeName: 'report.pdf',
+          mimeType: 'application/pdf',
+          kind: 'file',
+          byteSize: 1200,
+        ),
+      ],
+    }) async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+      conversationRepository.emitStopRecovery(
+        StopDraftRecovery(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          recoveryReason: 'user_stop',
+          inputs: [
+            RecoveredInput(
+              requestId: 'user-input-files',
+              source: 'pending_steer',
+              text: 'explain this file',
+              receivedAt: null,
+              attachments: attachments,
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('the acknowledgement keeps the actor until the grants arrive', () async {
+      await beginFileRecovery();
+
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(1));
+      final surfaced = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(surfaced.text, 'explain this file');
+      expect(surfaced.recoveredAttachments, hasLength(1));
+      expect(surfaced.recoveredAttachments.single.safeName, 'report.pdf');
+      expect(
+        surfaced.recoveredAttachments.single.isRestorable,
+        isFalse,
+        reason: 'no grant has been linked yet',
+      );
+      expect(
+        surfaced.stopRecoveryOwnerTokens,
+        {stopRequestId: ownerToken},
+        reason: 'the admission actor is not discarded before it can be replayed',
+      );
+
+      conversationRepository.emitStopRecoveryAckResult(
+        const StopRecoveryAckResult(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          acknowledged: true,
+          grants: [
+            RecoveryGrantAssignment(
+              grantId: 'grant-1',
+              attachmentIds: ['att-1'],
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final bound = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(bound.recoveredAttachments.single.isRestorable, isTrue);
+      expect(bound.recoveredAttachments.single.grantId, 'grant-1');
+      expect(bound.recoveredAttachments.single.actorToken, ownerToken);
+      expect(bound.recoveredAttachments.single.actorKind, RecoveredAttachmentActor.owner);
+      expect(bound.stopRecoveryOwnerTokens, isEmpty);
+      expect(bound.pendingStopRecoveryIds, isEmpty);
+    });
+
+    test('a refused acknowledgement keeps the text and the files', () async {
+      await beginFileRecovery();
+
+      conversationRepository.emitStopRecoveryAckResult(
+        const StopRecoveryAckResult(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          acknowledged: false,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(draft.text, 'explain this file');
+      expect(draft.recoveredAttachments, hasLength(1));
+      expect(draft.recoveredAttachments.single.isRestorable, isFalse);
+    });
+
+    test('a grant that no longer matches a surfaced row retires authority only', () async {
+      await beginFileRecovery();
+
+      conversationRepository.emitStopRecoveryAckResult(
+        const StopRecoveryAckResult(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          acknowledged: true,
+          grants: [
+            RecoveryGrantAssignment(
+              grantId: 'grant-1',
+              attachmentIds: ['att-unknown'],
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(draft.text, 'explain this file');
+      expect(draft.recoveredAttachments, hasLength(1));
+      expect(draft.recoveredAttachments.single.isRestorable, isFalse);
+      expect(draft.stopRecoveryOwnerTokens, isEmpty);
+    });
+
+    test('removing a row while the acknowledgement is in flight binds the survivors', () async {
+      await beginFileRecovery(
+        attachments: const [
+          RecoveredAttachment(
+            id: 'att-1',
+            safeName: 'report.pdf',
+            mimeType: 'application/pdf',
+            kind: 'file',
+            byteSize: 1200,
+          ),
+          RecoveredAttachment(
+            id: 'att-2',
+            safeName: 'diagram.png',
+            mimeType: 'image/png',
+            kind: 'image',
+            byteSize: 900,
+          ),
+        ],
+      );
+      expect(
+        conversationCacheRepository
+            .sessionDraft(agent1.id, session.id)
+            ?.recoveredAttachments,
+        hasLength(2),
+      );
+
+      await conversationCacheRepository.removeRecoveredAttachmentAndFlush(
+        agent1.id,
+        session.id,
+        'att-1',
+      );
+
+      conversationRepository.emitStopRecoveryAckResult(
+        const StopRecoveryAckResult(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          acknowledged: true,
+          grants: [
+            RecoveryGrantAssignment(
+              grantId: 'grant-1',
+              attachmentIds: ['att-1', 'att-2'],
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(
+        draft.recoveredAttachments.map((row) => row.attachmentId),
+        ['att-2'],
+        reason: 'a row removed before the reply is never revived',
+      );
+      expect(draft.recoveredAttachments.single.isRestorable, isTrue);
+      expect(draft.recoveredAttachments.single.grantId, 'grant-1');
+      expect(draft.recoveredAttachments.single.actorToken, ownerToken);
+      expect(draft.stopRecoveryOwnerTokens, isEmpty);
+      expect(draft.pendingStopRecoveryIds, isEmpty);
     });
   });
 }

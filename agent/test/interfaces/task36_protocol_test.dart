@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -7,6 +8,8 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
+
+import '../support/memory_agent_secret_store.dart';
 
 void main() {
   test(
@@ -108,6 +111,13 @@ void main() {
 
   test('user stop ack requires the private recovery owner token', () async {
     await getIt.reset();
+    // The correlated ack result is published through the shared canonical
+    // envelope owner, which reads the device identity from AuthManager. This
+    // fixture exercises the durable acknowledgement, so it needs the same
+    // bootstrap a running daemon always has.
+    getIt.registerSingleton<AuthManager>(
+      AuthManager(secretStore: MemoryAgentSecretStore()),
+    );
     final state = AgentStateDatabase.inMemory();
     addTearDown(() async {
       await getIt.reset();

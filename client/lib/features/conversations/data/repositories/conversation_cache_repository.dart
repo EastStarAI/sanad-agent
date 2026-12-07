@@ -6,8 +6,10 @@ import 'package:sanad_client/features/conversations/domain/models/conversation_r
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_sidebar_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
@@ -535,11 +537,13 @@ class ConversationCacheRepository {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    Iterable<RecoveredDraftAttachment> attachments = const [],
   }) => _cache.prependStopRecovery(
     deviceId,
     sessionId,
     stopRequestId: stopRequestId,
     texts: texts,
+    attachments: attachments,
   );
 
   Future<bool> prependStopRecoveryAndFlush(
@@ -547,16 +551,60 @@ class ConversationCacheRepository {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    Iterable<RecoveredDraftAttachment> attachments = const [],
   }) async {
     final changed = prependStopRecovery(
       deviceId,
       sessionId,
       stopRequestId: stopRequestId,
       texts: texts,
+      attachments: attachments,
     );
     if (!changed) return false;
     await _flushPersistence?.call();
     return true;
+  }
+
+  /// Links the acknowledged grants and retires the recovery authority in one
+  /// persisted draft write. See [ConversationDraftCache.applyStopRecoveryGrants].
+  Future<bool> applyStopRecoveryGrantsAndFlush(
+    String deviceId,
+    String sessionId, {
+    required String stopRequestId,
+    required Iterable<RecoveryGrantAssignment> grants,
+    required String actorToken,
+    required RecoveredAttachmentActor actorKind,
+  }) async {
+    final bound = _cache.applyStopRecoveryGrants(
+      deviceId,
+      sessionId,
+      stopRequestId: stopRequestId,
+      grants: grants,
+      actorToken: actorToken,
+      actorKind: actorKind,
+    );
+    await _flushPersistence?.call();
+    return bound;
+  }
+
+  Future<void> clearStopRecoveryAuthorityAndFlush(
+    String deviceId,
+    String sessionId,
+    String stopRequestId,
+  ) async {
+    _cache.clearStopRecoveryAuthority(deviceId, sessionId, stopRequestId);
+    await _flushPersistence?.call();
+  }
+
+  Future<void> removeRecoveredAttachmentAndFlush(
+    String deviceId,
+    String sessionId,
+    String attachmentId,
+  ) async {
+    if (!_cache.removeRecoveredAttachment(deviceId, sessionId, attachmentId)) {
+      return;
+    }
+    await _flushPersistence?.call();
   }
 
   void markStopRecoveryPending(

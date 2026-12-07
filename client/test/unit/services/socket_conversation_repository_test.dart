@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -188,6 +189,9 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
+
+  @override
+  Stream<StopRecoveryAckResult> get stopRecoveryAckResults => const Stream.empty();
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => const Stream.empty();

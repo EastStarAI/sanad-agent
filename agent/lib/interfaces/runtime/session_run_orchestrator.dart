@@ -252,21 +252,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _drainNextQueuedEvent(sessionId);
   }
 
-  bool acknowledgeStopRecovery(
-    String sessionId,
-    String stopRequestId, {
-    String? claimantId,
-    String? recoveryOwnerToken,
-  }) {
-    return persistedState?.pendingInputs.acknowledgeStopOutcome(
-          sessionId,
-          stopRequestId,
-          claimantId: claimantId,
-          recoveryOwnerToken: recoveryOwnerToken,
-        ) ??
-        false;
-  }
-
   bool isSessionBusy(String sessionId) {
     return _busySessions.contains(sessionId) ||
         _suspendedEvents.containsKey(sessionId) ||
@@ -728,8 +713,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         return;
       }
       if (disposition == SessionInputDisposition.steer && activeRun != null) {
-        final requestId = steerRequestId;
-        final text = steerText;
+        final requestId = steerRequestId, text = steerText;
         if (requestId != null && text.isNotEmpty) {
           final receivedAt = DateTime.now().toUtc();
           final store = persistedState;
@@ -739,8 +723,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             requestId,
           );
           final commandRequestId = rawCommandRequestId ?? requestId;
-          final isQueuePromotion = isQueuePromotionCommand;
-          if (isQueuePromotion) {
+          final ids = steerFiles(existingWork, turnRequest);
+          if (isQueuePromotionCommand) {
             final promoted = store!.executionState.promoteQueuedToPendingSteer(
               sessionId: event.sessionId,
               requestId: requestId,
@@ -827,13 +811,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             text,
             requestId: requestId,
             receivedAt: receivedAt,
+            attachmentIds: ids,
           );
           sessionManager.recordCanonicalUserMessageAccepted(
             event.sessionId,
             receivedAt,
           );
           _outcomePublisher.pendingSteerChanged(event.platformId, pending);
-          if (isQueuePromotion) {
+          if (isQueuePromotionCommand) {
             _outcomePublisher.commandOutcome(
               sessionId: event.sessionId,
               type: 'session.queued_message_steer_result',

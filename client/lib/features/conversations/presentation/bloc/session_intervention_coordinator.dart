@@ -6,7 +6,10 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -47,12 +50,42 @@ class SessionInterventionCoordinator {
   /// acknowledgment, so the request id is claimed for the whole in-flight
   /// window and released only when the attempt settles.
   final Set<String> _inFlightStopRecoveryAckIds = {};
+  StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
+  StreamSubscription<StopRecoveryAckResult>? _stopRecoveryAckSubscription;
 
   /// Releases every in-flight stop-recovery acknowledgment claim.
   ///
   /// Called when the owning session surface is torn down or reset so a stale
   /// claim can never suppress a legitimate later acknowledgment.
   void clearInFlightStopRecoveryAcks() => _inFlightStopRecoveryAckIds.clear();
+
+  /// Links the recovery-event and correlated-ack streams for [agent].
+  ///
+  /// The coordinator owns both subscriptions so a rebind, an agent reset, or a
+  /// close always stops them as one unit; a stale ack can never bind authority
+  /// to a different Agent's draft.
+  void bindStopRecoveryStreams(DeviceConfig agent, ConversationRepository repository) {
+    unawaited(_stopRecoverySubscription?.cancel());
+    unawaited(_stopRecoveryAckSubscription?.cancel());
+    _stopRecoverySubscription = repository
+        .watchStopRecoveries(agent)
+        .listen((recovery) => unawaited(applyStopRecovery(agent, recovery)));
+    _stopRecoveryAckSubscription = repository
+        .watchStopRecoveryAckResults(agent)
+        .listen((result) => unawaited(applyStopRecoveryAckResult(agent, result)));
+  }
+
+  /// Stops both streams and drops any in-flight ack claim.
+  void resetStopRecoveryStreams() {
+    unawaited(_stopRecoverySubscription?.cancel());
+    unawaited(_stopRecoveryAckSubscription?.cancel());
+    clearInFlightStopRecoveryAcks();
+  }
+
+  Future<void> disposeStopRecoveryStreams() async {
+    await _stopRecoverySubscription?.cancel();
+    await _stopRecoveryAckSubscription?.cancel();
+  }
 
   SessionInterventionCoordinator({
     required this.conversationRepository,
@@ -158,12 +191,19 @@ class SessionInterventionCoordinator {
       return;
     }
     _initiatedStopRequestIds.add(requestId);
-    final acceptedRequestId = await conversationRepository.stop(
-      agent,
-      sessionId: sessionId,
-      requestId: requestId,
-      recoveryOwnerToken: recoveryOwnerToken,
-    );
+    String? acceptedRequestId;
+    try {
+      acceptedRequestId = await conversationRepository.stop(
+        agent,
+        sessionId: sessionId,
+        requestId: requestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      // A stop that never left this process can never produce a recovery; the
+      // pending marker must not outlive the attempt and pause later sends.
+      acceptedRequestId = null;
+    }
     if (acceptedRequestId == null) {
       _initiatedStopRequestIds.remove(requestId);
       await cache?.unmarkStopRecoveryPendingAndFlush(agent.id, sessionId, requestId);
@@ -188,12 +228,20 @@ class SessionInterventionCoordinator {
         _stopRecoveryClaimIds.remove(recovery.stopRequestId);
         return;
       }
-      final acceptedClaimId = await conversationRepository.claimStopRecovery(
-        agent,
-        sessionId: recovery.sessionId,
-        stopRequestId: recovery.stopRequestId,
-        commandRequestId: claimId,
-      );
+      String? acceptedClaimId;
+      try {
+        acceptedClaimId = await conversationRepository.claimStopRecovery(
+          agent,
+          sessionId: recovery.sessionId,
+          stopRequestId: recovery.stopRequestId,
+          commandRequestId: claimId,
+        );
+      } catch (_) {
+        // The claim never left this process; drop the local marker so the same
+        // recovery can be claimed again on its next delivery instead of being
+        // suppressed by an attempt that cannot settle.
+        acceptedClaimId = null;
+      }
       if (acceptedClaimId == null) {
         _stopRecoveryClaimIds.remove(recovery.stopRequestId);
         try {
@@ -216,20 +264,32 @@ class SessionInterventionCoordinator {
             persistedClaimId == recovery.claimedBy);
     final alreadyApplied =
         draft?.appliedStopRecoveryIds.contains(recovery.stopRequestId) == true;
+    // A re-delivery after a lost acknowledgement result still owns its surfaced
+    // rows: they carry no grant yet, so the acknowledgement may be replayed and
+    // the same opaque grants come back.
+    final awaitingGrant =
+        draft?.recoveredAttachments.any(
+          (attachment) =>
+              attachment.stopRequestId == recovery.stopRequestId &&
+              !attachment.isRestorable,
+        ) ==
+        true;
     final isOwned = recovery.recoveryReason == 'daemon_restart'
         ? claimedByThisClient || alreadyApplied
         : (recoveryOwnerToken != null &&
               recoveryOwnerToken.isNotEmpty &&
-              !alreadyApplied);
+              (!alreadyApplied || awaitingGrant));
     if (!isOwned) return;
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
+    final surfaced = _surfacedAttachments(recovery, draft);
     try {
       final changed = await cache.prependStopRecoveryAndFlush(
         agent.id,
         recovery.sessionId,
         stopRequestId: recovery.stopRequestId,
         texts: recovery.inputs.map((input) => input.text),
+        attachments: surfaced,
       );
       if (!changed && !alreadyApplied) {
         _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
@@ -239,32 +299,121 @@ class SessionInterventionCoordinator {
       _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
       return;
     }
-    await conversationRepository.acknowledgeStopRecovery(
-      agent,
-      sessionId: recovery.sessionId,
-      stopRequestId: recovery.stopRequestId,
-      claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
-      recoveryOwnerToken:
-          recovery.recoveryReason == 'user_stop' ? recoveryOwnerToken : null,
-    );
-    _initiatedStopRequestIds.remove(recovery.stopRequestId);
-    _stopRecoveryClaimIds.remove(recovery.stopRequestId);
+    final claimantId = recovery.recoveryReason == 'daemon_restart'
+        ? (recovery.claimedBy ?? persistedClaimId)
+        : null;
+    final ownerToken = recoveryOwnerToken;
     try {
-      await cache.clearStopRecoveryClaimAndFlush(
-        agent.id,
-        recovery.sessionId,
-        recovery.stopRequestId,
+      await conversationRepository.acknowledgeStopRecovery(
+        agent,
+        sessionId: recovery.sessionId,
+        stopRequestId: recovery.stopRequestId,
+        claimantId: claimantId,
+        recoveryOwnerToken: recovery.recoveryReason == 'user_stop' ? ownerToken : null,
       );
-    } catch (_) {}
-    if (recovery.recoveryReason == 'user_stop') {
-      try {
-        await cache.clearStopRecoveryOwnerTokenAndFlush(
-          agent.id,
-          recovery.sessionId,
-          recovery.stopRequestId,
-        );
-      } catch (_) {}
+    } finally {
+      // The acknowledgement is replay-safe, so the claim guards only its own
+      // in-flight window instead of suppressing a legitimate later replay.
+      _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
     }
+    _initiatedStopRequestIds.remove(recovery.stopRequestId);
+  }
+
+  /// Links the grants the daemon minted for one acknowledged Stop.
+  ///
+  /// Nothing is retired before the draft owns a replayable grant-and-actor
+  /// pair: [ConversationCacheRepository.applyStopRecoveryGrantsAndFlush] writes
+  /// the binding and the retired owner/claim authority as one persisted state.
+  Future<void> applyStopRecoveryAckResult(
+    DeviceConfig agent,
+    StopRecoveryAckResult result,
+  ) async {
+    final cache = sessionCubit.conversationCacheRepository;
+    if (cache == null) return;
+    final draft = cache.sessionDraft(agent.id, result.sessionId);
+    if (draft == null) return;
+    if (!draft.appliedStopRecoveryIds.contains(result.stopRequestId)) return;
+    final ownerToken = draft.stopRecoveryOwnerTokens[result.stopRequestId];
+    final claimId = draft.stopRecoveryClaimIds[result.stopRequestId];
+    final actorToken = ownerToken ?? claimId;
+    final actorKind = ownerToken != null
+        ? RecoveredAttachmentActor.owner
+        : claimId != null
+        ? RecoveredAttachmentActor.claim
+        : null;
+    if (!result.acknowledged) {
+      // A refused actor is terminal for this attempt: the text and files stay
+      // in the draft and are reported as not restored, never re-guessed.
+      _logger.info(
+        'Stop recovery acknowledgement refused type=actor session=${result.sessionId}',
+      );
+      return;
+    }
+    if (result.grants.isEmpty) {
+      await cache.clearStopRecoveryAuthorityAndFlush(
+        agent.id,
+        result.sessionId,
+        result.stopRequestId,
+      );
+      return;
+    }
+    if (actorToken == null || actorKind == null) {
+      _logger.info(
+        'Stop recovery grants received without a surviving actor session=${result.sessionId}',
+      );
+      return;
+    }
+    final bound = await cache.applyStopRecoveryGrantsAndFlush(
+      agent.id,
+      result.sessionId,
+      stopRequestId: result.stopRequestId,
+      grants: result.grants,
+      actorToken: actorToken,
+      actorKind: actorKind,
+    );
+    if (!bound) {
+      _logger.info(
+        'Stop recovery grants did not match surfaced rows session=${result.sessionId} grants=${result.grants.length}',
+      );
+    }
+    _stopRecoveryClaimIds.remove(result.stopRequestId);
+  }
+
+  /// Metadata-only rows for the files this recovery surfaced, in input order.
+  List<RecoveredDraftAttachment> _surfacedAttachments(
+    StopDraftRecovery recovery,
+    ConversationDraft? draft,
+  ) {
+    final existingIds = {
+      for (final attachment in draft?.recoveredAttachments ?? const [])
+        attachment.attachmentId,
+    };
+    var order = (draft?.recoveredAttachments ?? const []).fold<int>(
+      0,
+      (highest, attachment) =>
+          attachment.order > highest ? attachment.order : highest,
+    );
+    final surfaced = <RecoveredDraftAttachment>[];
+    for (final input in recovery.inputs) {
+      for (final attachment in input.attachments) {
+        order += 1;
+        if (attachment.id.isEmpty || existingIds.contains(attachment.id)) {
+          continue;
+        }
+        surfaced.add(
+          RecoveredDraftAttachment.surfaced(
+            stopRequestId: recovery.stopRequestId,
+            attachmentId: attachment.id,
+            safeName: attachment.safeName,
+            mimeType: attachment.mimeType,
+            kind: attachment.kind,
+            byteSize: attachment.byteSize,
+            order: order,
+          ),
+        );
+      }
+    }
+    return surfaced;
   }
 
   Future<TurnReplayResult> replayTurn({

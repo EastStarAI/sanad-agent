@@ -820,15 +820,23 @@ class MockAgentRunner extends _i1.Mock implements _i23.AgentRunner {
   );
 
   @override
-  void steerEvent(String? text, {String? requestId, DateTime? receivedAt}) =>
-      super.noSuchMethod(
-        Invocation.method(
-          #steerEvent,
-          [text],
-          {#requestId: requestId, #receivedAt: receivedAt},
-        ),
-        returnValueForMissingStub: null,
-      );
+  void steerEvent(
+    String? text, {
+    String? requestId,
+    DateTime? receivedAt,
+    List<String>? attachmentIds = const [],
+  }) => super.noSuchMethod(
+    Invocation.method(
+      #steerEvent,
+      [text],
+      {
+        #requestId: requestId,
+        #receivedAt: receivedAt,
+        #attachmentIds: attachmentIds,
+      },
+    ),
+    returnValueForMissingStub: null,
+  );
 
   @override
   bool cancelBufferedPendingSteer(String? requestId) =>
@@ -1328,6 +1336,20 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
           as bool);
 
   @override
+  void cacheHistoryForTesting(
+    String? sessionId,
+    int? historyRevision,
+    List<_i16.Message>? messages,
+  ) => super.noSuchMethod(
+    Invocation.method(#cacheHistoryForTesting, [
+      sessionId,
+      historyRevision,
+      messages,
+    ]),
+    returnValueForMissingStub: null,
+  );
+
+  @override
   void saveInFlightSnapshot(
     String? sessionId,
     Map<String, dynamic>? snapshot,
@@ -1785,7 +1807,7 @@ class MockTitleService extends _i1.Mock implements _i38.TitleService {
   }
 
   @override
-  _i25.Future<String> generateTitle({
+  _i25.Future<String?> generateTitle({
     required String? sessionId,
     required String? userMessage,
     required String? assistantResponse,
@@ -1800,20 +1822,9 @@ class MockTitleService extends _i1.Mock implements _i38.TitleService {
               #modelOverride: modelOverride,
               #route: route,
             }),
-            returnValue: _i25.Future<String>.value(
-              _i24.dummyValue<String>(
-                this,
-                Invocation.method(#generateTitle, [], {
-                  #sessionId: sessionId,
-                  #userMessage: userMessage,
-                  #assistantResponse: assistantResponse,
-                  #modelOverride: modelOverride,
-                  #route: route,
-                }),
-              ),
-            ),
+            returnValue: _i25.Future<String?>.value(),
           )
-          as _i25.Future<String>);
+          as _i25.Future<String?>);
 
   @override
   _i25.Future<int> recoverPendingTitles() =>

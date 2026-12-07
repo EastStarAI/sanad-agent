@@ -17,6 +17,8 @@ import 'adapters/llm_request_options.dart';
 import '../core/di.dart';
 import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
+import '../evolution/attachments/attachment_recovery_grant.dart';
+import '../evolution/db/message_history_identity.dart';
 import '../evolution/session_manager.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
 import '../evolution/models/pending_steer_record.dart';
@@ -39,6 +41,7 @@ import 'runtime/deferred_tool_result.dart';
 import 'runtime/llm_route_snapshot.dart';
 import 'runtime/response_continuation_coordinator.dart';
 import 'runtime/steer_coordinator.dart' as steer_lib;
+import 'runtime/steer_delivery_coordinator.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
 import 'runtime/thinking_field_rejection.dart';
@@ -63,19 +66,13 @@ import 'runtime/runner_stream_coordinator.dart';
 /// Legacy re-exports so existing imports of the steer constants from
 /// `agent_runner.dart` continue to work without touching call sites.
 export 'runtime/steer_coordinator.dart'
-    show steerMarkerOpen, steerMarkerClose, steerChannelNote;
+    show
+        steerMarkerOpen,
+        steerMarkerClose,
+        steerChannelNote,
+        PendingSteerDeliveryCommit;
 export 'runtime/runner_compaction_orchestrator.dart'
     show CompactionProviderSeed;
-
-class PendingSteerDeliveryCommit {
-  final List<Message> history;
-  final List<PendingSteerRecord> records;
-
-  const PendingSteerDeliveryCommit({
-    required this.history,
-    required this.records,
-  });
-}
 
 class AgentRunner
     implements
@@ -196,6 +193,7 @@ class AgentRunner
   late final ContinuationCheckpointCoordinator _checkpointCoordinator;
   late final ToolExecutionCoordinator _toolExecutionCoordinator;
   late final steer_lib.SteerCoordinator _steerCoordinator;
+  late final SteerDeliveryCoordinator _steerDelivery;
 
   MetricsTracker? _metricsTracker;
   Future<Map<String, dynamic>?>? _contextUsageSnapshotFuture;
@@ -206,7 +204,7 @@ class AgentRunner
   int? _authoritativeGeneration;
   LLMRouteSnapshot? _lastSuccessfulLlmRoute;
   void Function(PendingSteerRecord record)? _onPendingSteerChanged;
-  PendingSteerDeliveryCommit Function(
+  steer_lib.PendingSteerDeliveryCommit Function(
     List<Message> history,
     List<steer_lib.PendingSteerPlacement> placements,
   )?
@@ -333,7 +331,7 @@ class AgentRunner
     required String runId,
     required int generation,
     void Function(PendingSteerRecord record)? onChanged,
-    PendingSteerDeliveryCommit Function(
+    steer_lib.PendingSteerDeliveryCommit Function(
       List<Message> history,
       List<steer_lib.PendingSteerPlacement> placements,
     )?
@@ -534,6 +532,20 @@ class AgentRunner
       deferredToolResultResolver: _deferredToolResultResolver,
     );
     _steerCoordinator = steer_lib.SteerCoordinator(sessionId: sessionId);
+    _steerDelivery = SteerDeliveryCoordinator(
+      sessionId: sessionId,
+      runId: () => _authoritativeRunId,
+      generation: () => _authoritativeGeneration,
+      readHistory: () => history,
+      writeHistory: (value) => history = value,
+      saveHistory: _saveHistory,
+      commitDelivery: () => _onCommitPendingSteerDelivery,
+      notifySteerChanged: (record) => _onPendingSteerChanged?.call(record),
+      saveResumeCheckpoint: () => _checkpointCoordinator.saveCheckpoint(
+        ctx: _checkpointCtx,
+        resumeHistoryLength: history.length,
+      ),
+    );
   }
 
   void _initPlugins() {
@@ -643,6 +655,14 @@ class AgentRunner
               .map((attachment) => attachment.id)
               .toList(),
           persist: (transaction, admitted) {
+            // The committed user message is this request id's durable
+            // acceptance: spend the recovery reservation in the same
+            // transaction, never at admission time.
+            consumeRecoveryReservations(
+              transaction,
+              sessionId: sessionId,
+              requestId: requestId,
+            );
             history[index] = history[index].copyWith(attachments: admitted);
             return sessionManager.saveSessionHistoryInTransaction(
               sessionId,
@@ -948,11 +968,17 @@ class AgentRunner
     _steerCoordinator.steer(text);
   }
 
-  void steerEvent(String text, {String? requestId, DateTime? receivedAt}) {
+  void steerEvent(
+    String text, {
+    String? requestId,
+    DateTime? receivedAt,
+    List<String> attachmentIds = const [],
+  }) {
     _steerCoordinator.steerEvent(
       text,
       requestId: requestId,
       receivedAt: receivedAt,
+      attachmentIds: attachmentIds,
     );
   }
 
@@ -986,61 +1012,7 @@ class AgentRunner
 
   void _commitPendingSteerDelivery(
     List<steer_lib.PendingSteerPlacement> placements,
-  ) {
-    final commit = _onCommitPendingSteerDelivery;
-    if (commit == null) {
-      _saveHistory();
-      for (final placement in placements) {
-        _markPendingSteerDeliveredFallback(placement.steer);
-      }
-      return;
-    }
-    final result = commit(List<Message>.unmodifiable(history), placements);
-    history = List<Message>.from(result.history);
-    for (final record in result.records) {
-      _onPendingSteerChanged?.call(record);
-    }
-  }
-
-  void _markPendingSteerDeliveredFallback(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .markDelivered(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
-
-  void _releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .releaseDeliveryAfterFailure(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
+  ) => _steerDelivery.commit(placements);
 
   bool _claimOwnedAutomaticRetry() {
     if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) {
@@ -1380,16 +1352,20 @@ class AgentRunner
 
     if (_steerCoordinator.hasPendingSteers) {
       _settleProviderRequest();
-      _steerCoordinator.markLastAssistantSupersededBySteer(
+      final delivered = _steerCoordinator.appendPendingSteersAsUserMessages(
         _RunnerSteerCallbacks(this),
       );
-      _steerCoordinator.appendPendingSteersAsUserMessages(
-        _RunnerSteerCallbacks(this),
-      );
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      if (delivered > 0) {
+        _steerCoordinator.markLastAssistantSupersededBySteer(
+          _RunnerSteerCallbacks(this),
+        );
+        return await _getNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          continuation: continuation,
+        );
+      }
+      // A refused attachment steer (no atomic commit owner) stays pending and
+      // must not turn the model's answer into a superseded non-answer.
     }
 
     if (responseMessage.finishReason == LLMFinishReason.incomplete &&
@@ -1990,6 +1966,22 @@ class _RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
   }
 
   @override
+  bool get supportsAttachmentSteerDelivery =>
+      _runner._onCommitPendingSteerDelivery != null &&
+      _runner.attachmentStore != null;
+
+  @override
+  List<UserAttachment> loadPendingSteerAttachments(steer_lib.PendingSteer steer) =>
+      _runner._steerDelivery.loadAttachments(
+        steer: steer,
+        store: _runner.attachmentStore,
+      );
+
+  @override
+  bool isSteerMessageAt(int index) =>
+      MessageHistoryIdentity.isSteer(_runner.history[index]);
+
+  @override
   void addUserMessage(Message message) {
     _runner.history.add(message);
   }
@@ -2021,5 +2013,5 @@ class _RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
 
   @override
   void releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) =>
-      _runner._releasePendingSteerAfterDeliveryFailure(steer);
+      _runner._steerDelivery.releaseAfterFailure(steer);
 }

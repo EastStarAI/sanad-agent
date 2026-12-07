@@ -44,6 +44,7 @@ class ComposerPasteCapture extends StatefulWidget {
     required this.agentSlice,
     required this.capabilities,
     required this.child,
+    required this.isLocalTransport,
     this.readClipboard,
   });
 
@@ -53,6 +54,11 @@ class ComposerPasteCapture extends StatefulWidget {
   final Capability capabilities;
   final Widget child;
   final Future<ClipboardReader?> Function()? readClipboard;
+
+  /// Whether the composer's connection is the local gateway. The final send
+  /// guard stays authoritative; this only keeps a hosted paste from being
+  /// consumed before admission can refuse it.
+  final bool isLocalTransport;
 
   /// The conversation this composer shows; a paste completes into its draft.
   final String? sessionId;
@@ -121,6 +127,21 @@ class _ComposerPasteCaptureState extends State<ComposerPasteCapture> {
         return;
       }
 
+      final refusal = ComposerInputRouter.recoveredIngressRefusal(
+        hasRecoveredFiles:
+            maybeInputCubit(context)?.state.recoveredAttachments.isNotEmpty ?? false,
+        isLocalTransport: widget.isLocalTransport,
+      );
+      if (refusal != null) {
+        // The file is refused before it is read, but the clipboard text still
+        // lands in the composer so the paste is never silently consumed.
+        maybeInputCubit(context)?.setAttachmentError(refusal);
+        if (!await _insertSnapshotText(reader)) {
+          _fallbackTextPaste();
+        }
+        return;
+      }
+
       final items = <ComposerRoutableItem>[];
       final seenPaths = <String>{};
       var unreadable = 0;
@@ -156,6 +177,7 @@ class _ComposerPasteCaptureState extends State<ComposerPasteCapture> {
           activeAgent: widget.agentSlice.activeAgent,
           capability: widget.capabilities,
           source: DraftAttachmentSource.paste,
+          isLocalTransport: widget.isLocalTransport,
           draftScope: draftScope,
         );
         if (unreadable > 0) {

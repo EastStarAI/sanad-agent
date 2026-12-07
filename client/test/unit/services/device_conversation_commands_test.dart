@@ -16,6 +16,8 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../mocks/mock_socket_service.dart';
@@ -2229,6 +2231,342 @@ void main() {
       'allowed': true,
       'scope': 'once',
       'secret_values': {'DEMO_TOKEN': ' dummy value '},
+    });
+  });
+
+  group('recovered file re-admission', () {
+    late FakeSanadSocketService localSocket;
+    late SocketConversationCommandGateway localGateway;
+    late DeviceConversationStore localStore;
+    late ConversationCommands localCommands;
+
+    RecoveredDraftAttachment row({
+      required String id,
+      String grant = 'grant-1',
+      String actor = 'owner-1',
+      RecoveredAttachmentActor kind = RecoveredAttachmentActor.owner,
+      required int order,
+    }) => RecoveredDraftAttachment(
+      stopRequestId: 'stop-1',
+      grantId: grant,
+      actorToken: actor,
+      actorKind: kind,
+      attachmentId: id,
+      safeName: '$id.pdf',
+      mimeType: 'application/pdf',
+      kind: 'file',
+      byteSize: 100,
+      order: order,
+    );
+
+    Map<String, dynamic> bytesEntry(String name) => {
+      'name': name,
+      'size_bytes': 1,
+      'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'data_base64': 'AA==',
+    };
+
+    setUp(() {
+      localSocket = FakeSanadSocketService(isLocalTransport: true)..setConnected(true);
+      localGateway = SocketConversationCommandGateway(
+        config: DeviceConfig(id: 'agent-1', name: 'SanadAgent'),
+        controller: localSocket,
+      );
+      localStore = DeviceConversationStore();
+      localCommands = ConversationCommands(
+        gateway: localGateway,
+        conversationStore: localStore,
+        mapper: UnifiedDeviceMapper(),
+      );
+    });
+
+    tearDown(() {
+      localGateway.dispose();
+      localStore.dispose();
+      localSocket.dispose();
+    });
+
+    Future<void> answerAdmission(
+      Map<String, dynamic> admitPayload,
+      List<String> attachmentIds, {
+      String outcome = 'accepted',
+      bool disconnectAfter = false,
+    }) async {
+      final requestId = admitPayload['request_id'] as String;
+      localSocket.debugEmitEvent({
+        'event': 'attachment.admission_result',
+        'device_id': 'agent-1',
+        'request_id': requestId,
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': requestId,
+          'outcome': outcome,
+          if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+        },
+      }, route: true);
+      if (disconnectAfter) localSocket.setConnected(false);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('sends restored files first as one recovery entry with their actor', () async {
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: [bytesEntry('new.txt')],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final admit = localSocket.capturedCommands.single;
+      expect(admit['command'], 'attachment.admit');
+      final payload = admit['payload'] as Map<String, dynamic>;
+      expect(payload['attachments'], [
+        {
+          'recovery': {'grant_id': 'grant-1'},
+          'attachment_ids': ['att-1'],
+        },
+        bytesEntry('new.txt'),
+      ]);
+      expect(
+        payload['recovery_owner_token'],
+        'owner-1',
+        reason: 'the same actor that acknowledged the stop must admit the file',
+      );
+      expect(payload.containsKey('claimant_id'), isFalse);
+
+      await answerAdmission(payload, ['att-1', 'att-local']);
+      final requestId = await send;
+
+      expect(requestId, payload['request_id']);
+      final think = localSocket.capturedCommands.last;
+      expect(think['command'], 'think');
+      expect((think['payload'] as Map)['attachment_ids'], ['att-1', 'att-local']);
+    });
+
+    test('reports the admitted ids in wire order after the count check', () async {
+      List<String>? admitted;
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: [bytesEntry('new.txt')],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+        onAdmittedAttachmentIds: (ids) => admitted = ids,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      await answerAdmission(payload, ['att-1', 'att-local']);
+      await send;
+
+      expect(
+        admitted,
+        ['att-1', 'att-local'],
+        reason: 'restored ids first, then the composer byte files in order',
+      );
+    });
+
+    test('never reports ids when the daemon count does not match', () async {
+      List<String>? admitted;
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: [bytesEntry('new.txt')],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+        onAdmittedAttachmentIds: (ids) => admitted = ids,
+      );
+      final rejection = expectLater(send, throwsA(isA<AttachmentAdmissionException>()));
+      await Future<void>.delayed(Duration.zero);
+
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      await answerAdmission(payload, ['att-1']);
+      await rejection;
+      expect(admitted, isNull, reason: 'identity is never guessed from a partial reply');
+    });
+
+    test('partial removal admits only the kept ids of the grant', () async {
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: const [],
+        recoveredAttachments: [
+          row(id: 'att-1', order: 1),
+          row(id: 'att-3', order: 3),
+        ],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      expect(payload['attachments'], [
+        {
+          'recovery': {'grant_id': 'grant-1'},
+          'attachment_ids': ['att-1', 'att-3'],
+        },
+      ]);
+
+      await answerAdmission(payload, ['att-1', 'att-3']);
+      await send;
+    });
+
+    test('a draft mixing two acknowledged stops is refused before any command', () async {
+      await expectLater(
+        localCommands.sendMessageWithAttachments(
+          'again',
+          sessionId: 'session-1',
+          attachments: const [],
+          recoveredAttachments: [
+            row(id: 'att-1', order: 1),
+            row(id: 'att-2', actor: 'owner-2', order: 2),
+          ],
+        ),
+        throwsA(
+          isA<AttachmentAdmissionException>().having(
+            (error) => error.code,
+            'code',
+            'recovery_actor_conflict',
+          ),
+        ),
+      );
+      expect(localSocket.capturedCommands, isEmpty);
+    });
+
+    test('a daemon refusal keeps its own outcome code and sends no turn', () async {
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: const [],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+      );
+      final refusal = expectLater(
+        send,
+        throwsA(
+          isA<AttachmentAdmissionException>().having(
+            (error) => error.code,
+            'code',
+            'recovery_grant_expired',
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+
+      await answerAdmission(payload, const [], outcome: 'recovery_grant_expired');
+      await refusal;
+
+      expect(
+        localSocket.capturedCommands.where((command) => command['command'] == 'think'),
+        isEmpty,
+      );
+    });
+
+    test('a hosted connection re-admits restored files over the command channel', () async {
+      final send = commands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: const [],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // The daemon already owns the bytes: no relay upload is attempted, and
+      // the recovery entry rides the same authenticated command envelope that
+      // carries `think` and the recovery acknowledgement.
+      expect(socket.capturedHostedAttachments, isNull);
+      final command = socket.capturedCommands.single;
+      expect(command['command'], 'attachment.admit');
+      final payload = command['payload'] as Map<String, dynamic>;
+      expect(payload['recovery_owner_token'], 'owner-1');
+      final entries = payload['attachments'] as List;
+      expect(entries.single, {
+        'recovery': {'grant_id': 'grant-1'},
+        'attachment_ids': ['att-1'],
+      });
+
+      final requestId = payload['request_id'] as String;
+      socket.debugEmitEvent({
+        'event': 'attachment.admission_result',
+        'device_id': 'agent-1',
+        'request_id': requestId,
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': requestId,
+          'outcome': 'accepted',
+          'attachment_ids': ['att-1'],
+        },
+      }, route: true);
+      await send;
+      expect(
+        socket.capturedCommands.where((c) => c['command'] == 'think'),
+        hasLength(1),
+      );
+    });
+
+    test('a hosted mixed submit is refused without uploading or dropping files', () async {
+      await expectLater(
+        commands.sendMessageWithAttachments(
+          'again',
+          sessionId: 'session-1',
+          attachments: [bytesEntry('new.txt')],
+          recoveredAttachments: [row(id: 'att-1', order: 1)],
+        ),
+        throwsA(
+          isA<AttachmentAdmissionException>().having(
+            (error) => error.code,
+            'code',
+            'recovery_hosted_mixed_unsupported',
+          ),
+        ),
+      );
+      expect(socket.capturedHostedAttachments, isNull);
+      expect(socket.capturedCommands, isEmpty);
+    });
+
+    test('a non-restorable row is refused instead of being silently dropped', () async {
+      await expectLater(
+        localCommands.sendMessageWithAttachments(
+          'again',
+          sessionId: 'session-1',
+          attachments: [bytesEntry('new.txt')],
+          recoveredAttachments: [row(id: 'att-1', grant: '', order: 1)],
+        ),
+        throwsA(
+          isA<AttachmentAdmissionException>().having(
+            (error) => error.code,
+            'code',
+            'recovery_not_restored',
+          ),
+        ),
+      );
+      expect(localSocket.capturedCommands, isEmpty);
+    });
+
+    test('a turn that cannot be sent after admission never reports a request id', () async {
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: const [],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+      );
+      final failure = expectLater(
+        send,
+        throwsA(
+          isA<AttachmentAdmissionException>().having(
+            (error) => error.code,
+            'code',
+            'attachment_turn_not_sent',
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+
+      await answerAdmission(payload, ['att-1'], disconnectAfter: true);
+      await failure;
+
+      expect(
+        localSocket.capturedCommands.where((command) => command['command'] == 'think'),
+        isEmpty,
+        reason: 'no turn was emitted, so no acceptance can ever clear the draft',
+      );
     });
   });
 }

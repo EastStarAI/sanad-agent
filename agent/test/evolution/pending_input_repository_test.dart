@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
@@ -7,13 +11,40 @@ import 'package:test/test.dart';
 void main() {
   late AgentStateDatabase state;
   late PersistedRuntimeStateRepository runtime;
+  late Directory tempDir;
+  late AttachmentStore attachments;
 
-  setUp(() {
+  Future<void> setUpStore() async {
+    tempDir = Directory.systemTemp.createTempSync('recovery_attachments_');
+    attachments = AttachmentStore(state, stateHome: tempDir.path);
+    await attachments.initialize();
+  }
+
+  setUp(() async {
     state = AgentStateDatabase.inMemory();
     runtime = PersistedRuntimeStateRepository(state.db);
+    await setUpStore();
   });
 
-  tearDown(() => state.dispose());
+  tearDown(() {
+    state.dispose();
+    if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+  });
+
+  Future<void> stage(String sessionId, String admissionId, String name) async {
+    final bytes = List<int>.generate(8, (i) => i);
+    final upload = await attachments.create(
+      fileName: name,
+      expectedSize: bytes.length,
+      expectedSha256: sha256.convert(bytes).toString(),
+    );
+    await attachments.write(upload, bytes);
+    await attachments.commit(
+      upload,
+      sessionId: sessionId,
+      admissionId: admissionId,
+    );
+  }
 
   void seedSession(String sessionId) {
     state.db.execute(
@@ -258,6 +289,90 @@ void main() {
         isTrue,
       );
       expect(runtime.pendingInputs.findStopOutcome('stop-1')!.items, isEmpty);
+    },
+  );
+
+  test(
+    'stop recovery carries the still-staged files of pending and queued input',
+    () async {
+      seedSession('session-stop-files');
+      await stage('session-stop-files', 'pending-a', 'sketch.png');
+      await stage('session-stop-files', 'pending-a', 'notes.pdf');
+      await stage('session-stop-files', 'queued-c', 'queued.png');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-files',
+        requestId: 'pending-a',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'A',
+        receivedAt: DateTime.utc(2026, 7, 15, 8),
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-c',
+        sessionId: 'session-stop-files',
+        requestId: 'queued-c',
+        payload: const {'message': 'C'},
+      );
+
+      final outcome = runtime.executionState.captureStopRecovery(
+        sessionId: 'session-stop-files',
+        stopRequestId: 'stop-files',
+        recoveryOwnerToken: 'owner-files',
+      );
+
+      expect(outcome.items.map((item) => item.text), ['A', 'C']);
+      expect(
+        outcome.items.first.attachments.map((item) => item.safeName),
+        ['sketch.png', 'notes.pdf'],
+      );
+      expect(
+        outcome.items[1].attachments.single.safeName,
+        'queued.png',
+      );
+      final payloadItems = outcome.toPayload()['items'] as List;
+      expect(
+        (payloadItems.first as Map)['attachments'],
+        hasLength(2),
+        reason: 'the additive payload carries file metadata, never bytes',
+      );
+    },
+  );
+
+  test(
+    'restart recovery exposes staged files once and the claim reveals them',
+    () async {
+      seedSession('session-restart-files');
+      await stage('session-restart-files', 'pending-restart', 'restart.png');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-restart-files',
+        requestId: 'pending-restart',
+        runId: 'run-restart',
+        generation: 2,
+        text: 'recover my file',
+        receivedAt: DateTime.utc(2026, 7, 15, 13),
+      );
+
+      final outcomes = runtime.pendingInputs.reconcileAfterRestart();
+      expect(outcomes, hasLength(1));
+      final recovery = outcomes.single;
+      expect(recovery.items.single.attachments.single.safeName, 'restart.png');
+      expect(
+        recovery.toPayload()['items'],
+        isEmpty,
+        reason: 'an unclaimed restart outcome must not expose text or files',
+      );
+      expect(runtime.pendingInputs.reconcileAfterRestart(), isEmpty);
+
+      final claimed = runtime.pendingInputs.claimStopOutcome(
+        sessionId: 'session-restart-files',
+        stopRequestId: recovery.stopRequestId,
+        claimantId: 'client-1',
+      );
+      expect(claimed, isNotNull);
+      expect(
+        (claimed!.toPayload()['items'] as List).single['attachments'].single['safe_name'],
+        'restart.png',
+      );
     },
   );
 

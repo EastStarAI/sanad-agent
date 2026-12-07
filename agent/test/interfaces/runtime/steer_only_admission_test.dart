@@ -14,6 +14,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
@@ -35,6 +36,8 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -89,6 +92,45 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
       const [];
 }
 
+class _GateAdapter implements LLMAdapter {
+  final Completer<void> started = Completer<void>();
+  final Completer<void> release = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<AgentResponse> generateResponse(
+    List<dynamic> history, {
+    List<dynamic>? tools,
+    String? modelOverride,
+    LLMRequestOptions options = const LLMRequestOptions(),
+  }) async {
+    calls++;
+    if (calls == 1) {
+      started.complete();
+      await release.future;
+    }
+    return AgentResponse(
+      message: Message(role: MessageRole.assistant, content: 'ok'),
+    );
+  }
+
+  @override
+  Stream<AgentResponse> generateStream(
+    List<dynamic> history, {
+    List<dynamic>? tools,
+    String? modelOverride,
+    LLMRequestOptions options = const LLMRequestOptions(),
+  }) async* {
+    yield await generateResponse(history, options: options);
+  }
+
+  @override
+  Future<int> getContextLimit([String? modelOverride]) async => 4096;
+
+  @override
+  Future<List<ModelOption>> getAvailableModels() async => const [];
+}
+
 void main() {
   const providerId = 'inst-steer-only';
   const modelId = 'steer-only-model';
@@ -99,6 +141,7 @@ void main() {
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
   late _RecordingAdapter adapter;
+  late AgentRunner? lastRunner;
   late SessionRunOrchestrator orchestrator;
   late List<GatewayResponse> responses;
   late StreamSubscription<GatewayResponse> responseSub;
@@ -156,12 +199,16 @@ void main() {
 
     adapter = _RecordingAdapter();
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
-      (runnerSessionId, _) => AgentRunner(
-        adapter,
-        ToolsRegistry(),
-        sessions,
-        existingSessionId: runnerSessionId,
-      ),
+      (runnerSessionId, _) {
+        final runner = AgentRunner(
+          adapter,
+          ToolsRegistry(),
+          sessions,
+          existingSessionId: runnerSessionId,
+        );
+        lastRunner = runner;
+        return runner;
+      },
     );
     orchestrator = SessionRunOrchestrator();
     getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
@@ -197,12 +244,14 @@ void main() {
   AgentTurnRequest turnRequest(
     String requestId, {
     String message = 'Add an audit trail',
+    Map<String, dynamic> metadata = const {},
   }) => AgentTurnRequest(
     sessionId: sessionId,
     message: message,
     providerInstanceId: providerId,
     model: modelId,
     requestId: requestId,
+    metadata: metadata,
   );
 
   GatewayEvent steer(
@@ -442,5 +491,118 @@ void main() {
     );
     expect(adapter.calls, 0);
     expect(runtime.findActiveWorkItem(sessionId), isNull);
+  });
+
+  test('a think-with-attachments classified as steer delivers its ids to the row',
+      () async {
+    final gate = _GateAdapter();
+    getIt.registerFactoryParam<AgentRunner, String?, dynamic>((id, _) {
+      final runner = AgentRunner(
+        gate,
+        ToolsRegistry(),
+        sessions,
+        existingSessionId: id,
+      );
+      lastRunner = runner;
+      return runner;
+    });
+    final store = AttachmentStore(state, stateHome: tempDir.path);
+    await store.initialize();
+    getIt.registerSingleton<AttachmentStore>(store);
+
+    final bytes = Uint8List.fromList(List<int>.generate(32, (i) => i));
+    final upload = await store.create(
+      fileName: 'steer.png',
+      expectedSize: bytes.length,
+      expectedSha256: sha256.convert(bytes).toString(),
+    );
+    await store.write(upload, bytes);
+    final attachment = await store.commit(
+      upload,
+      sessionId: sessionId,
+      admissionId: 'req-attached-steer',
+    );
+
+    unawaited(
+      orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'cli_client',
+          message: Message(role: MessageRole.user, content: 'Start'),
+          runId: 'req-root-turn',
+          turnRequest: turnRequest('req-root-turn', message: 'Start'),
+          metadata: const {
+            'command': 'think',
+            'payload': {
+              'session_id': sessionId,
+              'request_id': 'req-root-turn',
+            },
+          },
+        ),
+      ),
+    );
+    for (var i = 0; i < 400 && !gate.started.isCompleted; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      gate.started.isCompleted,
+      isTrue,
+      reason:
+          'root turn events: ${responses.map((r) => r.message.content).toList()}',
+    );
+
+    await orchestrator.handleEvent(
+      GatewayEvent(
+        sessionId: sessionId,
+        platformId: 'cli_client',
+        message: Message(role: MessageRole.user, content: 'Use the sketch'),
+        runId: 'req-attached-steer',
+        turnRequest: turnRequest(
+          'req-attached-steer',
+          message: 'Use the sketch',
+          metadata: {
+            'attachment_ids': [attachment.id],
+          },
+        ),
+        metadata: const {
+          'command': 'think',
+          'payload': {
+            'session_id': sessionId,
+            'request_id': 'req-attached-steer',
+          },
+        },
+      ),
+    );
+    await settle();
+
+    expect(classifications('req-attached-steer'), ['steer']);
+    final buffered = lastRunner!.steerCoordinator.snapshot();
+    expect(buffered, hasLength(1));
+    expect(buffered.single.requestId, 'req-attached-steer');
+    expect(
+      buffered.single.attachmentIds,
+      [attachment.id],
+      reason: 'the orchestrator must pass the admitted attachment ids intact',
+    );
+
+    gate.release.complete();
+    for (var i = 0; i < 200 && orchestrator.isSessionBusy(sessionId); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await settle();
+
+    final row = sessions
+        .getMessages(sessionId)
+        .singleWhere((message) => message.metadata?['request_id'] == 'req-attached-steer');
+    expect(row.role, MessageRole.user);
+    expect(row.attachments, hasLength(1));
+    expect(row.attachments.single.id, attachment.id);
+    final claim = state.db.select(
+      'SELECT status, message_id FROM user_attachments '
+      'WHERE attachment_id = ?',
+      [attachment.id],
+    ).single;
+    expect(claim['status'], 'attached');
+    expect(claim['message_id'], isNotNull);
   });
 }

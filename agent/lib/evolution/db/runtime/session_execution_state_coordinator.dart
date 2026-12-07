@@ -10,6 +10,7 @@ import '../../models/pending_steer_record.dart';
 import '../../models/stop_recovery_outcome.dart';
 import '../session_history_revision_repository.dart';
 import '../agent_state_database.dart';
+import 'stop_recovery_items.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
@@ -164,32 +165,12 @@ class SessionExecutionStateCoordinator {
         transaction: tx,
       );
       final queued = _workItems.findQueuedWorkItems(sessionId);
-      final items = <StopRecoveryItem>[
-        ...pending.map(
-          (record) => StopRecoveryItem(
-            requestId: record.requestId,
-            source: 'pending_steer',
-            text: record.text,
-            receivedAt: record.receivedAt,
-          ),
-        ),
-        ...queued
-            .where((item) => item.requestId != null)
-            .map(
-              (item) => StopRecoveryItem(
-                requestId: item.requestId!,
-                source: 'queued',
-                text: item.payload['message']?.toString() ?? '',
-                receivedAt:
-                    DateTime.tryParse(
-                      item.payload['eventMetadata']?['payload']?['received_at']
-                              ?.toString() ??
-                          '',
-                    )?.toUtc() ??
-                    item.createdAt.toUtc(),
-              ),
-            ),
-      ];
+      final items = buildStopRecoveryItems(
+        db: tx.db,
+        sessionId: sessionId,
+        pending: pending,
+        queued: queued,
+      );
       _workItems.cancelWorkItems(
         queued.map((item) => item.workItemId),
         transaction: tx,

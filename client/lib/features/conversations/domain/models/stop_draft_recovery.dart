@@ -1,22 +1,46 @@
 import 'package:equatable/equatable.dart';
 
+import 'recovered_attachment.dart';
+
 class RecoveredInput extends Equatable {
   final String requestId;
   final String source;
   final String text;
   final DateTime? receivedAt;
+  final List<RecoveredAttachment> attachments;
 
-  const RecoveredInput({required this.requestId, required this.source, required this.text, required this.receivedAt});
+  const RecoveredInput({
+    required this.requestId,
+    required this.source,
+    required this.text,
+    required this.receivedAt,
+    this.attachments = const [],
+  });
 
   factory RecoveredInput.fromJson(Map<String, dynamic> json) => RecoveredInput(
     requestId: json['request_id']?.toString() ?? '',
     source: json['source']?.toString() ?? '',
     text: json['text']?.toString() ?? '',
     receivedAt: DateTime.tryParse(json['received_at']?.toString() ?? ''),
+    attachments: (json['attachments'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (row) => RecoveredAttachment.fromJson(
+            Map<String, dynamic>.from(row),
+          ),
+        )
+        .where((attachment) => attachment.id.isNotEmpty)
+        .toList(growable: false),
   );
 
   @override
-  List<Object?> get props => [requestId, source, text, receivedAt];
+  List<Object?> get props => [
+    requestId,
+    source,
+    text,
+    receivedAt,
+    attachments,
+  ];
 }
 
 class StopDraftRecovery extends Equatable {

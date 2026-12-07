@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import 'recovered_draft_attachment.dart';
+
 /// A persisted draft for one conversation identity.
 ///
 /// Drafts are keyed differently for existing sessions vs the New Conversation
@@ -32,6 +34,12 @@ class ConversationDraft extends Equatable {
   final Map<String, String> stopRecoveryClaimIds;
   final Map<String, String> stopRecoveryOwnerTokens;
 
+  /// Metadata-only files restored with Stop draft recovery.
+  ///
+  /// They stay in the draft until the user removes them or a submit is
+  /// accepted; no other code path may silently drop them.
+  final List<RecoveredDraftAttachment> recoveredAttachments;
+
   /// Wall-clock time of the last edit; used for tie-breaking and flush order.
   final DateTime updatedAt;
 
@@ -47,6 +55,7 @@ class ConversationDraft extends Equatable {
     this.pendingStopRecoveryIds = const {},
     this.stopRecoveryClaimIds = const {},
     this.stopRecoveryOwnerTokens = const {},
+    this.recoveredAttachments = const [],
     required this.updatedAt,
   });
 
@@ -62,6 +71,7 @@ class ConversationDraft extends Equatable {
     pendingStopRecoveryIds: const {},
     stopRecoveryClaimIds: const {},
     stopRecoveryOwnerTokens: const {},
+    recoveredAttachments: const [],
     updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
   );
 
@@ -71,6 +81,19 @@ class ConversationDraft extends Equatable {
       providerId?.trim().isNotEmpty == true && model?.trim().isNotEmpty == true;
 
   bool get hasCompleteRoute => isCompleteRoute(providerId, model);
+
+  /// Whether a Stop or restart recovery is recorded for this draft but has not
+  /// been projected into it yet.
+  ///
+  /// A pending marker covers a Stop this Client dispatched; a claim marker
+  /// covers a restart outcome whose atomic claim is still in flight. Once the
+  /// recovery is projected, its pending marker is gone and its claim counts as
+  /// projected, so the ordinary surfaced-row guards take over.
+  bool get hasUnprojectedStopRecovery =>
+      pendingStopRecoveryIds.isNotEmpty ||
+      stopRecoveryClaimIds.keys.any(
+        (stopRequestId) => !appliedStopRecoveryIds.contains(stopRequestId),
+      );
 
   bool get isEmpty =>
       text.trim().isEmpty &&
@@ -83,7 +106,8 @@ class ConversationDraft extends Equatable {
       appliedStopRecoveryIds.isEmpty &&
       pendingStopRecoveryIds.isEmpty &&
       stopRecoveryClaimIds.isEmpty &&
-      stopRecoveryOwnerTokens.isEmpty;
+      stopRecoveryOwnerTokens.isEmpty &&
+      recoveredAttachments.isEmpty;
 
   ConversationDraft copyWith({
     String? text,
@@ -104,6 +128,7 @@ class ConversationDraft extends Equatable {
     Set<String>? pendingStopRecoveryIds,
     Map<String, String>? stopRecoveryClaimIds,
     Map<String, String>? stopRecoveryOwnerTokens,
+    List<RecoveredDraftAttachment>? recoveredAttachments,
   }) {
     return ConversationDraft(
       text: text ?? this.text,
@@ -117,6 +142,7 @@ class ConversationDraft extends Equatable {
       pendingStopRecoveryIds: pendingStopRecoveryIds ?? this.pendingStopRecoveryIds,
       stopRecoveryClaimIds: stopRecoveryClaimIds ?? this.stopRecoveryClaimIds,
       stopRecoveryOwnerTokens: stopRecoveryOwnerTokens ?? this.stopRecoveryOwnerTokens,
+      recoveredAttachments: recoveredAttachments ?? this.recoveredAttachments,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -134,6 +160,7 @@ class ConversationDraft extends Equatable {
     pendingStopRecoveryIds,
     stopRecoveryClaimIds,
     stopRecoveryOwnerTokens,
+    recoveredAttachments,
     updatedAt,
   ];
 }

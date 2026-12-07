@@ -20,6 +20,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/full_access_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart';
@@ -483,21 +484,20 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     if (sessionId != null && sessionId.isNotEmpty) {
       final existing = repo.sessionDraft(deviceId, sessionId);
+      // Reuse the persisted draft so recovery fields (surfaced files, grants,
+      // the actor that earned them, applied stop ids) survive every keystroke.
       repo.setSessionDraft(
         deviceId,
         sessionId,
-        ConversationDraft(
+        (existing ?? ConversationDraft.empty()).copyWith(
           text: text,
-          workspaceId: existing?.workspaceId,
-          providerId: preserveBoundContext
-              ? existing?.providerId
-              : inputState.nextMessageProviderId ?? existing?.providerId,
-          model: preserveBoundContext ? existing?.model : inputState.nextMessageModel ?? existing?.model,
+          providerId: preserveBoundContext ? null : inputState.nextMessageProviderId,
+          model: preserveBoundContext ? null : inputState.nextMessageModel,
           thinkingMode: preserveBoundContext
-              ? existing?.thinkingMode
-              : _inputCubit.explicitNextMessageThinkingMode ?? existing?.thinkingMode,
-          permissionMode: preserveBoundContext ? existing?.permissionMode : inputState.permissionMode.name,
-          pendingRequestId: null,
+              ? null
+              : _inputCubit.explicitNextMessageThinkingMode,
+          permissionMode: preserveBoundContext ? null : inputState.permissionMode.name,
+          clearPendingRequest: true,
           updatedAt: DateTime.now().toUtc(),
         ),
       );
@@ -834,6 +834,15 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         final deviceState = context.read<DeviceCubit>().state;
         final activeAgent = deviceState is DeviceActive ? deviceState.activeAgent : null;
         final capabilities = context.read<DeviceCapabilitiesCubit>().state.getForAgent(activeAgent?.id ?? '');
+        final refusal = ComposerInputRouter.recoveredIngressRefusal(
+          hasRecoveredFiles: _inputCubit.state.recoveredAttachments.isNotEmpty,
+          isLocalTransport: composerIsLocalTransport(context, activeAgent),
+        );
+        if (refusal != null) {
+          _inputCubit.setAttachmentError(refusal);
+          _chatFocusNode.requestFocus();
+          return;
+        }
         await ComposerInputRouter.routeItems(
           items: items,
           controller: _chatController,
@@ -841,6 +850,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
           activeAgent: activeAgent,
           capability: capabilities,
           source: DraftAttachmentSource.drop,
+          isLocalTransport: composerIsLocalTransport(context, activeAgent),
           draftScope: ConversationInputCubit.draftScopeKey(deviceId: activeAgent?.id, sessionId: widget.sessionId),
         );
         _chatFocusNode.requestFocus();

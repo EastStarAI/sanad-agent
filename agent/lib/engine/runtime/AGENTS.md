@@ -58,7 +58,10 @@ This contract applies to `agent/lib/engine/runtime/`.
 ## Steering
 - `SteerCoordinator` reserves and tracks steer text by raw request id and receipt order.
 - Only durably reserved steer enters history.
-- Tool-batch steer is inserted after the complete batch and before the next model invocation.
+- Steer insertion is one FIFO buffer: an attachment-bearing head drains the whole buffer as ordered user rows after the complete batch, while a text-only prefix may keep the marker channel.
+- Tool-batch steer is inserted after the complete batch and before the next model invocation; an attachment steer never becomes marker text and a pre-API drain never overtakes a delivered row.
+- A delivered row claims its admitted attachments in the same transaction as history persistence and steer completion; an inconsistent claim hard-fails and rolls the transaction back.
+- Advance the durable resume checkpoint over a delivered row synchronously at the delivery site.
 - Late terminal-response steer supersedes pre-steer terminal content and continues within the same active run.
 - Failed persistence rolls back volatile mutation and releases reservation without losing text.
 - Never log pending steer text or internal model-only steer markers.

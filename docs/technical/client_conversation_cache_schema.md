@@ -232,6 +232,8 @@ that direction, and session activation resets both.
   client that claimed daemon-restart recovery can recognize its own
   `claimed_by` response after a client restart. Claim ids are metadata, not
   recovered user text, and are removed after successful apply/acknowledgement.
+  Restored file metadata and its bound grant/actor are persisted beside them as
+  described in §10.1.
 - No tokens, credentials, or raw transport payloads are stored.
 
 ## 8. Logout / Cleanup Boundary
@@ -258,6 +260,9 @@ that direction, and session activation resets both.
 - `markSessionDraftAwaitingAcceptance`, `markNewConversationDraftAwaitingAcceptance`
 - `prependRecoveredSessionDraft` and Stop-recovery acknowledgement correlation
   keyed by `deviceId + sessionId + stopRequestId`
+- `applyStopRecoveryGrants`, `clearStopRecoveryAuthority`, and
+  `removeRecoveredAttachment` for the metadata-only rows of §10.1; the
+  `…AndFlush` variants are what the acknowledgement path awaits
 
 ## 10. Pending input projection boundary (Task 36)
 
@@ -299,6 +304,27 @@ matches either its live claim map or the draft's persisted
 `stopRecoveryClaimIds` entry. A losing client never sees or applies the text.
 The winning client clears its claim metadata only after draft persistence and
 recovery acknowledgement succeed.
+
+### 10.1 Restored attachment metadata (Task 513 G5)
+
+A draft persists one metadata-only row per surfaced attachment in
+`recoveredAttachments`, ordered by `order`. Each row keeps `stopRequestId`,
+`attachmentId`, `safeName`, `mimeType`, `kind`, `byteSize`, and — once the
+daemon answers — `grantId` and the bound actor (`actorToken` plus `actorKind`,
+either `owner` for `recovery_owner_token` or `claim` for the claimant id). No
+bytes, paths, or handles are stored, so a row survives a client restart without
+a local file.
+
+The ack result is applied only when the draft recorded the same
+`stopRequestId` and still carries its owner token or claim id. The write that
+stores grants is atomic with retiring `pendingStopRecoveryIds`,
+`stopRecoveryOwnerTokens`, and `stopRecoveryClaimIds`, and it links a grant to
+every surviving un-granted row it surfaced for that stop: a granted id that
+never surfaced, or whose row was removed while the answer was in flight, is
+ignored and never revived. Rows without a
+grant decode and re-encode unchanged, so a client that never receives an ack
+result (an older daemon) keeps the files visible as not restored instead of
+losing them. Malformed rows are dropped individually on decode.
 
 ## 11. Compaction lifecycle projection (Plan 53)
 

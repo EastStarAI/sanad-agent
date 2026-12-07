@@ -11,6 +11,8 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/workspace_control.dart';
@@ -1220,6 +1222,197 @@ void main() {
       expect(cancelErrors, isNotEmpty);
     });
   });
+
+  group('cloud attachment admission ingress', () {
+    late AgentStateDatabase state;
+    late AttachmentStore store;
+    late Directory attachmentHome;
+
+    setUp(() async {
+      state = AgentStateDatabase.inMemory();
+      attachmentHome = await Directory.systemTemp.createTemp(
+        'sanad-hosted-ingress-',
+      );
+      store = AttachmentStore(state, stateHome: attachmentHome.path);
+      await store.initialize();
+      getIt.registerSingleton<AttachmentStore>(store);
+      state.db.execute(
+        'INSERT INTO sessions (session_id, model, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?)',
+        ['sess-123', 'test-model', '2026-07-15', '2026-07-15'],
+      );
+    });
+
+    tearDown(() async {
+      if (getIt.isRegistered<AttachmentStore>()) {
+        getIt.unregister<AttachmentStore>();
+      }
+      state.dispose();
+      if (attachmentHome.existsSync()) {
+        attachmentHome.deleteSync(recursive: true);
+      }
+    });
+
+    test('refuses a recovery entry aimed at another cloud device', () async {
+      await socket.trigger('execute_command', {
+        'command': 'attachment.admit',
+        'device_id': 'other-device',
+        'request_id': 'req-admit-wrong-device',
+        'payload': {
+          'request_id': 'req-admit-wrong-device',
+          'session_id': 'sess-123',
+          'recovery_owner_token': 'owner-token',
+          'attachments': [
+            {
+              'recovery': {'grant_id': 'grant-1'},
+              'attachment_ids': ['att-1'],
+            },
+          ],
+        },
+      });
+
+      _expectDisabledError(
+        socket.emittedEvents,
+        requestId: 'req-admit-wrong-device',
+        code: DeviceControlErrorCodes.wrongDevice,
+      );
+      expect(runtimeBridge.registeredSessionCount, 0);
+      expect(
+        state.db.select('SELECT grant_id FROM attachment_recovery_grants'),
+        isEmpty,
+        reason: 'the ingress guard runs before any handler work',
+      );
+    });
+
+    test('dispatches a same-device recovery entry into the shared handler',
+        () async {
+      await socket.trigger('execute_command', {
+        'command': 'attachment.admit',
+        'device_id': 'test-device-id',
+        'request_id': 'req-admit-same-device',
+        'payload': {
+          'request_id': 'req-admit-same-device',
+          'session_id': 'sess-123',
+          'recovery_owner_token': 'owner-token',
+          'attachments': [
+            {
+              'recovery': {'grant_id': 'missing-grant'},
+              'attachment_ids': ['att-1'],
+            },
+          ],
+        },
+      });
+
+      final admissionResult = socket.emittedEvents
+          .map((entry) => entry['data'])
+          .whereType<Map<String, dynamic>>()
+          .where((data) => data['event'] == 'attachment.admission_result')
+          .toList();
+      expect(admissionResult, hasLength(1));
+      final payload = admissionResult.single['payload'] as Map<String, dynamic>;
+      expect(payload['outcome'], 'recovery_grant_invalid');
+      expect(payload['request_id'], 'req-admit-same-device');
+    });
+  });
+
+  group('cloud explicit steer ingress', () {
+    Map<String, dynamic> attachmentSteer({
+      required String command,
+      required String deviceId,
+      String requestId = 'req-steer-attachments',
+    }) => {
+      'command': command,
+      'device_id': deviceId,
+      'request_id': requestId,
+      'payload': {
+        'session_id': 'sess-123',
+        'request_id': requestId,
+        'message': 'look at this',
+        'attachment_ids': ['att-1'],
+      },
+    };
+
+    test('refuses session.steer with attachments exactly once', () async {
+      await socket.trigger(
+        'execute_command',
+        attachmentSteer(command: 'session.steer', deviceId: 'test-device-id'),
+      );
+
+      _expectSingleSteerRefusal(
+        socket.emittedEvents,
+        requestId: 'req-steer-attachments',
+        sessionId: 'sess-123',
+      );
+    });
+
+    test('refuses think:steer with attachments exactly once', () async {
+      final command = attachmentSteer(
+        command: 'think',
+        deviceId: 'test-device-id',
+        requestId: 'req-think-steer',
+      );
+      (command['payload'] as Map<String, dynamic>)['mode'] = 'steer';
+
+      await socket.trigger('execute_command', command);
+
+      _expectSingleSteerRefusal(
+        socket.emittedEvents,
+        requestId: 'req-think-steer',
+        sessionId: 'sess-123',
+      );
+    });
+
+    test('keeps the wrong-device guard ahead of the steer refusal', () async {
+      await socket.trigger(
+        'execute_command',
+        attachmentSteer(
+          command: 'session.steer',
+          deviceId: 'other-device',
+          requestId: 'req-steer-wrong-device',
+        ),
+      );
+
+      _expectDisabledError(
+        socket.emittedEvents,
+        requestId: 'req-steer-wrong-device',
+        code: DeviceControlErrorCodes.wrongDevice,
+      );
+    });
+
+    test('does not refuse a text-only steer', () async {
+      await socket.trigger('execute_command', {
+        'command': 'steer',
+        'device_id': 'test-device-id',
+        'request_id': 'req-text-only-steer',
+        'payload': {
+          'session_id': 'sess-123',
+          'request_id': 'req-text-only-steer',
+          'message': 'keep going',
+        },
+      });
+
+      expect(socket.emittedEvents, isEmpty);
+    });
+  });
+}
+
+void _expectSingleSteerRefusal(
+  List<Map<String, dynamic>> emittedEvents, {
+  required String requestId,
+  required String sessionId,
+}) {
+  expect(emittedEvents, hasLength(1));
+  final emitted = emittedEvents.single;
+  expect(emitted['event'], 'device_event');
+  final data = emitted['data'] as Map<String, dynamic>;
+  expect(data['type'], 'event');
+  expect(data['event'], 'error');
+  expect(data['session_id'], sessionId);
+  final payload = data['payload'] as Map<String, dynamic>;
+  expect(payload['session_id'], sessionId);
+  expect(payload['request_id'], requestId);
+  expect(payload['code'], 'steer_attachments_unsupported');
+  expect(payload['is_fatal'], isFalse);
 }
 
 void _expectDisabledError(
