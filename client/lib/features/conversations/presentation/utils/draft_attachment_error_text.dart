@@ -12,7 +12,7 @@ abstract final class DraftAttachmentErrorText {
     DraftAttachmentErrorKind.sendFailed => l10n.attachmentErrorSendFailed,
     DraftAttachmentErrorKind.readFailed => l10n.attachmentErrorReadFailed,
     DraftAttachmentErrorKind.recoveryRefused => l10n.attachmentErrorRecoveryRefused,
-    DraftAttachmentErrorKind.recoveryHostedUnavailable => l10n.attachmentErrorRecoveryHostedUnavailable,
+    DraftAttachmentErrorKind.recoveryHostedMixed => l10n.attachmentErrorRecoveryHostedMixed,
     DraftAttachmentErrorKind.recoveryNotRestored => l10n.attachmentErrorRecoveryNotRestored,
   };
 
