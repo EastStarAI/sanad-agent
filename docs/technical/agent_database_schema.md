@@ -145,6 +145,7 @@ Stores active and historical chat threads/sessions configured locally for the de
 | `updated_at` | `TEXT` | Non-null | ISO8601 update date string |
 | `last_user_message_at` | `TEXT` | Non-null after migration backfill | Canonical ordering timestamp used by `get_sessions` keyset pagination |
 | `history_revision` | `INTEGER` | Non-null, default `0` | Compare-and-swap token for active-history mutations; independent from execution and route revisions |
+| `displayed_history_generation` | `INTEGER` | Non-null, default `0` | Durable rewrite token for Client-retained history windows (PR 536); owned by `DisplayedHistoryGeneration`, bumped in the owning write transaction only when displayed rows are rewritten non-append-wise, and published with every history page |
 | `lineage_id` | `TEXT` | Non-null after Task 52 backfill | Stable fork-tree identity; independent of any one session row lifetime |
 | `parent_session_id` | `TEXT` | Nullable | Immediate parent session; SET NULL when that parent is deleted |
 | `forked_from_message_id` | `TEXT` | Nullable | Source final-answer `message_id` for a forked session |
@@ -985,6 +986,8 @@ Task 139 extends all four snapshots in the same change: every one of them now pi
 Task 140 extends all four snapshots as well, by exactly one object each: `user_secret_metadata`, its five columns, and its primary-key index. Nothing else in any snapshot moved, because the module is applied after every pre-existing one and migrates no earlier table.
 
 Task 479 extends all four snapshots by five additive objects each: `search_surfaces`, `search_projection_state`, and the three projection indexes. Nothing earlier moved, because the module is applied after every pre-existing one and migrates no earlier table.
+
+PR 536 extends all four snapshots by one additive column, `sessions.displayed_history_generation` (`INTEGER NOT NULL DEFAULT 0`), through the ordered `safeAddColumn` list, so it lands after `history_revision` and before `lineage_id` in a fresh and in a migrated database alike. It adds no object and moves no earlier column, which is why the two changes compose into one snapshot per label without either one being re-pinned by hand.
 
 Task 153 extends all four snapshots by the same two nullable columns: `session_runtime_notices.retry_attempt` and `session_runtime_notices.retry_budget`, appended after `updated_at` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures. Both are nullable so an existing row keeps its previous meaning (no counter, no known budget), and no backfill or rewrite of surviving rows is required.
 

@@ -1,5 +1,19 @@
 import '../models/canonical_event.dart';
 
+/// Proof that two slices describe the same durable history.
+///
+/// [lastRetainedIndex] is the last row of the retained slice that also exists in
+/// the authoritative slice, and [lastAuthoritativeIndex] is where it sits there.
+class TimelineOverlap {
+  const TimelineOverlap({
+    required this.lastRetainedIndex,
+    required this.lastAuthoritativeIndex,
+  });
+
+  final int lastRetainedIndex;
+  final int lastAuthoritativeIndex;
+}
+
 /// Reconciles canonical timeline rows by their type-appropriate authoritative
 /// identities while preserving causal order supplied by history pages.
 class CanonicalTimelineReconciler {
@@ -58,6 +72,41 @@ class CanonicalTimelineReconciler {
       }
     }
     return false;
+  }
+
+  /// Proves that [retained] and [authoritative] share one ordered durable slice.
+  ///
+  /// Returns `null` when the two slices share no identity at all, or when their
+  /// matches do not advance monotonically through [authoritative]: an out-of-order
+  /// overlap is not evidence that the retained rows still exist, so callers must
+  /// fail closed instead of splicing.
+  static TimelineOverlap? proveOrderedOverlap(
+    List<CanonicalEvent> retained,
+    List<CanonicalEvent> authoritative, {
+    bool allowLegacyUserFallback = true,
+  }) {
+    if (retained.isEmpty || authoritative.isEmpty) return null;
+    final consumed = <int>{};
+    var lastRetainedIndex = -1;
+    var lastAuthoritativeIndex = -1;
+    for (var retainedIndex = 0; retainedIndex < retained.length; retainedIndex++) {
+      final authoritativeIndex = _firstMatchIndex(
+        retained[retainedIndex],
+        authoritative,
+        consumed,
+        allowLegacyUserFallback: allowLegacyUserFallback,
+      );
+      if (authoritativeIndex < 0) continue;
+      if (authoritativeIndex <= lastAuthoritativeIndex) return null;
+      consumed.add(authoritativeIndex);
+      lastRetainedIndex = retainedIndex;
+      lastAuthoritativeIndex = authoritativeIndex;
+    }
+    if (lastRetainedIndex < 0) return null;
+    return TimelineOverlap(
+      lastRetainedIndex: lastRetainedIndex,
+      lastAuthoritativeIndex: lastAuthoritativeIndex,
+    );
   }
 
   static List<CanonicalEvent> fold(

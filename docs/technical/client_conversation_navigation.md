@@ -149,6 +149,101 @@ Because older rows are inserted before the centered anchor sliver, the currently
 visible event retains its viewport position rather than jumping when a page
 arrives.
 
+## Resume and Reconnect Tail Reconciliation
+
+Desktop transport reconnect and mobile foreground resume share one handler,
+`SocketConversationClient.synchronizeAfterReconnect`; the Client deliberately has
+no separate desktop resume hook. Both paths request history with
+`HistoryHydrationIntent.reconcileTail`, while a real conversation switch, an
+anchored open, and replay hydration keep `HistoryHydrationIntent.navigate` and
+therefore keep their replace semantics.
+
+The intent is decided on the response, never on
+`DeviceConversationStore.activateSession`'s return value, which only reports that
+the call switched to a different session with a retained window. A
+`reconcileTail` response is merged into the loaded window only when the retained
+window proves the authoritative tail is the same durable history:
+
+- the retained window is tail-anchored (`has_newer` false), so it does not
+  describe a mid-slice view;
+- `CanonicalTimelineReconciler.proveOrderedOverlap` finds an ordered identity
+  overlap between the retained rows and the returned page;
+- only live (`running`) rows may trail the last proven durable row, and they are
+  dropped from the merge so the page — or its in-flight snapshot — re-projects
+  them instead of leaving a stale row below the new tip;
+- the page introduces no compaction lifecycle row the retained window does not
+  already carry, because a compaction rewrites durable rows.
+
+Every other case adopts the authoritative page exactly as before: a mid-slice
+window, no overlap at all (a genuine gap), a newer compaction row, and an empty
+retained window. A reconcile never splices retained rows into an unproven gap and
+never keeps a row it cannot vouch for.
+
+### Displayed-history generation
+
+The daemon publishes `displayed_history_generation` with every `session_history`
+payload. It is a per-session counter that moves only when displayed history was
+rewritten rather than extended:
+
+- an in-place rewrite of an earlier visible row (content transform, metadata,
+  steer stamping, image pruning, provider-state clearing);
+- a rewrite that loses displayed rows (structural divergence tail replacement);
+- superseding a row, or deleting an active row.
+
+It never moves for an append-only save, for a rewrite confined to the newest
+displayed row, or for a projection write, so ordinary turns and streaming stay
+free of resets. A structural divergence always moves it even when every
+surviving `message_id` reappears (a healed tool result inserted mid-history): the
+suffix is deleted and re-inserted, so `messages.id` — the ordering, pagination,
+and cursor-boundary key — changed underneath any retained cursor. The value lives
+in `sessions.displayed_history_generation`, is
+monotonic per session, survives a daemon restart, and is therefore the durable
+token the Client compares across a reconnect. The page is assembled inside one
+read snapshot, so the rows and the generation always describe the same state.
+
+The Client makes the generation authoritative for the retained window:
+
+- different generations prove the retained rows stale, so the page replaces the
+  window without spending a merge attempt;
+- equal generations keep the ordered-overlap proof above as the merge condition;
+  when the retained window shares no row with the page, the Client repairs the gap
+  with at most four consecutive page requests and merges only if a page then
+  touches the retained window, otherwise it replaces. Every bridged request must
+  report that same generation: a rewrite that lands between two reads otherwise
+  folds rows from two states into a window the tail page's generation mislabels;
+- a missing generation (an older peer, a window restored from disk, or a merged
+  navigation window) is never upgraded by the ordered overlap alone: identity
+  proves existence and order, not content. The window is proven only by a bounded
+  authoritative range read from its oldest displayed row — up to four pages, each
+  reporting the same generation as the reconcile page and each reaching the merge
+  boundary — and that range's rows become the displayed prefix, so the kept rows
+  are exactly the rows the daemon just served at that generation. Anything that
+  cannot prove it (no provenance from either side, no Agent-issued anchor, a
+  refused or timed-out read, another generation, insufficient coverage, a
+  compaction row the window never saw, or a boundary row whose content changed and
+  would invalidate the retained cursor) adopts the coherent authoritative page
+  instead of keeping unverified rows. A reconcile whose range read is still in
+  flight keeps the previously displayed, still untagged window until the transport
+  resolves it.
+
+Finalised orders are never merged twice: a response superseded by a newer
+hydrate, session switch, or transport reconnect is dropped before it can touch
+the store.
+
+Pagination is recomputed from whichever side still describes the merged window.
+The newer edge always comes from the authoritative page; the older cursor and
+`has_more` stay with the retained window only while its oldest row is not covered
+by the page (it then provably reaches further back), and the page's own cursor
+wins otherwise. Surviving cursors remain boundary-row and fingerprint validated by
+the daemon, so a cursor a rewrite invalidated is still rejected by the existing
+stale-cursor path rather than silently reused.
+
+The presentation layer follows the store: `SessionMessagesCubit` recomputes
+`hasOlderHistory` and `hasNewerHistory` from the repository on every message
+publication, and `BrainActivityView` releases its older/newer prefetch latch from
+the returned future, not only from a loading-state transition. A reconcile that
+the cubit short-circuits therefore cannot leave scroll-up permanently disabled.
+
 ## Timeline Opening Position
 
 The conversation timeline uses a centered sliver layout so a long history can

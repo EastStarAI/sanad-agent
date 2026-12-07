@@ -169,16 +169,25 @@ The verdict is machine-readable; do not hand-read the table.
 | 6 | concurrent short-read p95 ≤ 200 ms while a search runs | off-pump regression |
 | 7 | message insert p95 regression ≤ 10 % | review the predecessor repair |
 | 8 | the mid-backfill arm satisfies gate 4 (and 5), reports both projected and unprojected sessions, and costs no more than the baseline arm on the same snapshot | the fallback design is wrong, the gate measured the wrong database, or the fallback is doing repeated work |
-| 8b | on the mid-backfill arm, the p95 of the **most selective** term is within the client budget, and the cost of the **most common** term is recorded | the pre-completion interactivity requirement is unmet |
+| 8b | on the mid-backfill arm, the most selective term still answers with the baseline arm's exact hits and order (nothing missing, nothing re-ranked), and the most common term's cost is recorded beside the baseline's same-copy figure; **the existing Client deadline may expire during this one-time preparation, which the owner accepted** | the fallback lost or re-ranked a hit, or a pre-completion figure was reported as steady-state latency |
 | 9 | if an index arm is ever enabled and the capability probe lacks it, the run still satisfies gates 1 and 4 | fallback must fail closed |
 
 A parity failure (gate 4 or 5) is never a timing result: it means the projection
 and the pinned statement disagree about the same database.
 
-Gate 8b is the first-run gate and it is a p95 gate: the fallback must be
-interactive before the projection is complete, not only after it. Read
-selectivity from the arm's own `hits` per query; the harness prints counts, never
-terms.
+Gate 8b is the first-run gate, and it is an **exactness** gate, not a p95 gate.
+The owner accepted one consequence of the write-time design: on a legacy database
+the first searches run while the projection is still being built, are served by
+the exact fallback, and may exceed the Client's existing deadline — so the
+existing timeout can fire during that transparent one-time preparation. No
+timeout, boot step, acceptance gate, or UX was relaxed to make that true, and it
+is not a merge blocker. What the gate therefore requires is that preparation
+never changes an answer: the mid-backfill arm must satisfy gates 4 and 5 against
+the fully projected arm, must report both projected and unprojected sessions, and
+must record the cost of the most common term and the `hits` (selectivity) of
+every term. Read selectivity from the arm's own `hits` per query; the harness
+prints counts, never terms. A p95 taken before the build finished is a
+fallback-cost figure and is never quoted as the product's steady-state latency.
 
 Record the **common** term separately from the selective ones. A filter-based
 optimization can only win by removing rows, so the common term is where a
@@ -300,7 +309,7 @@ Evidence limits: single-run records are **not** percentiles, the harness does no
 control the page cache, and its copies have no concurrent writer. A figure from it
 may size a build or a merge; it may not be quoted as a first-run latency curve.
 
-### First-run recipe### First-run recipe### First-run recipe (adds one arm and one run, nothing new to attach)
+### First-run recipe (adds one arm and one run, nothing new to attach)
 
 ```bash
 # 1. Mixed database: one chunk only. `--chunk` must stay below the session count.

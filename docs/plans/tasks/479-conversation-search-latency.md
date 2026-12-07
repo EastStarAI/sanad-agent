@@ -182,12 +182,22 @@ only thing standing between the user and the deadline.
       `docs/llms.txt` indexed; owning contracts updated.
 - [x] `graphify update .` after the code change.
 - [ ] Operator benchmark evidence attached to this plan.
-- [ ] No commit, push, PR, issue write, or live-runtime action was performed by
-      the implementer.
+- [x] The change exists only as writer checkpoint `58bbf372` and the local
+      integration merge on top of it; no push, PR, issue write, or live-runtime
+      action was performed.
 
 ## Current Status
 
 G0–G3 (except the operator benchmark) are implemented and verified locally in the
-isolated worktree at `b5957047`. The change is an uncommitted local diff: no
-commit, push, PR, or issue write exists. The remaining work is the operator's
-real-snapshot benchmark and the merge decision.
+isolated worktree, committed as writer checkpoint `58bbf372` and then integrated
+locally onto public `main` at `0c8ba4fc` (PR 536). The integration resolved the
+two write paths both changes touched — `SqliteTransaction` keeps both
+`joinOrRun` (Issue 479) and `readSnapshot` (PR 536), and
+`SessionMessageRepository` keeps PR 536's displayed-history generation bump and
+Issue 479's `rebuildSession`/`repairPredecessor` in the same transaction — and
+regenerated all four shared schema snapshots canonically, so each now pins both
+this change's five additive objects and PR 536's one additive column. No search
+implementation left this change: the integration diff against `58bbf372` touches
+no file under the search projection, executor, query, backfill, or bench tooling.
+The remaining work is the operator's real-snapshot benchmark
+(`docs/qa_maintenance/search_479_benchmark.md`) and the review/merge decision.

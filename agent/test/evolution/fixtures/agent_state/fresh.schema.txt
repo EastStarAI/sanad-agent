@@ -94,7 +94,7 @@
   table session_work_items (on session_work_items)
     CREATE TABLE session_work_items ( work_item_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, request_id TEXT, sequence INTEGER NOT NULL, provider_instance_id TEXT, model_id TEXT, workspace_id TEXT, payload_json TEXT NOT NULL DEFAULT '{}', attempt INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'waiting', 'blocked', 'resuming', 'completed', 'cancelled')), continuation_metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE, UNIQUE (session_id, request_id))
   table sessions (on sessions)
-    CREATE TABLE sessions ( session_id TEXT PRIMARY KEY, model TEXT NOT NULL, title TEXT, title_status TEXT NOT NULL DEFAULT 'final' CHECK (title_status IN ('pending', 'final')), workspace_id TEXT, metadata TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_user_message_at TEXT, provider_id TEXT, thinking_mode TEXT, route_revision INTEGER NOT NULL DEFAULT 1 CHECK (route_revision > 0), route_updated_at TEXT, history_revision INTEGER NOT NULL DEFAULT 0, lineage_id TEXT, parent_session_id TEXT, forked_from_message_id TEXT, forked_from_turn_id TEXT, fork_sequence INTEGER NOT NULL DEFAULT 0, lineage_base_title TEXT, fork_request_id TEXT, projection_revision INTEGER NOT NULL DEFAULT 0 CHECK (projection_revision >= 0))
+    CREATE TABLE sessions ( session_id TEXT PRIMARY KEY, model TEXT NOT NULL, title TEXT, title_status TEXT NOT NULL DEFAULT 'final' CHECK (title_status IN ('pending', 'final')), workspace_id TEXT, metadata TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_user_message_at TEXT, provider_id TEXT, thinking_mode TEXT, route_revision INTEGER NOT NULL DEFAULT 1 CHECK (route_revision > 0), route_updated_at TEXT, history_revision INTEGER NOT NULL DEFAULT 0, displayed_history_generation INTEGER NOT NULL DEFAULT 0, lineage_id TEXT, parent_session_id TEXT, forked_from_message_id TEXT, forked_from_turn_id TEXT, fork_sequence INTEGER NOT NULL DEFAULT 0, lineage_base_title TEXT, fork_request_id TEXT, projection_revision INTEGER NOT NULL DEFAULT 0 CHECK (projection_revision >= 0))
   table suspended_checkpoints (on suspended_checkpoints)
     CREATE TABLE suspended_checkpoints ( checkpoint_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE, tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL, status TEXT NOT NULL, tool_arguments TEXT NOT NULL, permission_payload TEXT NOT NULL, resolved_decision TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
   table user_attachments (on user_attachments)
@@ -440,6 +440,7 @@
   route_revision|type=INTEGER|notnull=1|default=1|pk=0
   route_updated_at|type=TEXT|notnull=0|default=<none>|pk=0
   history_revision|type=INTEGER|notnull=1|default=0|pk=0
+  displayed_history_generation|type=INTEGER|notnull=1|default=0|pk=0
   lineage_id|type=TEXT|notnull=0|default=<none>|pk=0
   parent_session_id|type=TEXT|notnull=0|default=<none>|pk=0
   forked_from_message_id|type=TEXT|notnull=0|default=<none>|pk=0
