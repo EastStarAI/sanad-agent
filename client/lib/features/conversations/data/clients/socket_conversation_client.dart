@@ -221,6 +221,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -230,7 +231,9 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     model: model,
     thinkingMode: thinkingMode,
     attachments: attachments,
+    recoveredAttachments: recoveredAttachments,
     intent: intent,
+    onAdmittedAttachmentIds: onAdmittedAttachmentIds,
   );
 
   @override

@@ -49,6 +49,9 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
   List<RecoveredDraftAttachment> lastRecoveredAttachments = const [];
 
+  /// Ids the fake daemon returns for an admission, in wire order.
+  List<String> Function(int expectedCount)? admittedAttachmentIds;
+
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
   }
@@ -341,6 +344,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) async {
     sentAttachmentRequests.add(attachments);
     lastRecoveredAttachments = recoveredAttachments;
@@ -348,6 +352,12 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     if (failAttachmentAdmission) {
       throw StateError('Attachment admission failed.');
     }
+    final expectedCount =
+        attachments.length + recoveredAttachments.where((row) => row.isRestorable).length;
+    onAdmittedAttachmentIds?.call(
+      admittedAttachmentIds?.call(expectedCount) ??
+          [for (var index = 0; index < expectedCount; index++) 'fake-attachment-$index'],
+    );
     return sendMessage(
       agent,
       message,

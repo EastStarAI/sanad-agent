@@ -2343,6 +2343,46 @@ void main() {
       expect((think['payload'] as Map)['attachment_ids'], ['att-1', 'att-local']);
     });
 
+    test('reports the admitted ids in wire order after the count check', () async {
+      List<String>? admitted;
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: [bytesEntry('new.txt')],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+        onAdmittedAttachmentIds: (ids) => admitted = ids,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      await answerAdmission(payload, ['att-1', 'att-local']);
+      await send;
+
+      expect(
+        admitted,
+        ['att-1', 'att-local'],
+        reason: 'restored ids first, then the composer byte files in order',
+      );
+    });
+
+    test('never reports ids when the daemon count does not match', () async {
+      List<String>? admitted;
+      final send = localCommands.sendMessageWithAttachments(
+        'again',
+        sessionId: 'session-1',
+        attachments: [bytesEntry('new.txt')],
+        recoveredAttachments: [row(id: 'att-1', order: 1)],
+        onAdmittedAttachmentIds: (ids) => admitted = ids,
+      );
+      final rejection = expectLater(send, throwsA(isA<AttachmentAdmissionException>()));
+      await Future<void>.delayed(Duration.zero);
+
+      final payload = localSocket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      await answerAdmission(payload, ['att-1']);
+      await rejection;
+      expect(admitted, isNull, reason: 'identity is never guessed from a partial reply');
+    });
+
     test('partial removal admits only the kept ids of the grant', () async {
       final send = localCommands.sendMessageWithAttachments(
         'again',

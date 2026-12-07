@@ -184,6 +184,7 @@ class SocketConversationRepository
     required List<Map<String, dynamic>> attachments,
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -200,6 +201,7 @@ class SocketConversationRepository
       attachments: attachments,
       recoveredAttachments: recoveredAttachments,
       intent: intent,
+      onAdmittedAttachmentIds: onAdmittedAttachmentIds,
     );
   }
 

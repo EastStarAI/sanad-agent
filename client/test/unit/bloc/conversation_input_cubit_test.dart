@@ -24,6 +24,8 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_restored_preview.dart';
+import 'package:sanad_client/features/conversations/data/persistence/conversation_cache_codec.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
@@ -1786,6 +1788,289 @@ void main() {
       );
     });
 
+    // A real 1x1 PNG: the preview pipeline decodes actual image bytes.
+    final pngBytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=',
+    );
+
+    Future<void> addPng(String name) => inputCubit.addDraftAttachment(
+      name: name,
+      bytes: pngBytes,
+      source: DraftAttachmentSource.picker,
+      capability: capability,
+    );
+
+    RecoveredDraftAttachment recoveredRow(String id, int order) => RecoveredDraftAttachment(
+      stopRequestId: 'stop-1',
+      grantId: 'grant-1',
+      actorToken: 'owner-1',
+      actorKind: RecoveredAttachmentActor.owner,
+      attachmentId: id,
+      safeName: '$id.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      byteSize: 68,
+      order: order,
+    );
+
+    void seedRecovered(
+      String sessionId,
+      List<RecoveredDraftAttachment> rows, {
+      String? pendingRequestId,
+    }) {
+      conversationCacheStore.setSessionDraft(
+        agent.id,
+        sessionId,
+        ConversationDraft(
+          text: 'inspect',
+          workspaceId: null,
+          providerId: null,
+          model: null,
+          thinkingMode: null,
+          permissionMode: null,
+          pendingRequestId: pendingRequestId,
+          stopRecoveryOwnerTokens: const {'stop-1': 'owner-1'},
+          recoveredAttachments: rows,
+          updatedAt: DateTime.utc(2026, 7, 15),
+        ),
+      );
+    }
+
+    test('a Stop recovery takes over the submitted image row and keeps its pixels', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      expect(
+        inputCubit.state.draftAttachments,
+        isEmpty,
+        reason: 'the recovered row owns the file; no duplicate fresh row',
+      );
+      expect(inputCubit.state.recoveredAttachments, hasLength(1));
+      expect(inputCubit.state.restoredPreviewIds, {'att-img'});
+      final preview = inputCubit.restoredPreview('att-img');
+      expect(preview, isNotNull, reason: 'the same Client retained the chosen bytes');
+      expect(preview!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+    });
+
+    test('a recovery that lands before the admission response still collapses to one row', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        // The Stop outcome arrives before this Client learns the daemon id.
+        seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+        await Future<void>.delayed(Duration.zero);
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.recoveredAttachments, hasLength(1));
+      expect(inputCubit.state.restoredPreviewIds, {'att-img'});
+    });
+
+    test('a distinct file added after dispatch is preserved through recovery', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('first.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-first']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      await addImage('later.txt', 9);
+      seedRecovered('session-1', [recoveredRow('att-first', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.name),
+        ['later.txt'],
+        reason: 'an unmapped row is a different file and must survive',
+      );
+      expect(inputCubit.state.recoveredAttachments, hasLength(1));
+      expect(inputCubit.state.restoredPreviewIds, {'att-first'});
+    });
+
+    test('acceptance releases the restored row and its retained preview', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+      expect(inputCubit.state.restoredPreviewIds, {'att-img'});
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'session-1');
+      await settle();
+
+      expect(inputCubit.state.recoveredAttachments, isEmpty);
+      expect(inputCubit.state.restoredPreviewIds, isEmpty);
+      expect(inputCubit.restoredPreview('att-img'), isNull);
+    });
+
+    test('a refused send keeps the fresh row and claims no restored preview', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return false;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+      expect(inputCubit.state.recoveredAttachments, isEmpty);
+      expect(inputCubit.state.restoredPreviewIds, isEmpty);
+    });
+
+    test('another scope never shows these pixels', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-2');
+      expect(inputCubit.state.restoredPreviewIds, isEmpty);
+      expect(inputCubit.restoredPreview('att-img'), isNull);
+
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      expect(inputCubit.state.restoredPreviewIds, {'att-img'});
+      expect(inputCubit.restoredPreview('att-img'), isNotNull);
+    });
+
+    test('repeated projections keep one row and one preview', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+
+      for (var index = 0; index < 3; index++) {
+        seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+        await settle();
+      }
+
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.recoveredAttachments, hasLength(1));
+      expect(inputCubit.state.restoredPreviewIds, {'att-img'});
+    });
+
+    test('a cold client keeps the labelled row and still sends with its grant', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      // A Client restart loses every in-memory preview but not the draft.
+      ComposerRestoredPreviewCache.shared.clear();
+      final coldCubit = ConversationInputCubit(
+        messagesCubit: messagesCubit,
+        conversationCacheRepository: conversationCacheRepository,
+      );
+      addTearDown(coldCubit.close);
+      coldCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await settle();
+
+      expect(coldCubit.state.recoveredAttachments, hasLength(1));
+      expect(coldCubit.state.restoredPreviewIds, isEmpty);
+      expect(coldCubit.restoredPreview('att-img'), isNull);
+
+      await coldCubit.sendMessage('inspect');
+      expect(
+        messagesCubit.lastRecoveredAttachments.map((row) => row.attachmentId),
+        ['att-img'],
+        reason: 'the grant still re-admits the file without any pixels',
+      );
+    });
+
+    test('a thumbnail failure falls back to the chip without affecting the send', () async {
+      final undecodable = await buildComposerThumbnail(Uint8List.fromList([1, 2, 3]));
+      expect(undecodable, isNull);
+
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      await inputCubit.removeRecoveredDraftAttachment('att-img');
+      await settle();
+      expect(inputCubit.restoredPreview('att-img'), isNull);
+    });
+
+    test('the persisted draft carries no pixels', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+
+      final encoded = const ConversationCacheCodec().encode(
+        conversationCacheRepository.snapshot,
+      );
+      expect(encoded, isNot(contains('iVBOR')));
+      expect(encoded, isNot(contains(base64Encode(pngBytes))));
+    });
+
     test('a released wait keeps the submitted files for the retry', () async {
       await readyRoute();
       inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
@@ -1841,6 +2126,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
 
   Future<bool> Function()? onSend;
   List<RecoveredDraftAttachment> lastRecoveredAttachments = const [];
+  void Function(List<String> attachmentIds)? lastAdmissionCallback;
 
   @override
   Future<bool> sendMessage(
@@ -1849,8 +2135,10 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
     List<Map<String, dynamic>> attachments = const [],
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     bool omitThinkingMode = false,
+    void Function(List<String> attachmentIds)? onAttachmentIdsAdmitted,
   }) async {
     lastRecoveredAttachments = recoveredAttachments;
+    lastAdmissionCallback = onAttachmentIdsAdmitted;
     if (onSend != null) return onSend!();
     return super.sendMessage(
       text,
@@ -1858,6 +2146,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
       attachments: attachments,
       recoveredAttachments: recoveredAttachments,
       omitThinkingMode: omitThinkingMode,
+      onAttachmentIdsAdmitted: onAttachmentIdsAdmitted,
     );
   }
 

@@ -866,6 +866,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     List<Map<String, dynamic>> attachments = const [],
     List<RecoveredDraftAttachment> recoveredAttachments = const [],
     bool omitThinkingMode = false,
+    void Function(List<String> attachmentIds)? onAttachmentIdsAdmitted,
   }) async {
     final agent = _currentAgent;
     if (agent == null) return false;
@@ -925,6 +926,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           attachments: attachments,
           recoveredAttachments: recoveredAttachments,
           intent: intent,
+          onAdmittedAttachmentIds: onAttachmentIdsAdmitted,
         );
       } else {
         requestId = await repository.sendMessage(

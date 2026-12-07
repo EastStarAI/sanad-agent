@@ -22,6 +22,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_restored_ledger.dart';
 
 import 'conversation_input_state.dart';
 import 'session_messages_cubit.dart';
@@ -53,6 +54,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   /// across the New-conversation rebind so the created session shows the same
   /// previews instead of a fresh empty scope.
   _SubmittedDraft? _submittedDraft;
+
+  /// Verified submitted identity and the bounded thumbnails a recovered row
+  /// uses to show the pixels this same Client chose.
+  final ComposerRestoredAttachmentLedger _restoredLedger = ComposerRestoredAttachmentLedger();
 
   ConversationInputCubit({
     required this.messagesCubit,
@@ -107,6 +112,9 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         clearAttachmentError: true,
       ),
     );
+    // A recovery or an admission may have landed while another scope was
+    // bound; the newly bound scope reconciles before it renders.
+    _syncRecoveredAttachments();
   }
 
   /// Restored files belong to the persisted session draft, not to this cubit.
@@ -133,8 +141,62 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   void _syncRecoveredAttachments() {
     if (isClosed || _draftScope.isEmpty) return;
     final recovered = _recoveredForScope();
-    if (listEquals(recovered, state.recoveredAttachments)) return;
-    emit(state.copyWith(recoveredAttachments: recovered));
+    final collapsed = _restoredLedger.collapse(
+      scope: _draftScope,
+      recoveredIds: {for (final row in recovered) row.attachmentId},
+    );
+    if (collapsed.isNotEmpty) {
+      final current = _scopeAttachments(_draftScope);
+      _setScopeAttachments(
+        _draftScope,
+        current
+            .where((attachment) => !collapsed.contains(attachment.id))
+            .toList(growable: false),
+      );
+    }
+    final previewIds = _restoredPreviewIds(recovered);
+    if (listEquals(recovered, state.recoveredAttachments) &&
+        setEquals(previewIds, state.restoredPreviewIds)) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        recoveredAttachments: recovered,
+        restoredPreviewIds: previewIds,
+      ),
+    );
+  }
+
+  /// The recovered rows in the bound scope whose preview this Client retained.
+  Set<String> _restoredPreviewIds(List<RecoveredDraftAttachment> recovered) {
+    final deviceId = _boundDeviceId;
+    final sessionId = _boundSessionId;
+    if (deviceId == null || sessionId == null || sessionId.isEmpty) {
+      return const {};
+    }
+    final ids = _restoredLedger.previewIds(
+      deviceId: deviceId,
+      sessionId: sessionId,
+      scope: _draftScope,
+      recovered: recovered,
+    );
+    return ids;
+  }
+
+  void _refreshRestoredPreviews() {
+    if (isClosed || _draftScope.isEmpty) return;
+    final ids = _restoredPreviewIds(state.recoveredAttachments);
+    if (setEquals(ids, state.restoredPreviewIds)) return;
+    emit(state.copyWith(restoredPreviewIds: ids));
+  }
+
+  /// The retained thumbnail for a restored row, or `null` when this Client has
+  /// none (a cold Client, another device, a non-image, or an evicted entry).
+  Uint8List? restoredPreview(String attachmentId) {
+    final deviceId = _boundDeviceId;
+    final sessionId = _boundSessionId;
+    if (deviceId == null || sessionId == null || sessionId.isEmpty) return null;
+    return _restoredLedger.preview(deviceId, sessionId, attachmentId);
   }
 
   /// Clears exactly the files that were submitted once their draft is gone.
@@ -166,6 +228,8 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
           .where((attachment) => !submitted.ids.contains(attachment.id))
           .toList(growable: false),
     );
+    _restoredLedger.forget(submitted.scope, submitted.ids);
+    _refreshRestoredPreviews();
   }
 
   /// The scope that should own the files of a send started at [submittedScope].
@@ -220,6 +284,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       ),
     );
     await repository.removeRecoveredAttachmentAndFlush(deviceId, sessionId, attachmentId);
+    _refreshRestoredPreviews();
   }
 
   void setMessageAcceptancePending(bool isPending) {
@@ -280,6 +345,8 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         clearAttachmentError: true,
       ),
     );
+    _restoredLedger.forget(_draftScope, [id]);
+    _refreshRestoredPreviews();
   }
 
   void setAttachmentError(DraftAttachmentError error) {
@@ -396,10 +463,12 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     // Sending is a new user action: earlier rejection feedback is stale.
     if (state.attachmentError != null) emit(state.copyWith(clearAttachmentError: true));
     try {
+      List<String>? admittedIds;
       final accepted = await messagesCubit.sendMessage(
         trimmedText,
         intent: intent,
         omitThinkingMode: _routeOmitsThinking(),
+        onAttachmentIdsAdmitted: (ids) => admittedIds = ids,
         attachments: [
           for (final attachment in attachments)
             {
@@ -411,6 +480,18 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         ],
         recoveredAttachments: restorableRecovered,
       );
+      if (attachments.isNotEmpty && admittedIds != null) {
+        // Admission is the one moment this Client knows the daemon's exact id
+        // for each file it chose. Record it (and, for images, a bounded
+        // thumbnail) before any acceptance handling, because a Stop can land
+        // between admission and acceptance and the recovered row must then take
+        // over the row it already owns.
+        await _recordAdmittedAttachments(
+          submittedScope: submittedScope,
+          attachments: attachments,
+          admittedIds: admittedIds!,
+        );
+      }
       if (!accepted && attachments.isNotEmpty) {
         // A refused first send in a New conversation has already created the
         // session and moved the text there: the attachments move with it, so
@@ -454,6 +535,40 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     } catch (e) {
       emit(state.copyWith(error: e.toString()));
     }
+  }
+
+  /// Records the daemon id of every admitted file of one send.
+  ///
+  /// Admission is the one moment this Client knows the exact staged row for
+  /// each file it chose, so the mapping (and, for images, a bounded thumbnail)
+  /// is captured before any acceptance handling: a Stop can land between
+  /// admission and acceptance, and the recovered row must then take over the
+  /// row it already owns.
+  Future<void> _recordAdmittedAttachments({
+    required String submittedScope,
+    required List<DraftAttachment> attachments,
+    required List<String> admittedIds,
+  }) async {
+    final target = _submittedTargetScope(submittedScope);
+    final separator = target.indexOf('\u0000');
+    if (separator < 0) return;
+    final deviceId = target.substring(0, separator);
+    final sessionId = target.substring(separator + 1);
+    if (sessionId.isEmpty) return;
+    final mapping = _restoredLedger.record(
+      scope: target,
+      attachments: attachments,
+      admittedIds: admittedIds,
+    );
+    if (mapping == null) return;
+    await _restoredLedger.retainThumbnails(
+      deviceId: deviceId,
+      sessionId: sessionId,
+      attachments: attachments,
+      daemonIdByDraftId: mapping,
+    );
+    _syncRecoveredAttachments();
+    _refreshRestoredPreviews();
   }
 
   /// The scope of the session a New-conversation send at [submittedScope]

@@ -154,6 +154,12 @@ class ConversationInputState extends Equatable {
   /// never reads a file handle. A row whose grant was not linked yet renders as
   /// not restored instead of being silently sent or dropped.
   final List<RecoveredDraftAttachment> recoveredAttachments;
+
+  /// Restored rows that can render an actual thumbnail retained by this Client.
+  ///
+  /// Empty for a cold Client, a second Client, or another device: those keep
+  /// the labelled chip because the daemon payload is metadata only.
+  final Set<String> restoredPreviewIds;
   final DraftAttachmentError? attachmentError;
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
@@ -183,6 +189,7 @@ class ConversationInputState extends Equatable {
     this.isAwaitingMessageAcceptance = false,
     this.draftAttachments = const [],
     this.recoveredAttachments = const [],
+    this.restoredPreviewIds = const {},
     this.attachmentError,
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
@@ -226,6 +233,7 @@ class ConversationInputState extends Equatable {
     bool? isAwaitingMessageAcceptance,
     List<DraftAttachment>? draftAttachments,
     List<RecoveredDraftAttachment>? recoveredAttachments,
+    Set<String>? restoredPreviewIds,
     DraftAttachmentError? attachmentError,
     bool clearAttachmentError = false,
     List<CanonicalEvent>? queuedMessages,
@@ -269,6 +277,7 @@ class ConversationInputState extends Equatable {
       isAwaitingMessageAcceptance: isAwaitingMessageAcceptance ?? this.isAwaitingMessageAcceptance,
       draftAttachments: draftAttachments ?? this.draftAttachments,
       recoveredAttachments: recoveredAttachments ?? this.recoveredAttachments,
+      restoredPreviewIds: restoredPreviewIds ?? this.restoredPreviewIds,
       attachmentError: clearAttachmentError ? null : attachmentError ?? this.attachmentError,
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
@@ -301,6 +310,7 @@ class ConversationInputState extends Equatable {
     isAwaitingMessageAcceptance,
     draftAttachments,
     recoveredAttachments,
+    restoredPreviewIds,
     attachmentError,
     queuedMessages,
     queuedMutationRequestIds,
