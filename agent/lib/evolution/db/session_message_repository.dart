@@ -7,6 +7,7 @@ import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../compaction/model_context_projection.dart';
 import '../models/session_history_page.dart';
+import '../search/session_search_projection.dart';
 import 'agent_state_database.dart';
 import 'displayed_history_generation.dart';
 import 'message_history_identity.dart';
@@ -142,6 +143,7 @@ class SessionMessageRepository {
       rewritesDisplayedRows = true;
       // Exactly the active rows being replaced: `existing` is the ordered
       // active set, so every active row from the divergence onward.
+      final boundaryRowId = existing[alignedLength].rowId;
       db.execute(
         '''
         DELETE FROM messages
@@ -149,7 +151,15 @@ class SessionMessageRepository {
           AND id >= ?
           AND (history_status = 'active' OR history_status IS NULL)
         ''',
-        [sessionId, existing[alignedLength].rowId],
+        [sessionId, boundaryRowId],
+      );
+      // The surviving row before the boundary is now the session's tail, so its
+      // terminality may have changed; the projection re-derives it here rather
+      // than waiting for a read to notice.
+      SearchProjectionWriter.repairPredecessor(
+        db,
+        sessionId: sessionId,
+        beforeRowId: boundaryRowId,
       );
     }
     for (final message in assigned.skip(alignedLength)) {
@@ -165,6 +175,17 @@ class SessionMessageRepository {
   }
 
   void upsertMessageList(String sessionId, List<Message> messages) {
+    // The scattered delete and the rebuild that follows it must not be split by
+    // a failure: a half-applied list would leave re-derived surfaces for rows
+    // that no longer exist, or a session still marked complete over a missing
+    // one.
+    SqliteTransaction.joinOrRun(
+      _db,
+      () => _upsertMessageList(sessionId, messages),
+    );
+  }
+
+  void _upsertMessageList(String sessionId, List<Message> messages) {
     final existingActive = getMessages(
       sessionId,
     ).map(MessageHistoryIdentity.read).toList(growable: false);
@@ -196,6 +217,9 @@ class SessionMessageRepository {
       if (existingActive.isNotEmpty) {
         DisplayedHistoryGeneration.bump(_db, sessionId);
       }
+      // Every row the display could have shown is gone, and the rebuild that
+      // follows must not be split from the delete by a failure.
+      SearchProjectionWriter.rebuildSession(_db, sessionId);
       return;
     }
     final placeholders = List.filled(incomingIds.length, '?').join(', ');
@@ -212,6 +236,10 @@ class SessionMessageRepository {
     if (rewritesDisplayedRows) {
       DisplayedHistoryGeneration.bump(_db, sessionId);
     }
+    // A scattered delete can change the terminality of any surviving row, and
+    // this path already rewrites the whole active list, so one session-scoped
+    // rebuild is the cheapest exact answer.
+    SearchProjectionWriter.rebuildSession(_db, sessionId);
   }
 
   List<Message> getMessages(
@@ -643,8 +671,7 @@ class SessionMessageRepository {
       );
       return OriginatingToolCallContext(
         toolCall: toolCall,
-        runId: row['run_id']?.toString() ??
-            row['metadata_run_id']?.toString(),
+        runId: row['run_id']?.toString() ?? row['metadata_run_id']?.toString(),
         modelStepId: row['metadata_model_step_id']?.toString(),
       );
     } catch (_) {

@@ -38,6 +38,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/evolution/db/agent_state_maintenance_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -289,6 +290,17 @@ void setupDI() {
   );
 
   getIt.registerLazySingleton<SessionManager>(() => SessionManager());
+  // Conversation search runs on its own isolate with a read-only connection, so
+  // a long statement can never stall the canonical event pump. The executor is
+  // created on first use: an in-memory state database keeps the in-process path
+  // because it has no file for a second connection to open.
+  getIt.registerLazySingleton<SessionSearchExecutor>(() {
+    final state = getIt<SessionManager>().db.state;
+    final path = state.databasePath;
+    return path == null
+        ? InlineSessionSearchExecutor(state.db)
+        : IsolateSessionSearchExecutor(path);
+  });
   getIt.registerLazySingleton<CompactionBoundaryChangeNotifier>(
     () => CompactionBoundaryChangeNotifier(),
   );

@@ -1,3 +1,4 @@
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
@@ -19,6 +20,7 @@ import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
@@ -51,6 +53,9 @@ class SessionQueryHandler {
   final ThinkingRouteSessionSync? _thinkingRouteSessionSync;
   final CompactionBoundaryRepository? _compactionBoundaries;
   final SessionHistoryProjector _historyProjector;
+  final SessionSearchExecutor? _searchExecutor;
+
+  static final Logger _logger = Logger('SessionQueryHandler');
 
   SessionQueryHandler({
     required SessionManager sessionManager,
@@ -65,6 +70,7 @@ class SessionQueryHandler {
     ThinkingRoutePreferenceStore? thinkingPreferenceStore,
     ThinkingRouteSessionSync? thinkingRouteSessionSync,
     CompactionBoundaryRepository? compactionBoundaries,
+    SessionSearchExecutor? searchExecutor,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _broadcastFamilyEvent = broadcastFamilyEvent,
@@ -77,6 +83,7 @@ class SessionQueryHandler {
        _thinkingPreferenceStore = thinkingPreferenceStore,
        _thinkingRouteSessionSync = thinkingRouteSessionSync,
        _compactionBoundaries = compactionBoundaries,
+       _searchExecutor = searchExecutor,
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
        );
@@ -170,7 +177,11 @@ class SessionQueryHandler {
       );
     }
     if (_sessionManager.getSession(sessionId) == null) {
-      return _buildStreamStateAbsentEnvelope(event, sessionId, 'unknown_session');
+      return _buildStreamStateAbsentEnvelope(
+        event,
+        sessionId,
+        'unknown_session',
+      );
     }
     final snapshot = _sessionManager.getInFlightSnapshot(sessionId);
     if (snapshot == null) {
@@ -481,11 +492,32 @@ class SessionQueryHandler {
     }
   }
 
-  Map<String, dynamic> buildSearchEnvelope(CanonicalEvent event) {
+  /// Answers one `search_sessions` command.
+  ///
+  /// The search itself runs through the injected executor, which keeps a long
+  /// statement off the canonical event pump. A superseded request (one the user
+  /// already replaced) is answered with a typed, counted event and no results;
+  /// it is never retried and never becomes a user-visible failure.
+  Future<Map<String, dynamic>> buildSearchEnvelopeAsync(
+    CanonicalEvent event,
+  ) async {
     final requestId = event.payload['request_id'];
+    final SessionSearchRequest request;
     try {
-      final request = SessionSearchRequest.fromMap(event.payload);
-      final result = _sessionManager.searchSessions(request);
+      request = SessionSearchRequest.fromMap(event.payload);
+    } on ArgumentError catch (error) {
+      return _buildSearchErrorEnvelope(
+        requestId,
+        'invalid_search_request',
+        error.message?.toString() ?? 'Invalid search request.',
+      );
+    }
+    final stopwatch = Stopwatch()..start();
+    final executor = _searchExecutor;
+    try {
+      final result = executor == null
+          ? _sessionManager.searchSessions(request)
+          : await executor.search(request);
       final hits = result.hits.map((hit) {
         return {
           'session': buildSessionPayload(
@@ -499,6 +531,15 @@ class SessionQueryHandler {
           'anchor_event_id': hit.anchorEventId,
         };
       }).toList();
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: hits.length,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'ok',
+        arm: result.arm,
+        pendingSessions: result.pendingSessions,
+      );
       return _bridge.buildAgentEventEnvelope(
         CanonicalEvent(
           type: CanonicalEventTypes.sessionSearchResults,
@@ -510,19 +551,64 @@ class SessionQueryHandler {
           },
         ),
       );
-    } on ArgumentError catch (error) {
+    } on SearchSupersededException {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'superseded',
+      );
       return _buildSearchErrorEnvelope(
         requestId,
-        'invalid_search_request',
-        error.message?.toString() ?? 'Invalid search request.',
+        'search_superseded',
+        'Search superseded by a newer request.',
+      );
+    } on SearchFailedException {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'failed',
+      );
+      return _buildSearchErrorEnvelope(
+        requestId,
+        'session_search_failed',
+        'Conversation search failed.',
       );
     } catch (_) {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'failed',
+      );
       return _buildSearchErrorEnvelope(
         requestId,
         'session_search_failed',
         'Conversation search failed.',
       );
     }
+  }
+
+  /// One lifecycle line per search: duration, counts, and the arm that served
+  /// it. It never carries the query text, a title, a snippet, or an id.
+  void _logSearchOutcome({
+    required int durationMs,
+    required int hits,
+    required int limit,
+    required bool hasCursor,
+    required String outcome,
+    SessionSearchArm arm = SessionSearchArm.none,
+    int pendingSessions = 0,
+  }) {
+    _logger.info(
+      'session_search duration_ms=$durationMs hits=$hits limit=$limit '
+      'cursor=${hasCursor ? 1 : 0} outcome=$outcome arm=${arm.name} '
+      'pending_sessions=$pendingSessions',
+    );
   }
 
   Map<String, dynamic> _buildSearchErrorEnvelope(

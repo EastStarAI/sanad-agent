@@ -24,6 +24,7 @@ import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
 
@@ -150,6 +151,15 @@ Future<void> main(List<String> args) async {
     'Daemon is running. Press Ctrl+C to stop (if not in interactive mode).',
   );
 
+  // Issue 479 — the search projection is built before the first search needs it.
+  // It starts here, after durable restore, transports, and the readiness signal,
+  // and never in front of them: the build is chunked, yields between chunks, and
+  // is stopped by the termination hook, so readiness and the request pump are
+  // already serving when the first chunk lands. A failure leaves the read path on
+  // its exact fallback, which is what a search before the build finishes would
+  // use anyway.
+  unawaited(_startSearchPrewarmSafely());
+
   // Task 65 — maintenance starts only after durable restore, transports, and
   // the readiness signal. It waits for a grace period and runtime idleness,
   // then yields between bounded delete batches.
@@ -167,6 +177,27 @@ Future<void> main(List<String> args) async {
   // });
 }
 
+/// Starts the search-projection prewarm without letting any failure reach the
+/// ready daemon.
+Future<void> _startSearchPrewarmSafely({
+  SessionManager Function()? resolveManager,
+  Logger? logger,
+}) async {
+  try {
+    final manager = (resolveManager ?? () => SessionManager())();
+    final started = manager.startSearchPrewarmBeforeNeed();
+    if (started) {
+      (logger ?? Logger('Daemon')).info(
+        'Search projection prewarm started after readiness',
+      );
+    }
+  } on Object catch (error) {
+    (logger ?? Logger('Daemon')).warning(
+      'Search projection prewarm could not start: ${error.runtimeType}',
+    );
+  }
+}
+
 /// Removes this Home's published endpoint record when the daemon stops.
 ///
 /// The daemon had no termination hook, so `sanad-dev stop` (SIGTERM) or Ctrl+C
@@ -174,9 +205,16 @@ Future<void> main(List<String> args) async {
 /// The same hook is the coordinator's pre-exit cleanup, so a managed pause or
 /// stop removes the record as well. Removal is ownership-checked, so a
 /// successor runtime that already republished the record keeps it.
+///
+/// A search-projection backfill started by the first search is stopped first:
+/// it is an open-ended write loop over the whole Home, and its owner is this
+/// process's lifetime, not the search that kicked it off.
 void _installEndpointRecordCleanup() {
   TerminationCleanup(
-    cleanup: LocalGatewayEndpointRecord.removeOwnedOnExit,
+    cleanup: () async {
+      await SearchProjectionBackfill.stopAll();
+      await LocalGatewayEndpointRecord.removeOwnedOnExit();
+    },
   ).install();
 }
 
