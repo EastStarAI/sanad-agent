@@ -202,6 +202,35 @@ follow-through.
       `composer_recovered_guard_test` (hosted picker refusal, hosted paste with
       text retention, local picker allowed).
 
+## Client-retained restored preview (delivered)
+
+- [x] The composer records the daemon's staged id for every file it admits, in
+      the same wire order the daemon returns (restored groups first, the
+      composer's own byte files last, guarded by the existing count check), and
+      keeps it per draft scope. The mapping is recorded before acceptance
+      handling so an early Stop still finds it.
+- [x] A recovered row whose staged id matches a submitted row takes over that
+      row: the fresh duplicate is removed and the row keeps a bounded,
+      memory-only thumbnail built from the bytes the user chose. Identity is the
+      exact staged id; a distinct file added after the send is preserved, and an
+      unmapped row stays a labelled chip. A repeated Stop recovery maps the same
+      id (the grant transaction moves the row without re-minting it).
+- [x] The thumbnail is keyed by device, session, and staged id in a process-wide
+      LRU bounded by count and bytes; it is cleared on account change, released
+      when no rail row references it, and never persisted, logged, or placed in
+      a message. A decode failure or eviction renders the labelled chip with no
+      effect on the send.
+- [x] The transport actually forwards restored rows to the admission command;
+      the socket client previously dropped `recoveredAttachments`, which would
+      have sent text alone.
+- [x] Evidence: `conversation_input_cubit_test` (restored preview ownership:
+      Stop takeover, early race, distinct file, acceptance, refusal, scope
+      switch, repeated projection, cold client, decode failure, persisted-draft
+      guard), `composer_restored_preview_test` (bounds, scope prune, account
+      eviction, decode), `composer_recovered_guard_test` (thumbnail and chip
+      rendering), `device_conversation_commands_test` (wire order and count
+      mismatch), `socket_conversation_client_test` (recovery passthrough).
+
 ## Remaining client limits
 
 - Restored rows carry no bytes, path, or hosted media reference, so the rail can

@@ -970,11 +970,26 @@ refused. The send-time guard remains authoritative because transport truth can
 change between the pick and the send.
 
 Restored rows are metadata only: id, safe name, MIME type, kind, and byte size.
-The composer shows them as name/size chips and carries the same chips into the
-created conversation, but it cannot render an image thumbnail from them, because
-a draft row has no bytes, no path, and no hosted media reference. A preview would
-need a new draft-media read surface with its own authorization; until then the
-chip is not a preview.
+The daemon payload never carries bytes, a path, or a hosted media reference, so
+no read surface for staged bytes exists and none is invented here.
+
+The one exception is client-owned memory. When this Client admits a file it
+learns the daemon's exact staged id from the admission reply (the count check
+guarantees one id per submitted entry, restored groups first and the composer's
+own byte files last). It keeps that `draft id -> staged id` mapping for the
+draft scope and a bounded, memory-only thumbnail built from the bytes the user
+chose, keyed by device, session, and the staged id. A recovered row whose id
+matches takes over the row it already owns, so one file renders as one row with
+its pixels and the Restored marker instead of a fresh preview plus a restored
+chip. Re-admission preserves the staged id (the grant transaction moves the row
+without re-minting it), so a repeated Stop recovery still matches exactly; a row
+without a mapping stays a labelled chip and is never merged by name or size.
+
+Thumbnails are process memory only: they never enter the draft, the cache
+persistence, a log, or a message. A cold Client, a second Client, or another
+device therefore has no pixels for the same recovered row and renders the
+labelled chip, which still re-admits the file with its grant. A failed decode or
+an evicted entry degrades to that chip and never affects the send.
 
 Submitted previews belong to the composer until canonical acceptance. A send
 does not clear the attachment rail or the pending-file rows; the owning draft
