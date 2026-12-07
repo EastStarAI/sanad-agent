@@ -350,6 +350,15 @@ class IsolateSessionSearchExecutor implements SessionSearchExecutor {
       for (final snippet in (message['snippets'] as List?) ?? const <Object?>[])
         if (snippet is String) snippet else null,
     ];
+    // The worker answers with the same arm and pending fields the in-process
+    // path reports, so `session_search ... arm= pending_sessions=` describes the
+    // search that actually ran on either execution path.
+    final armName = message['arm'];
+    final arm = SessionSearchArm.values.firstWhere(
+      (value) => value.name == armName,
+      orElse: () => SessionSearchArm.none,
+    );
+    final pending = message['pending'];
     try {
       _queue.settle(
         id,
@@ -357,6 +366,8 @@ class IsolateSessionSearchExecutor implements SessionSearchExecutor {
           rows: rows,
           snippets: snippets,
           request: request,
+          arm: arm,
+          pendingSessions: pending is int ? pending : 0,
         ),
       );
     } on Object catch (buildError) {
@@ -461,10 +472,16 @@ void _sessionSearchWorkerMain(Map<String, Object?> message) {
         cursor: raw['cursor'] as String?,
       );
       final rows = engine.selectRows(request);
+      // The lifecycle line is produced by the daemon, not by this isolate, so the
+      // arm and the pending count travel with the page. Both are already known
+      // here: the arm from which side produced candidates, and the pending count
+      // from the incomplete-session scan the fallback arm just performed.
       toMain.send(<String, Object?>{
         'request': id,
         'rows': rows,
         'snippets': engine.snippetSources(rows),
+        'arm': engine.lastArm.name,
+        'pending': engine.lastPendingSessions,
       });
     } on Object catch (error) {
       toMain.send(<String, Object?>{

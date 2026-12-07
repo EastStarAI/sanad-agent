@@ -89,6 +89,42 @@ void main() {
     }
   });
 
+  test('the worker reports the arm and the true pending count', () async {
+    // The state a legacy database is in: history exists and nothing is
+    // projected, so every session is served by the fallback arm.
+    state.db.execute('DELETE FROM search_surfaces');
+    state.db.execute('DELETE FROM search_projection_state');
+
+    final inline = await InlineSessionSearchExecutor(
+      state.db,
+    ).search(SessionSearchRequest(query: 'needle'));
+    final executor = IsolateSessionSearchExecutor(state.databasePath!);
+    try {
+      final worker = await executor.search(
+        SessionSearchRequest(query: 'needle'),
+      );
+      expect(inline.arm, SessionSearchArm.fallback);
+      expect(
+        inline.pendingSessions,
+        1,
+        reason: 'the count is unprojected sessions, not matched sessions',
+      );
+      expect(worker.arm, inline.arm);
+      expect(worker.pendingSessions, inline.pendingSessions);
+
+      // A query that matches nothing still reports the unprojected backlog, and
+      // reports the empty arm rather than borrowing the previous query's.
+      final miss = await executor.search(
+        SessionSearchRequest(query: 'nothing-matches'),
+      );
+      expect(miss.hits, isEmpty);
+      expect(miss.arm, SessionSearchArm.none);
+      expect(miss.pendingSessions, inline.pendingSessions);
+    } finally {
+      await executor.dispose();
+    }
+  });
+
   test('a search after disposal fails fast', () async {
     final executor = IsolateSessionSearchExecutor(state.databasePath!);
     await executor.dispose();
