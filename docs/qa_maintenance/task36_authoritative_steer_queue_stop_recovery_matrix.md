@@ -167,6 +167,10 @@ agent size ratchet 3. Analyzers clean in both packages; the client ratchet keeps
   the submitted rows through a delayed acceptance, a refused or failed send, and
   the New-conversation remount, clears only when the owning draft leaves the
   cache, and never duplicates a row across a scope change.
+- Restored preview coverage owns the exact staged id: one logical row per
+  recovered file, the retained thumbnail and Restored marker for the same
+  running Client, graceful chip fallback on a cold Client, another device, a
+  decode failure, or an eviction, and no pixels in the persisted draft.
 - Composer ingress coverage owns the early hosted refusal: a hosted draft with
   restored rows never opens the picker, a pasted image is refused while its text
   still lands in the editor, a drop is refused, and the same draft on a local
