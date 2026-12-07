@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 
 enum DraftAttachmentSource { picker, paste, drop }
 
@@ -34,6 +35,13 @@ enum DraftAttachmentErrorKind {
   /// A surfaced file never received a replayable grant. The text and every
   /// restorable file were sent; the skipped file stays removable.
   recoveryNotRestored,
+
+  /// The daemon may already own a durable Stop/restart recovery for files this
+  /// composer admitted, but this Client has not projected it yet. Resending
+  /// those same rows would mint a second admission for the same bytes, so the
+  /// send is paused until the recovery surfaces (or its attempt fails) instead
+  /// of racing it.
+  recoveryProjectionPending,
 }
 
 /// Transient, typed attachment rejection. Presentation localizes it with the
@@ -196,6 +204,43 @@ class ConversationInputState extends Equatable {
     this.pendingSteerCancellationRequestIds = const {},
     this.error,
   });
+
+  /// Projects the session-messages state into the composer's own state.
+  ///
+  /// The composer keeps its draft files, restored rows, and transient
+  /// attachment feedback locally, so those are not taken from [state]; every
+  /// other field is a direct projection.
+  factory ConversationInputState.fromMessages(
+    SessionMessagesState state, {
+    bool isAwaitingMessageAcceptance = false,
+  }) {
+    return ConversationInputState(
+      isProcessing: state.isProcessing,
+      activeSessionId: state.activeSessionId,
+      nextMessageProviderId: state.nextMessageProviderId,
+      nextMessageModel: state.nextMessageModel,
+      confirmedNextMessageProviderId: state.confirmedNextMessageProviderId,
+      confirmedNextMessageModel: state.confirmedNextMessageModel,
+      pendingNextMessageProviderId: state.pendingNextMessageProviderId,
+      pendingNextMessageModel: state.pendingNextMessageModel,
+      nextMessageThinkingMode: state.nextMessageThinkingMode,
+      availableWorkspaces: state.availableWorkspaces,
+      selectedWorkspace: state.selectedWorkspace,
+      isLoadingWorkspaces: state.isLoadingWorkspaces,
+      requiresWorkspace: state.requiresWorkspace,
+      permissionMode: state.permissionMode,
+      isLoadingPermissionMode: state.isLoadingPermissionMode,
+      pendingSuspendedRequest: state.pendingSuspendedRequest,
+      runtimeNotice: state.runtimeNotice,
+      executionSnapshot: state.executionSnapshot,
+      attentionState: state.attentionState,
+      isAwaitingMessageAcceptance: isAwaitingMessageAcceptance,
+      queuedMessages: state.queuedMessages,
+      queuedMutationRequestIds: state.queuedMutationRequestIds,
+      pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,
+      error: state.error,
+    );
+  }
 
   ConversationInputState copyWith({
     bool? isProcessing,

@@ -231,6 +231,28 @@ follow-through.
       rendering), `device_conversation_commands_test` (wire order and count
       mismatch), `socket_conversation_client_test` (recovery passthrough).
 
+## Known-window resubmission pause (delivered)
+
+- [x] A send that would re-admit an already-admitted draft row is paused while
+      the same draft holds a Stop or restart recovery this Client has not
+      projected (`pendingStopRecoveryIds`, or a claim id whose recovery has not
+      been applied). The composer writes those markers before the command
+      leaves, so the daemon may already own the staged bytes; admitting the same
+      row again would create a second identity, two rail rows for one file, and
+      a later send carrying both. The refusal is typed and localized
+      (`DraftAttachmentErrorKind.recoveryProjectionPending`), keeps the text and
+      every file, and never dispatches.
+- [x] The pause ends at the projection (the recovered row takes over the row it
+      already owns, with the retained bounded thumbnail) or at a Stop/claim
+      attempt that never left the Client (the pending/claim marker is cleared).
+      It covers only rows this Client admitted in the running process, so a
+      persisted marker cannot pause a restarted Client, and a send that carries
+      only a file this Client never admitted is not paused.
+- [x] Evidence: `conversation_input_cubit_test` (known Stop window paused then
+      one granted send; restart claim round trip; fresh row during the window),
+      `session_messages_cubit_stop_recovery_test` (a thrown Stop clears the
+      pending marker; a thrown claim is retried on redelivery).
+
 ## Remaining client limits
 
 - Restored rows carry no bytes, path, or hosted media reference, so the rail can
@@ -240,19 +262,16 @@ follow-through.
   it is.
 - The early hosted guard is proven with the connection resolver as advisory
   truth; no live hosted runtime was exercised in this scope.
-- A resend issued after the daemon records a durable Stop/restart recovery but
-  before this Client projects it still carries the retained bytes under a new
-  admission. The late projection then surfaces the daemon-owned recovered row
-  beside the resubmitted row: nothing is lost and no send happens by itself, but
-  the two identities are distinct, so the composer cannot collapse them and the
-  recovered row falls back to the labelled chip (its thumbnail was released when
-  the resubmission replaced the mapping). A later send would carry both rows.
-  The window includes the restart claim round trip. Closing it needs an
-  owner-level decision (defer sends while a recovery is pending projection, or
-  retire the earlier recovery when the same draft rows are resubmitted); it is
-  not treated as solved here. `conversation_input_cubit_test` pins the current
-  behavior (`a send inside the Stop projection window re-admits its bytes and
-  loses no row`).
+- A send issued after the daemon records a Stop/restart recovery but before this
+  Client can know about it is not paused. The known window is the one this
+  Client opens itself: a Stop it dispatched, or a restart outcome it is
+  claiming. The remaining interval is a daemon restart whose recovery has not
+  been delivered yet; the Client sees the connection drop but has no protocol
+  to ask whether a recovery exists before admitting, so it cannot tell an
+  interrupted turn from an ordinary reconnect. That boundary is distinct from
+  the observed known-Stop hazard and is not claimed as solved. A Client restart
+  cannot carry the pause forward either, but it also retains no chosen bytes,
+  so it cannot resubmit an already-admitted row from memory.
 
 ## Out of scope
 

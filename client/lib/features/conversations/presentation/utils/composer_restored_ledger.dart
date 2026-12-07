@@ -67,6 +67,49 @@ final class ComposerRestoredAttachmentLedger {
     }
   }
 
+  /// Whether any of [draftIds] was already admitted in [scope].
+  ///
+  /// A row stays here from its admission until the daemon canonically accepts
+  /// it (the row leaves the composer) or a recovered row takes it over. While
+  /// it is here, sending the same draft row again would mint a second
+  /// admission for bytes the daemon may already own under the earlier one.
+  bool holdsAdmission(String scope, Iterable<String> draftIds) {
+    final admitted = _admittedByDraftId[scope];
+    if (admitted == null || admitted.isEmpty) return false;
+    for (final id in draftIds) {
+      if (admitted.containsKey(id)) return true;
+    }
+    return false;
+  }
+
+  /// The pause to report when resending [attachments] would race a recovery.
+  ///
+  /// A row that this composer already admitted is the one identity the daemon
+  /// may own twice: the earlier admission's staged bytes can come back as a
+  /// recovered row after a Stop or a restart, while the same draft row is still
+  /// here. Re-admitting it under a new request id surfaces the same file twice
+  /// and lets a later send carry both identities. While [recoveryPending] says
+  /// the daemon's recovery is recorded but not projected, the send waits;
+  /// nothing is dropped, and once the recovery lands the row is collapsed into
+  /// the recovered one and the send is available again.
+  ///
+  /// [recoveryPending] is read from the persisted draft, never from a timer:
+  /// the pending marker is written before the Stop command is dispatched and
+  /// cleared by the projection or by a failed attempt.
+  DraftAttachmentError? recoveryProjectionPause({
+    required String scope,
+    required Iterable<DraftAttachment> attachments,
+    required bool recoveryPending,
+  }) {
+    if (!recoveryPending) return null;
+    if (!holdsAdmission(scope, attachments.map((attachment) => attachment.id))) {
+      return null;
+    }
+    return const DraftAttachmentError(
+      DraftAttachmentErrorKind.recoveryProjectionPending,
+    );
+  }
+
   /// Removes the submitted rows that a recovered row now owns.
   ///
   /// Identity is the exact daemon id in the same draft scope, never a name or a

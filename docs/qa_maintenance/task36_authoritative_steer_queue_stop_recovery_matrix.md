@@ -105,6 +105,10 @@ draft without loss or duplication.
 | The turn becomes durable after a reserved admission | The pending-steer or committed-message transaction consumes the grant; a later admission with that grant is refused and the delivered rows stay attached. |
 | Two recovery entries plus byte entries exceed the message limit | The whole admission is refused with `recovery_limit_exceeded`, the reservation rolls back, and a retry with one entry succeeds. |
 | A stop outcome is captured after its files were re-admitted | The old source snapshot resolves text only; moved rows are never re-listed or duplicated. |
+| A Stop is durable in the daemon but this Client has not projected it, and the draft still holds the admitted preview | The resubmission is paused before admission with localized `recoveryProjectionPending` feedback; no second admission or identity is created, the text and files stay, and the delayed projection collapses the row into the recovered one with its retained thumbnail. |
+| A Stop or restart claim command never leaves the Client | The pending or claim marker is cleared, so the paused draft becomes sendable instead of waiting for a recovery that cannot arrive. |
+| The paused draft also holds a file this Client never admitted | Only already-admitted rows are paused; a fresh-only send is admitted normally while the recovery is unprojected. |
+| The Client restarts with a persisted pending marker | Admission identity is process memory only, so the pause is not inherited across a restart; the daemon-owned recovery is still replayed from session history. |
 | A hosted connection sends restored files | The metadata-only entry rides the authenticated command envelope; no relay upload is attempted and the same actor proof is required. |
 | A hosted command targets another cloud device | The ingress refuses it as `wrong_device` before any handler work; no grant, row, or session registration changes. |
 | A recovery grant passes its 24-hour expiry before any durable turn | The daemon refuses `recovery_grant_expired` with no ids, no row movement, and no consumption; the file is never silently accepted. No production sweep currently reclaims that reserved row set. |
@@ -114,8 +118,8 @@ draft without loss or duplication.
 
 Verified focused coverage (2026-12-07). Client (`fvm flutter test`):
 `stop_recovery_ack_result_test` 4, `recovered_draft_attachment_codec_test` 3,
-`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 6,
-`device_conversation_commands_test` 74, `conversation_input_cubit_test` 55,
+`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 8,
+`device_conversation_commands_test` 74, `conversation_input_cubit_test` 75,
 `recovered_attachment_rail_test` 2, size ratchet 3. Agent (`fvm dart test`):
 `attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 9,
 `pending_input_repository_test` 8, `session_execution_state_coordinator_test` 3 +

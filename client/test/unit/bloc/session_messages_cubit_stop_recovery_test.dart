@@ -224,6 +224,67 @@ void main() {
     });
   });
 
+  group('SessionMessagesCubit stop recovery attempt failures', () {
+    test('a Stop that throws clears its pending marker instead of pausing sends forever', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.stopError = StateError('socket write failed');
+
+      await messagesCubit.stop();
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+      expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
+      expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
+    });
+
+    test('a claim that throws can be retried when the recovery is redelivered', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      const stopRequestId = 'stop-requiring-claim';
+      const recovery = StopDraftRecovery(
+        sessionId: 'session-1',
+        stopRequestId: stopRequestId,
+        recoveryReason: 'daemon_restart',
+        claimRequired: true,
+        inputs: [
+          RecoveredInput(
+            requestId: 'user-input-claim',
+            source: 'pending_steer',
+            text: 'recover me',
+            receivedAt: null,
+          ),
+        ],
+      );
+
+      conversationRepository.claimStopRecoveryError = StateError('socket write failed');
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        conversationCacheRepository
+                .sessionDraft(agent1.id, session.id)
+                ?.stopRecoveryClaimIds ??
+            const <String, String>{},
+        isEmpty,
+        reason: 'an attempt that cannot settle must not suppress the next claim',
+      );
+
+      conversationRepository.claimStopRecoveryError = null;
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        conversationCacheRepository
+            .sessionDraft(agent1.id, session.id)
+            ?.stopRecoveryClaimIds
+            .keys,
+        contains(stopRequestId),
+        reason: 'the redelivered recovery is claimed instead of being dropped',
+      );
+    });
+  });
+
   group('SessionMessagesCubit correlated recovery grants', () {
     const stopRequestId = 'stop-req-files';
     const ownerToken = 'owner-files-1';
