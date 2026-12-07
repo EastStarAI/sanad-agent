@@ -11,6 +11,8 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/workspace_control.dart';
@@ -1218,6 +1220,98 @@ void main() {
             (entry['data'] as Map)['payload']['code'] == 'not_found',
       );
       expect(cancelErrors, isNotEmpty);
+    });
+  });
+
+  group('cloud attachment admission ingress', () {
+    late AgentStateDatabase state;
+    late AttachmentStore store;
+    late Directory attachmentHome;
+
+    setUp(() async {
+      state = AgentStateDatabase.inMemory();
+      attachmentHome = await Directory.systemTemp.createTemp(
+        'sanad-hosted-ingress-',
+      );
+      store = AttachmentStore(state, stateHome: attachmentHome.path);
+      await store.initialize();
+      getIt.registerSingleton<AttachmentStore>(store);
+      state.db.execute(
+        'INSERT INTO sessions (session_id, model, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?)',
+        ['sess-123', 'test-model', '2026-07-15', '2026-07-15'],
+      );
+    });
+
+    tearDown(() async {
+      if (getIt.isRegistered<AttachmentStore>()) {
+        getIt.unregister<AttachmentStore>();
+      }
+      state.dispose();
+      if (attachmentHome.existsSync()) {
+        attachmentHome.deleteSync(recursive: true);
+      }
+    });
+
+    test('refuses a recovery entry aimed at another cloud device', () async {
+      await socket.trigger('execute_command', {
+        'command': 'attachment.admit',
+        'device_id': 'other-device',
+        'request_id': 'req-admit-wrong-device',
+        'payload': {
+          'request_id': 'req-admit-wrong-device',
+          'session_id': 'sess-123',
+          'recovery_owner_token': 'owner-token',
+          'attachments': [
+            {
+              'recovery': {'grant_id': 'grant-1'},
+              'attachment_ids': ['att-1'],
+            },
+          ],
+        },
+      });
+
+      _expectDisabledError(
+        socket.emittedEvents,
+        requestId: 'req-admit-wrong-device',
+        code: DeviceControlErrorCodes.wrongDevice,
+      );
+      expect(runtimeBridge.registeredSessionCount, 0);
+      expect(
+        state.db.select('SELECT grant_id FROM attachment_recovery_grants'),
+        isEmpty,
+        reason: 'the ingress guard runs before any handler work',
+      );
+    });
+
+    test('dispatches a same-device recovery entry into the shared handler',
+        () async {
+      await socket.trigger('execute_command', {
+        'command': 'attachment.admit',
+        'device_id': 'test-device-id',
+        'request_id': 'req-admit-same-device',
+        'payload': {
+          'request_id': 'req-admit-same-device',
+          'session_id': 'sess-123',
+          'recovery_owner_token': 'owner-token',
+          'attachments': [
+            {
+              'recovery': {'grant_id': 'missing-grant'},
+              'attachment_ids': ['att-1'],
+            },
+          ],
+        },
+      });
+
+      final admissionResult = socket.emittedEvents
+          .map((entry) => entry['data'])
+          .whereType<Map<String, dynamic>>()
+          .where((data) => data['event'] == 'attachment.admission_result')
+          .toList();
+      expect(admissionResult, hasLength(1));
+      final payload = admissionResult.single['payload'] as Map<String, dynamic>;
+      expect(payload['outcome'], 'recovery_grant_invalid');
+      expect(payload['request_id'], 'req-admit-same-device');
     });
   });
 }

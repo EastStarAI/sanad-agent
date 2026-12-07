@@ -422,4 +422,60 @@ void main() {
       isEmpty,
     );
   });
+
+  test('an expired reservation is a typed refusal and strands nothing new', () async {
+    final first = await stageFile('source-1', 'one.txt');
+    final grantId = mintGrant('stop-1', 'source-1');
+
+    expect(
+      (await admit({
+        'request_id': 'request-2',
+        'recovery_owner_token': 'owner-token',
+        'attachments': [
+          {
+            'recovery': {'grant_id': grantId},
+            'attachment_ids': [first],
+          },
+        ],
+      }))['outcome'],
+      'accepted',
+    );
+    // No durable acceptance happened, so the reservation is still open.
+    state.db.execute(
+      'UPDATE attachment_recovery_grants SET expires_at = ? WHERE grant_id = ?',
+      [DateTime.utc(2000).toIso8601String(), grantId],
+    );
+
+    final expired = await admit({
+      'request_id': 'request-3',
+      'recovery_owner_token': 'owner-token',
+      'attachments': [
+        {
+          'recovery': {'grant_id': grantId},
+          'attachment_ids': [first],
+        },
+      ],
+    });
+
+    expect(expired['outcome'], 'recovery_grant_expired');
+    expect(expired.containsKey('attachment_ids'), isFalse);
+    // Precision: an expired grant never silently succeeds, never consumes, and
+    // never moves or deletes the row it still reserves.
+    final grant = state.db.select(
+      'SELECT consumed_at, reserved_by_request_id '
+      'FROM attachment_recovery_grants WHERE grant_id = ?',
+      [grantId],
+    ).single;
+    expect(grant['consumed_at'], isNull);
+    expect(grant['reserved_by_request_id'], 'request-2');
+    expect(
+      state.db
+          .select(
+            'SELECT admission_id FROM user_attachments WHERE attachment_id = ?',
+            [first],
+          )
+          .single['admission_id'],
+      'request-2',
+    );
+  });
 }
