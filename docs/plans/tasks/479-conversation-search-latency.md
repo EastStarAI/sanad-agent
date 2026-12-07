@@ -289,3 +289,33 @@ Remaining work is the operator's real-snapshot benchmark
 (`docs/qa_maintenance/search_479_benchmark.md`), which needs the operator's own
 database copy and cannot run in this worktree, and the independent reviewer's
 re-check in their own session.
+
+## Write-gate correction (benchmark only)
+
+Source study at `5e8d3402` found that gate 7 was not measuring comparable work: the
+baseline arm ran a bare `INSERT` (plus an in-memory identity read) while the
+candidate arm ran the whole production funnel, and the write copy was produced by
+`VACUUM INTO`, whose output is `journal_mode = delete` even though production runs
+WAL with foreign keys on. The target session was arbitrary and unrecorded.
+
+The correction stays inside the benchmark and its operator runbook; no runtime,
+schema, ratchet, timeout, or CI change is involved.
+
+- The comparator is a pinned copy of the pre-479 `persist` funnel (`0c8ba4fc`):
+  identity read, duplicate lookup, INSERT. A regression test proves both funnels
+  store byte-identical rows.
+- `write` measures on a disposable **byte** copy of each arm, with
+  `busy_timeout = 5000`, `foreign_keys = ON`, `journal_mode = WAL`, and
+  `synchronous = NORMAL`, read back from the writing connection and recorded.
+- The target is the largest session by message count; the workload alternates
+  user → assistant with realistic payload sizes; the artifact carries
+  snapshot, history, target, workload, and storage digests so `compare` can refuse
+  two artifacts that are not the same experiment.
+- `write-<arm>.json` is a separate artifact. `run` no longer accepts
+  `--write-inserts`, and `compare` never reads an embedded `write` block, so the
+  old incomparable timings cannot pass. Gate 7's 10 % ceiling is unchanged.
+
+The corrected measurement is expected to be *less* favourable than the old one:
+with WAL and `synchronous = NORMAL`, a message write no longer pays a per-commit
+fsync, so the projection's per-message CPU and page work is a larger share. A
+failing number is a finding for review, not a reason to widen the gate.

@@ -107,6 +107,42 @@ void main() {
         '0',
       ]);
     }
+
+    // The write gate has its own short run and its own artifacts. The old
+    // embedded block is refused outright, so a run can never produce a write
+    // number that the corrected comparator would have to reject.
+    for (final arm in const ['baseline', 'candidate']) {
+      await cliRun([
+        'write',
+        '--out',
+        out,
+        '--arm',
+        arm,
+        '--messages',
+        '4',
+        '--warmup',
+        '0',
+      ]);
+    }
+    final refused = await cli.run([
+      'run',
+      '--out',
+      out,
+      '--arm',
+      'baseline',
+      '--terms',
+      terms,
+      '--repeat',
+      '1',
+      '--write-inserts',
+      '1',
+    ], home: home);
+    expect(
+      refused.exitCode,
+      isNot(0),
+      reason: 'the embedded write block is not a comparable measurement',
+    );
+
     await cliRun(['compare', '--out', out]);
 
     final partialArm = readJson(p.join(out, 'arms', 'partial.json'));
@@ -137,6 +173,12 @@ void main() {
     final gates = verdict['gates'] as Map;
     expect(gates['g4_semantics_exact'], isTrue);
     expect(gates['g8b_partial_arm_per_term_hits'], isTrue);
+    expect(
+      gates['g7_write_regression_le_10pct'],
+      isA<bool>(),
+      reason: 'the standalone write run must feed gate 7',
+    );
+    expect((verdict['write_evidence'] as Map)['comparable'], isTrue);
     expect(verdict['partial_read_path'], 'shipped');
     expect(verdict['partial_pending_min'], pendingAfter);
   }, timeout: cliTestTimeout);
