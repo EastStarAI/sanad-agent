@@ -2148,6 +2148,74 @@ void main() {
         reason: 'a released wait is not an acceptance; the file stays for retry',
       );
     });
+
+    test('a send inside the Stop projection window re-admits its bytes and loses no row', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+
+      var sends = 0;
+      var attachmentsOnRetry = -1;
+      var recoveredOnRetry = -1;
+      messagesCubit.onSend = () async {
+        sends++;
+        if (sends == 1) {
+          seedDraft('session-1', pendingRequestId: 'req-1');
+          messagesCubit.lastAdmissionCallback?.call(['att-img']);
+          return true;
+        }
+        // The Stop is durable in the daemon, but this Client has not projected
+        // it yet, so the retry can only carry the bytes it still holds.
+        attachmentsOnRetry = inputCubit.state.draftAttachments.length;
+        recoveredOnRetry = inputCubit.state.recoveredAttachments.length;
+        messagesCubit.lastAdmissionCallback?.call(['att-retry']);
+        return true;
+      };
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      expect(
+        attachmentsOnRetry,
+        1,
+        reason: 'the retained bytes are the only identity the window can replay',
+      );
+      expect(
+        recoveredOnRetry,
+        0,
+        reason: 'the durable Stop had not been projected when the retry left',
+      );
+
+      // The delayed projection lands with the id the first admission returned.
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-2');
+      await settle();
+
+      expect(sends, 2, reason: 'a projection never sends or retries by itself');
+      expect(
+        inputCubit.state.draftAttachments,
+        hasLength(1),
+        reason: 'the late projection never destroys the resubmitted bytes',
+      );
+      expect(
+        inputCubit.state.recoveredAttachments.single.attachmentId,
+        'att-img',
+        reason: 'the daemon-owned recovered row is surfaced exactly once',
+      );
+      expect(
+        inputCubit.restoredPreview('att-retry'),
+        isNotNull,
+        reason: 'the resubmission owns the pixels retained for its own admission',
+      );
+      expect(
+        inputCubit.restoredPreview('att-img'),
+        isNull,
+        reason: 'the replaced mapping releases the earlier thumbnail, so the '
+            'late row falls back to the labelled chip instead of a second copy',
+      );
+    });
   });
 }
 

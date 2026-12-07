@@ -234,11 +234,25 @@ follow-through.
 ## Remaining client limits
 
 - Restored rows carry no bytes, path, or hosted media reference, so the rail can
-  only show a name/size chip. An image preview would need a new draft-media read
-  surface with its own authorization; the chip is not a preview and this task
-  does not claim it is.
+  only show a name/size chip when this Client did not retain the pixels. An
+  image preview from the daemon would need a new draft-media read surface with
+  its own authorization; the chip is not a preview and this task does not claim
+  it is.
 - The early hosted guard is proven with the connection resolver as advisory
   truth; no live hosted runtime was exercised in this scope.
+- A resend issued after the daemon records a durable Stop/restart recovery but
+  before this Client projects it still carries the retained bytes under a new
+  admission. The late projection then surfaces the daemon-owned recovered row
+  beside the resubmitted row: nothing is lost and no send happens by itself, but
+  the two identities are distinct, so the composer cannot collapse them and the
+  recovered row falls back to the labelled chip (its thumbnail was released when
+  the resubmission replaced the mapping). A later send would carry both rows.
+  The window includes the restart claim round trip. Closing it needs an
+  owner-level decision (defer sends while a recovery is pending projection, or
+  retire the earlier recovery when the same draft rows are resubmitted); it is
+  not treated as solved here. `conversation_input_cubit_test` pins the current
+  behavior (`a send inside the Stop projection window re-admits its bytes and
+  loses no row`).
 
 ## Out of scope
 
