@@ -176,6 +176,41 @@ change. Keeping the mixed submit refused for G5 is the accepted scope; widening
 it into a composite two-admission submit is a product decision, not a mechanical
 follow-through.
 
+## Client composer ownership (delivered)
+
+- [x] A send no longer clears the attachment rail or the pending-file rows.
+      `ConversationInputCubit` records the submitted draft scope and ids and
+      reconciles them against the conversation cache, so the rail clears only
+      when the owning draft disappears (canonical acceptance) or the user removes
+      a row. A delayed acceptance, a refused send, and a transport failure all
+      keep exactly what was submitted, and a released acceptance wait keeps the
+      files editable.
+- [x] The New-conversation scope hands its submitted ids to the created session
+      before the composer remounts, so the same previews survive the remount and
+      the New scope is not duplicated.
+- [x] A recovered draft that still holds a row without a replayable grant is
+      refused before dispatch (`recoveryNotRestored`), so the text is never sent
+      silently without its files; the user removes the row explicitly.
+- [x] The hosted mixed-draft rule also runs before admission:
+      `ComposerInputRouter.recoveredIngressRefusal` is enforced by the router
+      itself and called by the container before any picker dialog, by paste
+      before bytes are read (the pasted text still lands in the editor), and by
+      the drop path. Transport truth is advisory (`composerIsLocalTransport`,
+      unknown -> local) and the send-time guard stays authoritative.
+- [x] Evidence: `conversation_input_cubit_test` (submitted draft ownership
+      group), `composer_input_router_test` (shared rule), and
+      `composer_recovered_guard_test` (hosted picker refusal, hosted paste with
+      text retention, local picker allowed).
+
+## Remaining client limits
+
+- Restored rows carry no bytes, path, or hosted media reference, so the rail can
+  only show a name/size chip. An image preview would need a new draft-media read
+  surface with its own authorization; the chip is not a preview and this task
+  does not claim it is.
+- The early hosted guard is proven with the connection resolver as advisory
+  truth; no live hosted runtime was exercised in this scope.
+
 ## Out of scope
 
 - Attachments-only sends that have no text (they keep the existing queue
