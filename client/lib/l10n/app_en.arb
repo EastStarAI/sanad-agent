@@ -666,9 +666,9 @@
   "@attachmentErrorRecoveryRefused": {
     "description": "A recovered file's one-use grant was refused (expired, invalidated, or owned by another actor); the draft is kept."
   },
-  "attachmentErrorRecoveryHostedUnavailable": "Restored files can only be sent through a local connection right now. Your text and files are kept.",
-  "@attachmentErrorRecoveryHostedUnavailable": {
-    "description": "The hosted relay cannot re-admit a file restored after Stop yet; nothing was sent and the draft is kept."
+  "attachmentErrorRecoveryHostedMixed": "A restored file can't be sent together with a new attachment on this connection. Remove the restored files or the new attachment, then send. Your text and files are kept.",
+  "@attachmentErrorRecoveryHostedMixed": {
+    "description": "A hosted submit that mixes files restored after Stop with newly attached bytes is refused because the chunk relay and the metadata-only admission cannot share one request id. Standalone restored files are sent normally on hosted."
   },
   "attachmentErrorRecoveryNotRestored": "Some restored files could not be reattached and were not sent with this message.",
   "@attachmentErrorRecoveryNotRestored": {
