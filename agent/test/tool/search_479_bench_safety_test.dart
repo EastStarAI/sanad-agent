@@ -120,6 +120,81 @@ void main() {
     );
   });
 
+  test('an output directory inside another worktree is refused', () {
+    final other = Directory(p.join(temp.path, 'other-worktree'))..createSync();
+    expectRefused(
+      () => BenchSafety.requireOutputDirectory(
+        p.join(other.path, 'out'),
+        repositoryRoot: '/tmp/some-repo',
+        worktreeRoots: [other.path],
+      ),
+    );
+  });
+
+  test('the user home directory itself is refused as an out-dir', () {
+    final home = p.canonicalize(Platform.environment['HOME'] ?? '');
+    if (home.isEmpty) return;
+    expectRefused(
+      () => BenchSafety.requireOutputDirectory(
+        home,
+        repositoryRoot: '/tmp/some-repo',
+        worktreeRoots: const [],
+      ),
+    );
+  });
+
+  test('a Sanad Home root itself is refused, not only its children', () {
+    final home = Directory(p.join(temp.path, 'home', '.sanad'))
+      ..createSync(recursive: true);
+    expectRefused(
+      () => BenchSafety.requireOutputDirectory(
+        home.path,
+        repositoryRoot: '/tmp/some-repo',
+        worktreeRoots: const [],
+        homeRoots: [home.path],
+      ),
+    );
+  });
+
+  test('a missing out-dir is refused when the command needs an existing one',
+      () {
+    expectRefused(
+      () => BenchSafety.requireOutputDirectory(
+        p.join(temp.path, 'not-created'),
+        repositoryRoot: '/tmp/some-repo',
+        requireExists: true,
+      ),
+    );
+    expect(Directory(p.join(temp.path, 'not-created')).existsSync(), isFalse);
+  });
+
+  test('an existing results file is never replaced silently', () {
+    final path = p.join(temp.path, 'metrics.json');
+    BenchSafety.writeJson(path, {'a': 1});
+    expect(
+      () => BenchSafety.writeJson(path, {'a': 2}),
+      throwsA(isA<BenchSafetyException>()),
+    );
+    expect(BenchSafety.readJson(path), {'a': 1});
+    BenchSafety.writeJson(path, {'a': 3}, overwrite: true);
+    expect(BenchSafety.readJson(path), {'a': 3});
+  });
+
+  test('the tuple digest is order- and duplicate-sensitive', () {
+    expect(
+      BenchSafety.digestTupleStream(['a', 'b']),
+      isNot(BenchSafety.digestTupleStream(['b', 'a'])),
+    );
+    expect(
+      BenchSafety.digestTupleStream(['a']),
+      isNot(BenchSafety.digestTupleStream(['a', 'a'])),
+    );
+    expect(
+      BenchSafety.digestTupleStream(['a', 'b']),
+      BenchSafety.digestTupleStream(['a', 'b']),
+    );
+  });
+
   test('an output directory outside the repository is created', () {
     final out = BenchSafety.requireOutputDirectory(
       p.join(temp.path, 'bench-out'),

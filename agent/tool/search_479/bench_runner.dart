@@ -32,7 +32,15 @@ class BenchRunner {
   final String repositoryRoot;
   final String outputDirectory;
 
-  BenchRunner({required this.repositoryRoot, required this.outputDirectory});
+  /// When true, an existing results file may be replaced. Off by default so a
+  /// later command can never silently overwrite evidence an earlier one wrote.
+  final bool force;
+
+  BenchRunner({
+    required this.repositoryRoot,
+    required this.outputDirectory,
+    this.force = false,
+  });
 
   String get _out => outputDirectory;
   String get _snapshotPath => p.join(_out, 'snapshot.db');
@@ -103,7 +111,7 @@ class BenchRunner {
     }
     _deleteDatabaseFiles(sourceCopyPath);
     manifest['snapshot_sha256'] = BenchSafety.fileDigest(_snapshotPath);
-    BenchSafety.writeJson(_manifestPath, manifest);
+    BenchSafety.writeJson(_manifestPath, manifest, overwrite: force);
     return {
       'snapshot_sha256': manifest['snapshot_sha256'],
       'sessions': manifest['sessions'],
@@ -117,15 +125,32 @@ class BenchRunner {
   // ── arm ───────────────────────────────────────────────────────────────────
 
   /// Materialises one arm's working copy from the pristine snapshot.
+  ///
+  /// `baseline` is the pinned pre-479 read path, `candidate` is the shipped read
+  /// path on a fully projected copy, and `partial` is a copy the backfill has
+  /// applied exactly one chunk to. The partial arm exists so the first-run
+  /// evidence has its own database and its own metrics file: measuring it must
+  /// never overwrite the completed candidate arm or its evidence.
   Future<Map<String, Object?>> arm({
     required String arm,
     bool midBackfill = false,
     int backfillChunkSize = SearchProjectionBackfill.defaultChunkSize,
   }) async {
+    if (arm == 'candidate' && midBackfill) {
+      throw const BenchSafetyException(
+        'use --arm partial for the mid-backfill arm; measuring it must not '
+        'replace the completed candidate arm',
+      );
+    }
     final manifest = _readManifest();
     final armDirectory = Directory(p.join(_out, 'arms'));
     if (!armDirectory.existsSync()) armDirectory.createSync(recursive: true);
     final target = p.join(armDirectory.path, '$arm.db');
+    if (File(target).existsSync() && !force) {
+      throw const BenchSafetyException(
+        'arm already exists; pass --force to rebuild it',
+      );
+    }
     _deleteDatabaseFiles(target);
     _copyFile(_snapshotPath, target);
     final before = BenchSafety.fileDigest(target);
@@ -139,7 +164,7 @@ class BenchRunner {
       'migrated': false,
       'backfill': 'not_applicable',
     };
-    if (arm == 'candidate') {
+    if (arm == 'candidate' || arm == 'partial') {
       final state = AgentStateDatabase.externalFile(target);
       try {
         final pendingBefore = _projectionPending(state.db);
@@ -148,7 +173,7 @@ class BenchRunner {
           state,
           chunkSize: backfillChunkSize,
         );
-        if (midBackfill) {
+        if (arm == 'partial') {
           if (pendingBefore == 0) {
             throw const BenchSafetyException(
               'arm is already fully projected; nothing to leave mid-backfill',
@@ -183,7 +208,11 @@ class BenchRunner {
         state.dispose();
       }
     }
-    BenchSafety.writeJson(p.join(armDirectory.path, '$arm.json'), report);
+    BenchSafety.writeJson(
+      p.join(armDirectory.path, '$arm.json'),
+      report,
+      overwrite: force,
+    );
     return report;
   }
 
@@ -204,48 +233,73 @@ class BenchRunner {
     if (!File(databasePath).existsSync()) {
       throw const BenchSafetyException('arm is not materialised');
     }
+    if (repeat < 1) {
+      throw const BenchSafetyException('--repeat must be at least 1');
+    }
+    if (warmup < 0) {
+      throw const BenchSafetyException('--warmup must not be negative');
+    }
+    // Evidence is measured against the operator's declared workload. Sampling
+    // terms out of the database would hash user-derived tokens into the
+    // workload digest and make two runs incomparable for reasons nobody wrote
+    // down, so the term file is required.
+    final workload = _requireTerms(termsPath);
     final database = openStaticDatabase(databasePath);
     database.execute('PRAGMA busy_timeout = 5000');
     database.execute('PRAGMA query_only = ON');
     _registerNormalizer(database);
-    final workload = termsPath == null
-        ? _sampleTerms(database)
-        : _readTerms(termsPath);
-    final workloadDigest = sha256
-        .convert(utf8.encode(workload.join('\u0000')))
-        .toString();
+    final workloadDigest = BenchSafety.digestTupleStream(workload);
     final queries = <String, Object?>{};
     final samples = <int>[];
     final hitTuples = <String>[];
     final pageTuples = <String>[];
-    var coldMs = 0;
+    var coldMs = 0.0;
     var hits = 0;
     var errors = 0;
     try {
       for (var index = 0; index < workload.length; index++) {
         final term = workload[index];
         final request = SessionSearchRequest(query: term, limit: limit);
+        // Cold is the first execution on this freshly opened connection, before
+        // any warmup: the fourth execution after three warmups measures the warm
+        // path and is never reported as a cold start.
+        if (index == 0) {
+          final coldWatch = Stopwatch()..start();
+          _execute(database, arm, request);
+          coldWatch.stop();
+          coldMs = coldWatch.elapsedMicroseconds / 1000;
+        }
         for (var i = 0; i < warmup; i++) {
           _execute(database, arm, request);
         }
         final querySamples = <int>[];
         var queryHits = 0;
+        _BenchRead? last;
         final stopwatch = Stopwatch();
         for (var i = 0; i < repeat; i++) {
           stopwatch
             ..reset()
             ..start();
-          final rows = _execute(database, arm, request);
+          last = _read(database, arm, request);
           stopwatch.stop();
           querySamples.add(stopwatch.elapsedMicroseconds);
           samples.add(stopwatch.elapsedMicroseconds);
-          if (index == 0 && i == 0) coldMs = stopwatch.elapsedMilliseconds;
-          queryHits = rows.length;
-          hitTuples.addAll(_rowTuples(rows));
+          queryHits = last.rows.length;
         }
         hits += queryHits;
-        final pageRequest = SessionSearchRequest(query: term, limit: 5);
-        pageTuples.addAll(_pageWalkTuples(database, arm, pageRequest));
+        // One ordered tuple stream per term, from the last measured execution.
+        // Repeating it per sample would duplicate identical lines and say
+        // nothing new.
+        hitTuples.addAll(_hitTuples(last!));
+        // The walk uses the measured page size, capped at five so a large page
+        // still exercises pagination instead of collapsing into one page.
+        pageTuples.addAll(
+          _pageWalkTuples(
+            database,
+            arm,
+            SessionSearchRequest(query: term, limit: limit < 5 ? limit : 5),
+          ),
+        );
         queries['q$index'] = {
           'hits': queryHits,
           'p95_ms': _percentile(querySamples, 0.95) / 1000,
@@ -257,7 +311,7 @@ class BenchRunner {
     }
     final sorted = [...samples]..sort();
     final metrics = <String, Object?>{
-      'schema_version': 1,
+      'schema_version': 2,
       'arm': arm,
       'snapshot_sha256': manifest['snapshot_sha256'],
       'workload_sha256': workloadDigest,
@@ -279,8 +333,8 @@ class BenchRunner {
       },
       'cold_ms': coldMs,
       'hits': hits,
-      'hit_digest': _digestTuples(hitTuples),
-      'page_digest': _digestTuples(pageTuples),
+      'hit_digest': BenchSafety.digestTupleStream(hitTuples),
+      'page_digest': BenchSafety.digestTupleStream(pageTuples),
       'errors': errors,
       'host': _hostFacts(),
     };
@@ -297,60 +351,240 @@ class BenchRunner {
         concurrencyReads,
       );
     }
-    BenchSafety.writeJson(p.join(_out, 'metrics-$arm.json'), metrics);
+    BenchSafety.writeJson(
+      p.join(_out, 'metrics-$arm.json'),
+      metrics,
+      overwrite: force,
+    );
     return metrics;
   }
 
   // ── compare ───────────────────────────────────────────────────────────────
 
-  /// Reads both metrics files and prints the acceptance verdict.
+  /// Reads the arms' metrics files and decides the verdict this tool can decide.
+  ///
+  /// Nothing is decided from a document that is not the same experiment as its
+  /// counterpart: snapshot, workload, limits, repeats, and warmups must match
+  /// exactly, and a run that recorded an error is rejected instead of scored.
+  ///
+  /// `gates` reports `true`, `false`, or `not_measured`. `gate_source` says who
+  /// owns each gate: `tool` gates are decided here, `operator` gates need a live
+  /// capability probe this tool cannot run, and `passed` is true only when every
+  /// tool gate is true, no gate is `not_measured`, and no composition mismatch or
+  /// recorded error exists. An operator gate is never folded into `passed`.
   Map<String, Object?> compare() {
-    final baseline = BenchSafety.readJson(
-      p.join(_out, 'metrics-baseline.json'),
-    );
-    final candidate = BenchSafety.readJson(
-      p.join(_out, 'metrics-candidate.json'),
-    );
+    final baseline = _readMetrics('baseline');
+    final candidate = _readMetrics('candidate');
+    final partial = File(p.join(_out, 'metrics-partial.json')).existsSync()
+        ? _readMetrics('partial')
+        : null;
+
+    // 1. Same experiment, or nothing else matters.
+    final mismatched = <String>[
+      for (final key in const [
+        'schema_version',
+        'snapshot_sha256',
+        'workload_sha256',
+        'workload_terms',
+        'limit',
+        'repeat',
+        'warmup',
+        'sqlite_version',
+        'page_size',
+        'journal_mode',
+      ])
+        if (baseline[key] != candidate[key]) key,
+      if (partial != null)
+        for (final key in const [
+          'snapshot_sha256',
+          'workload_sha256',
+          'workload_terms',
+          'limit',
+        ])
+          if (baseline[key] != partial[key]) 'partial:$key',
+    ];
+
+    // 2. A run that errored is rejected, never scored.
+    int errorsOf(Map<String, Object?> metrics) =>
+        (metrics['errors'] as num?)?.toInt() ?? 0;
+    final errors = <String, Object?>{
+      'baseline': errorsOf(baseline),
+      'candidate': errorsOf(candidate),
+      if (partial != null) 'partial': errorsOf(partial),
+    };
+    final errored = errors.values.any((value) => (value as int) > 0);
+
     double number(Map<String, Object?> metrics, String key, String field) =>
         ((metrics[key] as Map)[field] as num).toDouble();
-
     final baselineP95 = number(baseline, 'wall_ms', 'p95');
     final candidateP95 = number(candidate, 'wall_ms', 'p95');
     final candidateP99 = number(candidate, 'wall_ms', 'p99');
     final candidateCold = (candidate['cold_ms'] as num).toDouble();
-    final parity = baseline['hit_digest'] == candidate['hit_digest'];
-    final pages = baseline['page_digest'] == candidate['page_digest'];
     final improvement = candidateP95 == 0
         ? double.infinity
         : baselineP95 / candidateP95;
+
+    final hitParity = baseline['hit_digest'] == candidate['hit_digest'];
+    final pageParity = baseline['page_digest'] == candidate['page_digest'];
+
+    // 3. Write cost: the same insert workload on both arms, at most 10% worse.
+    final baselineWrite = baseline['write'];
+    final candidateWrite = candidate['write'];
+    bool? writeGate;
+    double? writeRegression;
+    if (baselineWrite is Map &&
+        candidateWrite is Map &&
+        (baselineWrite['measured'] ?? false) == true &&
+        (candidateWrite['measured'] ?? false) == true) {
+      final before = (baselineWrite['p95_ms'] as num).toDouble();
+      final after = (candidateWrite['p95_ms'] as num).toDouble();
+      writeRegression = before == 0 ? 0 : (after - before) / before;
+      writeGate = after <= before * 1.10;
+    }
+
+    // 4. Concurrency: measured by the same run that searched.
+    final concurrency = candidate['concurrency'];
+    final concurrencyGate = concurrency is Map
+        ? concurrency['gate_p95_le_200ms'] == true
+        : null;
+
+    // 5. The first-run (partial) arm: exact answers, both populations, and no
+    //    more expensive than the baseline on the same copy.
+    final partialArm = File(p.join(_out, 'arms', 'partial.json')).existsSync()
+        ? BenchSafety.readJson(p.join(_out, 'arms', 'partial.json'))
+        : null;
+    bool? partialExact;
+    bool? partialMix;
+    bool? partialCost;
+    int? partialPendingAfter;
+    int? partialSessionsTotal;
+    if (partial != null && partialArm != null) {
+      partialExact =
+          partial['hit_digest'] == baseline['hit_digest'] &&
+          partial['page_digest'] == baseline['page_digest'];
+      partialPendingAfter = (partialArm['projection_pending_after'] as num?)
+          ?.toInt();
+      partialSessionsTotal = (partialArm['projection_sessions_total'] as num?)
+          ?.toInt();
+      partialMix =
+          partialPendingAfter != null &&
+          partialSessionsTotal != null &&
+          partialPendingAfter > 0 &&
+          partialPendingAfter < partialSessionsTotal;
+      partialCost = number(partial, 'wall_ms', 'p95') <= baselineP95;
+    }
+    bool? partialPerTermHits;
+    if (partial != null) {
+      final before = baseline['queries'];
+      final after = partial['queries'];
+      partialPerTermHits = before is Map && after is Map && before.isNotEmpty;
+      if (partialPerTermHits) {
+        for (final key in before.keys) {
+          final left = before[key];
+          final right = after[key];
+          if (left is! Map || right is! Map || left['hits'] != right['hits']) {
+            partialPerTermHits = false;
+            break;
+          }
+        }
+      }
+    }
+
+    // 6. Gate table. A gate is null when the measurement it needs was not
+    //    requested; null is reported as `not_measured`, never as a pass.
     final gates = <String, Object?>{
-      'g4_semantics_exact': parity,
-      'g5_pagination_exact': pages,
       'g1_candidate_p95_le_1s': candidateP95 <= 1000,
       'g1b_candidate_p99_le_3s': candidateP99 <= 3000,
       'g2_improvement_ge_10x': improvement >= 10,
       'g3_cold_le_3s': candidateCold <= 3000,
+      'g4_semantics_exact': hitParity && !errored,
+      'g5_pagination_exact': pageParity && !errored,
+      'g6_concurrency_p95_le_200ms': concurrencyGate,
+      'g7_write_regression_le_10pct': writeGate,
+      'g8_partial_arm_exact_and_affordable':
+          partial == null || partialArm == null
+          ? null
+          : (partialExact == true && partialMix == true && partialCost == true),
+      'g8b_partial_arm_per_term_hits': partialPerTermHits,
+      'g9_index_capability_fallback': 'operator',
     };
-    final passed = gates.values.every((value) => value == true);
+    const gateSource = <String, String>{
+      'g1_candidate_p95_le_1s': 'tool',
+      'g1b_candidate_p99_le_3s': 'tool',
+      'g2_improvement_ge_10x': 'tool',
+      'g3_cold_le_3s': 'tool',
+      'g4_semantics_exact': 'tool',
+      'g5_pagination_exact': 'tool',
+      'g6_concurrency_p95_le_200ms': 'tool',
+      'g7_write_regression_le_10pct': 'tool',
+      'g8_partial_arm_exact_and_affordable': 'tool',
+      'g8b_partial_arm_per_term_hits': 'tool',
+      'g9_index_capability_fallback': 'operator',
+    };
+    final toolGates = <String, Object?>{
+      for (final entry in gates.entries)
+        if (gateSource[entry.key] == 'tool') entry.key: entry.value,
+    };
+    final unmeasured = <String>[
+      for (final entry in toolGates.entries)
+        if (entry.value == null) entry.key,
+    ];
+    final failed = <String>[
+      for (final entry in toolGates.entries)
+        if (entry.value == false) entry.key,
+    ];
+    final passed =
+        mismatched.isEmpty &&
+        !errored &&
+        unmeasured.isEmpty &&
+        failed.isEmpty;
+    final note = mismatched.isNotEmpty
+        ? 'the arms do not describe the same experiment; no verdict'
+        : errored
+        ? 'a run recorded an error and is rejected; no verdict'
+        : failed.isNotEmpty
+        ? 'tool gates failed; see failed_gates'
+        : unmeasured.isNotEmpty
+        ? 'tool gates not measured; see unmeasured_gates'
+        : 'all tool gates pass; g9 remains an operator check';
     final verdict = <String, Object?>{
-      'schema_version': 1,
+      'schema_version': 2,
       'snapshot_sha256': baseline['snapshot_sha256'],
       'workload_sha256': baseline['workload_sha256'],
+      'workload_terms': baseline['workload_terms'],
       'baseline_p95_ms': baselineP95,
       'candidate_p95_ms': candidateP95,
       'candidate_p99_ms': candidateP99,
       'candidate_cold_ms': candidateCold,
       'improvement_x': improvement,
-      'hit_digest_equal': parity,
-      'page_digest_equal': pages,
+      'hit_digest_equal': hitParity,
+      'page_digest_equal': pageParity,
+      'errors': errors,
+      'composition_mismatches': mismatched,
+      'write_regression_fraction': writeRegression,
+      'partial_pending_after': partialPendingAfter,
+      'partial_sessions_total': partialSessionsTotal,
       'gates': gates,
+      'gate_source': gateSource,
+      'failed_gates': failed,
+      'unmeasured_gates': unmeasured,
       'passed': passed,
-      'note': parity && pages
-          ? 'semantics verified; timings are the performance verdict'
-          : 'hit or page parity failed: a design failure, not a timing result',
+      'note': note,
     };
-    BenchSafety.writeJson(p.join(_out, 'compare.json'), verdict);
+    BenchSafety.writeJson(
+      p.join(_out, 'compare.json'),
+      verdict,
+      overwrite: force,
+    );
     return verdict;
+  }
+
+  Map<String, Object?> _readMetrics(String arm) {
+    final path = p.join(_out, 'metrics-$arm.json');
+    if (!File(path).existsSync()) {
+      throw BenchSafetyException('metrics for the $arm arm are missing');
+    }
+    return BenchSafety.readJson(path);
   }
 
   /// Phase breakdown of the candidate read path, plus the cost of building the
@@ -387,9 +621,7 @@ class BenchRunner {
     if (!migrated) {
       throw const BenchSafetyException('arm has no projection state');
     }
-    final workload = termsPath == null
-        ? _sampleTerms(_readOnly(databasePath))
-        : _readTerms(termsPath);
+    final workload = _requireTerms(termsPath);
     final database = _readOnly(databasePath);
     final terms = <Map<String, Object?>>[];
     try {
@@ -429,7 +661,11 @@ class BenchRunner {
       'terms': terms,
       'build': build,
     };
-    BenchSafety.writeJson(p.join(_out, 'profile-$arm.json'), report);
+    BenchSafety.writeJson(
+      p.join(_out, 'profile-$arm.json'),
+      report,
+      overwrite: force,
+    );
     return report;
   }
 
@@ -743,6 +979,7 @@ class BenchRunner {
         SELECT s.*,
                COALESCE(s.last_user_message_at, s.created_at) AS order_at,
                lm.id AS match_row_id,
+               lm.content AS match_content,
                lm.anchor_kind AS match_anchor_kind,
                lm.anchor_ordinal AS match_anchor_ordinal,
                CASE
@@ -782,13 +1019,57 @@ class BenchRunner {
     );
   }
 
-  Iterable<String> _rowTuples(List<Map<String, Object?>> rows) => [
-    for (final row in rows)
-      '${row['match_rank']}|${row['session_id']}|'
-          '${row['match_row_id']}|${row['match_anchor_kind']}|'
-          '${row['match_anchor_ordinal']}',
-  ];
+  /// One read through the arm's real path: rows, the snippet source every row
+  /// would snippet from, and the shipped result (hits, `has_more`, cursor).
+  ///
+  /// Both arms go through this, so a digest line describes exactly what a client
+  /// would have received: rank and order, the matched row and anchor, the field
+  /// the snippet is taken from, the snippet itself, the page, and the cursor.
+  _BenchRead _read(
+    Database database,
+    String arm,
+    SessionSearchRequest request,
+  ) {
+    final rows = _execute(database, arm, request);
+    final engine = SessionSearchQueryEngine(database);
+    final sources = arm == 'baseline'
+        ? <String?>[for (final row in rows) row['match_content'] as String?]
+        : engine.snippetSources(rows);
+    return _BenchRead(
+      rows: rows,
+      sources: sources,
+      result: SessionSearchQueryEngine.buildResult(
+        rows: rows,
+        snippets: sources,
+        request: request,
+      ),
+    );
+  }
 
+  /// Ordered identity of one page: every field a client can observe, in order.
+  ///
+  /// Snippet and source enter as digests, so the tuple stream stays content-free
+  /// even in memory while still being sensitive to a changed snippet window or a
+  /// different source field.
+  Iterable<String> _hitTuples(_BenchRead read) sync* {
+    for (var index = 0; index < read.result.hits.length; index++) {
+      final row = read.rows[index];
+      final hit = read.result.hits[index];
+      yield 'i$index|rank=${row['match_rank']}'
+          '|order=${row['order_at']}'
+          '|session=${row['session_id']}'
+          '|row=${row['match_row_id']}'
+          '|kind=${row['match_anchor_kind']}'
+          '|ordinal=${row['match_anchor_ordinal']}'
+          '|source=${_digestOrNull(read.sources[index])}'
+          '|snippet=${_digestOrNull(hit.snippet)}'
+          '|anchor=${_digestOrNull(hit.anchorEventId)}';
+    }
+  }
+
+  /// Walks up to three pages exactly as a client does and keeps the page
+  /// boundaries and every cursor in the stream, so a reordered or re-sliced page
+  /// is a different digest even when the set of rows is unchanged.
   List<String> _pageWalkTuples(
     Database database,
     String arm,
@@ -802,34 +1083,23 @@ class BenchRunner {
         limit: firstPage.limit,
         cursor: cursor,
       );
-      final rows = _execute(database, arm, request);
-      tuples.addAll(_rowTuples(rows.take(firstPage.limit).toList()));
-      final hasMore = rows.length > firstPage.limit;
-      if (!hasMore) break;
-      cursor = _cursorFor(request, rows);
-      if (cursor == null) break;
+      final read = _read(database, arm, request);
+      tuples.add(
+        'page=$page|hits=${read.result.hits.length}'
+        '|has_more=${read.result.hasMore ? 1 : 0}',
+      );
+      tuples.addAll(_hitTuples(read));
+      final next = read.result.nextCursor;
+      tuples.add('page=$page|cursor=${_digestOrNull(next)}');
+      if (next == null) break;
+      cursor = next;
     }
     return tuples;
   }
 
-  String? _cursorFor(
-    SessionSearchRequest request,
-    List<Map<String, Object?>> rows,
-  ) {
-    if (rows.length <= request.limit) return null;
-    final anchor = rows[request.limit - 1];
-    return base64Url.encode(
-      utf8.encode(
-        jsonEncode({
-          'v': 1,
-          'q': request.fingerprint,
-          'r': anchor['match_rank'],
-          't': anchor['order_at'],
-          's': anchor['session_id'],
-        }),
-      ),
-    );
-  }
+  static String _digestOrNull(String? value) => value == null
+      ? '-'
+      : sha256.convert(utf8.encode(value)).toString();
 
   // ── write arm ─────────────────────────────────────────────────────────────
 
@@ -1030,37 +1300,14 @@ class BenchRunner {
     return terms;
   }
 
-  /// Deterministic sample drawn from the snapshot itself.
-  ///
-  /// The sampled terms are never printed or stored; only their digest leaves
-  /// this function.
-  List<String> _sampleTerms(Database database) {
-    final rows = database.select('''
-      SELECT json_extract(data, '\$.content') AS content
-      FROM messages
-      WHERE json_extract(data, '\$.role') IN ('user', 'assistant')
-      ORDER BY id
-      LIMIT 400
-      ''');
-    final candidates = <String>{};
-    for (var index = 0; index < rows.length; index += 7) {
-      final content = rows[index]['content'];
-      if (content is! String) continue;
-      for (final token in content.split(
-        RegExp(r'[^\p{L}\p{N}]+', unicode: true),
-      )) {
-        if (token.length < 3 || token.length > 24) continue;
-        candidates.add(SessionSearchRequest.normalize(token));
-        if (candidates.length >= 12) break;
-      }
-      if (candidates.length >= 12) break;
-    }
-    if (candidates.isEmpty) {
+  /// The operator's workload, which every measured artifact must name.
+  List<String> _requireTerms(String? path) {
+    if (path == null || path.isEmpty) {
       throw const BenchSafetyException(
-        'snapshot yielded no sample term; supply a terms file',
+        'a measured run requires an explicit --terms file',
       );
     }
-    return candidates.toList(growable: false);
+    return _readTerms(path);
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
@@ -1113,11 +1360,6 @@ class BenchRunner {
     return sha256.convert(utf8.encode(lines.join('\n'))).toString();
   }
 
-
-  static String _digestTuples(List<String> tuples) {
-    final sorted = [...tuples]..sort();
-    return sha256.convert(utf8.encode(sorted.join('\n'))).toString();
-  }
 
   static double _percentile(List<int> sorted, double fraction) {
     if (sorted.isEmpty) return 0;
@@ -1177,6 +1419,19 @@ void _readerMain(Map<String, Object?> message) {
     toMain.send('done');
     database.dispose();
     control.close();
+  });
+}
+
+/// One arm read at the level a client observes it.
+class _BenchRead {
+  final List<Map<String, Object?>> rows;
+  final List<String?> sources;
+  final SessionSearchResult result;
+
+  const _BenchRead({
+    required this.rows,
+    required this.sources,
+    required this.result,
   });
 }
 

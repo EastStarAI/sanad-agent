@@ -44,10 +44,7 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'arm':
         final out = _requireOption(options, 'out');
-        final runner = BenchRunner(
-          repositoryRoot: repositoryRoot,
-          outputDirectory: _existingDirectory(out).path,
-        );
+        final runner = _runner(options, out, repositoryRoot);
         _printJson(
           await runner.arm(
             arm: _requireArm(options),
@@ -60,10 +57,7 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'run':
         final out = _requireOption(options, 'out');
-        final runner = BenchRunner(
-          repositoryRoot: repositoryRoot,
-          outputDirectory: _existingDirectory(out).path,
-        );
+        final runner = _runner(options, out, repositoryRoot);
         _printJson(
           await runner.run(
             arm: _requireArm(options),
@@ -79,10 +73,7 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'profile':
         final out = _requireOption(options, 'out');
-        final runner = BenchRunner(
-          repositoryRoot: repositoryRoot,
-          outputDirectory: _existingDirectory(out).path,
-        );
+        final runner = _runner(options, out, repositoryRoot);
         _printJson(
           await runner.profile(
             arm: _requireArm(options),
@@ -94,10 +85,7 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'prewarm':
         final out = _requireOption(options, 'out');
-        final runner = BenchRunner(
-          repositoryRoot: repositoryRoot,
-          outputDirectory: _existingDirectory(out).path,
-        );
+        final runner = _runner(options, out, repositoryRoot);
         _printJson(
           await runner.prewarm(
             arm: options['arm'] ?? 'baseline',
@@ -107,10 +95,7 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'compare':
         final out = _requireOption(options, 'out');
-        final runner = BenchRunner(
-          repositoryRoot: repositoryRoot,
-          outputDirectory: _existingDirectory(out).path,
-        );
+        final runner = _runner(options, out, repositoryRoot);
         _printJson(runner.compare());
         return;
       case 'help':
@@ -139,12 +124,26 @@ Future<void> main(List<String> arguments) async {
   }
 }
 
-Directory _existingDirectory(String path) {
-  final directory = Directory(path);
-  if (!directory.existsSync()) {
-    throw const BenchSafetyException('output directory does not exist');
-  }
-  return directory;
+/// Validates `--out` for every command, not only for `prepare`.
+///
+/// Every command here reads or writes evidence inside that directory, so a
+/// repository path, another worktree, a Sanad Home, or the user's home directory
+/// itself is refused before anything is opened.
+BenchRunner _runner(
+  Map<String, String> options,
+  String out,
+  String repositoryRoot,
+) {
+  final directory = BenchSafety.requireOutputDirectory(
+    out,
+    repositoryRoot: repositoryRoot,
+    requireExists: true,
+  );
+  return BenchRunner(
+    repositoryRoot: repositoryRoot,
+    outputDirectory: directory.path,
+    force: options.containsKey('force'),
+  );
 }
 
 Map<String, String> _parseOptions(List<String> arguments) {
@@ -174,8 +173,10 @@ String _requireOption(Map<String, String> options, String key) {
 
 String _requireArm(Map<String, String> options) {
   final arm = _requireOption(options, 'arm');
-  if (arm != 'baseline' && arm != 'candidate') {
-    throw const BenchSafetyException('--arm must be baseline or candidate');
+  if (arm != 'baseline' && arm != 'candidate' && arm != 'partial') {
+    throw const BenchSafetyException(
+      '--arm must be baseline, candidate, or partial',
+    );
   }
   return arm;
 }
@@ -190,26 +191,32 @@ Offline conversation-search benchmark (Issue 479).
 
   prepare --out <dir>            read the database copy path from stdin and make
                                  one pristine snapshot plus its manifest
-  arm     --out <dir> --arm <a>  materialise an arm copy; the candidate arm also
-                                 migrates and backfills it (--mid-backfill
-                                 applies exactly one chunk of --chunk <n>
-                                 sessions, so the arm holds both projected and
-                                 unprojected sessions)
-  run     --out <dir> --arm <a>  measure the workload
+  arm     --out <dir> --arm <a>  materialise an arm copy: baseline (pinned
+                                 pre-479 read path), candidate (shipped read
+                                 path, fully projected), or partial (shipped
+                                 read path after exactly one backfill chunk,
+                                 so it holds projected and unprojected
+                                 sessions) [--chunk 20]
+  run     --out <dir> --arm <a>  measure the workload; --terms is required
                                  [--limit 20] [--repeat 10] [--warmup 3]
-                                 [--terms <file>] [--write-inserts 50]
-                                 [--concurrency-reads 200]
+                                 [--write-inserts 50] [--concurrency-reads 200]
   profile --out <dir> --arm <a>  phase breakdown of one search (projection
                                  query, incomplete-session scan, message reads,
                                  decode/classify/match, merge) plus the wall of
                                  building the projection on a copy of the same
                                  snapshot and a search after that build
-                                 [--terms <file>] [--limit 20] [--repeat 1]
+                                 --terms <file> required [--limit 20] [--repeat 1]
   prewarm --out <dir>            measure the shipped prewarm on a scratch copy
                                  with production storage functions: per-transaction
                                  mean/max, and concurrent short read/write latency
                                  [--arm baseline] [--slice-messages 200]
-  compare --out <dir>            print the acceptance verdict
+  compare --out <dir>            print the machine verdict for the gates this
+                                 tool can decide
+
+Every command validates --out: it must be absolute, outside this repository and
+its worktrees, outside every Sanad Home, and not the user home directory itself.
+An existing arm or results file is never replaced without --force, so measuring
+the partial arm cannot destroy the completed candidate evidence.
 
 The tool refuses a symlinked path, a path inside this repository or any of its
 worktrees, a path inside a Sanad Home, and a database that carries a live

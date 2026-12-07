@@ -91,6 +91,11 @@ only thing standing between the user and the deadline.
       Coverage: the two arms must return identical hits, ranks, anchors,
       snippets, and order for every query shape, and identical cursor pages.
       Measured 7× faster than the pinned statement on a common term.
+      **Scope of that claim, stated exactly:** the unit suites prove the
+      projection arm and the shipped fallback agree with each other; the pinned
+      pre-479 statement is no longer in `agent/lib` and is compared only by the
+      offline benchmark's baseline arm, which is the only place legacy parity can
+      still be measured.
 - [x] SQL-side optimizations measured and removed on real evidence: the
       `MATERIALIZED` hint (1.6× on the replica, moot once the SQL fallback was
       gone) and the raw candidate prefilter (9–10× for rare terms, but 14.8 s
@@ -101,13 +106,18 @@ only thing standing between the user and the deadline.
       full projection build on a copy and a search after that build. Aggregate
       only; terms are reported by index. This is what turns the open first-run
       question into a measurable one.
-- [x] Bounded exact fanout prototype, **off the production path**: deterministic
-      session partition, one read-only connection per worker over the same
-      immutable copy, fixed top-`limit + 1` per worker and overall, production
-      comparator for the merge, digest parity required at 1, 2, and 4 workers.
-- [x] Order-neutral fanout bench: discarded warm pass, reversed round order,
+- [x] Bounded exact fanout prototype, **off the production path**, and its
+      order-neutral bench: deterministic session partition, one read-only
+      connection per worker over the same immutable copy, fixed top-`limit + 1`
+      per worker and overall, production comparator for the merge, digest parity
+      required at 1, 2, and 4 workers, discarded warm pass, reversed round order,
       medians with ranges, in-process RSS, opt-in `ps` CPU sampling, and a
-      concurrent short-read control probe. Exactness is fail-closed on the digest.
+      concurrent short-read control probe.
+- [x] **The fanout prototype and its `fanout`/`contention` commands are removed
+      from this tree.** Their measurements stay in this record and in the design
+      doc as an archived experiment; the runbook no longer tells an operator to
+      run a command that does not exist, and reviving them would be a new design
+      with its own exactness and liveness proof.
 - [x] **Work-bounded prewarm slices (shipped).** A write transaction covers at most
       `sliceMessages` message rows (default 200) and the run yields between
       transactions, so the pump's worst-case wait is a chosen work budget instead
@@ -149,6 +159,35 @@ only thing standing between the user and the deadline.
       `docs/qa_maintenance/search_479_benchmark.md`. Single-run records are not
       percentiles and no curve is extrapolated from them here.
 
+### G4 — Independent-review repair (changes verdict on 1072bc40)
+- [x] **A slice that meets an undecodable stored row reports `blocked`** instead of
+      "more slices" at the same offset; the run drops the watermark, counts the
+      session as deferred, and moves on; a defensive guard defers any
+      non-advancing slice. The next run retries the session.
+- [x] **The fallback read path is total.** It skips an undecodable row for its own
+      surfaces and treats it as an opaque successor, matching the pinned
+      statement's NULL role, so one corrupt row cannot throw a search.
+- [x] **Completeness is validated inside the publishing transaction.** The final
+      slice re-checks `(count, max id)` before writing `complete = 1`, so a reader
+      on a separate connection never sees a complete session missing a covered
+      row.
+- [x] **The worker isolate carries `arm` and `pending_sessions`**, and `pending`
+      means unprojected sessions (the fallback scan's own count), not the
+      incomplete sessions a query happened to match.
+- [x] **The benchmark digests are ordered streams** covering rank, order key,
+      session, matched row, anchor kind and ordinal, the snippet source digest,
+      the snippet digest, the anchor-event digest, page boundaries, and cursors.
+- [x] **`compare` decides only what it can decide.** It rejects mismatched
+      snapshot/workload/limit/repeat/warmup, rejects a run that recorded an error,
+      implements gates 6, 7, 8, and 8b, reports gate 9 as `operator`, and never
+      reports `passed` while a tool gate is false or unmeasured.
+- [x] **The partial (first-run) arm has its own database and metrics file**; the
+      candidate arm and its evidence survive it, and nothing is overwritten
+      without `--force`. `--terms` is required for a measured run.
+- [x] **Cold is the first execution on the fresh connection**, before any warmup.
+- [x] **Stale experiment instructions are gone**: the `fanout` and `contention`
+      runbook sections and the present-tense design-doc references are archived.
+
 ## Acceptance Criteria
 
 - [x] Given an append that changes the previous row's terminality, when the write
@@ -172,6 +211,21 @@ only thing standing between the user and the deadline.
 - [ ] Given the operator's real snapshot, when the benchmark runs, then hit and
       page digests are exact between arms before any timing is read.
 
+- [x] Given a stored row whose payload cannot be decoded, when the backfill runs,
+      then the run terminates, that session stays on the exact fallback, and the
+      next run retries it.
+- [x] Given a session whose row set changes during a multi-slice rebuild, when the
+      final slice ends, then no completeness row is published outside the
+      transaction that validated it.
+- [x] Given the worker isolate, when a search is served there, then its result
+      carries the same arm and unprojected-session count as the in-process path.
+- [x] Given two benchmark arms from different snapshots, term sets, limits,
+      repeats, or warmups, when `compare` runs, then it refuses to score them.
+- [x] Given a benchmark document that recorded an error, when `compare` runs, then
+      the verdict is not a pass.
+- [x] Given a tool gate that was not measured, when `compare` runs, then `passed`
+      is false and the gate is listed in `unmeasured_gates`.
+
 ## Definition of Done
 
 - [x] `fvm dart analyze` clean in `agent/`.
@@ -188,16 +242,27 @@ only thing standing between the user and the deadline.
 
 ## Current Status
 
-G0–G3 (except the operator benchmark) are implemented and verified locally in the
-isolated worktree, committed as writer checkpoint `58bbf372` and then integrated
-locally onto public `main` at `0c8ba4fc` (PR 536). The integration resolved the
-two write paths both changes touched — `SqliteTransaction` keeps both
-`joinOrRun` (Issue 479) and `readSnapshot` (PR 536), and
-`SessionMessageRepository` keeps PR 536's displayed-history generation bump and
-Issue 479's `rebuildSession`/`repairPredecessor` in the same transaction — and
-regenerated all four shared schema snapshots canonically, so each now pins both
-this change's five additive objects and PR 536's one additive column. No search
-implementation left this change: the integration diff against `58bbf372` touches
-no file under the search projection, executor, query, backfill, or bench tooling.
-The remaining work is the operator's real-snapshot benchmark
-(`docs/qa_maintenance/search_479_benchmark.md`) and the review/merge decision.
+G0-G4 are implemented and verified locally in the isolated worktree, committed as
+writer checkpoint `58bbf372`, integrated onto public `main` at `0c8ba4fc` (PR 536)
+in `1072bc40`, and repaired after the independent review in `a9bc978b` (runtime)
+plus the benchmark/verdict repair committed with this document.
+
+The integration resolved the two write paths both changes touched — `SqliteTransaction`
+keeps both `joinOrRun` and `readSnapshot`, and `SessionMessageRepository` keeps PR
+536's displayed-history generation bump and Issue 479's rebuild in the same
+transaction — and regenerated all four shared schema snapshots canonically.
+
+The review repair closed both runtime blockers (a non-advancing slice livelocked
+the backfill forever; the fallback threw on the same undecodable row it could not
+project), moved the completeness proof inside the publishing transaction, made the
+worker isolate report the arm and the true unprojected-session count, and rebuilt
+the benchmark's digest, verdict, first-run arm, cold measurement, workload, and
+output safety as described in G4. Documentation was corrected in the same pass:
+the runbook no longer instructs a removed command, the design doc and both contracts
+describe the fallback as the Dart reducer, and the parity claim is scoped to what
+the suites actually compare.
+
+Remaining work is the operator's real-snapshot benchmark
+(`docs/qa_maintenance/search_479_benchmark.md`), which needs the operator's own
+database copy and cannot run in this worktree, and the independent reviewer's
+re-check in their own session.

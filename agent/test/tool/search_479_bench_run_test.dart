@@ -95,8 +95,7 @@ void main() {
     runner.arm(arm: 'baseline');
 
     final report = await runner.arm(
-      arm: 'candidate',
-      midBackfill: true,
+      arm: 'partial',
       backfillChunkSize: 1,
     );
 
@@ -115,17 +114,56 @@ void main() {
       reason: 'the projected arm must have sessions to answer',
     );
     expect(report['sessions_rebuilt'], sessionIds.length - pendingAfter);
-    expect(completedSessions('candidate'), sessionIds.length - pendingAfter);
+    expect(completedSessions('partial'), sessionIds.length - pendingAfter);
+    expect(
+      File(p.join(out, 'metrics-candidate.json')).existsSync(),
+      isFalse,
+      reason: 'the partial arm owns its own evidence and its own database',
+    );
   });
 
   test('a chunk that would project everything is refused', () async {
     runner.prepare(sourcePath: source);
     expect(
       () => runner.arm(
-        arm: 'candidate',
-        midBackfill: true,
+        arm: 'partial',
         backfillChunkSize: sessionIds.length,
       ),
+      throwsA(isA<BenchSafetyException>()),
+    );
+  });
+
+  test('a mid-backfill candidate arm is refused in favour of the partial arm',
+      () async {
+    runner.prepare(sourcePath: source);
+    expect(
+      () => runner.arm(arm: 'candidate', midBackfill: true),
+      throwsA(isA<BenchSafetyException>()),
+    );
+  });
+
+  test('a measured run requires an explicit terms file', () async {
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    expect(
+      () => runner.run(arm: 'baseline'),
+      throwsA(isA<BenchSafetyException>()),
+    );
+  });
+
+  test('an existing arm and its evidence are never silently replaced',
+      () async {
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    expect(
+      () => runner.arm(arm: 'baseline'),
+      throwsA(isA<BenchSafetyException>()),
+    );
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
+    expect(
+      () => runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0),
       throwsA(isA<BenchSafetyException>()),
     );
   });
@@ -273,6 +311,237 @@ void main() {
     );
   });
 
+  test('compare rejects arms that are not the same experiment', () async {
+    final termsA = p.join(temp.path, 'terms-a.txt');
+    final termsB = p.join(temp.path, 'terms-b.txt');
+    File(termsA).writeAsStringSync('needle\nrelease\n');
+    File(termsB).writeAsStringSync('needle\nchecklist\n');
+
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    runner.arm(arm: 'candidate');
+    await runner.run(
+      arm: 'baseline',
+      termsPath: termsA,
+      repeat: 1,
+      warmup: 0,
+    );
+    await runner.run(
+      arm: 'candidate',
+      termsPath: termsB,
+      repeat: 2,
+      warmup: 0,
+    );
+
+    final verdict = runner.compare();
+    expect(verdict['passed'], isFalse);
+    expect(verdict['composition_mismatches'], contains('workload_sha256'));
+    expect(verdict['composition_mismatches'], contains('repeat'));
+    expect(
+      verdict['note'],
+      'the arms do not describe the same experiment; no verdict',
+    );
+  });
+
+  test('compare rejects a run that recorded an error', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    runner.arm(arm: 'candidate');
+    await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
+    await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
+
+    final path = p.join(out, 'metrics-baseline.json');
+    final document =
+        jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+    document['errors'] = 1;
+    File(path).writeAsStringSync(jsonEncode(document));
+
+    final verdict = runner.compare();
+    expect(verdict['passed'], isFalse);
+    expect((verdict['errors'] as Map)['baseline'], 1);
+    expect(
+      verdict['note'],
+      'a run recorded an error and is rejected; no verdict',
+    );
+  });
+
+  test('the verdict never reports a pass for a gate it did not measure',
+      () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    runner.arm(arm: 'candidate');
+    await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
+    await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
+
+    final verdict = runner.compare();
+    expect(verdict['passed'], isFalse);
+    expect(
+      verdict['unmeasured_gates'],
+      containsAll(<String>[
+        'g6_concurrency_p95_le_200ms',
+        'g7_write_regression_le_10pct',
+        'g8_partial_arm_exact_and_affordable',
+      ]),
+    );
+    expect(
+      verdict['gates'],
+      containsPair('g9_index_capability_fallback', 'operator'),
+    );
+    expect(
+      verdict['gate_source'],
+      containsPair('g9_index_capability_fallback', 'operator'),
+    );
+    expect(verdict['note'], isNot(contains('all tool gates pass')));
+  });
+
+  test('the partial arm is scored separately from the completed candidate',
+      () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\nrelease\nzzz\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    runner.arm(arm: 'candidate');
+    final partial = await runner.arm(arm: 'partial', backfillChunkSize: 1);
+    await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
+    await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
+    await runner.run(arm: 'partial', termsPath: terms, repeat: 1, warmup: 0);
+
+    final verdict = runner.compare();
+    expect(partial['backfill'], 'partial');
+    expect(
+      verdict['partial_pending_after'],
+      allOf(greaterThan(0), lessThan(sessionIds.length)),
+    );
+    expect(
+      verdict['gates'],
+      containsPair('g8b_partial_arm_per_term_hits', true),
+      reason: 'the fallback must answer the same hits per term as the baseline',
+    );
+    // The completed candidate arm and its evidence survive the first-run pass.
+    expect(File(p.join(out, 'arms', 'candidate.db')).existsSync(), isTrue);
+    expect(File(p.join(out, 'metrics-candidate.json')).existsSync(), isTrue);
+    expect(File(p.join(out, 'metrics-partial.json')).existsSync(), isTrue);
+  });
+
+  test('the hit digest sees a snippet-only change', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    final first = await runner.run(
+      arm: 'baseline',
+      termsPath: terms,
+      repeat: 1,
+      warmup: 0,
+    );
+
+    // Same rows, same ids, same rank and order: only the text around the needle
+    // moves, so only the snippet can differ.
+    final raw = sqlite3.open(armPath('baseline'));
+    try {
+      raw.execute(
+        "UPDATE messages SET data = replace(data, 'needle release', "
+        "'context needle release')",
+      );
+    } finally {
+      raw.dispose();
+    }
+    final forced = BenchRunner(
+      repositoryRoot: Directory.current.path,
+      outputDirectory: out,
+      force: true,
+    );
+    final second = await forced.run(
+      arm: 'baseline',
+      termsPath: terms,
+      repeat: 1,
+      warmup: 0,
+    );
+
+    expect(second['hit_digest'], isNot(first['hit_digest']));
+  });
+
+  test('the page digest sees a page-boundary change', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    final wide = await runner.run(
+      arm: 'baseline',
+      termsPath: terms,
+      limit: 2,
+      repeat: 1,
+      warmup: 0,
+    );
+    final forced = BenchRunner(
+      repositoryRoot: Directory.current.path,
+      outputDirectory: out,
+      force: true,
+    );
+    final narrow = await forced.run(
+      arm: 'baseline',
+      termsPath: terms,
+      limit: 1,
+      repeat: 1,
+      warmup: 0,
+    );
+
+    expect(narrow['page_digest'], isNot(wide['page_digest']));
+  });
+
+  test('cold is measured before any warmup', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    final metrics = await runner.run(
+      arm: 'baseline',
+      termsPath: terms,
+      repeat: 3,
+      warmup: 3,
+    );
+    expect(metrics['cold_ms'], isA<double>());
+    expect(metrics['cold_ms'] as double, greaterThan(0));
+    expect(metrics['schema_version'], 2);
+  });
+
+  test('write cost is measured on both arms and gated', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    runner.arm(arm: 'baseline');
+    runner.arm(arm: 'candidate');
+    final baseline = await runner.run(
+      arm: 'baseline',
+      termsPath: terms,
+      repeat: 1,
+      warmup: 0,
+      writeInserts: 3,
+    );
+    final candidate = await runner.run(
+      arm: 'candidate',
+      termsPath: terms,
+      repeat: 1,
+      warmup: 0,
+      writeInserts: 3,
+    );
+
+    expect((baseline['write'] as Map)['measured'], isTrue);
+    expect((candidate['write'] as Map)['measured'], isTrue);
+    final verdict = runner.compare();
+    final gates = verdict['gates'] as Map;
+    expect(
+      gates['g7_write_regression_le_10pct'],
+      isNotNull,
+      reason: 'a measured write cost must become a gate, not stay absent',
+    );
+    expect(verdict['write_regression_fraction'], isA<double>());
+  });
+
 }
 
 /// Closed vocabulary of every string this tool may emit.
@@ -290,8 +559,24 @@ const Set<String> _literals = {
   'windows',
   'production_write_funnel_includes_projection',
   'pinned_insert_statement',
-  'semantics verified; timings are the performance verdict',
-  'hit or page parity failed: a design failure, not a timing result',
+  'all tool gates pass; g9 remains an operator check',
+  'the arms do not describe the same experiment; no verdict',
+  'a run recorded an error and is rejected; no verdict',
+  'tool gates failed; see failed_gates',
+  'tool gates not measured; see unmeasured_gates',
+  'tool',
+  'operator',
+  'g1_candidate_p95_le_1s',
+  'g1b_candidate_p99_le_3s',
+  'g2_improvement_ge_10x',
+  'g3_cold_le_3s',
+  'g4_semantics_exact',
+  'g5_pagination_exact',
+  'g6_concurrency_p95_le_200ms',
+  'g7_write_regression_le_10pct',
+  'g8_partial_arm_exact_and_affordable',
+  'g8b_partial_arm_per_term_hits',
+  'g9_index_capability_fallback',
 };
 
 final RegExp _digest = RegExp(r'^[0-9a-f]{64}$');
