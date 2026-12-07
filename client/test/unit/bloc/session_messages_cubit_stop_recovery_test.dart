@@ -289,7 +289,17 @@ void main() {
     const stopRequestId = 'stop-req-files';
     const ownerToken = 'owner-files-1';
 
-    Future<void> beginFileRecovery() async {
+    Future<void> beginFileRecovery({
+      List<RecoveredAttachment> attachments = const [
+        RecoveredAttachment(
+          id: 'att-1',
+          safeName: 'report.pdf',
+          mimeType: 'application/pdf',
+          kind: 'file',
+          byteSize: 1200,
+        ),
+      ],
+    }) async {
       await sessionCubit.selectSession(session);
       await Future<void>.delayed(Duration.zero);
       await conversationCacheRepository.markStopRecoveryPendingAndFlush(
@@ -299,7 +309,7 @@ void main() {
         ownerToken: ownerToken,
       );
       conversationRepository.emitStopRecovery(
-        const StopDraftRecovery(
+        StopDraftRecovery(
           sessionId: 'session-1',
           stopRequestId: stopRequestId,
           recoveryReason: 'user_stop',
@@ -309,15 +319,7 @@ void main() {
               source: 'pending_steer',
               text: 'explain this file',
               receivedAt: null,
-              attachments: [
-                RecoveredAttachment(
-                  id: 'att-1',
-                  safeName: 'report.pdf',
-                  mimeType: 'application/pdf',
-                  kind: 'file',
-                  byteSize: 1200,
-                ),
-              ],
+              attachments: attachments,
             ),
           ],
         ),
@@ -421,6 +423,69 @@ void main() {
       expect(draft.recoveredAttachments, hasLength(1));
       expect(draft.recoveredAttachments.single.isRestorable, isFalse);
       expect(draft.stopRecoveryOwnerTokens, isEmpty);
+    });
+
+    test('removing a row while the acknowledgement is in flight binds the survivors', () async {
+      await beginFileRecovery(
+        attachments: const [
+          RecoveredAttachment(
+            id: 'att-1',
+            safeName: 'report.pdf',
+            mimeType: 'application/pdf',
+            kind: 'file',
+            byteSize: 1200,
+          ),
+          RecoveredAttachment(
+            id: 'att-2',
+            safeName: 'diagram.png',
+            mimeType: 'image/png',
+            kind: 'image',
+            byteSize: 900,
+          ),
+        ],
+      );
+      expect(
+        conversationCacheRepository
+            .sessionDraft(agent1.id, session.id)
+            ?.recoveredAttachments,
+        hasLength(2),
+      );
+
+      await conversationCacheRepository.removeRecoveredAttachmentAndFlush(
+        agent1.id,
+        session.id,
+        'att-1',
+      );
+
+      conversationRepository.emitStopRecoveryAckResult(
+        const StopRecoveryAckResult(
+          sessionId: 'session-1',
+          stopRequestId: stopRequestId,
+          acknowledged: true,
+          grants: [
+            RecoveryGrantAssignment(
+              grantId: 'grant-1',
+              attachmentIds: ['att-1', 'att-2'],
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = conversationCacheRepository.sessionDraft(
+        agent1.id,
+        session.id,
+      )!;
+      expect(
+        draft.recoveredAttachments.map((row) => row.attachmentId),
+        ['att-2'],
+        reason: 'a row removed before the reply is never revived',
+      );
+      expect(draft.recoveredAttachments.single.isRestorable, isTrue);
+      expect(draft.recoveredAttachments.single.grantId, 'grant-1');
+      expect(draft.recoveredAttachments.single.actorToken, ownerToken);
+      expect(draft.stopRecoveryOwnerTokens, isEmpty);
+      expect(draft.pendingStopRecoveryIds, isEmpty);
     });
   });
 }

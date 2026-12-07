@@ -1566,7 +1566,7 @@ void main() {
       expect(inputCubit.state.error, isNull);
     });
 
-    test('a turn that never left keeps the whole draft', () async {
+    test('a turn that never left is a send failure and keeps the whole draft', () async {
       await readyRoute();
       await seedDraft([recovered(id: 'att-1', order: 1)]);
       messagesCubit.onSend = () async =>
@@ -1576,13 +1576,42 @@ void main() {
 
       expect(
         inputCubit.state.attachmentError?.kind,
-        DraftAttachmentErrorKind.recoveryRefused,
+        DraftAttachmentErrorKind.sendFailed,
       );
       expect(inputCubit.state.recoveredAttachments, hasLength(1));
       final draft = conversationCacheStore.sessionDraft(agent.id, 'session-1')!;
       expect(draft.text, 'explain this file', reason: 'text is never lost');
       expect(draft.recoveredAttachments, hasLength(1));
       expect(draft.pendingRequestId, isNull, reason: 'no acceptance is awaited');
+    });
+
+    test('a fresh-only admission failure is a send failure that keeps the draft', () async {
+      await readyRoute();
+      await seedDraft(const []);
+      await inputCubit.addDraftAttachment(
+        name: 'fresh.png',
+        bytes: Uint8List.fromList(const [1, 2, 3]),
+        source: DraftAttachmentSource.picker,
+        capability: const Capability(
+          supportsAttachments: true,
+          attachmentMaxFileBytes: 5 * 1024 * 1024,
+          attachmentMaxFilesPerMessage: 4,
+          attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+        ),
+      );
+      messagesCubit.onSend = () async =>
+          throw const AttachmentAdmissionException('attachment_upload_failed');
+
+      await inputCubit.sendMessage('explain this file');
+
+      expect(
+        inputCubit.state.attachmentError?.kind,
+        DraftAttachmentErrorKind.sendFailed,
+        reason: 'a fresh file failure must not claim a recovery outcome',
+      );
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+      final draft = conversationCacheStore.sessionDraft(agent.id, 'session-1')!;
+      expect(draft.text, 'explain this file');
     });
 
     test('a scope switch never leaks another session restored files', () async {

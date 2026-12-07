@@ -318,8 +318,10 @@ a local file.
 The ack result is applied only when the draft recorded the same
 `stopRequestId` and still carries its owner token or claim id. The write that
 stores grants is atomic with retiring `pendingStopRecoveryIds`,
-`stopRecoveryOwnerTokens`, and `stopRecoveryClaimIds`, and it links grants only
-when every granted id matches an un-granted row of that stop. Rows without a
+`stopRecoveryOwnerTokens`, and `stopRecoveryClaimIds`, and it links a grant to
+every surviving un-granted row it surfaced for that stop: a granted id that
+never surfaced, or whose row was removed while the answer was in flight, is
+ignored and never revived. Rows without a
 grant decode and re-encode unchanged, so a client that never receives an ack
 result (an older daemon) keeps the files visible as not restored instead of
 losing them. Malformed rows are dropped individually on decode.

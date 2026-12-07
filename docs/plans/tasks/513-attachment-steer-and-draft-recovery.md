@@ -92,15 +92,25 @@ exactly-once).
 - [x] Every visible string is localized (`en`/`ar`).
 
 Delivered client slice: the spawned client subscribes to the correlated ack
-result, links each granted attachment id to its own surfaced row, and retires
-pending/owner/claim authority in the same atomic draft write that stores the
-grant and actor. A row without a grant is projected as *not restored*, is never
-admitted, and is reported while the rest of the draft still sends. A draft that
+result, links each granted attachment id to its surviving surfaced row, and
+retires pending/owner/claim authority in the same atomic draft write that stores
+the grant and actor. A granted id whose row never surfaced, or that the user
+removed while the reply was in flight, is ignored and never revived. A row
+without a grant is projected as *not restored*, blocks the whole send before
+dispatch (an incomplete draft is never sent), and stays removable. A draft that
 mixes owners (or a claim with an owner row) is refused locally because one
 admission carries one authenticated actor. A turn that cannot be emitted after
 a successful admission reports `attachment_turn_not_sent` instead of returning a
 request id whose acceptance can never arrive, so the text and rows stay in the
-draft.
+draft and the composer shows the ordinary localized send failure. Thumbnails for
+restored rows live in a bounded process-wide memory cache and never enter the
+persisted draft.
+
+An explicit steer command cannot carry files. `steer`, `session.steer`, and
+`think` with `mode: steer` that include `attachment_ids` are refused once on
+both ingresses with `steer_attachments_unsupported`; nothing is admitted,
+queued, started, or widened into a new turn. A file reaches a steer only as an
+ordinary admitted message that the daemon classifies as steer.
 
 Delivered daemon slice: admission **reserves** a grant for the submitting
 `request_id` (`reserved_by_request_id`) instead of consuming it, so a refused

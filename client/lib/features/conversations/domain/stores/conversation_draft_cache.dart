@@ -196,17 +196,22 @@ class ConversationDraftCache {
         if (attachment.stopRequestId == stopRequestId && attachment.grantId.isEmpty)
           attachment.attachmentId,
     };
+    // Bind only the grants whose row still exists at acknowledgment time: a row
+    // the user removed while admission was in flight must not be revived by the
+    // reply, and a grant for an id that never surfaced is ignored. The surviving
+    // rows still inherit their authority even when the reply also mentions rows
+    // that are gone.
     final grantByAttachment = <String, String>{};
     for (final grant in grants) {
       for (final attachmentId in grant.attachmentIds) {
-        grantByAttachment[attachmentId] = grant.grantId;
+        if (surfacedIds.contains(attachmentId)) {
+          grantByAttachment[attachmentId] = grant.grantId;
+        }
       }
     }
-    final everyGrantedIdSurvives =
-        grantByAttachment.isNotEmpty &&
-        grantByAttachment.keys.every(surfacedIds.contains);
-    final bound = everyGrantedIdSurvives
-        ? [
+    final bound = grantByAttachment.isEmpty
+        ? current.recoveredAttachments
+        : [
             for (final attachment in current.recoveredAttachments)
               if (attachment.stopRequestId == stopRequestId &&
                   attachment.grantId.isEmpty &&
@@ -218,8 +223,9 @@ class ConversationDraftCache {
                 )
               else
                 attachment,
-          ]
-        : current.recoveredAttachments;
+          ];
+    // Retiring the recovery authority and binding the grants is one atomic
+    // write: the daemon's answer is final even when every granted row is gone.
     _sessionDrafts[key] = current.copyWith(
       recoveredAttachments: bound,
       pendingStopRecoveryIds: {...current.pendingStopRecoveryIds}..remove(stopRequestId),
@@ -228,7 +234,7 @@ class ConversationDraftCache {
       updatedAt: DateTime.now().toUtc(),
     );
     _notify();
-    return everyGrantedIdSurvives;
+    return grantByAttachment.isNotEmpty;
   }
 
   /// Retires a recovery's authority when the daemon acknowledged it without

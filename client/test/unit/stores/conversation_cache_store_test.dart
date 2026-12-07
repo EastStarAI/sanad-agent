@@ -759,7 +759,7 @@ void main() {
       expect(recovered.text, 'explain this');
     });
 
-    test('a grant for an id that never surfaced is not bound', () {
+    test('a grant for an id that never surfaced binds the surviving rows only', () {
       seedSurfacedFiles();
 
       final bound = store.applyStopRecoveryGrants(
@@ -776,20 +776,24 @@ void main() {
         actorKind: RecoveredAttachmentActor.owner,
       );
 
-      expect(bound, isFalse);
+      expect(bound, isTrue);
       final draft = store.sessionDraft('device-1', 'session-1')!;
       expect(
-        draft.recoveredAttachments.every((row) => !row.isRestorable),
-        isTrue,
-        reason: 'admission never advertises a grant it cannot show',
+        draft.recoveredAttachments,
+        hasLength(2),
+        reason: 'an id that never surfaced is ignored, never advertised',
       );
-      expect(draft.recoveredAttachments, hasLength(2));
       expect(
-        draft.recoveredAttachments.every((row) => row.grantId.isEmpty),
+        draft.recoveredAttachments.map((row) => row.grantId).toSet(),
+        {'grant-1'},
+      );
+      expect(
+        draft.recoveredAttachments.every((row) => row.isRestorable),
         isTrue,
       );
-      expect(draft.recoveredAttachments, hasLength(2));
       expect(draft.recoveredAttachments.first.safeName, 'att-1.pdf');
+      expect(draft.pendingStopRecoveryIds, isNot(contains('stop-1')));
+      expect(draft.stopRecoveryOwnerTokens, isNot(contains('stop-1')));
     });
 
     test('removing one recovered file keeps the rest and its position', () {
