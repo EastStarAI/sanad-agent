@@ -414,6 +414,44 @@ The migration is one `CREATE TABLE IF NOT EXISTS` appended after every pre-exist
 
 `UserSecretVault` exposes names only, with no timestamps, so a vault entry may have no metadata row — every secret stored before Task 140, and any row a failed metadata write skipped. `UserSecretCatalog.list()` repairs those in the same read: it inserts a row with `source = agent_request` (the only arrival path this Agent had before the Settings screen existed, so a repair never claims the user typed a value in), `description = NULL`, and both timestamps set to now. A returned entry therefore never carries a null timestamp, and the repair is persisted rather than projected once.
 
+### 3.7. `search_surfaces` and `search_projection_state` (Issue 479)
+
+The write-time conversation-search projection. Design and maintenance rules live
+in [conversation_search_projection.md](conversation_search_projection.md).
+
+`search_surfaces` holds one row per searchable surface:
+
+| Column | Meaning |
+|---|---|
+| `surface_id` | integer primary key |
+| `session_id` | owning session (`ON DELETE CASCADE`) |
+| `message_row_id` | `messages.id` for a message surface, `NULL` for a title (`ON DELETE CASCADE`) |
+| `surface_kind` | `title`, `user_message`, `final_answer`, or `thought` |
+| `anchor_ordinal` | the surface's ordinal inside its message, as the history anchor names it |
+| `candidate_priority` | `0` final answer, `1` user message, `2` visible thought, `3` non-terminal text body |
+| `normalized_text` | the only searchable form of the text |
+| `source_field` | `title`, `content`, or `thought`; where the raw snippet is re-read from |
+
+Indexes: a unique `(message_row_id, surface_kind, anchor_ordinal)` index (NULLs
+are distinct, so it constrains message surfaces only), a partial unique
+`session_id` index `WHERE surface_kind = 'title'`, and a `session_id` index.
+The table has no column for reasoning, tool arguments or results, system
+prompts, or compaction text, so those can never become searchable.
+
+`search_projection_state` is the durable completeness watermark: `session_id`
+primary key, `complete` (`0`/`1`, `CHECK`-constrained), `ON DELETE CASCADE`. A
+session with no row or `complete = 0` has not been rebuilt and is served by the
+fallback scan; `complete = 1` means every active row and the title are
+represented exactly once. The flag only moves to `1`, and only a rebuild or a
+newly created session may raise it. The write path keeps that promise rather than
+assuming it: a row and its surfaces commit in one transaction, and a write that
+lands below the session's newest row re-derives the successor whose terminality it
+can change.
+
+Both tables are additive and are applied last, after `user_secret_metadata`, so
+no earlier module's DDL moves. Startup creates them empty and never scans
+history; the progressive backfill fills them after the database is serving.
+
 ---
 
 ## 4. Provider Tables in `state.db` (Plan 29)
@@ -931,6 +969,7 @@ After readiness:
 | `compaction_schema.dart` | session projection revisions and `session_compaction_operations` |
 | `maintenance_schema.dart` | `agent_maintenance_state` |
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
+| `search_projection_schema.dart` | `search_surfaces` and `search_projection_state`: the write-time conversation-search projection and its per-session completeness watermark (Issue 479), appended last |
 
 `migrations/workspace_identity_migration.dart` owns the legacy workspace-UUID migration (including orphaned absolute-path repair), and `schema/schema_migration_support.dart` owns the shared `safeAddColumn`/`tableExists`/`columnExists`/`isBusyOrLocked` helpers. Modules run in a fixed order that interleaves two of them, so `RuntimeWorkSchema.applySuspendedCheckpoints` and `WorkspacesSchema.applySecurityPolicies` exist as second entry points; the order in `_createSchemaAndMigrate` must not be rearranged.
 
@@ -944,6 +983,8 @@ After readiness:
 Task 139 extends all four snapshots in the same change: every one of them now pins `scheduled_task_runs`, its index, and the seven `scheduled_tasks` owner/conversation/route columns — appended after `enabled` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures, so the trailing column order matches between a fresh and a migrated database.
 
 Task 140 extends all four snapshots as well, by exactly one object each: `user_secret_metadata`, its five columns, and its primary-key index. Nothing else in any snapshot moved, because the module is applied after every pre-existing one and migrates no earlier table.
+
+Task 479 extends all four snapshots by five additive objects each: `search_surfaces`, `search_projection_state`, and the three projection indexes. Nothing earlier moved, because the module is applied after every pre-existing one and migrates no earlier table.
 
 Task 153 extends all four snapshots by the same two nullable columns: `session_runtime_notices.retry_attempt` and `session_runtime_notices.retry_budget`, appended after `updated_at` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures. Both are nullable so an existing row keeps its previous meaning (no counter, no known budget), and no backfill or rewrite of surviving rows is required.
 
