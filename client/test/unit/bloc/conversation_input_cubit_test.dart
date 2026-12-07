@@ -1992,6 +1992,64 @@ void main() {
       expect(inputCubit.state.restoredPreviewIds, {'att-img'});
     });
 
+    test('two sends keep their own identity and an old projection cannot touch the next', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('a.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-a']);
+        return true;
+      };
+      await inputCubit.sendMessage('first');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-a', 0)], pendingRequestId: 'req-1');
+      await settle();
+      expect(inputCubit.state.restoredPreviewIds, {'att-a'});
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'session-1');
+      await settle();
+      expect(inputCubit.state.recoveredAttachments, isEmpty);
+      expect(inputCubit.restoredPreview('att-a'), isNull);
+
+      await addPng('b.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-2');
+        messagesCubit.lastAdmissionCallback?.call(['att-b']);
+        return true;
+      };
+      await inputCubit.sendMessage('second');
+      await settle();
+
+      // An old draft projection for the first send must not clear the second.
+      seedDraft('session-1', pendingRequestId: 'req-2');
+      await settle();
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+
+      conversationCacheStore.clearSessionDraft(agent.id, 'session-1');
+      await settle();
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('another device never reads these pixels', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addPng('shot.png');
+      messagesCubit.onSend = () async {
+        seedDraft('session-1', pendingRequestId: 'req-1');
+        messagesCubit.lastAdmissionCallback?.call(['att-img']);
+        return true;
+      };
+      await inputCubit.sendMessage('inspect');
+      await settle();
+      seedRecovered('session-1', [recoveredRow('att-img', 0)], pendingRequestId: 'req-1');
+      await settle();
+      expect(inputCubit.restoredPreview('att-img'), isNotNull);
+
+      inputCubit.setDraftScope(deviceId: 'other-agent', sessionId: 'session-1');
+      expect(inputCubit.restoredPreview('att-img'), isNull);
+    });
+
     test('a cold client keeps the labelled row and still sends with its grant', () async {
       await readyRoute();
       inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
