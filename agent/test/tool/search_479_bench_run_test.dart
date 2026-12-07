@@ -11,16 +11,13 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
-import 'package:sanad_agent/core/models/message.dart';
-import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/session_db.dart';
-import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 
 import '../../tool/search_479/bench_runner.dart';
 import '../../tool/search_479/bench_safety.dart';
+import '../support/synthetic_search_bench_fixture.dart';
 
 void main() {
   // One root for the whole file, removed only after every test has finished:
@@ -33,13 +30,9 @@ void main() {
   late String out;
   late BenchRunner runner;
 
-  final sessionIds = ['s1', 's2', 's3'];
-  const titles = ['Release notes', 'Deployment plan', 'Release checklist'];
-  const contents = [
-    'needle release one',
-    'needle release two',
-    'needle release three',
-  ];
+  const sessionIds = benchFixtureSessionIds;
+  const titles = benchFixtureTitles;
+  const contents = benchFixtureContents;
 
   setUpAll(() async {
     final created = await Directory.systemTemp.createTemp('sanad-bench-run');
@@ -65,7 +58,7 @@ void main() {
     out = p.join(temp.path, 'out');
     Directory(out).createSync();
 
-    _createLegacyDatabase(source, sessionIds, titles, contents);
+    createLegacySearchDatabase(source);
     runner = BenchRunner(
       repositoryRoot: Directory.current.path,
       outputDirectory: out,
@@ -92,7 +85,7 @@ void main() {
 
   test('the mid-backfill arm holds a genuinely mixed database', () async {
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
 
     final report = await runner.arm(
       arm: 'partial',
@@ -144,7 +137,7 @@ void main() {
 
   test('a measured run requires an explicit terms file', () async {
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     expect(
       () => runner.run(arm: 'baseline'),
       throwsA(isA<BenchSafetyException>()),
@@ -154,7 +147,7 @@ void main() {
   test('an existing arm and its evidence are never silently replaced',
       () async {
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     expect(
       () => runner.arm(arm: 'baseline'),
       throwsA(isA<BenchSafetyException>()),
@@ -173,8 +166,8 @@ void main() {
     File(terms).writeAsStringSync('needle\nrelease\nzzz\n');
 
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     final report = await runner.profile(
       arm: 'candidate',
       termsPath: terms,
@@ -234,16 +227,30 @@ void main() {
     File(terms).writeAsStringSync('needle\nrelease\nrelease notes\nzzz\n');
 
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
-    await runner.run(arm: 'baseline', termsPath: terms, repeat: 2, warmup: 1);
-    await runner.run(
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
+    final baselineMetrics = await runner.run(
+      arm: 'baseline',
+      termsPath: terms,
+      repeat: 2,
+      warmup: 1,
+    );
+    final candidateMetrics = await runner.run(
       arm: 'candidate',
       termsPath: terms,
       repeat: 2,
       warmup: 1,
       writeInserts: 3,
     );
+
+    // Each arm reports the path it actually ran, and the candidate proves it had
+    // nothing left unprojected.
+    expect(baselineMetrics['read_path'], 'pinned');
+    expect(candidateMetrics['read_path'], 'shipped');
+    expect(candidateMetrics['pending_sessions_max'], 0);
+    expect(candidateMetrics['shipped_row_terms'], greaterThan(0));
+    expect(candidateMetrics['pinned_row_terms'], 0);
+
     final verdict = runner.compare();
 
     // Semantics only. Timings on a synthetic three-session fixture mean
@@ -281,7 +288,7 @@ void main() {
   test('prewarm reports bounded transactions and concurrent latency',
       () async {
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     final report = await runner.prewarm(arm: 'baseline', sliceMessages: 2);
 
     expect(report['sessions_pending_before'], sessionIds.length);
@@ -318,8 +325,8 @@ void main() {
     File(termsB).writeAsStringSync('needle\nchecklist\n');
 
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     await runner.run(
       arm: 'baseline',
       termsPath: termsA,
@@ -347,8 +354,8 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
     await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
 
@@ -372,8 +379,8 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
     await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
 
@@ -403,8 +410,8 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\nrelease\nzzz\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     final partial = await runner.arm(arm: 'partial', backfillChunkSize: 1);
     await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
     await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
@@ -416,6 +423,26 @@ void main() {
       verdict['partial_pending_after'],
       allOf(greaterThan(0), lessThan(sessionIds.length)),
     );
+
+    // The partial arm must have measured the *shipped* read path over a database
+    // that really had sessions left to project; otherwise gates 8 and 8b would
+    // compare the pinned statement with itself.
+    final partialMetrics = BenchSafety.readJson(
+      p.join(out, 'metrics-partial.json'),
+    );
+    expect(partialMetrics['read_path'], 'shipped');
+    expect(partialMetrics['pending_sessions_min'], greaterThan(0));
+    expect(
+      partialMetrics['pending_sessions_min'],
+      partialMetrics['pending_sessions_max'],
+    );
+    expect(
+      partialMetrics['pending_sessions_min'],
+      verdict['partial_pending_after'],
+    );
+    expect(partialMetrics['pinned_row_terms'], 0);
+    expect(partialMetrics['shipped_row_terms'], greaterThan(0));
+    expect(verdict['partial_read_path'], 'shipped');
     expect(
       verdict['gates'],
       containsPair('g8b_partial_arm_per_term_hits', true),
@@ -431,7 +458,7 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     final first = await runner.run(
       arm: 'baseline',
       termsPath: terms,
@@ -469,7 +496,7 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     final wide = await runner.run(
       arm: 'baseline',
       termsPath: terms,
@@ -497,7 +524,7 @@ void main() {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'baseline');
     final metrics = await runner.run(
       arm: 'baseline',
       termsPath: terms,
@@ -506,15 +533,15 @@ void main() {
     );
     expect(metrics['cold_ms'], isA<double>());
     expect(metrics['cold_ms'] as double, greaterThan(0));
-    expect(metrics['schema_version'], 2);
+    expect(metrics['schema_version'], 3);
   });
 
   test('write cost is measured on both arms and gated', () async {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
-    runner.arm(arm: 'baseline');
-    runner.arm(arm: 'candidate');
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
     final baseline = await runner.run(
       arm: 'baseline',
       termsPath: terms,
@@ -548,6 +575,9 @@ void main() {
 const Set<String> _literals = {
   'baseline',
   'candidate',
+  // The read-path witness: which statement answered the measured reads.
+  'pinned',
+  'shipped',
   'complete',
   'partial',
   'not_applicable',
@@ -612,57 +642,3 @@ void _expectAggregateOnly(Object? node, String label) {
     reason: '$label emitted a free-form string outside the closed vocabulary',
   );
 }
-
-void _createLegacyDatabase(
-String path,
-List<String> sessionIds,
-List<String> titles,
-List<String> contents,
-) {
-  final state = AgentStateDatabase.externalFile(path);
-  try {
-    final db = SessionDB.fromState(state);
-    final at = DateTime.utc(2026, 1, 1);
-    for (var index = 0; index < sessionIds.length; index++) {
-      db.saveSession(
-        SessionState(
-          sessionId: sessionIds[index],
-          model: 'model-1',
-          title: titles[index],
-          createdAt: at,
-          updatedAt: at,
-          lastUserMessageAt: at,
-        ),
-      );
-      db.replaceMessages(sessionIds[index], [
-        Message(role: MessageRole.user, content: contents[index]),
-        Message(
-          role: MessageRole.assistant,
-          content: 'answer ${contents[index]}',
-        ),
-      ]);
-    }
-    db.dispose();
-  } finally {
-    state.dispose();
-  }
-  // Remove the projection so the fixture is exactly a database written before
-  // Issue 479: the arm must migrate it, and every session must start on the
-  // fallback path.
-  final raw = sqlite3.open(path);
-  try {
-    raw.execute('DROP TABLE IF EXISTS search_surfaces');
-    raw.execute('DROP TABLE IF EXISTS search_projection_state');
-    raw.execute('PRAGMA journal_mode = DELETE');
-  } finally {
-    raw.dispose();
-  }
-  // The WAL -> DELETE conversion leaves a stale shared-memory file behind.
-  // It is not a live writer, and `prepare` refuses a live sidecar, so clearing
-  // it is what makes the fixture look like an operator's own clean copy.
-  for (final suffix in ['-wal', '-shm', '-journal']) {
-    final leftover = File('$path$suffix');
-    if (leftover.existsSync()) leftover.deleteSync();
-  }
-}
-

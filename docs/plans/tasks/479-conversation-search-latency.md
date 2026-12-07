@@ -225,6 +225,13 @@ only thing standing between the user and the deadline.
       the verdict is not a pass.
 - [x] Given a tool gate that was not measured, when `compare` runs, then `passed`
       is false and the gate is listed in `unmeasured_gates`.
+- [x] Given the partial arm, when it is measured, then it is answered by the
+      shipped read path over a database with a real backlog, and `compare` scores
+      that from aggregate witnesses (`read_path`, pending-session min/max, and
+      matched-term row shape) rather than from the arm label alone.
+- [x] Given a runner that routes the partial arm back to the pinned statement,
+      when the CLI regression runs, then it fails; with the shipped path it
+      passes.
 
 ## Definition of Done
 
@@ -261,6 +268,22 @@ output safety as described in G4. Documentation was corrected in the same pass:
 the runbook no longer instructs a removed command, the design doc and both contracts
 describe the fallback as the Dart reducer, and the parity claim is scoped to what
 the suites actually compare.
+
+A second review re-check found one remaining benchmark blocker and it was fixed
+in the next local checkpoint: `--arm partial` executed the pinned pre-479
+statement, because only `candidate` was routed to the shipped engine. Gates 8 and
+8b therefore compared the pinned statement with itself and could never fail. The
+runner now routes `baseline` alone to the pinned statement and both `candidate`
+and `partial` through `SessionSearchQueryEngine.selectRows`, and every metrics
+document carries aggregate read-path witnesses — `read_path`, the engine's
+unprojected-session min/max, and the count of matched terms answered in each row
+shape — which gates 4, 5, 8, and 8b require. `agent/test/tool/search_479_bench_cli_test.dart`
+drives the real entry point end to end and fails against the previous routing. The
+same pass awaited the test suite's arm materialisations, which had been racing the
+measurements, and corrected the runbook's copy recipe (a `mode=ro&immutable=1`
+integrity check, because any other open creates the sidecars the harness refuses),
+its single-recipe ordering, and its statement of what the unit suites can and
+cannot prove about parity.
 
 Remaining work is the operator's real-snapshot benchmark
 (`docs/qa_maintenance/search_479_benchmark.md`), which needs the operator's own
