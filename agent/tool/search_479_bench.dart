@@ -9,6 +9,8 @@
 //   fvm dart run tool/search_479_bench.dart arm     --out <dir> --arm candidate
 //   fvm dart run tool/search_479_bench.dart run     --out <dir> --arm baseline
 //   fvm dart run tool/search_479_bench.dart run     --out <dir> --arm candidate
+//   fvm dart run tool/search_479_bench.dart write   --out <dir> --arm baseline
+//   fvm dart run tool/search_479_bench.dart write   --out <dir> --arm candidate
 //   fvm dart run tool/search_479_bench.dart compare --out <dir>
 //
 // Full procedure and acceptance gates: docs/qa_maintenance/search_479_benchmark.md
@@ -57,6 +59,13 @@ Future<void> main(List<String> arguments) async {
         return;
       case 'run':
         final out = _requireOption(options, 'out');
+        if (options.containsKey('write-inserts')) {
+          throw const BenchSafetyException(
+            '--write-inserts is not a comparator; use the write command, which '
+            'measures the pinned pre-479 funnel on a WAL copy with foreign '
+            'keys on',
+          );
+        }
         final runner = _runner(options, out, repositoryRoot);
         _printJson(
           await runner.run(
@@ -65,9 +74,19 @@ Future<void> main(List<String> arguments) async {
             repeat: int.tryParse(options['repeat'] ?? '') ?? 10,
             warmup: int.tryParse(options['warmup'] ?? '') ?? 3,
             termsPath: options['terms'],
-            writeInserts: int.tryParse(options['write-inserts'] ?? '') ?? 0,
             concurrencyReads:
                 int.tryParse(options['concurrency-reads'] ?? '') ?? 0,
+          ),
+        );
+        return;
+      case 'write':
+        final out = _requireOption(options, 'out');
+        final runner = _runner(options, out, repositoryRoot);
+        _printJson(
+          runner.measureWrites(
+            arm: _requireArm(options),
+            messages: int.tryParse(options['messages'] ?? '') ?? 50,
+            warmup: int.tryParse(options['warmup'] ?? '') ?? 3,
           ),
         );
         return;
@@ -197,9 +216,15 @@ Offline conversation-search benchmark (Issue 479).
                                  read path after exactly one backfill chunk,
                                  so it holds projected and unprojected
                                  sessions) [--chunk 20]
-  run     --out <dir> --arm <a>  measure the workload; --terms is required
+  run     --out <dir> --arm <a>  measure the read workload; --terms is required
                                  [--limit 20] [--repeat 10] [--warmup 3]
-                                 [--write-inserts 50] [--concurrency-reads 200]
+                                 [--concurrency-reads 200]
+  write   --out <dir> --arm <a>  measure the message-write funnel on a
+                                 disposable byte copy of one arm, with
+                                 production's storage settings (WAL, foreign
+                                 keys on, busy_timeout 5000) and the same
+                                 pinned target and workload as the other arm
+                                 [--messages 50] [--warmup 3]
   profile --out <dir> --arm <a>  phase breakdown of one search (projection
                                  query, incomplete-session scan, message reads,
                                  decode/classify/match, merge) plus the wall of

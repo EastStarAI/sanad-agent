@@ -11,6 +11,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -70,6 +72,13 @@ void main() {
   });
 
   String armPath(String arm) => p.join(out, 'arms', '$arm.db');
+
+  /// The read arms a verdict needs. Gate 7 is composed beside them, never out
+  /// of them: this run produces the read evidence only.
+  Future<void> runReadArms(String terms) async {
+    await runner.run(arm: 'baseline', termsPath: terms, repeat: 1, warmup: 0);
+    await runner.run(arm: 'candidate', termsPath: terms, repeat: 1, warmup: 0);
+  }
 
   int completedSessions(String arm) {
     final database = sqlite3.open(armPath(arm), mode: OpenMode.readOnly);
@@ -240,7 +249,6 @@ void main() {
       termsPath: terms,
       repeat: 2,
       warmup: 1,
-      writeInserts: 3,
     );
 
     // Each arm reports the path it actually ran, and the candidate proves it had
@@ -536,39 +544,260 @@ void main() {
     expect(metrics['schema_version'], 3);
   });
 
-  test('write cost is measured on both arms and gated', () async {
+  test('the pinned comparator writes the same row as the shipped funnel',
+      () async {
+    runner.prepare(sourcePath: source);
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
+
+    // The same message through both funnels, on a copy of each arm's database.
+    // Gate 7 is only a comparison if the two funnels store the same row.
+    final legacyCopy = p.join(temp.path, 'legacy.db');
+    final shippedCopy = p.join(temp.path, 'shipped.db');
+    File(armPath('baseline')).copySync(legacyCopy);
+    File(armPath('candidate')).copySync(shippedCopy);
+    final message = Message(
+      role: MessageRole.user,
+      content: 'needle release one',
+      metadata: {
+        'message_id': 'bench-write-message-0',
+        'turn_id': 'bench-write-turn-0',
+        'history_status': 'active',
+        'input_kind': 'root_turn',
+        'replay_eligible': false,
+      },
+    );
+
+    final legacy = sqlite3.open(legacyCopy);
+    try {
+      legacyPersistMessage(legacy, sessionIds.first, message);
+    } finally {
+      legacy.dispose();
+    }
+    final shipped = sqlite3.open(shippedCopy);
+    try {
+      MessageHistoryIdentity.persist(shipped, sessionIds.first, message);
+    } finally {
+      shipped.dispose();
+    }
+
+    Map<String, Object?> lastRow(String path) {
+      final database = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        final row = database.select(
+          'SELECT data, message_id, turn_id, history_status, '
+          'superseded_by_turn_id, input_kind, request_id, run_id, '
+          'origin_message_id FROM messages ORDER BY id DESC LIMIT 1',
+        ).first;
+        return {
+          for (final column in row.keys) column: row[column],
+        };
+      } finally {
+        database.dispose();
+      }
+    }
+
+    expect(lastRow(shippedCopy), lastRow(legacyCopy));
+
+    for (final path in [legacyCopy, shippedCopy]) {
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final file = File('$path$suffix');
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
+  });
+
+  test('the standalone write run gates equal funnels on equal terms', () async {
     final terms = p.join(temp.path, 'terms.txt');
     File(terms).writeAsStringSync('needle\n');
     runner.prepare(sourcePath: source);
     await runner.arm(arm: 'baseline');
     await runner.arm(arm: 'candidate');
-    final baseline = await runner.run(
+    await runReadArms(terms);
+
+    final readEvidence = {
+      for (final arm in const ['baseline', 'candidate'])
+        arm: BenchSafety.fileDigest(p.join(out, 'metrics-$arm.json')),
+    };
+    final baselineArm = BenchSafety.fileDigest(armPath('baseline'));
+    final candidateArm = BenchSafety.fileDigest(armPath('candidate'));
+
+    final baseline = runner.measureWrites(
       arm: 'baseline',
-      termsPath: terms,
-      repeat: 1,
-      warmup: 0,
-      writeInserts: 3,
+      messages: 6,
+      warmup: 1,
     );
-    final candidate = await runner.run(
+    final candidate = runner.measureWrites(
       arm: 'candidate',
-      termsPath: terms,
-      repeat: 1,
-      warmup: 0,
-      writeInserts: 3,
+      messages: 6,
+      warmup: 1,
     );
 
-    expect((baseline['write'] as Map)['measured'], isTrue);
-    expect((candidate['write'] as Map)['measured'], isTrue);
+    for (final report in [baseline, candidate]) {
+      expect(report['write_schema_version'], 1);
+      expect(report['measured'], isTrue);
+      expect(report['samples'], 6);
+      final storage = report['storage'] as Map;
+      expect(storage['journal_mode'], 'wal');
+      expect(storage['foreign_keys'], 1);
+      expect(storage['busy_timeout_ms'], 5000);
+      expect(
+        (report['messages_after'] as int) - (report['messages_before'] as int),
+        7,
+        reason: 'six measured writes and one warmup must land exactly once each',
+      );
+    }
+    expect(baseline['comparator'], 'pinned_pre_479_persist');
+    expect(candidate['comparator'], 'shipped_persist_includes_projection');
+    expect(candidate['candidate_state'], 'complete');
+
+    // Both artifacts describe the same experiment, which is what lets compare
+    // score them at all.
+    expect(
+      (baseline['workload'] as Map)['digest'],
+      (candidate['workload'] as Map)['digest'],
+    );
+    expect(
+      (baseline['target'] as Map)['digest'],
+      (candidate['target'] as Map)['digest'],
+    );
+    expect(baseline['history_digest'], candidate['history_digest']);
+
+    // The arm itself was never opened read-write, the disposable copy is gone,
+    // and the read evidence the operator already had is untouched.
+    expect(BenchSafety.fileDigest(armPath('baseline')), baselineArm);
+    expect(BenchSafety.fileDigest(armPath('candidate')), candidateArm);
+    expect(
+      File(p.join(out, 'arms', 'baseline-write.db')).existsSync(),
+      isFalse,
+    );
+    for (final entry in readEvidence.entries) {
+      expect(
+        BenchSafety.fileDigest(p.join(out, 'metrics-${entry.key}.json')),
+        entry.value,
+        reason: 'the write run must never rewrite the read evidence',
+      );
+    }
+
+    _expectAggregateOnly(
+      jsonDecode(File(p.join(out, 'write-candidate.json')).readAsStringSync()),
+      'write-candidate.json',
+    );
+
     final verdict = runner.compare();
+    final evidence = verdict['write_evidence'] as Map;
+    expect(evidence['comparable'], isTrue);
+    expect(evidence['reasons'], isEmpty);
+    expect(evidence['storage'], isA<Map>());
+    expect((evidence['delta_ms'] as num).isFinite, isTrue);
     final gates = verdict['gates'] as Map;
     expect(
       gates['g7_write_regression_le_10pct'],
-      isNotNull,
-      reason: 'a measured write cost must become a gate, not stay absent',
+      isA<bool>(),
+      reason: 'two comparable write artifacts must become a gate',
     );
     expect(verdict['write_regression_fraction'], isA<double>());
   });
 
+  test('a legacy embedded write block cannot satisfy the write gate', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
+    await runReadArms(terms);
+
+    // The old shape: a per-arm `write` block inside metrics, with the candidate
+    // apparently faster than the baseline. It measured a bare INSERT in
+    // rollback-journal mode, so it is not evidence and must leave gate 7
+    // unmeasured rather than green.
+    for (final arm in const ['baseline', 'candidate']) {
+      final path = p.join(out, 'metrics-$arm.json');
+      final document =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+      document['write'] = {
+        'measured': true,
+        'method': arm == 'candidate'
+            ? 'production_write_funnel_includes_projection'
+            : 'pinned_insert_statement',
+        'p50_ms': 0.1,
+        'p95_ms': arm == 'candidate' ? 0.2 : 1.0,
+      };
+      File(path).writeAsStringSync(jsonEncode(document));
+    }
+
+    final verdict = runner.compare();
+    final gates = verdict['gates'] as Map;
+    expect(gates['g7_write_regression_le_10pct'], isNull);
+    expect(
+      verdict['unmeasured_gates'],
+      contains('g7_write_regression_le_10pct'),
+    );
+    expect(
+      (verdict['write_evidence'] as Map)['reasons'],
+      contains('write_artifacts_missing'),
+    );
+    expect(verdict['passed'], isFalse);
+  });
+
+  test('write artifacts measured outside production storage are not scored',
+      () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
+    await runReadArms(terms);
+    runner.measureWrites(arm: 'baseline', messages: 4, warmup: 0);
+    runner.measureWrites(arm: 'candidate', messages: 4, warmup: 0);
+
+    // The defect the corrected comparator removes: the candidate copy measured
+    // in rollback-journal mode, where every extra dirty page is journalled.
+    final path = p.join(out, 'write-candidate.json');
+    final document =
+        jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+    (document['storage'] as Map)['journal_mode'] = 'delete';
+    File(path).writeAsStringSync(jsonEncode(document));
+
+    final verdict = runner.compare();
+    final gates = verdict['gates'] as Map;
+    expect(gates['g7_write_regression_le_10pct'], isNull);
+    expect(
+      (verdict['write_evidence'] as Map)['reasons'],
+      contains('storage_mismatch'),
+    );
+    expect(verdict['passed'], isFalse);
+  });
+
+  test('a write regression above ten percent fails the gate', () async {
+    final terms = p.join(temp.path, 'terms.txt');
+    File(terms).writeAsStringSync('needle\n');
+    runner.prepare(sourcePath: source);
+    await runner.arm(arm: 'baseline');
+    await runner.arm(arm: 'candidate');
+    await runReadArms(terms);
+    runner.measureWrites(arm: 'baseline', messages: 4, warmup: 0);
+    runner.measureWrites(arm: 'candidate', messages: 4, warmup: 0);
+
+    final baselineP95 =
+        (jsonDecode(
+                  File(p.join(out, 'write-baseline.json')).readAsStringSync(),
+                )
+                as Map)['p95_ms']
+            as num;
+    final path = p.join(out, 'write-candidate.json');
+    final document =
+        jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+    document['p95_ms'] = baselineP95 * 1.3;
+    File(path).writeAsStringSync(jsonEncode(document));
+
+    final verdict = runner.compare();
+    final gates = verdict['gates'] as Map;
+    expect(gates['g7_write_regression_le_10pct'], isFalse);
+    expect(verdict['failed_gates'], contains('g7_write_regression_le_10pct'));
+    expect(verdict['write_regression_fraction'] as double, closeTo(0.3, 1e-9));
+    expect(verdict['passed'], isFalse);
+  });
 }
 
 /// Closed vocabulary of every string this tool may emit.
@@ -587,8 +816,21 @@ const Set<String> _literals = {
   'macos',
   'linux',
   'windows',
-  'production_write_funnel_includes_projection',
-  'pinned_insert_statement',
+  // The write comparator and its comparability vocabulary.
+  'pinned_pre_479_persist',
+  'shipped_persist_includes_projection',
+  'user_assistant',
+  'largest_session',
+  'write_artifacts_missing',
+  'write_schema_unsupported',
+  'write_not_measured',
+  'write_errors',
+  'snapshot_mismatch',
+  'history_mismatch',
+  'target_mismatch',
+  'workload_mismatch',
+  'storage_mismatch',
+  'candidate_not_projected',
   'all tool gates pass; g9 remains an operator check',
   'the arms do not describe the same experiment; no verdict',
   'a run recorded an error and is rejected; no verdict',

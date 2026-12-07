@@ -225,7 +225,6 @@ class BenchRunner {
     int repeat = 10,
     int warmup = 3,
     String? termsPath,
-    int writeInserts = 0,
     int concurrencyReads = 0,
   }) async {
     final manifest = _readManifest();
@@ -356,9 +355,6 @@ class BenchRunner {
       'host': _hostFacts(),
     };
     database.dispose();
-    if (writeInserts > 0) {
-      metrics['write'] = await _writeArm(arm, databasePath, writeInserts);
-    }
     if (concurrencyReads > 0) {
       metrics['concurrency'] = await _concurrencyArm(
         databasePath,
@@ -459,19 +455,104 @@ class BenchRunner {
         (intOf(candidate, 'pinned_row_terms') ?? -1) == 0 &&
         (intOf(candidate, 'shipped_row_terms') ?? 0) > 0;
 
-    // 3. Write cost: the same insert workload on both arms, at most 10% worse.
-    final baselineWrite = baseline['write'];
-    final candidateWrite = candidate['write'];
+    // 3. Write cost: the standalone `write` measurement on both arms, at most
+    //    10 % worse than the pinned pre-479 funnel. An embedded `write` block
+    //    left by metrics schema 3 is never read: it compared a bare INSERT on a
+    //    rollback-journal `VACUUM INTO` copy against the full funnel, so its
+    //    timings are not the same experiment and cannot pass here.
+    final writeBaseline = _readWrite('baseline');
+    final writeCandidate = _readWrite('candidate');
+    final writeReasons = <String>{};
     bool? writeGate;
     double? writeRegression;
-    if (baselineWrite is Map &&
-        candidateWrite is Map &&
-        (baselineWrite['measured'] ?? false) == true &&
-        (candidateWrite['measured'] ?? false) == true) {
-      final before = (baselineWrite['p95_ms'] as num).toDouble();
-      final after = (candidateWrite['p95_ms'] as num).toDouble();
-      writeRegression = before == 0 ? 0 : (after - before) / before;
-      writeGate = after <= before * 1.10;
+    double? writeBaselineP95;
+    double? writeCandidateP95;
+    double? writeDelta;
+    Map<String, Object?>? writeStorage;
+    Map<String, Object?> sub(Map<String, Object?> doc, String key) =>
+        (doc[key] as Map?)?.cast<String, Object?>() ?? const {};
+    if (writeBaseline == null || writeCandidate == null) {
+      writeReasons.add('write_artifacts_missing');
+    } else {
+      for (final artifact in [writeBaseline, writeCandidate]) {
+        if (intOf(artifact, 'write_schema_version') != 1) {
+          writeReasons.add('write_schema_unsupported');
+        }
+        if (artifact['measured'] != true) {
+          writeReasons.add('write_not_measured');
+        }
+        if (intOf(artifact, 'errors') != 0) {
+          writeReasons.add('write_errors');
+        }
+      }
+      if (writeBaseline['snapshot_sha256'] != baseline['snapshot_sha256'] ||
+          writeCandidate['snapshot_sha256'] != candidate['snapshot_sha256'] ||
+          writeBaseline['snapshot_sha256'] != writeCandidate['snapshot_sha256']) {
+        writeReasons.add('snapshot_mismatch');
+      }
+      if (writeBaseline['history_digest'] != writeCandidate['history_digest']) {
+        writeReasons.add('history_mismatch');
+      }
+      final baselineTarget = sub(writeBaseline, 'target');
+      final candidateTarget = sub(writeCandidate, 'target');
+      if (baselineTarget['digest'] == null ||
+          baselineTarget['digest'] != candidateTarget['digest'] ||
+          baselineTarget['messages_before'] !=
+              candidateTarget['messages_before'] ||
+          baselineTarget['active_before'] != candidateTarget['active_before']) {
+        writeReasons.add('target_mismatch');
+      }
+      final baselineWorkload = sub(writeBaseline, 'workload');
+      final candidateWorkload = sub(writeCandidate, 'workload');
+      for (final key in const [
+        'digest',
+        'role_pattern',
+        'messages',
+        'warmup',
+        'payload_bytes_min',
+        'payload_bytes_max',
+      ]) {
+        if (baselineWorkload[key] == null ||
+            baselineWorkload[key] != candidateWorkload[key]) {
+          writeReasons.add('workload_mismatch');
+          break;
+        }
+      }
+      final baselineStorage = sub(writeBaseline, 'storage');
+      final candidateStorage = sub(writeCandidate, 'storage');
+      writeStorage = candidateStorage;
+      for (final key in const [
+        'journal_mode',
+        'foreign_keys',
+        'busy_timeout_ms',
+        'synchronous',
+        'page_size',
+        'sqlite_version',
+      ]) {
+        if (baselineStorage[key] == null ||
+            baselineStorage[key] != candidateStorage[key]) {
+          writeReasons.add('storage_mismatch');
+          break;
+        }
+      }
+      // Comparable only on the storage production actually uses.
+      if (candidateStorage['journal_mode'] != 'wal' ||
+          intOf(candidateStorage, 'foreign_keys') != 1 ||
+          intOf(candidateStorage, 'busy_timeout_ms') != 5000) {
+        writeReasons.add('storage_mismatch');
+      }
+      if (writeCandidate['candidate_state'] != 'complete') {
+        writeReasons.add('candidate_not_projected');
+      }
+      if (writeReasons.isEmpty) {
+        writeBaselineP95 = (writeBaseline['p95_ms'] as num).toDouble();
+        writeCandidateP95 = (writeCandidate['p95_ms'] as num).toDouble();
+        writeDelta = writeCandidateP95 - writeBaselineP95;
+        writeRegression = writeBaselineP95 == 0
+            ? 0
+            : writeDelta / writeBaselineP95;
+        writeGate = writeCandidateP95 <= writeBaselineP95 * 1.10;
+      }
     }
 
     // 4. Concurrency: measured by the same run that searched.
@@ -614,6 +695,20 @@ class BenchRunner {
       'errors': errors,
       'composition_mismatches': mismatched,
       'write_regression_fraction': writeRegression,
+      'write_evidence': {
+        'comparator': 'pinned_pre_479_persist',
+        'comparable': writeGate != null,
+        'reasons': writeReasons.toList(growable: false),
+        'storage': writeStorage,
+        'baseline_p95_ms': writeBaselineP95,
+        'candidate_p95_ms': writeCandidateP95,
+        'delta_ms': writeDelta,
+        'gate_limit_fraction': 0.10,
+        'delta_relative_to_candidate_search_p95':
+            writeDelta == null || candidateP95 == 0
+            ? null
+            : writeDelta / candidateP95,
+      },
       'candidate_read_path': candidate['read_path'],
       'candidate_pending_sessions_max': candidatePendingMax,
       'partial_read_path': partial?['read_path'],
@@ -648,6 +743,15 @@ class BenchRunner {
       throw BenchSafetyException('metrics for the $arm arm are missing');
     }
     return BenchSafety.readJson(path);
+  }
+
+  /// The standalone write artifact, or null when that arm was never measured.
+  ///
+  /// Absence is not an error: gate 7 then reports `not_measured`, which is never
+  /// a pass.
+  Map<String, Object?>? _readWrite(String arm) {
+    final path = p.join(_out, 'write-$arm.json');
+    return File(path).existsSync() ? BenchSafety.readJson(path) : null;
   }
 
   /// Phase breakdown of the candidate read path, plus the cost of building the
@@ -1185,95 +1289,296 @@ class BenchRunner {
       ? '-'
       : sha256.convert(utf8.encode(value)).toString();
 
-  // ── write arm ─────────────────────────────────────────────────────────────
+  // ── write measurement ─────────────────────────────────────────────────────
 
-  Future<Map<String, Object?>> _writeArm(
-    String arm,
-    String databasePath,
-    int inserts,
-  ) async {
-    // The write arm measures on a throwaway copy so the arm itself stays
-    // pristine and a second run is comparable.
+  /// Gate 7's evidence: the shipped write funnel against the pinned pre-479 one.
+  ///
+  /// One question, one experiment: on the same snapshot, the same target
+  /// session, and the same realistic message sequence, does a message write cost
+  /// more after Issue 479, and by how much?
+  ///
+  /// The corrected comparator holds four properties the embedded block did not:
+  ///
+  ///  * **The same funnel.** The baseline arm runs [legacyPersistMessage] — the
+  ///    pre-479 duplicate lookup plus INSERT, not a bare INSERT — so both arms
+  ///    pay the identity read, the encode, and the duplicate lookup. The
+  ///    candidate arm runs the shipped `MessageHistoryIdentity.persist`, which
+  ///    adds the projection. Only the projection separates them.
+  ///  * **The same snapshot and target.** Both arms are measured from one
+  ///    operator copy; the artifact records the snapshot digest, a digest of the
+  ///    target session's stored rows, and the deterministic workload digest, and
+  ///    `compare` refuses to score two artifacts that disagree.
+  ///  * **The storage production uses.** The disposable copy is a byte copy of
+  ///    the arm — `VACUUM INTO` would reset `journal_mode` to `delete` — and it
+  ///    is opened with production's order and values: `busy_timeout = 5000`,
+  ///    `foreign_keys = ON`, `journal_mode = WAL`. Those values are read back
+  ///    from the connection that wrote, recorded, and required by `compare`.
+  ///  * **Nothing subtracted.** The reported p95 is the funnel's own cost; the
+  ///    tool never deducts an idle or statement floor from it.
+  ///
+  /// The arm itself is never opened read-write: every write lands on a
+  /// disposable copy that is deleted in the `finally` block.
+  Map<String, Object?> measureWrites({
+    required String arm,
+    int messages = 50,
+    int warmup = 3,
+  }) {
+    if (arm != 'baseline' && arm != 'candidate') {
+      throw const BenchSafetyException(
+        'the write gate is measured on the baseline and candidate arms',
+      );
+    }
+    if (messages < 1) {
+      throw const BenchSafetyException('--messages must be at least 1');
+    }
+    if (warmup < 0) {
+      throw const BenchSafetyException('--warmup must not be negative');
+    }
+    final manifest = _readManifest();
+    final databasePath = p.join(_out, 'arms', '$arm.db');
+    if (!File(databasePath).existsSync()) {
+      throw const BenchSafetyException('arm is not materialised');
+    }
+    // A byte copy is the only copy that keeps the arm's WAL header. SQLite
+    // leaves a zero-length `-wal` and a `-shm` beside a cleanly closed arm; only
+    // a WAL that still holds committed pages makes the main file incomplete.
+    final wal = File('$databasePath-wal');
+    if (wal.existsSync() && wal.lengthSync() > 0) {
+      throw const BenchSafetyException(
+        'the arm holds an unmerged WAL; its committed pages are not all in the '
+        'main file',
+      );
+    }
+    final sourceDigest = BenchSafety.fileDigest(databasePath);
     final workPath = databasePath.replaceFirst(RegExp(r'\.db$'), '-write.db');
     _deleteDatabaseFiles(workPath);
-    // A byte copy would miss whatever the migrated arm still holds in its WAL,
-    // so the throwaway is made with `VACUUM INTO` from the same read path the
-    // arm is read with.
-    final snapshot = openStaticDatabase(databasePath);
-    try {
-      snapshot.execute("VACUUM INTO '${workPath.replaceAll("'", "''")}'");
-    } finally {
-      snapshot.dispose();
+    _copyFile(databasePath, workPath);
+    if (BenchSafety.fileDigest(workPath) != sourceDigest) {
+      _deleteDatabaseFiles(workPath);
+      throw const BenchSafetyException('write copy is not byte-identical');
     }
     try {
-      return _measureWrites(arm, workPath, inserts);
+      final database = sqlite3.open(workPath);
+      try {
+        // Production's order and values (`AgentStateDatabase._init`).
+        database.execute('PRAGMA busy_timeout = 5000');
+        database.execute('PRAGMA foreign_keys = ON');
+        database.execute('PRAGMA journal_mode = WAL');
+        // The bundled SQLite opens an existing WAL database with synchronous =
+        // NORMAL (`SQLITE_DEFAULT_WAL_SYNCHRONOUS`), while a copy converted from
+        // rollback mode keeps FULL. Set it explicitly so both arms measure one
+        // durability configuration.
+        database.execute('PRAGMA synchronous = NORMAL');
+        final storage = _storageFacts(database);
+        if (storage['journal_mode'] != 'wal' || storage['foreign_keys'] != 1) {
+          throw const BenchSafetyException(
+            'the write copy did not adopt the production storage configuration',
+          );
+        }
+        // The target is pinned by size, not by whatever row sorts first: a
+        // two-row session would make the predecessor repair's cost invisible.
+        final targetRows = database.select('''
+              SELECT s.session_id AS session_id, COUNT(m.id) AS c
+              FROM sessions s
+              LEFT JOIN messages m ON m.session_id = s.session_id
+              GROUP BY s.session_id
+              ORDER BY c DESC, s.session_id ASC
+              LIMIT 1
+              ''');
+        if (targetRows.isEmpty) {
+          throw const BenchSafetyException('the arm has no session to write to');
+        }
+        final sessionId = targetRows.first['session_id'] as String;
+        final targetMessages = targetRows.first['c'] as int;
+        final activeBefore =
+            database
+                    .select(
+                      "SELECT COUNT(*) AS c FROM messages WHERE session_id = ? "
+                      "AND (history_status = 'active' OR history_status IS NULL)",
+                      [sessionId],
+                    )
+                    .first['c']
+                as int;
+        final historyDigest = BenchSafety.digestTupleStream([
+          'sessions=${_count(database, 'sessions')}',
+          'messages=${_count(database, 'messages')}',
+          'target=${_digestOrNull(sessionId)}',
+          'target_messages=$targetMessages',
+          ...database
+              .select(
+                'SELECT id, message_id, turn_id, history_status, data '
+                'FROM messages WHERE session_id = ? ORDER BY id',
+                [sessionId],
+              )
+              .map(
+                (row) =>
+                    'row|${row['id']}|${row['message_id']}|${row['turn_id']}|'
+                    '${row['history_status']}|'
+                    '${_digestOrNull(row['data'] as String?)}',
+              ),
+        ]);
+        var candidateState = 'not_applicable';
+        if (arm == 'candidate') {
+          // Measure the steady state, not a database still being prepared.
+          if (SearchProjectionWriter.hasIncompleteSessions(database)) {
+            SqliteTransaction.joinOrRun(
+              database,
+              () => SearchProjectionWriter.rebuildSession(database, sessionId),
+            );
+          }
+          if (SearchProjectionWriter.hasIncompleteSessions(database)) {
+            throw const BenchSafetyException(
+              'the candidate arm is not fully projected; an unprojected write '
+              'cost is not steady state and cannot be gated',
+            );
+          }
+          candidateState = 'complete';
+        }
+        final workload = _writeWorkload(messages);
+        final payloadBytes = [
+          for (final message in workload)
+            utf8.encode(jsonEncode(message.toJson())).length,
+        ];
+        final workloadDigest = BenchSafety.digestTupleStream(
+          workload.map((message) => jsonEncode(message.toJson())),
+        );
+        // Warmups are written and discarded, and are part of the recorded
+        // workload so both arms warm the same pages.
+        final warmupWorkload = _writeWorkload(warmup, start: 1 << 20);
+        final messagesBefore = _count(database, 'messages');
+        final stopwatch = Stopwatch();
+        void write(Message message) {
+          if (arm == 'candidate') {
+            MessageHistoryIdentity.persist(database, sessionId, message);
+          } else {
+            legacyPersistMessage(database, sessionId, message);
+          }
+        }
+
+        for (final message in warmupWorkload) {
+          write(message);
+        }
+        final samples = <int>[];
+        for (final message in workload) {
+          stopwatch
+            ..reset()
+            ..start();
+          write(message);
+          stopwatch.stop();
+          samples.add(stopwatch.elapsedMicroseconds);
+        }
+        final messagesAfter = _count(database, 'messages');
+        if (messagesAfter - messagesBefore != warmup + messages) {
+          throw const BenchSafetyException(
+            'the measured writes did not land exactly once each',
+          );
+        }
+        if (arm == 'candidate' &&
+            SearchProjectionWriter.hasIncompleteSessions(database)) {
+          throw const BenchSafetyException(
+            'a measured write left the projection incomplete',
+          );
+        }
+        final sorted = [...samples]..sort();
+        final report = <String, Object?>{
+          'write_schema_version': 1,
+          'arm': arm,
+          'comparator': arm == 'candidate'
+              ? 'shipped_persist_includes_projection'
+              : 'pinned_pre_479_persist',
+          'measured': true,
+          'snapshot_sha256': manifest['snapshot_sha256'],
+          'source_sha256': sourceDigest,
+          'history_digest': historyDigest,
+          'target': {
+            'selected_by': 'largest_session',
+            'digest': _digestOrNull(sessionId),
+            'messages_before': targetMessages,
+            'active_before': activeBefore,
+          },
+          'workload': {
+            'digest': workloadDigest,
+            'role_pattern': 'user_assistant',
+            'messages': messages,
+            'warmup': warmup,
+            'payload_bytes_min': payloadBytes.reduce(min),
+            'payload_bytes_max': payloadBytes.reduce(max),
+          },
+          'storage': storage,
+          'messages_before': messagesBefore,
+          'messages_after': messagesAfter,
+          'candidate_state': candidateState,
+          'samples': sorted.length,
+          'p50_ms': _percentile(sorted, 0.50) / 1000,
+          'p95_ms': _percentile(sorted, 0.95) / 1000,
+          'max_ms': sorted.isEmpty ? 0 : sorted.last / 1000,
+          'errors': 0,
+          'host': _hostFacts(),
+        };
+        BenchSafety.writeJson(
+          p.join(_out, 'write-$arm.json'),
+          report,
+          overwrite: force,
+        );
+        return report;
+      } finally {
+        database.dispose();
+      }
     } finally {
       _deleteDatabaseFiles(workPath);
     }
   }
 
-  Map<String, Object?> _measureWrites(String arm, String workPath, int inserts) {
-    final database = sqlite3.open(workPath);
-    try {
-      final sessionRows = database.select(
-        'SELECT session_id FROM sessions ORDER BY session_id LIMIT 1',
-      );
-      if (sessionRows.isEmpty) return {'measured': false};
-      final sessionId = sessionRows.first['session_id'] as String;
-      if (arm == 'candidate') {
-        // Put the session in the state production keeps it in — a complete
-        // projection — using the shipped rebuild rather than a hand-written
-        // flag. A session whose payload cannot be decoded stays incomplete,
-        // which the report records.
-        SqliteTransaction.joinOrRun(
-          database,
-          () => SearchProjectionWriter.rebuildSession(database, sessionId),
-        );
-      }
-      final projectionState = arm == 'candidate'
-          ? (SearchProjectionWriter.hasIncompleteSessions(database)
-                ? 'incomplete'
-                : 'complete')
-          : 'not_applicable';
-      final runId = DateTime.now().microsecondsSinceEpoch;
-      final samples = <int>[];
-      final stopwatch = Stopwatch();
-      for (var index = 0; index < inserts; index++) {
-        final message = Message(
-          role: MessageRole.user,
-          content: 'synthetic benchmark tail row $index',
-          metadata: {
-            'history_status': 'active',
-            'message_id': 'bench-message-$runId-$index',
-            'turn_id': 'bench-turn-$runId-$index',
-          },
-        );
-        stopwatch
-          ..reset()
-          ..start();
-        if (arm == 'candidate') {
-          MessageHistoryIdentity.persist(database, sessionId, message);
-        } else {
-          _rawInsert(database, sessionId, message);
-        }
-        stopwatch.stop();
-        samples.add(stopwatch.elapsedMicroseconds);
-      }
-      final sorted = [...samples]..sort();
-      return {
-        'measured': true,
-        'method': arm == 'candidate'
-            ? 'production_write_funnel_includes_projection'
-            : 'pinned_insert_statement',
-        'session_projection': projectionState,
-        'samples': sorted.length,
-        'p50_ms': _percentile(sorted, 0.50) / 1000,
-        'p95_ms': _percentile(sorted, 0.95) / 1000,
-      };
-    } finally {
-      database.dispose();
-    }
+  /// The deterministic write workload both arms must share.
+  ///
+  /// Roles alternate user → assistant, the shape one real turn persists, and
+  /// every row carries the complete identity the daemon's hot path supplies, so
+  /// neither arm takes the identity-from-database branch. Payload sizes are
+  /// realistic rather than minimal: the shipped funnel re-decodes the preceding
+  /// row on every append, and a one-line row would flatter it.
+  List<Message> _writeWorkload(int count, {int start = 0}) => [
+    for (var index = 0; index < count; index++) _writeMessage(start + index),
+  ];
+
+  static Message _writeMessage(int index) {
+    final user = index.isEven;
+    final turn = index ~/ 2;
+    return Message(
+      role: user ? MessageRole.user : MessageRole.assistant,
+      content: _writeContent(user, turn),
+      metadata: {
+        'message_id': 'bench-write-message-$index',
+        'turn_id': 'bench-write-turn-$turn',
+        'history_status': 'active',
+        if (user) 'input_kind': 'root_turn',
+        'replay_eligible': false,
+      },
+    );
   }
+
+  static String _writeContent(bool user, int turn) {
+    final prefix = user
+        ? 'Synthetic benchmark request $turn. '
+        : 'Synthetic benchmark answer $turn. ';
+    // About 0.2 KiB for a user row and 1.5 KiB for an assistant row.
+    final target = user ? 192 : 1536;
+    final buffer = StringBuffer(prefix);
+    var line = 0;
+    while (buffer.length < target) {
+      buffer.write('Detail $line of turn $turn is benchmark text. ');
+      line++;
+    }
+    return buffer.toString();
+  }
+
+  static Map<String, Object?> _storageFacts(Database database) => {
+    'journal_mode': _pragmaText(database, 'journal_mode'),
+    'foreign_keys': _pragmaInt(database, 'foreign_keys'),
+    'busy_timeout_ms': _pragmaInt(database, 'busy_timeout'),
+    'synchronous': _pragmaInt(database, 'synchronous'),
+    'page_size': _pragmaInt(database, 'page_size'),
+    'sqlite_version': sqlite3.version.libVersion,
+  };
 
   /// Removes a database file and every journal sibling it may have created.
   static void _deleteDatabaseFiles(String path) {
@@ -1281,30 +1586,6 @@ class BenchRunner {
       final leftover = File('$path$suffix');
       if (leftover.existsSync()) leftover.deleteSync();
     }
-  }
-
-  void _rawInsert(Database database, String sessionId, Message message) {
-    final identity = MessageHistoryIdentity.read(message);
-    database.execute(
-      '''
-      INSERT INTO messages (
-        session_id, data, message_id, turn_id, history_status,
-        superseded_by_turn_id, input_kind, request_id, run_id, origin_message_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ''',
-      [
-        sessionId,
-        jsonEncode(message.toJson()),
-        identity.messageId,
-        identity.turnId,
-        identity.historyStatus,
-        identity.supersededByTurnId,
-        identity.inputKind,
-        identity.requestId,
-        identity.runId,
-        identity.originMessageId,
-      ],
-    );
   }
 
   // ── concurrency arm ───────────────────────────────────────────────────────
@@ -1476,6 +1757,68 @@ class BenchRunner {
       target.closeSync();
     }
   }
+}
+
+/// Pinned copy of the pre-479 message-write funnel.
+///
+/// The reference is `agent/lib/evolution/db/message_history_identity.dart` at
+/// `0c8ba4fc`, the public tree before Issue 479: an in-memory identity read, one
+/// duplicate-`message_id` lookup, then the INSERT (or the matching UPDATE) with
+/// no transaction of its own and no projection work. It lives here for the same
+/// reason [BenchRunner] pins the pre-479 read SQL — it is the comparator that
+/// gate 7 measures against, not a second runtime write path. The shipped
+/// `MessageHistoryIdentity.persist` still owns every real write.
+///
+/// The write workload carries a complete identity, so `_ensureForWrite` cannot
+/// take its database branch and its private normalization is in-memory only.
+/// This copy does not repeat it, which can only make the comparator cheaper —
+/// and the gate stricter — never the candidate look better. A regression test
+/// pins that both funnels store byte-identical rows.
+void legacyPersistMessage(Database db, String sessionId, Message message) {
+  final identity = MessageHistoryIdentity.read(message);
+  final encoded = jsonEncode(message.toJson());
+  final values = [
+    encoded,
+    identity.messageId,
+    identity.turnId,
+    identity.historyStatus,
+    identity.supersededByTurnId,
+    identity.inputKind,
+    identity.requestId,
+    identity.runId,
+    identity.originMessageId,
+  ];
+  final existing = db.select(
+    '''
+    SELECT id FROM messages
+    WHERE session_id = ? AND message_id = ?
+    LIMIT 1
+    ''',
+    [sessionId, identity.messageId],
+  );
+  if (existing.isNotEmpty) {
+    db.execute(
+      '''
+      UPDATE messages
+      SET data = ?, message_id = ?, turn_id = ?, history_status = ?,
+          superseded_by_turn_id = ?, input_kind = ?, request_id = ?,
+          run_id = ?, origin_message_id = ?
+      WHERE session_id = ? AND message_id = ?
+      ''',
+      [...values, sessionId, identity.messageId],
+    );
+    return;
+  }
+  db.execute(
+    '''
+    INSERT INTO messages (
+      session_id, data, message_id, turn_id, history_status,
+      superseded_by_turn_id, input_kind, request_id, run_id,
+      origin_message_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''',
+    [sessionId, ...values],
+  );
 }
 
 /// Reader isolate for the concurrency arm: it runs the session-list query the

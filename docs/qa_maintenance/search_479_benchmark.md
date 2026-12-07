@@ -32,8 +32,10 @@ snapshot or the term file.
 Three properties are enforced by tests rather than by review alone:
 `agent/test/tool/search_479_bench_safety_test.dart` pins every path rule,
 including the fail-closed ones, `agent/test/tool/search_479_bench_run_test.dart`
-runs the whole prepare/arm/run/compare flow on a synthetic database and rejects
-any artifact string outside a closed vocabulary, and
+runs the whole prepare/arm/run/write/compare flow on a synthetic database,
+rejects any artifact string outside a closed vocabulary, and proves the write
+comparator (identical rows from both funnels, no score outside production
+storage, no pass from a legacy embedded block), and
 `agent/test/tool/search_479_bench_cli_test.dart` drives the real entry point and
 requires the read-path witnesses below — it fails if the partial arm ever stops
 using the shipped read path. `SANAD_BENCH_DEBUG=1` prints a SQLite error's message
@@ -130,19 +132,26 @@ fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm baseline
 fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm candidate
 fvm dart run tool/search_479_bench.dart arm --out "$OUT" --arm partial --chunk 25
 
-# 3. The three measurements, each in its own process, with the same term file and
-#    the same limits. `--terms` is required: the workload is part of the
-#    experiment, and a run that invented its own terms could not be compared.
+# 3. The three read measurements, each in its own process, with the same term
+#    file and the same limits. `--terms` is required: the workload is part of
+#    the experiment, and a run that invented its own terms could not be compared.
 fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm baseline \
   --terms "$OUT/terms.txt" --repeat 10 --warmup 3 \
-  --write-inserts 50 --concurrency-reads 500
+  --concurrency-reads 500
 fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm candidate \
   --terms "$OUT/terms.txt" --repeat 10 --warmup 3 \
-  --write-inserts 50 --concurrency-reads 500
+  --concurrency-reads 500
 fvm dart run tool/search_479_bench.dart run --out "$OUT" --arm partial \
   --terms "$OUT/terms.txt" --repeat 10 --warmup 3
 
-# 4. One verdict, after the last arm.
+# 4. The short write measurement that owns gate 7, one process per arm. It
+#    writes write-<arm>.json and never touches the read evidence above.
+fvm dart run tool/search_479_bench.dart write --out "$OUT" --arm baseline \
+  --messages 50 --warmup 3
+fvm dart run tool/search_479_bench.dart write --out "$OUT" --arm candidate \
+  --messages 50 --warmup 3
+
+# 5. One verdict, after the last measurement.
 fvm dart run tool/search_479_bench.dart compare --out "$OUT"
 ```
 
@@ -172,6 +181,55 @@ It reports `projection_pending_before`, `projection_pending_after`,
 
 `--arm candidate --mid-backfill` is refused on purpose: that sequence used to
 rebuild the candidate database in place and destroy its metrics.
+
+### The write gate (gate 7)
+
+`write` is a short, separate run with its own artifacts. It answers one question
+and nothing else: on the same snapshot, the same target session, and the same
+realistic message sequence, does a message write cost more after Issue 479 than
+before it?
+
+Both arms run the **same funnel**. The baseline arm runs a pinned copy of the
+pre-479 `MessageHistoryIdentity.persist` (`0c8ba4fc`): an identity read, one
+duplicate-`message_id` lookup, then the INSERT, with no projection work. It is
+not a bare INSERT. The candidate arm runs the shipped `persist`, which is that
+same funnel plus the projection write. A test proves both funnels store
+byte-identical rows, so the gate compares one write, not two.
+
+The measurement copy is a **byte copy** of the arm. `VACUUM INTO` rewrites the
+database in rollback-journal mode, which journals every page a commit dirties and
+would measure a different storage engine. The copy is opened with production's
+storage configuration, and the values are read back from the connection that
+wrote: `busy_timeout = 5000`, `foreign_keys = ON`, `journal_mode = WAL`, and
+`synchronous = NORMAL` (the bundled SQLite's default for an existing WAL
+database, set explicitly because a copy converted from rollback mode keeps
+`FULL`). `compare` scores gate 7 only when both artifacts agree on all of them.
+Nothing is subtracted from the reported p95: it is the funnel's own cost.
+
+The target and workload are pinned and recorded so two artifacts can be proved to
+describe the same experiment:
+
+- **Target:** the largest session by message count, with its session-id digest,
+  row count, and active-row count. An arbitrary first session could hold two rows
+  and hide the predecessor rewrite.
+- **Workload:** alternating user → assistant rows carrying a complete identity,
+  with recorded payload sizes (about 0.2 KiB and 1.5 KiB) and a deterministic
+  workload digest. `--warmup` writes are discarded and recorded.
+- **History:** a digest over the target session's stored rows and the table
+  counts, equal on both arms.
+
+`write` refuses to report unless the copy really adopted the production storage
+configuration, the candidate arm has nothing left unprojected, every measured
+write landed exactly once, and the projection is still complete afterwards.
+`--arm partial` is refused: gate 7 is a steady-state gate.
+
+`compare` reads only `write-baseline.json` and `write-candidate.json`. A per-arm
+`write` block inside `metrics-<arm>.json` — the shape metrics schema 3 produced —
+is never read, because it compared a bare INSERT against the full funnel on a
+rollback-journal copy. If the write artifacts are missing, unsupported, or
+describe different snapshots, targets, workloads, storage settings, or a
+candidate that was not fully projected, gate 7 is `not_measured` and
+`write_evidence.reasons` names the mismatch. It never passes.
 
 ### Read-path witnesses
 
@@ -259,7 +317,7 @@ every gate this tool can measure and says which ones it cannot:
 | 4 | tool | ordered hit digest exact between arms for every term, and the candidate arm proves it ran the shipped path with nothing unprojected | **design failure**, or a vacuous comparison |
 | 5 | tool | ordered three-page walk digest exact, page boundaries and cursors included, under the same candidate witness | **design failure**, or a vacuous comparison |
 | 6 | tool | concurrent short-read p95 ≤ 200 ms while a search runs (measured when `--concurrency-reads` is passed; `not_measured` otherwise) | off-pump regression |
-| 7 | tool | message insert p95 regression ≤ 10 % (measured when `--write-inserts` is passed on both arms; `not_measured` otherwise) | review the predecessor repair |
+| 7 | tool | message insert p95 ≤ 10 % over the pinned pre-479 funnel, measured by the standalone `write` command on both arms, from the same snapshot and target, in WAL with foreign keys on | review the predecessor repair |
 | 8 | tool | the partial arm satisfies gates 4 and 5, reports both projected and unprojected sessions, **proves it ran the shipped path over a constant positive backlog**, and costs no more than the baseline arm on the same snapshot | the fallback design is wrong, the gate measured the wrong database, or the fallback is doing repeated work |
 | 8b | tool | every term on the partial arm answers with the baseline arm's exact hit count and order (nothing missing, nothing re-ranked), under the same partial-arm witness, and the most common term's cost is recorded beside the baseline's same-copy figure; **the existing Client deadline may expire during this one-time preparation, which the owner accepted** | the fallback lost or re-ranked a hit, or a pre-completion figure was reported as steady-state latency |
 | 9 | operator | if an index arm is ever enabled and the capability probe lacks it, the run still satisfies gates 1 and 4 | fallback must fail closed |
@@ -307,6 +365,23 @@ construction; the honest question there is whether the fallback costs *more* tha
 the baseline on the same snapshot. Report the mid-backfill number as "fallback
 cost", never as the product's steady-state latency.
 
+### Which historic read facts remain valid
+
+The read side did not change in this correction, so an existing metrics pair stays
+valid for every read gate: 1, 1b, 2, 3, 4, 5, 6, 8, and 8b. Those artifacts keep
+their 100 samples per arm (10 terms × 10 repeats) and their ordered
+`hit_digest`/`page_digest` parity. The `journal_mode` field at the top of a
+metrics document describes the *source snapshot*; it is not a write-storage
+claim.
+
+Only gate 7 is re-opened. A timing in an embedded `write` block, or in any
+artifact produced before this correction, is not evidence and cannot satisfy gate
+7: it measured a bare INSERT in rollback-journal mode, on an arbitrary session,
+with no record of the storage settings. Run the two `write` commands against the
+same out-dir and re-run `compare` — with `--force`, because an earlier
+`compare.json` is never replaced silently. The read metrics are not touched and
+the read verdict is unchanged.
+
 ### Evidence limits
 
 Single-run records are **not** percentiles, the harness does not control the page
@@ -319,7 +394,11 @@ and `compare.json` are enough.
 
 - The harness writes only inside `--out`, and every working copy is created there
   as a `VACUUM INTO` of its source rather than a byte copy, so a migrated arm's
-  WAL is never silently dropped. Delete `<out>/arms/` after the run.
+  WAL is never silently dropped. The one exception is `write`, which byte-copies
+  its arm into `<out>/arms/<arm>-write.db` on purpose: `VACUUM INTO` would reset
+  the copy to rollback-journal mode. That copy is deleted with its journal
+  siblings after the measurement, the arm itself is never opened read-write, and
+  the artifact records the arm's digest. Delete `<out>/arms/` after the run.
 - Every command validates `--out` the same way `prepare` does, and an existing
   arm, snapshot, or results file is never replaced without `--force`. Re-running
   into the same out-dir is therefore a deliberate act, not an accident that
