@@ -960,6 +960,30 @@ already authorizes acknowledgement. No private relay endpoint or new public
 surface is involved. A hosted input that combines restored files with new bytes
 cannot share one `request_id` across the chunk relay and the command, so it is
 refused client-side (`recovery_hosted_mixed_unsupported`) and the draft is kept.
+The same rule runs before admission: on a hosted connection a draft that still
+holds restored rows refuses a new picker, paste, or drop with the composer's
+`recoveryHostedBlocked` error before any dialog opens or pasted bytes are
+consumed, so a draft the send path cannot admit is never assembled in the first
+place. A pasted payload
+that also carries text still inserts that text; the file is the only part
+refused. The send-time guard remains authoritative because transport truth can
+change between the pick and the send.
+
+Restored rows are metadata only: id, safe name, MIME type, kind, and byte size.
+The composer shows them as name/size chips and carries the same chips into the
+created conversation, but it cannot render an image thumbnail from them, because
+a draft row has no bytes, no path, and no hosted media reference. A preview would
+need a new draft-media read surface with its own authorization; until then the
+chip is not a preview.
+
+Submitted previews belong to the composer until canonical acceptance. A send
+does not clear the attachment rail or the pending-file rows; the owning draft
+stays visible while the request waits for acceptance, so a delayed, refused, or
+failed send still shows exactly what was submitted. The rail clears only when the
+owning draft disappears from the conversation cache (acceptance) or when the user
+removes a row, and a New-conversation draft hands its submitted ids to the
+created session before the composer remounts so the same previews survive the
+remount instead of blinking out.
 
 The acknowledgement emits an additive `session.stop_recovery_ack_result`
 correlated by `stop_request_id` with `acknowledged` and, only on success, the

@@ -163,5 +163,14 @@ agent size ratchet 3. Analyzers clean in both packages; the client ratchet keeps
   history/live deduplication, and Stop draft correlation.
 - Client widget coverage owns keyboard intent, tooltips, queue actions, pending
   presentation, progress, and English accessibility labels.
+- Composer ownership coverage owns submitted-preview retention: the rail keeps
+  the submitted rows through a delayed acceptance, a refused or failed send, and
+  the New-conversation remount, clears only when the owning draft leaves the
+  cache, and never duplicates a row across a scope change.
+- Composer ingress coverage owns the early hosted refusal: a hosted draft with
+  restored rows never opens the picker, a pasted image is refused while its text
+  still lands in the editor, a drop is refused, and the same draft on a local
+  connection still accepts the pick. A recovered draft with an unreplayable row
+  is refused before dispatch instead of sending text alone.
 - Daemon-backed integration coverage owns long-tool cancel/delivery, restart,
   reconnect, and the complete A-through-E Stop recovery scenario.
