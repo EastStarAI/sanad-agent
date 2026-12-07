@@ -106,6 +106,8 @@ draft without loss or duplication.
 | Two recovery entries plus byte entries exceed the message limit | The whole admission is refused with `recovery_limit_exceeded`, the reservation rolls back, and a retry with one entry succeeds. |
 | A stop outcome is captured after its files were re-admitted | The old source snapshot resolves text only; moved rows are never re-listed or duplicated. |
 | A hosted connection sends restored files | The metadata-only entry rides the authenticated command envelope; no relay upload is attempted and the same actor proof is required. |
+| A hosted command targets another cloud device | The ingress refuses it as `wrong_device` before any handler work; no grant, row, or session registration changes. |
+| A recovery grant passes its 24-hour expiry before any durable turn | The daemon refuses `recovery_grant_expired` with no ids, no row movement, and no consumption; the file is never silently accepted. No production sweep currently reclaims that reserved row set. |
 | A hosted input mixes restored files with new bytes | Refused as `recovery_hosted_mixed_unsupported`; nothing is uploaded or dropped and the draft is kept. |
 | A repeated acknowledgement after a reserved admission | It replays the identical grant ids, so a lost response is recoverable. |
 | The user switches sessions while a removal and an ack are in flight | Each session's projection and draft are independent; no row moves between sessions. |
@@ -115,10 +117,11 @@ Verified focused coverage (2026-12-07). Client (`fvm flutter test`):
 `conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 6,
 `device_conversation_commands_test` 74, `conversation_input_cubit_test` 55,
 `recovered_attachment_rail_test` 2, size ratchet 3. Agent (`fvm dart test`):
-`attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 8,
+`attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 9,
 `pending_input_repository_test` 8, `session_execution_state_coordinator_test` 3 +
-`steer_coordinator_test` 8, `agent_runner_test --name attachment` 3, agent size
-ratchet 3. Analyzers clean in both packages; the client ratchet keeps
+`steer_coordinator_test` 8, `agent_runner_test --name attachment` 3,
+`server_sanad_gateway_platform_security_test --name "cloud attachment admission ingress"` 2,
+agent size ratchet 3. Analyzers clean in both packages; the client ratchet keeps
 `session_messages_cubit.dart` at 1567 (allowlist 1571, unchanged).
 
 ## Presentation and accessibility

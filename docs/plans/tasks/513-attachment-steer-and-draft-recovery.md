@@ -4,7 +4,7 @@ description: "Deliver a text-and-file steer as one standalone row after the curr
 status: "in_progress"
 priority: "high"
 depends_on: "Task 36 authoritative steer, queue, and Stop recovery"
-file_budget: 49
+file_budget: 50
 reference_grounding: "recorded in docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md"
 design_contract: "docs/technical/communication_protocols.md"
 ---
@@ -125,9 +125,20 @@ Hosted: a recovery entry is metadata-only, so it rides the existing
 authenticated command envelope (`execute_command` → the same
 `AttachmentAdmissionCommandHandler`) on hosted exactly as on local, with no
 private relay change and the same actor proof the acknowledgement already uses.
-A hosted input that mixes restored files with new bytes still cannot share one
-request id between the chunk relay and the command, so it stays refused
-(`recovery_hosted_mixed_unsupported`) with the draft preserved.
+The hosted ingress rejects a command whose `device_id` is not this Agent's
+registered cloud device (`wrong_device`) before any handler work, and the daemon
+still resolves the session and actor from the grant itself. A hosted input that
+mixes restored files with new bytes still cannot share one request id between
+the chunk relay and the command, so it stays refused
+(`recovery_hosted_mixed_unsupported`) with the draft preserved; the composer
+states the remedy (remove the restored files or the new attachment).
+
+Expiry: an expired grant is refused as `recovery_grant_expired` before any row
+moves, so it never silently succeeds and never consumes. A reservation that
+never became durable keeps its rows under that request id after expiry; no
+production sweep removes expired reservations or their staged rows today, and
+the client is not sent the expiry timestamp, so the daemon refusal is the only
+signal. A dedicated sweep is a tracked follow-up, not part of G5.
 
 Gate G5 must not widen the pending-steer lifecycle payload or invent a second
 download protocol: restored metadata points at the existing attachment
@@ -145,7 +156,14 @@ restored files need their own metadata-only list and removal action.
 
 - [ ] A new daemon with an old client keeps today's text-only restore.
 - [ ] An old daemon with a new client never invents file metadata.
-- [x] A metadata-only recovery entry dispatches on a hosted connection through\n      the existing authenticated command envelope into the same handler, with no\n      private relay change and no new public surface (verified by source path\n      `execute_command` → `handleIncomingCommand` → `protocolBridge`; not yet\n      exercised on a live hosted runtime).
+- [x] A metadata-only recovery entry dispatches on a hosted connection through
+      the existing authenticated command envelope into the same handler, with no
+      private relay change and no new public surface. Evidence: the
+      `execute_command` → `handleIncomingCommand` → `protocolBridge` source path,
+      the hosted ingress `wrong_device` guard (`_isMismatchedCloudDevice`), and
+      the mock-ingress tests in `server_sanad_gateway_platform_security_test`
+      (another device refused before handler work; the same device reaches the
+      shared handler). Not yet exercised on a live hosted runtime.
 - [ ] Local and hosted delivery expose the same recovery payload and the same
       exactly-once claim rules.
 
@@ -154,10 +172,9 @@ command admission cannot share one `request_id`, so a hosted input that mixes
 restored files with new bytes is refused client-side
 (`recovery_hosted_mixed_unsupported`) and keeps the draft. Closing it needs a
 relay-side metadata-only entry for already-stored bytes; it is not a client-only
-change. The review's remaining evidence requirement before hosted ships is that
-the relay forbids unauthenticated public envelopes from routing these fields
-into the handler; the admission path itself adds no capability beyond the
-authentication the acknowledgement already requires.
+change. Keeping the mixed submit refused for G5 is the accepted scope; widening
+it into a composite two-admission submit is a product decision, not a mechanical
+follow-through.
 
 ## Out of scope
 

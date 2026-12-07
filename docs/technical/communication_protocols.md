@@ -942,6 +942,16 @@ roll the whole admission back. An older daemon treats the unknown shape as
 `invalid_request`; the client keeps its draft and must never send text silently
 without the files.
 
+Expiry is checked before any move inside the same transaction, so an expired
+grant is a typed `recovery_grant_expired` refusal with no ids, no row movement,
+and no consumption — never a silent success. A grant whose reservation never
+became durable keeps its rows under `reserved_by_request_id` after expiry, which
+means no recovery item lists them and a retry keeps failing; the bytes are not
+deleted by the refusal itself, and no production sweep currently removes expired
+reservations or their staged rows (session deletion still cascades). Clients are
+not told the expiry timestamp, so they keep showing the file as restored until
+the daemon refuses it.
+
 A recovery entry is metadata-only, so it travels in the ordinary authenticated
 command envelope rather than the chunk relay: the same `attachment.admit`
 command is dispatched by the local gateway and by the hosted
