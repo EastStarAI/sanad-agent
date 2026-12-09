@@ -159,3 +159,22 @@ The remaining 31 fps is the activity ring on its 33 ms clock, by design.
    the same while halving the frames it forces.
 4. Gate off-screen surfaces with `TickerMode`, and move
    `voice_stream_panel` off its own repeating controller onto `SharedClock`.
+
+## Measured improvement after lever 1 and 2
+
+Same simulator, same one-window method, after painting the ring from a
+`CustomPainter` repaint listenable (no rebuild) and grouping every glass
+surface behind one `BackdropGroup`.
+
+- Active conversation: 31.0 fps, build 0.95 ms, raster 2.83 ms per frame.
+  UI work per second fell from 202.9 ms at baseline to 157.0 ms and now to
+  117.2 ms, a 42% cut against baseline.
+- Focused composer on an active conversation: 31.8 fps, 124.0 ms/s against
+  192.8 ms/s baseline, a 36% cut.
+- Focused composer with nothing streaming: 2.0 fps, 7.9 ms/s against 157.7
+  ms/s baseline, a 95% cut.
+
+Per-frame build for the ring dropped from 1.74 ms to 0.95 ms, and raster per
+second fell 46% because the glass layers now share one backdrop capture.
+Frame count on an active conversation is unchanged at 31 because that is the
+ring's clock; lowering the ring cadence is the next lever.

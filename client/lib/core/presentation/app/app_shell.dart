@@ -70,9 +70,9 @@ class _AppShellState extends State<AppShell> {
               }
               unawaited(
                 context.read<AppearanceCubit>().setActiveAgent(
-                      activeAgent,
-                      remoteAppearance: caps.appearance,
-                    ),
+                  activeAgent,
+                  remoteAppearance: caps.appearance,
+                ),
               );
             }
           },
@@ -91,9 +91,9 @@ class _AppShellState extends State<AppShell> {
               if (caps.appearance != null) {
                 unawaited(
                   context.read<AppearanceCubit>().onCapabilitiesReceived(
-                        activeAgent.id,
-                        caps.appearance,
-                      ),
+                    activeAgent.id,
+                    caps.appearance,
+                  ),
                 );
               }
             }
@@ -113,41 +113,43 @@ class _AppShellState extends State<AppShell> {
         ),
       ],
       child: BlocBuilder<AppearanceCubit, AppearanceState>(
-      builder: (context, appearance) => BlocBuilder<LocaleCubit, Locale>(
-        builder: (context, locale) {
-          final activeTheme = AppThemes.themeForStyle(
-            appearance.themeStyle,
-            fontFamily: appearance.fontFamily,
-            primaryColor: appearance.primaryColor,
-          );
-          return MaterialApp.router(
-            routerConfig: _routerSetup!.router,
-            title: 'Sanad',
-            debugShowCheckedModeBanner: false,
-            theme: activeTheme,
-            darkTheme: activeTheme,
-            themeMode: appearance.themeStyle.themeMode,
-            locale: locale,
-            supportedLocales: kSupportedLocales,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(appearance.fontSizeScale.factor),
-              ),
-              child: DeviceLoginChallengeOverlay(
-                child: ClientCliApprovalOverlay(
-                  child: ResponsiveWindowWrapper(
-                    child: AppBackgroundWrapper(
-                      child: child ?? const SizedBox(),
+        builder: (context, appearance) => BlocBuilder<LocaleCubit, Locale>(
+          builder: (context, locale) {
+            final activeTheme = AppThemes.themeForStyle(
+              appearance.themeStyle,
+              fontFamily: appearance.fontFamily,
+              primaryColor: appearance.primaryColor,
+            );
+            return MaterialApp.router(
+              routerConfig: _routerSetup!.router,
+              title: 'Sanad',
+              debugShowCheckedModeBanner: false,
+              theme: activeTheme,
+              darkTheme: activeTheme,
+              themeMode: appearance.themeStyle.themeMode,
+              locale: locale,
+              supportedLocales: kSupportedLocales,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              builder: (context, child) => BackdropGroup(
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(appearance.fontSizeScale.factor),
+                  ),
+                  child: DeviceLoginChallengeOverlay(
+                    child: ClientCliApprovalOverlay(
+                      child: ResponsiveWindowWrapper(
+                        child: AppBackgroundWrapper(
+                          child: child ?? const SizedBox(),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
-    ),
     );
   }
 }

@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationActivityBar extends StatefulWidget {
   const ConversationActivityBar({
@@ -203,7 +204,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
       label: 'Session activity: $text',
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
           child: Container(
             decoration: BoxDecoration(

@@ -37,6 +37,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationInputPanel extends StatefulWidget {
   final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
@@ -850,7 +851,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: isBlurEnabled
-              ? BackdropFilter(
+              ? GlassBackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                   child: Container(
                     decoration: decoration,

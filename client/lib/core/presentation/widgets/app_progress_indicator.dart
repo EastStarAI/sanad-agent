@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/activity/shared_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
@@ -86,8 +87,7 @@ class AppProgressIndicator extends StatelessWidget {
       );
     }
 
-    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation ||
-        !SharedClock.motionAllowed(context)) {
+    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation || !SharedClock.motionAllowed(context)) {
       return Semantics(
         label: semanticsLabel ?? 'Loading',
         value: semanticsValue,
@@ -141,10 +141,24 @@ class _CappedSpinnerRing extends StatefulWidget {
 }
 
 class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
+  late _SpinnerArcPainter _painter;
+
   @override
   void initState() {
     super.initState();
     SharedClock.spinner.retain();
+    _painter = _buildPainter();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CappedSpinnerRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.color != widget.color ||
+        oldWidget.backgroundColor != widget.backgroundColor ||
+        oldWidget.strokeWidth != widget.strokeWidth ||
+        oldWidget.strokeCap != widget.strokeCap) {
+      _painter = _buildPainter();
+    }
   }
 
   @override
@@ -152,6 +166,14 @@ class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
     SharedClock.spinner.release();
     super.dispose();
   }
+
+  _SpinnerArcPainter _buildPainter() => _SpinnerArcPainter(
+    color: widget.color,
+    backgroundColor: widget.backgroundColor,
+    strokeWidth: widget.strokeWidth,
+    strokeCap: widget.strokeCap,
+    clock: SharedClock.spinner.steps,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -161,23 +183,9 @@ class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 36.0, minHeight: 36.0),
         child: RepaintBoundary(
-          child: ValueListenableBuilder<int>(
-            valueListenable: SharedClock.spinner.steps,
-            builder: (context, step, _) {
-              final turns = (step % AppProgressIndicator.rotationSteps) / AppProgressIndicator.rotationSteps;
-              return Transform.rotate(
-                angle: turns * 2 * math.pi,
-                child: CustomPaint(
-                  painter: _SpinnerArcPainter(
-                    color: widget.color,
-                    backgroundColor: widget.backgroundColor,
-                    strokeWidth: widget.strokeWidth,
-                    strokeCap: widget.strokeCap,
-                  ),
-                ),
-              );
-            },
-          ),
+          // The painter listens to the shared clock itself, so a tick repaints
+          // this layer without rebuilding or relayouting the widget tree.
+          child: CustomPaint(painter: _painter),
         ),
       ),
     );
@@ -190,12 +198,17 @@ class _SpinnerArcPainter extends CustomPainter {
   final double strokeWidth;
   final StrokeCap strokeCap;
 
-  const _SpinnerArcPainter({
+  /// Current rotation step. The painter repaints when the clock advances, and
+  /// reads the step during `paint` instead of rebuilding the widget above it.
+  final ValueListenable<int> clock;
+
+  _SpinnerArcPainter({
     required this.color,
     required this.backgroundColor,
     required this.strokeWidth,
     required this.strokeCap,
-  });
+    required this.clock,
+  }) : super(repaint: clock);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -216,6 +229,11 @@ class _SpinnerArcPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = strokeCap;
+    final turns = (clock.value % AppProgressIndicator.rotationSteps) / AppProgressIndicator.rotationSteps;
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(turns * 2 * math.pi);
+    canvas.translate(-center.dx, -center.dy);
     // Three quarters of the ring, like an indeterminate Material spinner.
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),
@@ -224,6 +242,7 @@ class _SpinnerArcPainter extends CustomPainter {
       false,
       arcPaint,
     );
+    canvas.restore();
   }
 
   @override
@@ -231,7 +250,8 @@ class _SpinnerArcPainter extends CustomPainter {
     return oldDelegate.color != color ||
         oldDelegate.backgroundColor != backgroundColor ||
         oldDelegate.strokeWidth != strokeWidth ||
-        oldDelegate.strokeCap != strokeCap;
+        oldDelegate.strokeCap != strokeCap ||
+        oldDelegate.clock != clock;
   }
 }
 

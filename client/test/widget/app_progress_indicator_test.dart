@@ -45,20 +45,25 @@ void main() {
           ),
         );
 
-        double angleOf() => tester
-            .widget<Transform>(
+        CustomPainter painterOf() => tester
+            .widget<CustomPaint>(
               find.descendant(
                 of: find.byType(AppProgressIndicator),
-                matching: find.byType(Transform),
+                matching: find.byType(CustomPaint),
               ),
             )
-            .transform
-            .storage[0];
+            .painter!;
 
-        final before = angleOf();
+        final beforePainter = painterOf();
+        final beforeStep = SharedClock.spinner.steps.value;
         await tester.pump(SharedClock.spinner.interval);
         await tester.pump();
-        expect(angleOf(), isNot(equals(before)));
+
+        // The tick moves the clock and repaints, but never rebuilds the tree:
+        // the painter instance is the same object, and the ring rotates inside
+        // its own paint pass.
+        expect(SharedClock.spinner.steps.value, greaterThan(beforeStep));
+        expect(identical(painterOf(), beforePainter), isTrue);
         expect(tester.binding.transientCallbackCount, 0);
 
         await tester.pumpWidget(const SizedBox());

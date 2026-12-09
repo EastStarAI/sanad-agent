@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'model_brand_icon.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Hierarchical model picker dialog: shows all configured providers as
 /// section headers with their models listed beneath, plus a "Recently Used"
@@ -207,7 +208,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: BackdropFilter(
+            child: GlassBackdropFilter(
               filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
               child: Container(
                 decoration: BoxDecoration(

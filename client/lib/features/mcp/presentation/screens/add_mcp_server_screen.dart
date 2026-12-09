@@ -22,6 +22,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_wid
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class AddMcpServerScreen extends StatefulWidget {
   const AddMcpServerScreen({
@@ -742,7 +743,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
     if (isCustomBg) {
       return ClipRect(
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: barWidget,
         ),
