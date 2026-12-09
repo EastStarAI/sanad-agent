@@ -53,6 +53,18 @@ class ActivityAnimationPolicy {
     }
   }
 
+  /// Whether a focused text field may animate its caret opacity.
+  ///
+  /// Flutter resolves `TextField.cursorOpacityAnimates` to `true` only on iOS,
+  /// where [EditableText] then loops a fade simulation through an
+  /// `AnimationController` for as long as the field keeps focus, scheduling a
+  /// frame on every vsync (flutter/flutter#59327; the upstream PR that exposes
+  /// the toggle is unmerged). A focused composer therefore kept the whole
+  /// engine awake at display refresh. The Client always uses the platform blink
+  /// timer instead, which is what Android, macOS, Windows and Linux already do,
+  /// so the caret still blinks on every platform and only the fade is dropped.
+  static bool get allowCaretOpacityAnimation => false;
+
   /// Returns `true` if continuous activity animations are permitted on the active runtime.
   static bool get allowContinuousActivityAnimation {
     if (_overrideAllowContinuous != null) {

@@ -1,3 +1,4 @@
+import 'package:sanad_client/core/presentation/activity/shared_clock.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -377,6 +378,66 @@ void main() {
         expect(find.byKey(const Key('sidebar_session_busy_indicator')), findsOneWidget);
         expect(find.byKey(const Key('sidebar_busy_dot_animated')), findsOneWidget);
         expect(find.byKey(const Key('sidebar_busy_dot_static')), findsNothing);
+      });
+    },
+  );
+
+  testWidgets(
+    'sidebar busy dot pulses on the shared low-frequency clock without a ticker',
+    (tester) async {
+      await ActivityAnimationPolicy.withContinuousActivityAnimationOverrideAsync(true, () async {
+        await pumpTestApp(
+          tester,
+          agentCubit: agentCubit,
+          sessionCubit: sessionCubit,
+          sessionSidebarCubit: sessionSidebarCubit,
+          capabilities: capabilities,
+          conversationCacheRepository: cacheRepository,
+          conversationRepository: conversationRepository,
+          child: const SessionSidebar(showChrome: false),
+        );
+        await tester.pump();
+
+        sessionCubit.emitState(const SessionState());
+        await tester.pump();
+        sessionCubit.emitState(
+          SessionState(
+            attentionStates: {
+              agent.id: {
+                firstSession.id: _attention(firstSession.id, SessionExecutionState.running),
+              },
+            },
+          ),
+        );
+        await tester.pump();
+
+        final dot = find.byKey(const Key('sidebar_busy_dot_animated'));
+        expect(dot, findsOneWidget);
+        expect(
+          tester.binding.transientCallbackCount,
+          0,
+          reason: 'a running indicator must not hold an animation controller open',
+        );
+
+        Color? dotColor() => (tester.widget<Container>(dot).decoration as BoxDecoration?)?.color;
+        final before = dotColor();
+        await tester.pump(SharedClock.activity.interval);
+        await tester.pump();
+        expect(
+          dotColor(),
+          isNot(equals(before)),
+          reason: 'the shared pulse must still animate the dot',
+        );
+        expect(
+          tester.binding.transientCallbackCount,
+          0,
+          reason: 'the pulse costs frames only when it steps, never per vsync',
+        );
+
+        // Unmount so the shared pulse releases its only listener and cancels
+        // its timer; a lingering timer fails the test binding.
+        await tester.pumpWidget(const SizedBox());
+        expect(SharedClock.activity.retainCount, 0);
       });
     },
   );

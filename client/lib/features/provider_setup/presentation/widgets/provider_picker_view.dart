@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/utils/provider_search_filter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Lists every supported provider from the agent's `ProviderRegistry`.
 /// Shows configured/authenticated/current badges and routes to the right
@@ -156,6 +157,8 @@ class _ProviderSearchField extends StatelessWidget {
       ),
     );
     return TextField(
+      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
       key: const Key('provider_picker_search_field'),
       controller: controller,
       onChanged: onChanged,

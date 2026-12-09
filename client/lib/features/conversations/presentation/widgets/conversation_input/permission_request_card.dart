@@ -9,6 +9,7 @@ import '../../../../../utils/app_platform.dart';
 import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
 import 'permission_request_presentation.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class PermissionRequestCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
@@ -135,7 +136,8 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             const SizedBox(width: 8),
             Text(
               presentation.title,
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 color: colorScheme.onSurface,
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
@@ -223,6 +225,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
         if (_showDenyComment) ...[
           const SizedBox(height: 10),
           TextField(
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             key: const ValueKey('permission_deny_comment_input'),
             controller: _denyCommentController,
             minLines: 1,
@@ -324,7 +327,8 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
         ),
         child: Text(
           label,
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: colorScheme.onSurface,
             fontSize: 13,
             fontWeight: primary ? FontWeight.w600 : FontWeight.w500,

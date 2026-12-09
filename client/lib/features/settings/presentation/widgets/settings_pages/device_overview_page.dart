@@ -17,6 +17,7 @@ import '../settings_widgets.dart';
 import 'agent_restart_confirmation_dialog.dart';
 import 'device_rename_dialog.dart';
 import '../dictation_settings_card.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class DeviceOverviewPage extends StatefulWidget {
   const DeviceOverviewPage({
@@ -436,6 +437,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   if (settings.webSearchProvider == 'serper') ...[
                     const SizedBox(height: 12),
                     TextField(
+                      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                       controller: _serperKeyController,
                       onChanged: (_) => setState(() {}),
                       obscureText: true,
@@ -533,4 +535,3 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     }
   }
 }
-

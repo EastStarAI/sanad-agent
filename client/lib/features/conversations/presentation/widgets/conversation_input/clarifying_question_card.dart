@@ -11,6 +11,7 @@ import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
 import '../../utils/text_utils.dart';
 import '../multiline_submission_shortcuts.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ClarifyingQuestionCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
@@ -197,7 +198,8 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                 const SizedBox(width: 8),
                 Text(
                   'Clarifying Question (${_currentQuestionIndex + 1} of ${questionsList.length})',
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.onSurface,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
@@ -215,7 +217,8 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
               ),
               child: Text(
                 'Dismiss',
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   color: colorScheme.onSurface.withValues(alpha: 0.5),
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -300,6 +303,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
               builder: (context, value, _) {
                 final textDirection = TextUtils.getTextDirection(value.text);
                 return TextField(
+                  cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                   key: const Key('clarifying_question_input'),
                   controller: _clarifyingAnswerController,
                   keyboardType: TextInputType.multiline,
@@ -311,7 +315,8 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                   style: AppTypography.text(context, fontSize: 13),
                   decoration: InputDecoration(
                     hintText: 'Type your detailed answer here...',
-                    hintStyle: AppTypography.text(context,
+                    hintStyle: AppTypography.text(
+                      context,
                       fontSize: 13,
                       color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
                     ),
@@ -471,7 +476,8 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           label,
           textDirection: textDirection,
           textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: colorScheme.onSurface,
             fontSize: 13,
             fontWeight: primary ? FontWeight.w600 : FontWeight.w500,

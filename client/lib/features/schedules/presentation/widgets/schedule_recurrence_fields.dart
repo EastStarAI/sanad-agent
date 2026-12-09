@@ -3,6 +3,7 @@ import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_request.dart';
 import 'package:sanad_client/features/schedules/presentation/widgets/schedule_format.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// The recurrence half of the schedule form (Task 139 C2, S6).
 ///
@@ -34,8 +35,7 @@ class ScheduleRecurrenceDraft {
   final DateTime? at;
 
   /// Whether this shape uses a wall-clock time.
-  bool get usesClockTime =>
-      kind == ScheduleKind.daily || kind == ScheduleKind.weekly || kind == ScheduleKind.monthly;
+  bool get usesClockTime => kind == ScheduleKind.daily || kind == ScheduleKind.weekly || kind == ScheduleKind.monthly;
 
   /// The stored recurrence of [schedule], for the editor's initial value.
   ///
@@ -51,9 +51,7 @@ class ScheduleRecurrenceDraft {
       atTime: parseScheduleClockTime(schedule.atTime) ?? const TimeOfDay(hour: 9, minute: 0),
       weekdays: schedule.weekdays.toSet(),
       monthDay: schedule.monthDay ?? 1,
-      at: schedule.kind == ScheduleKind.once && nextRunAt != null && nextRunAt.isAfter(now)
-          ? nextRunAt
-          : null,
+      at: schedule.kind == ScheduleKind.once && nextRunAt != null && nextRunAt.isAfter(now) ? nextRunAt : null,
     );
   }
 
@@ -103,9 +101,7 @@ class ScheduleRecurrenceDraft {
       kind: kind,
       zone: zone,
       intervalMinutes: kind == ScheduleKind.interval ? intervalMinutes : null,
-      atTime: usesClockTime
-          ? formatScheduleClockToken(atTime ?? const TimeOfDay(hour: 9, minute: 0))
-          : null,
+      atTime: usesClockTime ? formatScheduleClockToken(atTime ?? const TimeOfDay(hour: 9, minute: 0)) : null,
       at: kind == ScheduleKind.once ? at?.toUtc().toIso8601String() : null,
       weekdays: orderedWeekdays,
       monthDay: kind == ScheduleKind.monthly ? monthDay : null,
@@ -222,9 +218,7 @@ class ScheduleRecurrenceFields extends StatelessWidget {
             onPressed: onPickOnceInstant,
             icon: const Icon(Icons.event_outlined, size: 18),
             label: Text(
-              at == null
-                  ? l10n.scheduleOnceRequired
-                  : formatScheduleInstant(context, at.toUtc(), zone: null),
+              at == null ? l10n.scheduleOnceRequired : formatScheduleInstant(context, at.toUtc(), zone: null),
             ),
           ),
           _errorText(onceError),
@@ -232,6 +226,7 @@ class ScheduleRecurrenceFields extends StatelessWidget {
       case ScheduleKind.interval:
         return [
           TextFormField(
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             key: const Key('schedule_editor_interval_field'),
             keyboardType: TextInputType.number,
             initialValue: '${draft.intervalMinutes}',
@@ -249,6 +244,7 @@ class ScheduleRecurrenceFields extends StatelessWidget {
       case ScheduleKind.monthly:
         return [
           TextFormField(
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             key: const Key('schedule_editor_time_field'),
             initialValue: draft.atTime == null ? '' : formatScheduleClockToken(draft.atTime!),
             decoration: InputDecoration(
@@ -295,6 +291,7 @@ class ScheduleRecurrenceFields extends StatelessWidget {
           if (draft.kind == ScheduleKind.monthly) ...[
             const SizedBox(height: 12),
             TextFormField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               key: const Key('schedule_editor_day_of_month_field'),
               keyboardType: TextInputType.number,
               initialValue: draft.monthDay?.toString() ?? '',

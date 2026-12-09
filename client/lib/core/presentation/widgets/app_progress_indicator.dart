@@ -1,15 +1,23 @@
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/activity/shared_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// A project-wide unified progress indicator.
 ///
-/// When continuous animations are permitted by [ActivityAnimationPolicy.allowContinuousActivityAnimation]
-/// (or when a determinate [value] is supplied), this renders a standard [CircularProgressIndicator].
+/// A determinate [value] keeps the standard [CircularProgressIndicator], which
+/// runs no controller. An indeterminate indicator would otherwise loop an
+/// `AnimationController` for as long as it is mounted, and on iOS Material
+/// hands that job to [CupertinoActivityIndicator], which repeats its own
+/// controller; either way the engine produces a frame on every vsync for as
+/// long as a conversation runs. So an indeterminate indicator instead rotates
+/// on [SharedClock.spinner]: same visual language, about thirty steps per
+/// second, and no controller at all.
 ///
-/// On platforms where continuous motion is disabled (such as Windows, to avoid severe GPU/CPU raster spikes),
-/// this renders a static ring matching the exact visual geometry, stroke width, and color of
-/// [CircularProgressIndicator] without instantiating any [Ticker] or [AnimationController].
+/// Where continuous motion is not permitted (Windows, which spikes the raster
+/// threads), the indicator renders a static ring with identical geometry and
+/// instantiates no timer.
 class AppProgressIndicator extends StatelessWidget {
   final double? value;
   final Color? backgroundColor;
@@ -20,6 +28,12 @@ class AppProgressIndicator extends StatelessWidget {
   final StrokeCap? strokeCap;
   final String? semanticsLabel;
   final String? semanticsValue;
+
+  /// Keeps the platform's own spinner for a short, blocking wait the user is
+  /// staring at (sending a message, stopping a reply). Everything else uses the
+  /// capped ring: a conversation-level indicator must never hold the engine at
+  /// the display refresh rate for minutes.
+  final bool continuous;
 
   const AppProgressIndicator({
     super.key,
@@ -32,11 +46,15 @@ class AppProgressIndicator extends StatelessWidget {
     this.strokeCap,
     this.semanticsLabel,
     this.semanticsValue,
+    this.continuous = false,
   });
+
+  /// Steps per full rotation of the capped spinner.
+  static const int rotationSteps = 40;
 
   @override
   Widget build(BuildContext context) {
-    if (value != null || ActivityAnimationPolicy.allowContinuousActivityAnimation) {
+    if (value != null) {
       return CircularProgressIndicator(
         value: value,
         backgroundColor: backgroundColor,
@@ -54,25 +72,166 @@ class AppProgressIndicator extends StatelessWidget {
     final indicatorTheme = ProgressIndicatorTheme.of(context);
     final resolvedColor = color ?? valueColor?.value ?? indicatorTheme.color ?? theme.colorScheme.primary;
     final resolvedBg = backgroundColor ?? indicatorTheme.circularTrackColor;
+    final resolvedCap = strokeCap ?? StrokeCap.round;
+    if (continuous && ActivityAnimationPolicy.allowContinuousActivityAnimation) {
+      return CircularProgressIndicator(
+        backgroundColor: backgroundColor,
+        color: color,
+        valueColor: valueColor,
+        strokeWidth: strokeWidth,
+        strokeAlign: strokeAlign,
+        strokeCap: strokeCap,
+        semanticsLabel: semanticsLabel,
+        semanticsValue: semanticsValue,
+      );
+    }
 
-    return Semantics(
-      label: semanticsLabel ?? 'Loading',
-      value: semanticsValue,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: 36.0,
-          minHeight: 36.0,
+    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation ||
+        !SharedClock.motionAllowed(context)) {
+      return Semantics(
+        label: semanticsLabel ?? 'Loading',
+        value: semanticsValue,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 36.0, minHeight: 36.0),
+          child: CustomPaint(
+            painter: _StaticCircularProgressPainter(
+              color: resolvedColor,
+              backgroundColor: resolvedBg,
+              strokeWidth: strokeWidth,
+              strokeCap: resolvedCap,
+            ),
+          ),
         ),
-        child: CustomPaint(
-          painter: _StaticCircularProgressPainter(
-            color: resolvedColor,
-            backgroundColor: resolvedBg,
-            strokeWidth: strokeWidth,
-            strokeCap: strokeCap ?? StrokeCap.round,
+      );
+    }
+
+    return _CappedSpinnerRing(
+      color: resolvedColor,
+      backgroundColor: resolvedBg,
+      strokeWidth: strokeWidth,
+      strokeCap: resolvedCap,
+      semanticsLabel: semanticsLabel,
+      semanticsValue: semanticsValue,
+    );
+  }
+}
+
+/// An indeterminate ring that rotates on a shared thirty-step-per-second clock
+/// instead of an animation controller, so a running conversation never pins the
+/// engine at the display refresh rate.
+class _CappedSpinnerRing extends StatefulWidget {
+  const _CappedSpinnerRing({
+    required this.color,
+    required this.backgroundColor,
+    required this.strokeWidth,
+    required this.strokeCap,
+    this.semanticsLabel,
+    this.semanticsValue,
+  });
+
+  final Color color;
+  final Color? backgroundColor;
+  final double strokeWidth;
+  final StrokeCap strokeCap;
+  final String? semanticsLabel;
+  final String? semanticsValue;
+
+  @override
+  State<_CappedSpinnerRing> createState() => _CappedSpinnerRingState();
+}
+
+class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
+  @override
+  void initState() {
+    super.initState();
+    SharedClock.spinner.retain();
+  }
+
+  @override
+  void dispose() {
+    SharedClock.spinner.release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: widget.semanticsLabel ?? 'Loading',
+      value: widget.semanticsValue,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 36.0, minHeight: 36.0),
+        child: RepaintBoundary(
+          child: ValueListenableBuilder<int>(
+            valueListenable: SharedClock.spinner.steps,
+            builder: (context, step, _) {
+              final turns = (step % AppProgressIndicator.rotationSteps) / AppProgressIndicator.rotationSteps;
+              return Transform.rotate(
+                angle: turns * 2 * math.pi,
+                child: CustomPaint(
+                  painter: _SpinnerArcPainter(
+                    color: widget.color,
+                    backgroundColor: widget.backgroundColor,
+                    strokeWidth: widget.strokeWidth,
+                    strokeCap: widget.strokeCap,
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
     );
+  }
+}
+
+class _SpinnerArcPainter extends CustomPainter {
+  final Color color;
+  final Color? backgroundColor;
+  final double strokeWidth;
+  final StrokeCap strokeCap;
+
+  const _SpinnerArcPainter({
+    required this.color,
+    required this.backgroundColor,
+    required this.strokeWidth,
+    required this.strokeCap,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
+    if (radius <= 0) return;
+
+    if (backgroundColor != null && backgroundColor != Colors.transparent) {
+      final trackPaint = Paint()
+        ..color = backgroundColor!
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth;
+      canvas.drawCircle(center, radius, trackPaint);
+    }
+
+    final arcPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = strokeCap;
+    // Three quarters of the ring, like an indeterminate Material spinner.
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi * 1.5,
+      false,
+      arcPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpinnerArcPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.strokeCap != strokeCap;
   }
 }
 
