@@ -142,12 +142,18 @@ class _CappedSpinnerRing extends StatefulWidget {
 
 class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
   late _SpinnerArcPainter _painter;
+  bool _attached = false;
 
   @override
   void initState() {
     super.initState();
-    SharedClock.spinner.retain();
     _painter = _buildPainter();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAttachment();
   }
 
   @override
@@ -163,8 +169,28 @@ class _CappedSpinnerRingState extends State<_CappedSpinnerRing> {
 
   @override
   void dispose() {
-    SharedClock.spinner.release();
+    _detach();
     super.dispose();
+  }
+
+  /// Keeps the ring on the shared clock only while it can actually be seen:
+  /// `TickerMode` turns off for a route that another route obscures, and Reduce
+  /// Motion asks for no motion at all.
+  void _syncAttachment() {
+    final enabled = TickerMode.valuesOf(context).enabled && SharedClock.motionAllowed(context);
+    if (enabled == _attached) return;
+    if (enabled) {
+      SharedClock.spinner.retain();
+      _attached = true;
+    } else {
+      _detach();
+    }
+  }
+
+  void _detach() {
+    if (!_attached) return;
+    SharedClock.spinner.release();
+    _attached = false;
   }
 
   _SpinnerArcPainter _buildPainter() => _SpinnerArcPainter(

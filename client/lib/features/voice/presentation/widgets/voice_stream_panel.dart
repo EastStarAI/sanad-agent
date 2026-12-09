@@ -1,5 +1,5 @@
-import 'dart:async';
 import 'dart:math' as math;
+import 'package:sanad_client/core/presentation/activity/shared_clock.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
@@ -26,22 +26,21 @@ class VoiceStreamPanel extends StatefulWidget {
   State<VoiceStreamPanel> createState() => _VoiceStreamPanelState();
 }
 
-class _VoiceStreamPanelState extends State<VoiceStreamPanel> with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
+class _VoiceStreamPanelState extends State<VoiceStreamPanel> {
+  /// Steps per waveform cycle on [SharedClock.spinner]; thirty steps at fifteen
+  /// ticks per second reproduces the original two-second wave without an
+  /// animation controller holding the engine at the display refresh rate.
+  static const int _waveSteps = 30;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    );
-    unawaited(_animationController.repeat());
+    SharedClock.spinner.retain();
   }
 
   @override
   void dispose() {
-    _animationController.dispose();
+    SharedClock.spinner.release();
     super.dispose();
   }
 
@@ -117,7 +116,8 @@ class _VoiceStreamPanelState extends State<VoiceStreamPanel> with SingleTickerPr
                   backgroundColor: colorScheme.surfaceContainerHighest,
                   child: Text(
                     widget.agent.name.isNotEmpty ? widget.agent.name[0].toUpperCase() : 'A',
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       color: colorScheme.primary,
                       fontWeight: FontWeight.bold,
                     ),
@@ -131,28 +131,30 @@ class _VoiceStreamPanelState extends State<VoiceStreamPanel> with SingleTickerPr
                   children: [
                     Text(
                       widget.agent.name,
-                      style: AppTypography.text(context,
+                      style: AppTypography.text(
+                        context,
                         color: colorScheme.onSurface,
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
                     ),
                     const SizedBox(height: 2),
-                  Text(
-                    statusText,
-                    key: const Key('voice_status_text'),
-                    style: AppTypography.text(context,
-                      color: isBlocked
-                          ? colorScheme.error
-                          : isConnecting
-                          ? Colors.orangeAccent
-                          : isSpeaking
-                          ? agentWaveColors[1]
-                          : colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+                    Text(
+                      statusText,
+                      key: const Key('voice_status_text'),
+                      style: AppTypography.text(
+                        context,
+                        color: isBlocked
+                            ? colorScheme.error
+                            : isConnecting
+                            ? Colors.orangeAccent
+                            : isSpeaking
+                            ? agentWaveColors[1]
+                            : colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                  ),
                   ],
                 ),
               ),
@@ -199,19 +201,17 @@ class _VoiceStreamPanelState extends State<VoiceStreamPanel> with SingleTickerPr
               color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: AnimatedBuilder(
-              animation: _animationController,
-              builder: (context, child) {
-                return CustomPaint(
-                  painter: FluidWavePainter(
-                    animationValue: _animationController.value,
-                    userAmplitude: widget.voiceState.isMuted ? 0.0 : (isListening ? 0.6 : (isConnecting ? 0.2 : 0.05)),
-                    agentAmplitude: isSpeaking ? 0.7 : 0.05,
-                    userColors: userWaveColors,
-                    agentColors: agentWaveColors,
-                  ),
-                );
-              },
+            child: ValueListenableBuilder<int>(
+              valueListenable: SharedClock.spinner.steps,
+              builder: (context, step, _) => CustomPaint(
+                painter: FluidWavePainter(
+                  animationValue: (step % _waveSteps) / _waveSteps,
+                  userAmplitude: widget.voiceState.isMuted ? 0.0 : (isListening ? 0.6 : (isConnecting ? 0.2 : 0.05)),
+                  agentAmplitude: isSpeaking ? 0.7 : 0.05,
+                  userColors: userWaveColors,
+                  agentColors: agentWaveColors,
+                ),
+              ),
             ),
           ),
         ],

@@ -7,6 +7,33 @@ import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 void main() {
   group('AppProgressIndicator', () {
+    testWidgets('an obscured route releases the shared clock', (tester) async {
+      await ActivityAnimationPolicy.withContinuousActivityAnimationOverrideAsync(true, () async {
+        Widget ring({required bool ticking}) => MaterialApp(
+          home: TickerMode(
+            enabled: ticking,
+            child: const Scaffold(body: AppProgressIndicator()),
+          ),
+        );
+
+        await tester.pumpWidget(ring(ticking: false));
+        expect(
+          SharedClock.spinner.retainCount,
+          0,
+          reason: 'an invisible ring must not keep the clock alive',
+        );
+
+        await tester.pumpWidget(ring(ticking: true));
+        expect(SharedClock.spinner.retainCount, 1);
+
+        await tester.pumpWidget(ring(ticking: false));
+        expect(SharedClock.spinner.retainCount, 0);
+
+        await tester.pumpWidget(const SizedBox());
+        expect(SharedClock.spinner.retainCount, 0);
+      });
+    });
+
     testWidgets('renders a capped ring without a running controller when continuous motion is allowed', (
       tester,
     ) async {

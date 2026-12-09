@@ -786,29 +786,38 @@ class _BusyDotState extends State<_BusyDot> {
   bool _attached = false;
 
   @override
-  void initState() {
-    super.initState();
-    _attachIfAllowed();
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _attachIfAllowed();
+    _syncAttachment();
   }
 
-  void _attachIfAllowed() {
-    if (_attached || !ActivityAnimationPolicy.allowContinuousActivityAnimation) return;
-    SharedClock.activity.retain();
-    _attached = true;
+  void _syncAttachment() {
+    final allowed = _attachmentAllowed();
+    if (allowed == _attached) return;
+    if (allowed) {
+      SharedClock.activity.retain();
+      _attached = true;
+    } else {
+      _detach();
+    }
+  }
+
+  /// A dot on an obscured route or under Reduce Motion must not keep the shared
+  /// clock alive for a surface nobody can see.
+  bool _attachmentAllowed() =>
+      ActivityAnimationPolicy.allowContinuousActivityAnimation &&
+      TickerMode.valuesOf(context).enabled &&
+      SharedClock.motionAllowed(context);
+
+  void _detach() {
+    if (!_attached) return;
+    SharedClock.activity.release();
+    _attached = false;
   }
 
   @override
   void dispose() {
-    if (_attached) {
-      SharedClock.activity.release();
-      _attached = false;
-    }
+    _detach();
     super.dispose();
   }
 

@@ -178,3 +178,30 @@ Per-frame build for the ring dropped from 1.74 ms to 0.95 ms, and raster per
 second fell 46% because the glass layers now share one backdrop capture.
 Frame count on an active conversation is unchanged at 31 because that is the
 ring's clock; lowering the ring cadence is the next lever.
+
+## Measured improvement after lever 3 and 4
+
+The ring clock now ticks at fifteen steps per second instead of thirty, the
+shared clock is released whenever `TickerMode` says the surface is obscured or
+Reduce Motion asks for a static ring, and the voice waveform runs on the shared
+clock instead of a repeating animation controller.
+
+- Active conversation: 15.9 fps, 72.3 ms of UI work per second against 202.9 ms
+  at baseline, a 64% cut.
+- Focused composer on an active conversation: 17.4 fps, 76.9 ms/s against
+  192.8 ms/s, a 60% cut.
+- Focused composer with nothing streaming: 2.0 fps, 8.1 ms/s against 157.7
+  ms/s, a 95% cut.
+
+No window produced a janky frame: the worst observed frame in the active
+conversation was 9.8 ms against the 16.67 ms budget, so the reductions come
+from doing less work, not from dropping frames that interaction needed.
+
+## Perceptual trade-offs to watch
+
+- The caret now hard-blinks at the platform rate instead of fading on iOS.
+- The activity ring steps about fifteen times per second. At fourteen pixels it
+  still reads as rotation, but a close look can tell it is stepped.
+- Grouped glass shares one backdrop capture, so a glass surface stacked over
+  another glass surface no longer blurs the one beneath it. The composer and
+  activity bar stack is the place to check visually.

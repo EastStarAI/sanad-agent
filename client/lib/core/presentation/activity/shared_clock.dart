@@ -22,9 +22,11 @@ class SharedClock with WidgetsBindingObserver {
   /// Activity indicators: about three visible steps per second.
   static final SharedClock activity = SharedClock(const Duration(milliseconds: 320));
 
-  /// Continuous spinner rotation capped at roughly 30 steps per second, which
-  /// still reads as smooth at indicator size.
-  static final SharedClock spinner = SharedClock(const Duration(milliseconds: 33));
+  /// Continuous spinner rotation capped at roughly fifteen steps per second.
+  ///
+  /// A progress ring reads the same at this cadence while forcing half the
+  /// frames of a thirty-step clock, and every extra frame on a phone is heat.
+  static final SharedClock spinner = SharedClock(const Duration(milliseconds: 66));
 
   final ValueNotifier<int> _step = ValueNotifier<int>(0);
   int _retained = 0;
@@ -37,8 +39,7 @@ class SharedClock with WidgetsBindingObserver {
 
   /// Honour the platform Reduce Motion setting: callers render a static
   /// indicator instead of animating.
-  static bool motionAllowed(BuildContext context) =>
-      !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+  static bool motionAllowed(BuildContext context) => !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
   /// Registers a listener that wants to advance with this clock.
   void retain() {
