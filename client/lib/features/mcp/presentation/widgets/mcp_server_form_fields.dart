@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Which kind of MCP server the draft form describes.
 enum McpServerFormType { remote, stdio }
@@ -111,7 +112,9 @@ class McpServerFormFields extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          isEditing ? AppLocalizations.of(context)!.mcpServerIdentity : AppLocalizations.of(context)!.mcpServerIdentityHint,
+          isEditing
+              ? AppLocalizations.of(context)!.mcpServerIdentity
+              : AppLocalizations.of(context)!.mcpServerIdentityHint,
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
@@ -433,6 +436,8 @@ class McpServerFormFields extends StatelessWidget {
     Widget? suffixIcon,
     String? Function(String?)? validator,
   }) => TextFormField(
+    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
     key: key,
     controller: controller,
     enabled: enabled,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class DeviceNameEditor extends StatelessWidget {
   const DeviceNameEditor({
@@ -115,6 +116,8 @@ class _DeviceRenameDialogState extends State<DeviceRenameDialog> {
       content: SizedBox(
         width: 420,
         child: TextField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
           key: const Key('device_name_field'),
           controller: _controller,
           autofocus: true,

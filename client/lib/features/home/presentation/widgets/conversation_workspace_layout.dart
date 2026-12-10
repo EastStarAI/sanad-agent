@@ -15,6 +15,7 @@ import 'package:sanad_client/features/home/presentation/widgets/workspace_shortc
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationWorkspaceLayout extends StatefulWidget {
   final Widget child;
@@ -333,7 +334,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                 margin: isMacOS ? const EdgeInsets.all(8) : EdgeInsets.zero,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: BackdropFilter(
+                  child: GlassBackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                     child: Container(
                       decoration: BoxDecoration(

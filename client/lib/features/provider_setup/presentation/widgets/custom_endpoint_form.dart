@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Form for a custom or local LLM endpoint (base URL + model + optional key).
 class CustomEndpointForm extends StatefulWidget {
@@ -87,6 +88,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _baseUrlController,
               decoration: const InputDecoration(
                 labelText: 'Base URL',
@@ -97,6 +99,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _modelController,
               decoration: const InputDecoration(
                 labelText: 'Model name',
@@ -107,6 +110,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _keyController,
               obscureText: _obscure,
               decoration: InputDecoration(

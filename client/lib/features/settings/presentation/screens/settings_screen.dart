@@ -30,6 +30,8 @@ import '../widgets/settings_pages/skills_page.dart';
 import '../widgets/settings_pages/workspace_change_path.dart';
 import '../widgets/settings_pages/workspace_page.dart';
 import '../widgets/sessions_devices_page.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -141,6 +143,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Rename Workspace'),
         content: TextFormField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
           initialValue: workspace.name,
           autofocus: true,
           decoration: const InputDecoration(labelText: 'Workspace name'),
@@ -337,7 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: BackdropFilter(
+                              child: GlassBackdropFilter(
                                 filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                                 child: Container(
                                   decoration: BoxDecoration(

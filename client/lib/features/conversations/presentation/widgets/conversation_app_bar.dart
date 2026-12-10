@@ -10,6 +10,7 @@ import 'package:sanad_client/utils/app_platform.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'sidebar/sidebar_composition.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String? sessionTitle;
@@ -52,7 +53,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
           child: Container(
             padding: _contentPadding(

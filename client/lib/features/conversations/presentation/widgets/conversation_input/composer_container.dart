@@ -43,6 +43,7 @@ import 'composer_permission_mode_chip.dart';
 import 'composer_send_stop_button.dart';
 import 'composer_workspace_warning.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_composer_backdrop.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// The composer card: input field, attachment rail, and the bottom action row.
 class ComposerContainer extends StatelessWidget {
@@ -121,7 +122,9 @@ class ComposerContainer extends StatelessWidget {
             if (inputSlice.requiresWorkspace && inputSlice.selectedWorkspace == null) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: ComposerWorkspaceWarning(onRefresh: () => context.read<ConversationInputCubit>().refreshWorkspaces()),
+                child: ComposerWorkspaceWarning(
+                  onRefresh: () => context.read<ConversationInputCubit>().refreshWorkspaces(),
+                ),
               ),
             ],
             _buildAttachmentRail(context),
@@ -151,8 +154,7 @@ class ComposerContainer extends StatelessWidget {
                     },
                   // Escape also abandons a pending "send after dictation" wait.
                   // The slash menu owns Escape when it is open, hence the guard.
-                  if (slashState.visibleEntries.isEmpty &&
-                      (maybeDictationCubit(context)?.state.awaitingSend ?? false))
+                  if (slashState.visibleEntries.isEmpty && (maybeDictationCubit(context)?.state.awaitingSend ?? false))
                     const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
                       readDictationCubit(context)?.cancelPendingSend();
                     },
@@ -176,6 +178,7 @@ class ComposerContainer extends StatelessWidget {
                         ? ambientDirection
                         : TextUtils.getTextDirection(plainText);
                     return TextField(
+                      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
@@ -334,9 +337,7 @@ class ComposerContainer extends StatelessWidget {
     // steps aside while the user speaks, so the swap must follow the session.
     return BlocBuilder<DictationCubit, DictationState>(
       bloc: dictationCubit,
-      buildWhen: (previous, current) =>
-          previous.status != current.status ||
-          previous.isActive != current.isActive,
+      buildWhen: (previous, current) => previous.status != current.status || previous.isActive != current.isActive,
       builder: (context, state) => _buildBottomRowContent(
         context,
         dictationActive: state.status == DictationStatus.listening,
@@ -405,8 +406,7 @@ class ComposerContainer extends StatelessWidget {
     } on Object {
       dictationCubit = null;
     }
-    final dictationMicButton = dictationCubit != null &&
-            agentSlice.activeAgent != null
+    final dictationMicButton = dictationCubit != null && agentSlice.activeAgent != null
         ? DictationMicButton(
             chatController: chatController,
             device: agentSlice.activeAgent,
@@ -517,8 +517,7 @@ class ComposerContainer extends StatelessWidget {
                     mainAxisSize: MainAxisSize.max,
                     children: [
                       if (modelChip != null) modelChip,
-                      if (modelChip != null && thinkingModeChip != null)
-                        const SizedBox(width: 8),
+                      if (modelChip != null && thinkingModeChip != null) const SizedBox(width: 8),
                       if (thinkingModeChip != null) thinkingModeChip,
                     ],
                   ),
@@ -624,4 +623,3 @@ class _ComposerBoundModelChip extends StatelessWidget {
     );
   }
 }
-

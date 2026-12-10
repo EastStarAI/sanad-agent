@@ -7,6 +7,7 @@ import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Shows the one-server Advanced JSON editor for [server].
 ///
@@ -39,6 +40,7 @@ Future<bool?> showMcpAdvancedJsonDialog({
                 Text(AppLocalizations.of(context)!.mcpPreviewRequiredNote),
                 const SizedBox(height: 12),
                 TextField(
+                  cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                   controller: controller,
                   minLines: 12,
                   maxLines: 20,
@@ -62,7 +64,10 @@ Future<bool?> showMcpAdvancedJsonDialog({
           ),
         ),
         actions: [
-          TextButton(onPressed: busy ? null : () => Navigator.pop(context, false), child: Text(AppLocalizations.of(context)!.mcpCancel)),
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context, false),
+            child: Text(AppLocalizations.of(context)!.mcpCancel),
+          ),
           OutlinedButton(
             onPressed: busy
                 ? null

@@ -18,6 +18,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_at
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 enum InlineEditAttachmentStatus { ready, failed }
 
@@ -260,7 +261,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                               children: [
                                 Text(
                                   _isExpanded ? 'See less' : 'Read more',
-                                  style: AppTypography.text(context,
+                                  style: AppTypography.text(
+                                    context,
                                     color: Theme.of(context).colorScheme.primary,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -294,7 +296,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     ),
                     child: Text(
                       timestampText,
-                      style: AppTypography.text(context,
+                      style: AppTypography.text(
+                        context,
                         color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
                         fontSize: 11,
                       ),
@@ -305,7 +308,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                 if (isPending) ...[
                   Text(
                     'Pending',
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       color: Theme.of(context).colorScheme.primary,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -414,6 +418,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
             unawaited(widget.onSubmitEdit!());
           },
           child: TextField(
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             key: const Key('inline_message_editor'),
             controller: controller,
             enabled: !widget.isReplayPending,

@@ -1,4 +1,4 @@
-﻿import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 void main() {
@@ -19,6 +19,12 @@ void main() {
         expect(ActivityAnimationPolicy.allowContinuousActivityAnimation, equals(!initial));
       });
       expect(ActivityAnimationPolicy.allowContinuousActivityAnimation, equals(initial));
+    });
+
+    test('the caret never animates its opacity', () {
+      // Flutter defaults this to true on iOS only, where the caret fade keeps
+      // the engine awake for as long as a field holds focus.
+      expect(ActivityAnimationPolicy.allowCaretOpacityAnimation, isFalse);
     });
   });
 }

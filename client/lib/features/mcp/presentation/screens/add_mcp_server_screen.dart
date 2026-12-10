@@ -21,6 +21,8 @@ import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_f
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class AddMcpServerScreen extends StatefulWidget {
   const AddMcpServerScreen({
@@ -328,6 +330,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                   Text(AppLocalizations.of(context)!.mcpPasteHint),
                   const SizedBox(height: 12),
                   TextField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                     controller: input,
                     minLines: 8,
                     maxLines: 14,
@@ -477,7 +480,9 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      _isEditing ? AppLocalizations.of(context)!.mcpEditServer : AppLocalizations.of(context)!.mcpAddServer,
+                      _isEditing
+                          ? AppLocalizations.of(context)!.mcpEditServer
+                          : AppLocalizations.of(context)!.mcpAddServer,
                       style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const Spacer(),
@@ -707,29 +712,29 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-            TextButton(
-              onPressed: _isSaving ? null : () => Navigator.pop(context),
-              child: const Text('Cancel'),
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(width: 12),
+          FilledButton(
+            key: const Key('mcp_form_save_btn'),
+            onPressed: _isSaving ? null : _save,
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
-            const SizedBox(width: 12),
-            FilledButton(
-              key: const Key('mcp_form_save_btn'),
-              onPressed: _isSaving ? null : _save,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              child: Text(
-                _isSaving
-                    ? 'Saving…'
-                    : _isEditing
-                    ? 'Save changes'
-                    : 'Add server',
-              ),
+            child: Text(
+              _isSaving
+                  ? 'Saving…'
+                  : _isEditing
+                  ? 'Save changes'
+                  : 'Add server',
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
 
     final barWidget = SafeArea(
       top: false,
@@ -738,7 +743,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
     if (isCustomBg) {
       return ClipRect(
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: barWidget,
         ),

@@ -1,6 +1,7 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class FloatingGlassView extends StatelessWidget {
   final Widget child;
@@ -12,7 +13,7 @@ class FloatingGlassView extends StatelessWidget {
   @override
   Widget build(BuildContext ctx) => ClipRRect(
     borderRadius: BorderRadius.circular(100),
-    child: BackdropFilter(
+    child: GlassBackdropFilter(
       filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
       child: Container(
         foregroundDecoration: BoxDecoration(

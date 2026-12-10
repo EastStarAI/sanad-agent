@@ -8,6 +8,7 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Renders one MCP server card with its connection status, tool list, and
 /// actions.
@@ -274,7 +275,7 @@ class McpServerCard extends StatelessWidget {
     final wrappedCard = isCustomBg
         ? ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: BackdropFilter(
+            child: GlassBackdropFilter(
               filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
               child: card,
             ),

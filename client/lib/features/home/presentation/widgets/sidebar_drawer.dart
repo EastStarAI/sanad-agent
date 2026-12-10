@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/session_sidebar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// The compact-layout navigation drawer hosting [SessionSidebar].
 ///
@@ -34,7 +35,7 @@ class SidebarDrawer extends StatelessWidget {
           right: isRtl ? Radius.zero : const Radius.circular(16),
           left: isRtl ? const Radius.circular(16) : Radius.zero,
         ),
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
           child: Container(
             decoration: BoxDecoration(

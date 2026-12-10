@@ -11,6 +11,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_connection_notices.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_section.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 const _kAccountMethods = ['device_code', 'loopback', 'external'];
 
@@ -384,7 +385,7 @@ class _InstanceCard extends StatelessWidget {
     if (isCustomBg) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: card,
         ),

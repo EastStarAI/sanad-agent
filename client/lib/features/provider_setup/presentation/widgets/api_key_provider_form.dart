@@ -6,6 +6,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Form for entering an API key (and optional base URL / model) for a
 /// provider whose auth flow is `api_key`. Shows a "Get a key" button when the
@@ -63,6 +64,7 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
             ),
             const SizedBox(height: 20),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _keyController,
               obscureText: _obscure,
               decoration: InputDecoration(
@@ -79,6 +81,7 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
             if (showBaseUrl) ...[
               const SizedBox(height: 14),
               TextField(
+                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                 controller: _baseUrlController,
                 decoration: const InputDecoration(
                   labelText: 'Base URL (optional)',

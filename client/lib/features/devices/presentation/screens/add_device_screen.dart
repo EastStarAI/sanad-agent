@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class AddDeviceScreen extends StatefulWidget {
   const AddDeviceScreen({super.key});
@@ -161,6 +162,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                                 const SizedBox(height: 28),
                                 if (_generatedToken == null) ...[
                                   TextFormField(
+                                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                                     controller: _nameController,
                                     style: TextStyle(color: theme.colorScheme.onSurface),
                                     decoration: InputDecoration(

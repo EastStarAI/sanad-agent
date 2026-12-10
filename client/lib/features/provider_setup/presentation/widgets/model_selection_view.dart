@@ -7,6 +7,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_step_scaffold.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ModelSelectionView extends StatefulWidget {
   const ModelSelectionView({super.key});
@@ -56,6 +57,8 @@ class _ModelSelectionViewState extends State<ModelSelectionView> {
                 Form(
                   key: _manualFormKey,
                   child: TextFormField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
                     key: const Key('manual_model_field'),
                     controller: _manualController,
                     autofocus: true,

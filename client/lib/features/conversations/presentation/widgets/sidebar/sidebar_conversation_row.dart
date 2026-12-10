@@ -367,6 +367,7 @@ void _showRenameDialog(BuildContext context, SessionCubit sessionCubit, DeviceCo
       builder: (context) => AlertDialog(
         title: const Text('Rename Session'),
         content: TextFormField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
           initialValue: session.title,
           autofocus: true,
           decoration: const InputDecoration(hintText: 'New title'),
