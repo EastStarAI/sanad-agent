@@ -221,3 +221,23 @@ ten-second windows, `main` built with the frame-stats hook for the baseline.
 The baseline active-conversation figure is not measured separately because the
 focused-composer result already shows the unpatched build holds the display at
 its refresh rate whenever any indicator is alive.
+
+## Reverted: activity pulse and ring smoothness
+
+Review on a physical iPhone judged the low-cadence activity pulse and the
+stepped ring as visible stutter, especially the sidebar pulse. Smoothness wins
+over battery here, so both are back on their original animation controllers and
+the shared clock is gone.
+
+Measured on the same physical iPhone in profile mode after the revert:
+
+- Sidebar visible: 120.8 fps, build 0.32 ms, raster 1.75 ms, zero jank.
+- Composer focused on the home screen: 119.6 fps, build 0.31 ms, raster 1.72 ms.
+- Screen with no indicator and no focus: 2.0 fps, which is the caret blink timer.
+
+What survived: the caret no longer runs the iOS opacity fade, and the grouped
+glass backdrop keeps raster at 1.72 ms per frame against 2.18 ms on the
+unpatched build, a 21% cheaper frame at the same frame rate.
+
+What was given up: a phone with any indicator on screen renders at the display
+refresh rate again. That is the trade-off accepted in this review.

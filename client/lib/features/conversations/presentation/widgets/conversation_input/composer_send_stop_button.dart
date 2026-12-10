@@ -139,7 +139,6 @@ class ComposerSendStopButton extends StatelessWidget {
                   child: AppProgressIndicator(
                     strokeWidth: 2,
                     color: Colors.black,
-                    continuous: true,
                   ),
                 ),
               ),
@@ -184,7 +183,6 @@ class ComposerSendStopButton extends StatelessWidget {
             height: 16,
             child: AppProgressIndicator(
               strokeWidth: 2,
-              continuous: true,
               color: Colors.black,
             ),
           ),

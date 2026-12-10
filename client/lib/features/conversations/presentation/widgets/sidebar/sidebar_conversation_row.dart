@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/activity/shared_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -773,60 +772,32 @@ class _AnimatedListDiffColumnState extends State<AnimatedListDiffColumn> with Ti
   }
 }
 
-/// Opacity of each step in one breath of the running indicator.
-const List<double> _kBusyDotPhases = <double>[1.0, 0.72, 0.45, 0.72];
-
 class _BusyDot extends StatefulWidget {
   const _BusyDot();
   @override
   State<_BusyDot> createState() => _BusyDotState();
 }
 
-class _BusyDotState extends State<_BusyDot> {
-  bool _attached = false;
-
+class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAttachment();
-  }
-
-  void _syncAttachment() {
-    final allowed = _attachmentAllowed();
-    if (allowed == _attached) return;
-    if (allowed) {
-      SharedClock.activity.retain();
-      _attached = true;
-    } else {
-      _detach();
+  void initState() {
+    super.initState();
+    if (ActivityAnimationPolicy.allowContinuousActivityAnimation) {
+      _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
+      unawaited(_controller!.repeat(reverse: true));
     }
-  }
-
-  /// A dot on an obscured route or under Reduce Motion must not keep the shared
-  /// clock alive for a surface nobody can see.
-  bool _attachmentAllowed() =>
-      ActivityAnimationPolicy.allowContinuousActivityAnimation &&
-      TickerMode.valuesOf(context).enabled &&
-      SharedClock.motionAllowed(context);
-
-  void _detach() {
-    if (!_attached) return;
-    SharedClock.activity.release();
-    _attached = false;
   }
 
   @override
   void dispose() {
-    _detach();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation ||
-        !_attached ||
-        !SharedClock.motionAllowed(context)) {
+    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation || _controller == null) {
       return Container(
         key: const Key('sidebar_busy_dot_static'),
         width: 8,
@@ -838,32 +809,23 @@ class _BusyDotState extends State<_BusyDot> {
       );
     }
 
-    // The pulse is shared by every visible indicator, so any number of running
-    // conversations still costs the same few frames per second. The color is
-    // rebuilt instead of wrapped in Opacity/FadeTransition to avoid a saveLayer
-    // per frame, and the RepaintBoundary keeps the repaint to this 8px dot.
-    return RepaintBoundary(
-      child: ValueListenableBuilder<int>(
-        valueListenable: SharedClock.activity.steps,
-        builder: (context, step, _) {
-          final phase = _kBusyDotPhases[step % _kBusyDotPhases.length];
-          return Container(
-            key: const Key('sidebar_busy_dot_animated'),
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: primary.withValues(alpha: 0.25 + 0.75 * phase),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: primary.withValues(alpha: 0.5 * phase),
-                  blurRadius: 4,
-                  spreadRadius: 1,
-                ),
-              ],
+    return FadeTransition(
+      key: const Key('sidebar_busy_dot_animated'),
+      opacity: _controller!,
+      child: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primary,
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
+              blurRadius: 4,
+              spreadRadius: 1,
             ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }
