@@ -205,3 +205,19 @@ from doing less work, not from dropping frames that interaction needed.
 - Grouped glass shares one backdrop capture, so a glass surface stacked over
   another glass surface no longer blurs the one beneath it. The composer and
   activity bar stack is the place to check visually.
+
+## Physical iPhone profile run
+
+Same method on a physical iPhone (iOS 27.2.1, 120 Hz ProMotion), profile mode,
+ten-second windows, `main` built with the frame-stats hook for the baseline.
+
+- Composer focused on a new task, nothing streaming: 119.6 fps baseline against
+  2.0 fps patched, a 98.3% cut. This is the decisive number: the iOS caret fade
+  alone held a real phone at the full 120 frames per second.
+- Static home: 0 fps on both builds.
+- Patched build on an active conversation: 17.7 fps, which is the activity ring
+  on its fifteen-step clock plus incoming text, with zero janky frames.
+
+The baseline active-conversation figure is not measured separately because the
+focused-composer result already shows the unpatched build holds the display at
+its refresh rate whenever any indicator is alive.
