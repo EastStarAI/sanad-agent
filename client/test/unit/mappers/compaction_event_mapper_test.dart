@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 
 void main() {
   final mapper = UnifiedDeviceMapper();
@@ -266,5 +267,95 @@ void main() {
     expect(event.metadata?['failure_stage'], 'pruning');
     expect(event.metadata?['failure_cause'], 'toolResultMalformed');
     expect(event.metadata?['failure_reason'], 'summarizationFailed');
+  });
+
+  // Issue #478: live/history parity for the lifecycle row is only meaningful
+  // behind the same legacy replay barrier a real session carries after an
+  // accepted turn replay. Before the fix the live half produced zero rows while
+  // the hydrated half produced one.
+  test('live and hydrated rows agree behind an armed replay barrier', () {
+    final startedPayload = {
+      'session_id': 'session-1',
+      'compaction_id': 'cmp-barrier',
+      'event_id': 'context_compaction:cmp-barrier:started',
+      'trigger': 'auto',
+      'status': 'started',
+      'started_at': '2026-08-29T08:00:00.000Z',
+    };
+    final completedPayload = {
+      'session_id': 'session-1',
+      'compaction_id': 'cmp-barrier',
+      'event_id': 'context_compaction:cmp-barrier:completed',
+      'trigger': 'auto',
+      'status': 'completed',
+      'started_at': '2026-08-29T08:00:00.000Z',
+      'completed_at': '2026-08-29T08:00:02.000Z',
+    };
+    final rootTurn = CanonicalEvent(
+      id: 'user-root',
+      kind: EventKind.userMessage,
+      text: 'root turn',
+      timestamp: DateTime.utc(2026, 8, 29),
+      sessionId: 'session-1',
+      metadata: const {
+        'request_id': 'request-root',
+        'message_id': 'message-root',
+        'turn_id': 'turn-root',
+        'input_kind': 'root_turn',
+      },
+    );
+
+    final live = ConversationState()..setHistory([rootTurn]);
+    live.hideSupersededTail(
+      sessionId: 'session-1',
+      targetRequestId: 'request-root',
+      turnId: 'turn-root',
+      messageId: 'message-root',
+    );
+    live.apply(
+      mapper.mapLiveEvent({
+        'event': 'context_compaction.started',
+        'payload': startedPayload,
+      })!,
+    );
+    live.apply(
+      mapper.mapLiveEvent({
+        'event': 'context_compaction.completed',
+        'payload': completedPayload,
+      })!,
+    );
+
+    final hydrated = ConversationState()
+      ..setHistory([
+        rootTurn,
+        ...mapper.mapHistory([
+          {
+            'type': 'context_compaction.started',
+            'created_at': '2026-08-29T08:00:00.000Z',
+            ...startedPayload,
+          },
+          {
+            'type': 'context_compaction.completed',
+            'created_at': '2026-08-29T08:00:02.000Z',
+            ...completedPayload,
+          },
+        ]),
+      ]);
+
+    final liveRows = live.events.where((event) => event.metadata?['compaction_event'] == true).toList();
+    final hydratedRows = hydrated.events
+        .where((event) => event.metadata?['compaction_event'] == true)
+        .toList();
+
+    expect(liveRows, hasLength(1));
+    expect(hydratedRows, hasLength(1));
+    expect(liveRows.single.id, hydratedRows.single.id);
+    expect(liveRows.single.eventId, hydratedRows.single.eventId);
+    expect(liveRows.single.text, hydratedRows.single.text);
+    expect(liveRows.single.metadata?['compaction_status'], 'completed');
+    expect(
+      liveRows.single.metadata?['compaction_status'],
+      hydratedRows.single.metadata?['compaction_status'],
+    );
   });
 }

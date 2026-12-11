@@ -4,7 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/compaction_event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -487,5 +491,75 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  // Issue #478: the whole defect is that the live pair never became a row after
+  // an accepted turn replay. This pins the rendered outcome of the real store
+  // pipeline: exactly one completed tile, never a started tile next to it.
+  testWidgets('renders exactly one completed tile for a live pair behind an armed replay barrier', (
+    tester,
+  ) async {
+    final mapper = UnifiedDeviceMapper();
+    final state = ConversationState()
+      ..setHistory([
+        CanonicalEvent(
+          id: 'user-root',
+          kind: EventKind.userMessage,
+          text: 'root turn',
+          timestamp: DateTime.utc(2026, 8, 29),
+          sessionId: 'session-1',
+          metadata: const {
+            'request_id': 'request-root',
+            'message_id': 'message-root',
+            'turn_id': 'turn-root',
+            'input_kind': 'root_turn',
+          },
+        ),
+      ]);
+    state.hideSupersededTail(
+      sessionId: 'session-1',
+      targetRequestId: 'request-root',
+      turnId: 'turn-root',
+      messageId: 'message-root',
+    );
+    state.apply(
+      mapper.mapLiveEvent({
+        'event': 'context_compaction.started',
+        'payload': const {
+          'session_id': 'session-1',
+          'compaction_id': 'cmp-live',
+          'trigger': 'auto',
+          'status': 'started',
+          'started_at': '2026-08-29T09:00:00.000Z',
+        },
+      })!,
+    );
+    state.apply(
+      mapper.mapLiveEvent({
+        'event': 'context_compaction.completed',
+        'payload': const {
+          'session_id': 'session-1',
+          'compaction_id': 'cmp-live',
+          'trigger': 'auto',
+          'status': 'completed',
+          'started_at': '2026-08-29T09:00:00.000Z',
+          'completed_at': '2026-08-29T09:00:02.000Z',
+        },
+      })!,
+    );
+
+    expect(state.events, hasLength(1));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EventTile(event: state.events.single),
+        ),
+      ),
+    );
+
+    expect(find.byType(CompactionEventTile), findsOneWidget);
+    expect(find.text('Auto context compacted'), findsOneWidget);
+    expect(find.text('Auto context compacting'), findsNothing);
   });
 }
