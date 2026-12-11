@@ -236,6 +236,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Stream Delta Ordering Task](docs/plans/tasks/done/175-stream-delta-ordering.md): Task 175 record: the run-owned delta sequencer and the `stream_seq` parity between local and cloud delivery, the in-flight watermark and the `session.stream_state` repair query, the Client order gate with its bounded reorder window and lifecycle binding, and the live acceptance evidence that closed G2c.
 - [Conversation Media Retention Task](docs/plans/tasks/done/533-media-retention.md): Issue 533 record: durable tool-image retention with the live identity, verified reference gate before pruning, projection-only model bounding, atomic fork adoption of media and attachments, and the measured verification cost.
 - [Provider Composer Catalog Freshness QA](docs/qa_maintenance/provider_composer_catalog_freshness.md): Snapshot-generation authority, stale-response/clear-device races, composer label refresh and approval-gated live acceptance.
+- [Multi-Capability Providers Plan](docs/plans/167-multi-capability-providers.md): Planned shared provider model for chat, cloud transcription, search, and Codex/OpenAI image generation; provider-declared image support without per-account eligibility probes, durable generated media, and tasks 167a–167m.
 - [Implementation Plans](docs/plans/): Architectural blueprints, milestones, and step-by-step implementation plans for project development phases.
 
 ## Reference Projects
