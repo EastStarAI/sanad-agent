@@ -385,8 +385,11 @@ sanad
 Or pass flags to customize the session:
 
 ```bash
-sanad chat --workspace my-project --model claude-3-7-sonnet --thinking
+sanad chat --workspace my-project --thinking
 ```
+
+To override the configured model, run `sanad models` and pass an available
+model ID to `sanad chat --model`.
 
 #### Interactive Slash Commands
 
