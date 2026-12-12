@@ -408,7 +408,7 @@ class ToolExecutionCoordinator {
     final record = ToolTerminalRecord.fromCheckpointOutput(
       Map<String, dynamic>.from(raw),
     );
-    return record?.isTerminalCancelled == true ? record!.message : null;
+    return record?.isTerminalCancelled == true ? record!.resultContent : null;
   }
 
   ToolExecutionResult _applyLateResultIsolation(

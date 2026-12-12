@@ -883,7 +883,7 @@ class SessionRecoveryRestorer {
       outputs[toolCallId] = record.toCheckpointOutput(arguments: const {});
       messages[toolCallId] = Message(
         role: MessageRole.tool,
-        content: record.message,
+        content: record.resultContent,
         toolCallId: toolCallId,
         metadata: record.toHistoryMetadata(),
       );
