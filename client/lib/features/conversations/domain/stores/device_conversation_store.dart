@@ -9,9 +9,11 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
+import 'package:sanad_client/features/conversations/domain/stores/stop_recovery_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_route_registry.dart';
 
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -95,7 +97,7 @@ class DeviceConversationStore {
       StreamController<Map<String, SessionAttentionState>>.broadcast();
   final StreamController<Map<String, SessionRouteSnapshot>> _routeController =
       StreamController<Map<String, SessionRouteSnapshot>>.broadcast();
-  final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
+  final StopRecoveryProjection _stopRecoveryProjection = StopRecoveryProjection();
 
   String? _currentSessionId;
   bool _isDraftSession = false;
@@ -188,7 +190,8 @@ class DeviceConversationStore {
   Stream<RuntimeNotice?> get runtimeNotice => _runtimeNoticeController.stream;
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots => _routeController.stream;
-  Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryController.stream;
+  Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryProjection.recoveries;
+  Stream<StopRecoveryAckResult> get stopRecoveryAckResults => _stopRecoveryProjection.ackResults;
   List<CanonicalEvent> get currentMessages => _conversation.events;
   List<CanonicalEvent> get currentQueuedMessages => List.unmodifiable(_queuedMessages);
   String? get currentSessionId => _currentSessionId;
@@ -542,10 +545,12 @@ class DeviceConversationStore {
     // The daemon clears the queue atomically during stop; mirror that in the
     // client projection so queued messages disappear with the recovery event.
     removeQueuedMessagesForSession(recovery.sessionId);
-    if (!_stopRecoveryController.isClosed) {
-      _stopRecoveryController.add(recovery);
-    }
+    _stopRecoveryProjection.publish(recovery);
   }
+
+  /// Forwards the correlated acknowledgement answer to the single draft owner.
+  void applyStopRecoveryAckResult(StopRecoveryAckResult result) =>
+      _stopRecoveryProjection.publishAckResult(result);
 
   /// Projects the daemon's cancel outcome onto the current session's
   /// pending-steer row.
@@ -938,7 +943,7 @@ class DeviceConversationStore {
     unawaited(_runtimeNoticeController.close());
     unawaited(_attentionController.close());
     unawaited(_routeController.close());
-    unawaited(_stopRecoveryController.close());
+    _stopRecoveryProjection.dispose();
   }
 
   void _emitMessages() {

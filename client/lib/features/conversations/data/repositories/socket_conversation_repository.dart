@@ -15,7 +15,9 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -61,6 +63,10 @@ class SocketConversationRepository
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _clientFor(agent).stopRecoveries;
+
+  @override
+  Stream<StopRecoveryAckResult> watchStopRecoveryAckResults(DeviceConfig agent) =>
+      _clientFor(agent).stopRecoveryAckResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
@@ -176,7 +182,9 @@ class SocketConversationRepository
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -191,7 +199,9 @@ class SocketConversationRepository
       model: model,
       thinkingMode: thinkingMode,
       attachments: attachments,
+      recoveredAttachments: recoveredAttachments,
       intent: intent,
+      onAdmittedAttachmentIds: onAdmittedAttachmentIds,
     );
   }
 

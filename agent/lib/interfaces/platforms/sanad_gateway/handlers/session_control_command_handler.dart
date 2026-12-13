@@ -69,11 +69,33 @@ class SessionControlCommandHandler {
         final recoveryOwnerToken = event.payload['recovery_owner_token']
             ?.toString();
         if (sessionId != null && stopRequestId != null) {
-          _orchestrator.acknowledgeStopRecovery(
-            sessionId,
-            stopRequestId,
-            claimantId: claimantId,
-            recoveryOwnerToken: recoveryOwnerToken,
+          final acknowledged = _persistedState?.pendingInputs
+              .acknowledgeStopOutcomeWithGrants(
+                sessionId,
+                stopRequestId,
+                claimantId: claimantId,
+                recoveryOwnerToken: recoveryOwnerToken,
+              );
+          // Additive correlated response: a lost reply is recoverable by
+          // replay, and only the actor that passed the claim comparison ever
+          // receives grant ids. An older client ignores this event.
+          await emitEnvelope(
+            buildAgentEventEnvelope(
+              CanonicalEvent(
+                type: CanonicalEventTypes.sessionStopRecoveryAckResult,
+                sessionId: sessionId,
+                payload: {
+                  'session_id': sessionId,
+                  'stop_request_id': stopRequestId,
+                  'acknowledged': acknowledged?.acknowledged ?? false,
+                  if (acknowledged?.acknowledged == true)
+                    'grants': [
+                      for (final grant in acknowledged!.grants)
+                        grant.toJson(),
+                    ],
+                },
+              ),
+            ),
           );
         }
         return;

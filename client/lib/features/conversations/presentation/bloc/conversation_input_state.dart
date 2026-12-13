@@ -7,14 +7,47 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 
 enum DraftAttachmentSource { picker, paste, drop }
 
 enum DraftAttachmentStatus { validating, uploading, ready, failed }
 
-enum DraftAttachmentErrorKind { unsupported, tooLarge, tooMany, totalTooLarge, sendFailed, readFailed }
+enum DraftAttachmentErrorKind {
+  unsupported,
+  tooLarge,
+  tooMany,
+  totalTooLarge,
+  sendFailed,
+  readFailed,
+
+  /// The daemon refused a recovered file's re-admission (an expired or
+  /// invalidated grant, or an ownership mismatch). The draft is kept intact.
+  recoveryRefused,
+
+  /// The hosted relay cannot mix a recovered file with fresh bytes
+  /// (`recovery_hosted_mixed_unsupported`); nothing was sent.
+  recoveryHostedMixed,
+
+  /// The hosted route cannot mix restored files with new bytes at all, so the
+  /// composer refuses before reading, assembling, or sending anything.
+  recoveryHostedBlocked,
+
+  /// A surfaced file has no replayable grant. The send is refused before
+  /// dispatch instead of going out incomplete; the text and rows stay, and the
+  /// blocked row remains removable.
+  recoveryNotRestored,
+
+  /// The daemon may already own a durable Stop/restart recovery for files this
+  /// composer admitted, but this Client has not projected it yet. Resending
+  /// those same rows would mint a second admission for the same bytes, so the
+  /// send is paused until the recovery surfaces (or its attempt fails) instead
+  /// of racing it.
+  recoveryProjectionPending,
+}
 
 /// Transient, typed attachment rejection. Presentation localizes it with the
 /// [limit] that was actually enforced; it is never part of a cached draft.
@@ -127,6 +160,19 @@ class ConversationInputState extends Equatable {
   final SessionAttentionState? attentionState;
   final bool isAwaitingMessageAcceptance;
   final List<DraftAttachment> draftAttachments;
+
+  /// Metadata-only files restored with Stop draft recovery for this scope.
+  ///
+  /// Their bytes stay in the daemon; the composer renders and removes them and
+  /// never reads a file handle. A row whose grant was not linked yet renders as
+  /// not restored instead of being silently sent or dropped.
+  final List<RecoveredDraftAttachment> recoveredAttachments;
+
+  /// Restored rows that can render an actual thumbnail retained by this Client.
+  ///
+  /// Empty for a cold Client, a second Client, or another device: those keep
+  /// the labelled chip because the daemon payload is metadata only.
+  final Set<String> restoredPreviewIds;
   final DraftAttachmentError? attachmentError;
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
@@ -155,12 +201,51 @@ class ConversationInputState extends Equatable {
     this.attentionState,
     this.isAwaitingMessageAcceptance = false,
     this.draftAttachments = const [],
+    this.recoveredAttachments = const [],
+    this.restoredPreviewIds = const {},
     this.attachmentError,
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
     this.pendingSteerCancellationRequestIds = const {},
     this.error,
   });
+
+  /// Projects the session-messages state into the composer's own state.
+  ///
+  /// The composer keeps its draft files, restored rows, and transient
+  /// attachment feedback locally, so those are not taken from [state]; every
+  /// other field is a direct projection.
+  factory ConversationInputState.fromMessages(
+    SessionMessagesState state, {
+    bool isAwaitingMessageAcceptance = false,
+  }) {
+    return ConversationInputState(
+      isProcessing: state.isProcessing,
+      activeSessionId: state.activeSessionId,
+      nextMessageProviderId: state.nextMessageProviderId,
+      nextMessageModel: state.nextMessageModel,
+      confirmedNextMessageProviderId: state.confirmedNextMessageProviderId,
+      confirmedNextMessageModel: state.confirmedNextMessageModel,
+      pendingNextMessageProviderId: state.pendingNextMessageProviderId,
+      pendingNextMessageModel: state.pendingNextMessageModel,
+      nextMessageThinkingMode: state.nextMessageThinkingMode,
+      availableWorkspaces: state.availableWorkspaces,
+      selectedWorkspace: state.selectedWorkspace,
+      isLoadingWorkspaces: state.isLoadingWorkspaces,
+      requiresWorkspace: state.requiresWorkspace,
+      permissionMode: state.permissionMode,
+      isLoadingPermissionMode: state.isLoadingPermissionMode,
+      pendingSuspendedRequest: state.pendingSuspendedRequest,
+      runtimeNotice: state.runtimeNotice,
+      executionSnapshot: state.executionSnapshot,
+      attentionState: state.attentionState,
+      isAwaitingMessageAcceptance: isAwaitingMessageAcceptance,
+      queuedMessages: state.queuedMessages,
+      queuedMutationRequestIds: state.queuedMutationRequestIds,
+      pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,
+      error: state.error,
+    );
+  }
 
   ConversationInputState copyWith({
     bool? isProcessing,
@@ -197,6 +282,8 @@ class ConversationInputState extends Equatable {
     bool clearAttentionState = false,
     bool? isAwaitingMessageAcceptance,
     List<DraftAttachment>? draftAttachments,
+    List<RecoveredDraftAttachment>? recoveredAttachments,
+    Set<String>? restoredPreviewIds,
     DraftAttachmentError? attachmentError,
     bool clearAttachmentError = false,
     List<CanonicalEvent>? queuedMessages,
@@ -239,6 +326,8 @@ class ConversationInputState extends Equatable {
       attentionState: clearAttentionState ? null : attentionState ?? this.attentionState,
       isAwaitingMessageAcceptance: isAwaitingMessageAcceptance ?? this.isAwaitingMessageAcceptance,
       draftAttachments: draftAttachments ?? this.draftAttachments,
+      recoveredAttachments: recoveredAttachments ?? this.recoveredAttachments,
+      restoredPreviewIds: restoredPreviewIds ?? this.restoredPreviewIds,
       attachmentError: clearAttachmentError ? null : attachmentError ?? this.attachmentError,
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
@@ -270,6 +359,8 @@ class ConversationInputState extends Equatable {
     attentionState,
     isAwaitingMessageAcceptance,
     draftAttachments,
+    recoveredAttachments,
+    restoredPreviewIds,
     attachmentError,
     queuedMessages,
     queuedMutationRequestIds,

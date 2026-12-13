@@ -662,6 +662,38 @@
   "@attachmentErrorSendFailed": {
     "description": "Composer feedback when admitting or sending attachments failed; the draft is kept."
   },
+  "attachmentErrorRecoveryRefused": "The agent refused the restored files. Your text and files are kept; remove a restored file or try again.",
+  "@attachmentErrorRecoveryRefused": {
+    "description": "A recovered file's one-use grant was refused (expired, invalidated, or owned by another actor); the draft is kept."
+  },
+  "attachmentErrorRecoveryHostedMixed": "A restored file can't be sent together with a new attachment on this connection. Remove the restored files or the new attachment, then send. Your text and files are kept.",
+  "@attachmentErrorRecoveryHostedMixed": {
+    "description": "A hosted submit that mixes files restored after Stop with newly attached bytes is refused because the chunk relay and the metadata-only admission cannot share one request id. Standalone restored files are sent normally on hosted."
+  },
+  "attachmentErrorRecoveryHostedBlocked": "Restored files are waiting in this draft. On this connection you can't add a new attachment until you remove them or send the restored files first.",
+  "@attachmentErrorRecoveryHostedBlocked": {
+    "description": "Pre-admission guard: a hosted connection cannot combine newly attached bytes with files restored after Stop in one admission."
+  },
+  "attachmentErrorRecoveryNotRestored": "Some restored files could not be reattached and were not sent with this message.",
+  "@attachmentErrorRecoveryNotRestored": {
+    "description": "A file surfaced by Stop recovery never received a re-admission grant; the message was sent without it."
+  },
+  "attachmentErrorRecoveryProjectionPending": "The agent is still returning the input interrupted by Stop. Your text and files are kept; send again once the restored files appear.",
+  "@attachmentErrorRecoveryProjectionPending": {
+    "description": "Composer feedback when a send would re-admit files the daemon may already own under a Stop recovery that this Client has not surfaced yet; the send is paused and the draft is kept."
+  },
+  "recoveredAttachmentRestored": "Restored",
+  "@recoveredAttachmentRestored": {
+    "description": "Composer chip state for a restored file whose re-admission grant is linked."
+  },
+  "recoveredAttachmentNotRestored": "Not restored",
+  "@recoveredAttachmentNotRestored": {
+    "description": "Composer chip state for a surfaced file that cannot be re-admitted."
+  },
+  "recoveredAttachmentRemove": "Remove restored file",
+  "@recoveredAttachmentRemove": {
+    "description": "Tooltip for removing one restored file from the composer."
+  },
   "workspaceBrowserTitle": "Choose Workspace",
   "workspaceBrowserNewFolder": "New Folder",
   "workspaceBrowserFolderNameLabel": "Folder Name",

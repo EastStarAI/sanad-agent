@@ -54,6 +54,60 @@ class AttachmentsSchema {
         SELECT RAISE(ABORT, 'attachment message/session ownership mismatch');
       END;
     ''');
+    // ── one-use recovery grants ────────────────────────────────────────
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS attachment_recovery_grants (
+        grant_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        source_admission_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        attachment_ids_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        consumed_by_request_id TEXT,
+        reserved_by_request_id TEXT,
+        stop_request_id TEXT NOT NULL DEFAULT '',
+        FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+          ON DELETE CASCADE
+      );
+    ''');
+    final grantColumns = db.select(
+      'PRAGMA table_info(attachment_recovery_grants)',
+    );
+    if (!grantColumns.any((column) => column['name'] == 'stop_request_id')) {
+      db.execute(
+        "ALTER TABLE attachment_recovery_grants "
+        "ADD COLUMN stop_request_id TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!grantColumns.any((column) => column['name'] == 'reserved_by_request_id')) {
+      db.execute(
+        'ALTER TABLE attachment_recovery_grants '
+        'ADD COLUMN reserved_by_request_id TEXT',
+      );
+    }
+    db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_attachment_recovery_grant_scope
+      ON attachment_recovery_grants(session_id, grant_id);
+    ''');
+    db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_attachment_recovery_grant_consumption
+      ON attachment_recovery_grants(
+        session_id, grant_id, consumed_by_request_id
+      );
+    ''');
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_attachment_recovery_grant_unconsumed
+      ON attachment_recovery_grants(expires_at)
+      WHERE consumed_at IS NULL;
+    ''');
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_attachment_recovery_grant_reservation
+      ON attachment_recovery_grants(session_id, reserved_by_request_id)
+      WHERE reserved_by_request_id IS NOT NULL;
+    ''');
   }
 
   static void _migrateUserAttachmentsV2(Database db) {

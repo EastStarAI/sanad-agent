@@ -16,6 +16,8 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -42,11 +44,20 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final Map<String, Map<String, SessionRouteSnapshot>> _routesByAgentId = {};
   final Map<String, StreamController<Map<String, SessionRouteSnapshot>>> _routeControllers = {};
   final StreamController<StopDraftRecovery> _stopRecoveriesController = StreamController.broadcast();
+  final StreamController<StopRecoveryAckResult> _stopRecoveryAckController = StreamController.broadcast();
   int acknowledgeStopRecoveryCalls = 0;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
+  List<RecoveredDraftAttachment> lastRecoveredAttachments = const [];
+
+  /// Ids the fake daemon returns for an admission, in wire order.
+  List<String> Function(int expectedCount)? admittedAttachmentIds;
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
+  }
+
+  void emitStopRecoveryAckResult(StopRecoveryAckResult result) {
+    _stopRecoveryAckController.add(result);
   }
 
   final List<String> activatedSessionIds = [];
@@ -176,6 +187,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _stopRecoveriesController.stream;
+
+  @override
+  Stream<StopRecoveryAckResult> watchStopRecoveryAckResults(DeviceConfig agent) =>
+      _stopRecoveryAckController.stream;
 
   @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
@@ -327,13 +342,22 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) async {
     sentAttachmentRequests.add(attachments);
+    lastRecoveredAttachments = recoveredAttachments;
     await beforeAttachmentAdmission?.call();
     if (failAttachmentAdmission) {
       throw StateError('Attachment admission failed.');
     }
+    final expectedCount =
+        attachments.length + recoveredAttachments.where((row) => row.isRestorable).length;
+    onAdmittedAttachmentIds?.call(
+      admittedAttachmentIds?.call(expectedCount) ??
+          [for (var index = 0; index < expectedCount; index++) 'fake-attachment-$index'],
+    );
     return sendMessage(
       agent,
       message,
@@ -385,6 +409,12 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     _queuedMessagesController(agent.id).add(currentQueuedMessages(agent));
   }
 
+  /// When set, the next stop throws before it can reach the daemon.
+  Object? stopError;
+
+  /// When set, the next restart-recovery claim throws before dispatch.
+  Object? claimStopRecoveryError;
+
   @override
   Future<String?> stop(
     DeviceConfig agent, {
@@ -392,6 +422,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? requestId,
     String? recoveryOwnerToken,
   }) async {
+    final error = stopError;
+    if (error != null) throw error;
     stopCalls += 1;
     stoppedSessionIds.add(sessionId);
     return requestId ?? 'stop-$stopCalls';
@@ -403,7 +435,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required String sessionId,
     required String stopRequestId,
     String? commandRequestId,
-  }) async => commandRequestId ?? 'claim-$stopRequestId';
+  }) async {
+    final error = claimStopRecoveryError;
+    if (error != null) throw error;
+    return commandRequestId ?? 'claim-$stopRequestId';
+  }
 
   @override
   Future<void> acknowledgeStopRecovery(
@@ -992,6 +1028,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       ..._routeControllers.values,
       ..._policyControllers.values,
       _stopRecoveriesController,
+      _stopRecoveryAckController,
     ]) {
       await controller.close();
     }

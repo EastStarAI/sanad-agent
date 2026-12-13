@@ -32,6 +32,13 @@ draft without loss or duplication.
 | Repeat the same admission | No second record, buffer entry, or timeline bubble is created and revision does not advance. |
 | Receive duplicate or older lifecycle events | The client retains the highest revision and never resurrects cancelled input. |
 | A long tool is executing | One `Pending` user bubble appears, but the text is absent from model context until a safe delivery boundary. |
+| An admitted steer carries attachments while a tool batch is executing | After the complete batch it is delivered as one standalone owned user row whose attachments are claimed in the same transaction; nothing injects its files or text as marker content. |
+| A text-only steer precedes an attachment steer in the buffer | The text-only prefix keeps the marker channel; the attachment steer and everything behind it wait for the row path and follow the tool message in send order. |
+| The next model request boundary is reached while an attachment steer is pending | The pre-API drain neither injects it as marker text nor overtakes a row already delivered; it stays pending for its row boundary. |
+| A text-only steer arrives after an attachment row was delivered | It waits for the continuation point after the next answer instead of being injected before that row; nothing is lost. |
+| An attachment claim disagrees with the delivered row | The transaction rolls back, the attachment stays staged, and no delivery is reported. |
+| The process dies immediately after an attachment steer row commits | The durable resume checkpoint already covers the row, so resume includes it and restart reconciliation marks it delivered instead of returning it to a draft. |
+| Restart recovery returns an undelivered attachment steer | Its text and ordered file metadata are recoverable under the same admission; the Client restores text plus grant-aware rows, is reported as not restored until a grant arrives, and is never auto-sent or discarded. |
 | Delivery reserves the input and history save succeeds | State advances `pending -> delivering -> delivered`; the same bubble loses its badge and delete action without duplication. |
 | History save fails after reservation | No false delivered event is published; the text remains recoverable. |
 | Reconnect with delivered history and a pending snapshot | The client merges by raw request id and shows exactly one bubble in the latest state. |
@@ -79,6 +86,59 @@ draft without loss or duplication.
 | The winning client restarts between claim and recovered payload | Its draft-persisted claim id still matches `claimed_by`, so it applies the outcome once and acknowledges it. |
 | A delivering steer is already present in durable history at daemon restart | Reconciliation marks it delivered instead of returning the same text to a draft. |
 | Recovery acknowledgement succeeds | The daemon timestamps the outcome and clears stored item text; repeating the acknowledgement is harmless. |
+| A captured pending steer or queued message has staged files | Its recovery item carries the ordered attachment metadata through the same admission link; no bytes, paths, or second download identity enter the payload. |
+| A recovered admission already has an `attached` row | Only still-staged rows are restored; delivered history is never returned to a draft. |
+| Restart recovery is claimed and acknowledged | Text and file metadata are revealed once to the claim winner and cleared with the acknowledged outcome. |
+| A new daemon meets an old client, or an old daemon meets a new client | Text-only restore is unchanged and neither side invents a missing `attachments` field. |
+
+## Client file-aware recovery (Task 513 G5)
+
+| Scenario | Expected result |
+|---|---|
+| A correlated `session.stop_recovery_ack_result` arrives for the draft that recorded that stop | The composer links each granted id to its surviving surfaced row, binds the authenticated actor, and retires the pending/owner/claim fields atomically; a repeated result is idempotent and a result for another stop or session is ignored. |
+| Only some surfaced ids are granted, or a granted id was never surfaced | Every surviving surfaced row still binds its grant; an id that never surfaced, or whose row was removed while the answer was in flight, is ignored and never revived. A surfaced row left without a grant stays visible as not restored. |
+| `acknowledged: false` or no ack result ever arrives (old daemon) | The text and rows stay in the draft and are reported as not restored; nothing is sent automatically. |
+| A restored file is removed from the composer | Only that row leaves the draft; the text and every other row stay, and the change is persisted before the next send. |
+| A draft mixes an owner row with a claim row, or two actors | Send is refused locally with a typed error instead of admitting under one actor; text and rows stay. |
+| Admission succeeds but the transport drops before the turn command is emitted | The daemon refuses with `attachment_turn_not_sent`; no acceptance is awaited, the whole draft stays, and the composer shows the ordinary localized send failure. |
+| A `think` is refused or lost after a successful recovery admission | The grant is only reserved, so the same grant is re-admitted on retry without `recovery_grant_invalid`; the rows follow the new request id. |
+| The turn becomes durable after a reserved admission | The pending-steer or committed-message transaction consumes the grant; a later admission with that grant is refused and the delivered rows stay attached. |
+| Two recovery entries plus byte entries exceed the message limit | The whole admission is refused with `recovery_limit_exceeded`, the reservation rolls back, and a retry with one entry succeeds. |
+| A stop outcome is captured after its files were re-admitted | The old source snapshot resolves text only; moved rows are never re-listed or duplicated. |
+| A Stop is durable in the daemon but this Client has not projected it, and the draft still holds the admitted preview | The resubmission is paused before admission with localized `recoveryProjectionPending` feedback; no second admission or identity is created, the text and files stay, and the delayed projection collapses the row into the recovered one with its retained thumbnail. |
+| A Stop or restart claim command never leaves the Client | The pending or claim marker is cleared, so the paused draft becomes sendable instead of waiting for a recovery that cannot arrive. |
+| The paused draft also holds a file this Client never admitted | Only already-admitted rows are paused; a fresh-only send is admitted normally while the recovery is unprojected. |
+| The Client restarts with a persisted pending marker | Admission identity is process memory only, so the pause is not inherited across a restart; the daemon-owned recovery is still replayed from session history. |
+| A hosted connection sends restored files | The metadata-only entry rides the authenticated command envelope; no relay upload is attempted and the same actor proof is required. |
+| A hosted command targets another cloud device | The ingress refuses it as `wrong_device` before any handler work; no grant, row, or session registration changes. |
+| A recovery grant passes its 24-hour expiry before any durable turn | The daemon refuses `recovery_grant_expired` with no ids, no row movement, and no consumption; the file is never silently accepted. No production sweep currently reclaims that reserved row set. |
+| A hosted input mixes restored files with new bytes | Refused as `recovery_hosted_mixed_unsupported`; nothing is uploaded or dropped and the draft is kept. |
+| A repeated acknowledgement after a reserved admission | It replays the identical grant ids, so a lost response is recoverable. |
+| The user switches sessions while a removal and an ack are in flight | Each session's projection and draft are independent; no row moves between sessions. |
+
+## Explicit steer refusal (Issue 513 acceptance)
+
+| Scenario | Expected result |
+|---|---|
+| `steer`, `session.steer`, or `think` with `mode: steer` carries `attachment_ids` on the local WebSocket | Exactly one correlated canonical `error` with `code = steer_attachments_unsupported`; no GatewayEvent is dispatched and no pending-steer, queue, or ownership state changes. |
+| The same attachment-bearing steer arrives on the hosted authenticated socket | The same single refusal, preserving the command's `session_id` and `request_id`. |
+| The same command targets another cloud device | The existing `wrong_device` guard answers first with one `wrong_device` reply; the steer refusal is not emitted. |
+| A text-only steer of any accepted shape | Not intercepted: it keeps its normal admission, queue, or marker delivery and produces no refusal. |
+
+Verified focused coverage (2026-12-07). Client (`fvm flutter test`):
+`stop_recovery_ack_result_test` 4, `recovered_draft_attachment_codec_test` 3,
+`conversation_cache_store_test` 34, `session_messages_cubit_stop_recovery_test` 9,
+`device_conversation_commands_test` 74, `conversation_input_cubit_test` 76,
+`recovered_attachment_rail_test` 2, size ratchet 3. Agent (`fvm dart test`):
+`attachment_recovery_grant_test` 10, `attachment_admission_recovery_handler_test` 9,
+`pending_input_repository_test` 8, `session_execution_state_coordinator_test` 3 +
+`steer_coordinator_test` 8, `agent_runner_test --name attachment` 3,
+`sanad_bridge_test --name "attachment-bearing steer refusal"` 3,
+`server_sanad_gateway_platform_security_test --name "cloud attachment admission ingress"` 2 +
+`--name "cloud explicit steer ingress"` 4,
+`local_gateway_transport_test --name "attachment-bearing steer"` 1,
+agent size ratchet 3. Analyzers clean in both packages; the client ratchet keeps
+`session_messages_cubit.dart` at 1563 (allowlist 1571, unchanged).
 
 ## Presentation and accessibility
 
@@ -99,6 +159,9 @@ draft without loss or duplication.
   does not accidentally inject text into an absent runner.
 - Tool-result steering markers remain model-only; neither logs nor visible tool
   output reveal marker internals or pending user text.
+- Attachment steer delivery is one row channel: FIFO order is preserved across
+  text-only and attachment steers, marker text never carries attachment ids,
+  and a pre-API drain cannot overtake a delivered row.
 - Live events, history hydration, navigation, reconnect, and restart converge on
   one queue/pending projection per raw request id.
 
@@ -116,5 +179,18 @@ draft without loss or duplication.
   history/live deduplication, and Stop draft correlation.
 - Client widget coverage owns keyboard intent, tooltips, queue actions, pending
   presentation, progress, and English accessibility labels.
+- Composer ownership coverage owns submitted-preview retention: the rail keeps
+  the submitted rows through a delayed acceptance, a refused or failed send, and
+  the New-conversation remount, clears only when the owning draft leaves the
+  cache, and never duplicates a row across a scope change.
+- Restored preview coverage owns the exact staged id: one logical row per
+  recovered file, the retained thumbnail and Restored marker for the same
+  running Client, graceful chip fallback on a cold Client, another device, a
+  decode failure, or an eviction, and no pixels in the persisted draft.
+- Composer ingress coverage owns the early hosted refusal: a hosted draft with
+  restored rows never opens the picker, a pasted image is refused while its text
+  still lands in the editor, a drop is refused, and the same draft on a local
+  connection still accepts the pick. A recovered draft with an unreplayable row
+  is refused before dispatch instead of sending text alone.
 - Daemon-backed integration coverage owns long-tool cancel/delivery, restart,
   reconnect, and the complete A-through-E Stop recovery scenario.

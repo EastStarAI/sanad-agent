@@ -8,6 +8,7 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/data/persistence/conversation_cache_persistor.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_byte_cache.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_restored_preview.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -27,6 +28,9 @@ class AppAuthListener extends StatefulWidget {
 
   /// Conversation media bytes; hosted entries are bound to the signed-in account.
   final ConversationMediaByteCache mediaByteCache;
+
+  /// Composer thumbnails for restored rows; they never outlive the account.
+  final ComposerRestoredPreviewCache restoredPreviewCache;
   final Widget child;
 
   AppAuthListener({
@@ -40,8 +44,11 @@ class AppAuthListener extends StatefulWidget {
     required this.conversationCachePersistor,
     required this.navigatorKey,
     ConversationMediaByteCache? mediaByteCache,
+    ComposerRestoredPreviewCache? restoredPreviewCache,
     required this.child,
-  }) : mediaByteCache = mediaByteCache ?? ConversationMediaByteCache.shared;
+  }) : mediaByteCache = mediaByteCache ?? ConversationMediaByteCache.shared,
+       restoredPreviewCache =
+           restoredPreviewCache ?? ComposerRestoredPreviewCache.shared;
 
   @override
   State<AppAuthListener> createState() => _AppAuthListenerState();
@@ -165,6 +172,7 @@ class _AppAuthListenerState extends State<AppAuthListener> {
         if (state is AuthAuthenticated) {
           // Hosted media bytes never outlive the account that fetched them.
           widget.mediaByteCache.bindAccount(state.userId);
+          widget.restoredPreviewCache.bindAccount(state.userId);
           unawaited(widget.authService.syncExternalSession(state.accessToken));
           unawaited(widget.syncAuthContext());
           // A login cycle may have released Client CLI endpoint ownership
@@ -182,6 +190,7 @@ class _AppAuthListenerState extends State<AppAuthListener> {
               .toSet();
           widget.conversationCacheRepository.clearCloudUserScope(cloudDeviceIds);
           widget.mediaByteCache.bindAccount(null);
+          widget.restoredPreviewCache.bindAccount(null);
           unawaited(widget.conversationCachePersistor.flush());
           context.read<DeviceConnectionCoordinator>().clearEventDeduplicationState();
           unawaited(context.read<DeviceCubit>().resetForLogout());

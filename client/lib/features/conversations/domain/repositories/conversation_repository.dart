@@ -12,11 +12,31 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+
+/// A typed attachment-admission refusal.
+///
+/// [code] is the daemon's own outcome (`recovery_grant_invalid`,
+/// `recovery_capacity_exceeded`, `ownership_mismatch`, `invalid_request`,
+/// `attachment_turn_not_sent`, …) or a client-side preflight code
+/// (`recovery_actor_conflict`, `recovery_hosted_mixed_unsupported`).
+/// Presentation maps it to localized copy and always keeps the draft.
+final class AttachmentAdmissionException implements Exception {
+  const AttachmentAdmissionException(this.code);
+
+  final String code;
+
+  bool get isRecoveryRefusal => code.startsWith('recovery_') || code == 'ownership_mismatch';
+
+  @override
+  String toString() => 'AttachmentAdmissionException($code)';
+}
 
 abstract interface class AttachmentSendClient {
   Future<String?> sendMessageWithAttachments(
@@ -28,7 +48,9 @@ abstract interface class AttachmentSendClient {
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   });
 }
 
@@ -43,7 +65,9 @@ abstract interface class AttachmentSendRepository {
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   });
 }
 
@@ -93,6 +117,8 @@ abstract class ConversationRepository {
   Stream<DeviceSuspendedRequest?> watchPendingSuspension(DeviceConfig agent);
   Stream<RuntimeNotice?> watchRuntimeNotice(DeviceConfig agent);
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent);
+  Stream<StopRecoveryAckResult> watchStopRecoveryAckResults(DeviceConfig agent) =>
+      const Stream<StopRecoveryAckResult>.empty();
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
     DeviceConfig agent,
   ) => const Stream<Map<String, SessionAttentionState>>.empty();

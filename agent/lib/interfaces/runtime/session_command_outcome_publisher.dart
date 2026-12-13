@@ -64,6 +64,25 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+  /// The canonical payload of a correlated steer refusal.
+  ///
+  /// One owner for the refusal shape: [steerRejected] publishes it for a
+  /// runtime `steer_only` rejection, and the gateway ingress publishes the
+  /// identical event for an explicit attachment-bearing steer it refuses before
+  /// translation.
+  static Map<String, dynamic> steerRefusalPayload({
+    required String sessionId,
+    required String? requestId,
+    required String code,
+    required String message,
+  }) => {
+    'session_id': sessionId,
+    'request_id': ?requestId,
+    'code': code,
+    'message': message,
+    'is_fatal': false,
+  };
+
   /// Emits the typed rejection for a `steer_only` command that found no live
   /// owner.
   ///
@@ -71,7 +90,9 @@ class SessionCommandOutcomePublisher {
   /// correction into a fresh turn or a queued turn. The rejection is correlated
   /// by the command's own `request_id` and names `no_active_turn`, the same code
   /// the CLI already reports for its own pre-check, so one code means one
-  /// condition for every caller.
+  /// condition for every caller. The rejection is always published, even when
+  /// the steer carries no request id to correlate it with: a silent rejection
+  /// would leave a caller waiting for an answer that cannot arrive.
   void steerRejected({
     required GatewayEvent event,
     required String? requestId,
@@ -90,13 +111,12 @@ class SessionCommandOutcomePublisher {
           role: MessageRole.system,
           metadata: {
             'canonical_event_type': 'error',
-            'canonical_payload': {
-              'session_id': event.sessionId,
-              'request_id': ?requestId,
-              'code': code,
-              'message': message,
-              'is_fatal': false,
-            },
+            'canonical_payload': steerRefusalPayload(
+              sessionId: event.sessionId,
+              requestId: requestId,
+              code: code,
+              message: message,
+            ),
           },
         ),
         isComplete: true,

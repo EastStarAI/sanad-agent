@@ -1074,6 +1074,43 @@ void main() {
       await peerFrames.cancel();
     },
   );
+
+  test('attachment-bearing steer is refused once over local WS', () async {
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$port/ws',
+      headers: {LocalGatewayCredentials.headerName: token.value},
+    );
+    final frames = StreamIterator<dynamic>(socket);
+    expect(await frames.moveNext(), isTrue); // register_success
+
+    socket.add(
+      jsonEncode({
+        'type': 'execute_command',
+        'command': 'session.steer',
+        'request_id': 'req-local-steer',
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': 'req-local-steer',
+          'message': 'look at this',
+          'attachment_ids': ['att-1'],
+        },
+      }),
+    );
+
+    expect(await frames.moveNext(), isTrue);
+    final refusal = jsonDecode(frames.current as String) as Map<String, dynamic>;
+    expect(refusal['type'], 'device_event');
+    expect(refusal['event'], 'error');
+    expect(refusal['session_id'], 'session-1');
+    final payload = refusal['payload'] as Map<String, dynamic>;
+    expect(payload['session_id'], 'session-1');
+    expect(payload['request_id'], 'req-local-steer');
+    expect(payload['code'], 'steer_attachments_unsupported');
+    expect(payload['is_fatal'], isFalse);
+
+    await frames.cancel();
+    await socket.close();
+  });
 }
 
 Message _attachmentMediaMessage(String path) => Message(

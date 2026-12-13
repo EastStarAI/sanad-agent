@@ -26,6 +26,8 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -110,6 +112,10 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => _store.stopRecoveries;
+
+  @override
+  Stream<StopRecoveryAckResult> get stopRecoveryAckResults =>
+      _store.stopRecoveryAckResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _store.attentionStates;
@@ -213,7 +219,9 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -223,7 +231,9 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     model: model,
     thinkingMode: thinkingMode,
     attachments: attachments,
+    recoveredAttachments: recoveredAttachments,
     intent: intent,
+    onAdmittedAttachmentIds: onAdmittedAttachmentIds,
   );
 
   @override

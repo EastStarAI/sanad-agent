@@ -12,6 +12,7 @@ This contract applies to `client/lib/features/conversations/domain/`.
   Owners receive dependencies through explicit constructor parameters or typed callbacks and never reach into another owner's private state; per-device context slices stay owned by `SessionSectionCache` and the other owners read or write them only through its context accessors.
 - `DeviceConversationStore` owns canonical timeline state; `ProcessingStore` and attention/execution registries own their respective authoritative projections. It owns independent older/newer history cursors for an anchored slice and may retain at most two recently visited timelines exhausted in both directions so same-runtime navigation does not discard pages the user explicitly loaded; this retention is not persisted cache authority.
 - `PendingSteerProjection` owns the pending-steer lifecycle map, the request ids a stop already recovered, and the pending/delivered/cancelled/recovered projection of those rows onto the canonical timeline. It receives the store's timeline state, its selected session id, and its message-emit callback, so a lifecycle row can only project into, re-anchor in, or disappear from the owning conversation timeline.
+- `StopRecoveryProjection` owns the store's two stop-recovery broadcast channels: the durable Stop/restart outcome and its correlated acknowledgement answer. It only relays them (neither is a timeline row nor carries bytes) and closes both streams on dispose; the draft owner links grants and retires the recovery authority.
 - Cubits and widgets must not create parallel cache maps, cursors, drafts, processing sets, or recovery stores.
 - `SessionCubit.agentSessions` is a compatibility projection from the cache store, not a second owner.
 
@@ -36,7 +37,9 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - Stop-draft recovery removes matching pending-steer projections before offering recovered text to the draft owner, and the recovered request ids are retained by `PendingSteerProjection` so a late lifecycle replay cannot resurrect them.
 - Stop-draft recovery also clears the session queued-messages projection atomically, mirroring the daemon's queue cleanup during stop.
 - User-stop recovery requires the separately persisted owner token and acknowledgment only after draft persistence succeeds.
+- A recovery grant is linked to every row this client surfaced for that stop and that still exists when the answer arrives; a granted id that never surfaced, or whose row the user removed while the reply was in flight, is ignored and never revived, and the same atomic draft write retires the pending/owner/claim authority even when every granted row is gone. Grants, and the actor they were issued to, are replayed from the draft, so a restored file can be re-admitted after a client restart; a row without a grant is never admitted. The daemon only reserves a grant at admission, so a refused or lost turn is retried with the same grant instead of being permanently unusable.
 - Restart recovery requires an atomic claim; apply text only when `claimed_by` matches this client's claim id.
+- A draft with an unprojected Stop/restart recovery is known from its pending marker (a claim counts until its recovery is applied). The composer may only pause a resubmission that would re-admit a row it already admitted; the marker alone never blocks a fresh file, and an attempt that never left the Client clears its marker instead of leaving the draft paused.
 - A generic stopped event must not discard recoverable text.
 
 ## Canonical Identity

@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 
 /// Formats a draft attachment's size for the composer attachment rail.
@@ -44,3 +47,18 @@ DictationCubit? readDictationCubit(BuildContext context) {
   }
 }
 
+/// The composer's transport truth for a pre-admission refusal.
+///
+/// Mirrors the connection resolver the client registry uses. It is advisory:
+/// the send path keeps its authoritative gateway guard, so an unknown resolver
+/// allows the attachment and lets the real admission decide.
+bool composerIsLocalTransport(BuildContext context, DeviceConfig? agent) {
+  if (agent == null) return true;
+  try {
+    final coordinator = context.read<SessionCubit>().connectionCoordinator;
+    if (coordinator == null) return true;
+    return coordinator.resolve(agent).scope == ConnectionScope.local;
+  } on Object {
+    return true;
+  }
+}

@@ -756,23 +756,26 @@ class RunnerStreamCoordinator {
       } else {
         if (host.steerCoordinator.hasPendingSteers) {
           _settleProviderRequest();
-          host.steerCoordinator.markLastAssistantSupersededBySteer(
-            host.steerCallbacks,
-          );
-          host.steerCoordinator.appendPendingSteersAsUserMessages(
-            host.steerCallbacks,
-          );
-          onSteerContinuation?.call();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            continuation: continuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
-          return;
+          final delivered = host.steerCoordinator
+              .appendPendingSteersAsUserMessages(host.steerCallbacks);
+          // A refused attachment steer stays pending and must not supersede
+          // the answer that was just produced, nor recurse forever.
+          if (delivered > 0) {
+            host.steerCoordinator.markLastAssistantSupersededBySteer(
+              host.steerCallbacks,
+            );
+            onSteerContinuation?.call();
+            yield* streamNextResponse(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              continuation: continuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
+              streamReservationHolder: streamReservationHolder,
+            );
+            return;
+          }
         }
         if (assistantMessage.finishReason == LLMFinishReason.incomplete &&
             continuation.claimIncompleteContinuation()) {

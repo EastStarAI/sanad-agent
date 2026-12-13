@@ -17,9 +17,11 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:uuid/uuid.dart';
 
@@ -113,10 +115,16 @@ class ConversationCommands {
     String? model,
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments = const [],
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    void Function(List<String> attachmentIds)? onAdmittedAttachmentIds,
   }) async {
     if (!_gateway.isConnected) return null;
-    if (attachments.isEmpty) {
+    final wireAttachments = _wireAttachments(
+      attachments,
+      recoveredAttachments,
+    );
+    if (wireAttachments.isEmpty) {
       return sendMessage(
         message,
         sessionId: sessionId,
@@ -128,9 +136,23 @@ class ConversationCommands {
         intent: intent,
       );
     }
+    final recoveryActor = _requireSingleRecoveryActor(recoveredAttachments);
+    final expectedAttachmentCount =
+        attachments.length +
+        recoveredAttachments.where((row) => row.isRestorable).length;
     final requestId = generateConversationRequestId();
     final List<String> attachmentIds;
-    if (_gateway.isLocalTransport) {
+    // A recovery entry is metadata-only: the rows already live on the daemon,
+    // so the authenticated command envelope carries it on both transports.
+    // Hosted bytes still use the chunk relay, which cannot share one request
+    // id with a command admission, so mixing stays refused (fail closed).
+    final commandAdmission = _gateway.isLocalTransport || recoveryActor != null;
+    if (commandAdmission) {
+      if (!_gateway.isLocalTransport && attachments.isNotEmpty) {
+        throw const AttachmentAdmissionException(
+          'recovery_hosted_mixed_unsupported',
+        );
+      }
       final response = await _gateway.request(
         command: 'attachment.admit',
         requestId: requestId,
@@ -138,7 +160,9 @@ class ConversationCommands {
         payload: {
           'request_id': requestId,
           'session_id': sessionId,
-          'attachments': attachments,
+          'attachments': wireAttachments,
+          if (recoveryActor != null)
+            recoveryActor.actorKind!.wireField: recoveryActor.actorToken,
         },
       );
       final responsePayload = response?['payload'] is Map
@@ -148,8 +172,11 @@ class ConversationCommands {
       attachmentIds = rawIds is List
           ? rawIds.whereType<String>().where((id) => id.isNotEmpty).toList(growable: false)
           : const <String>[];
-      if (responsePayload['outcome'] != 'accepted') {
-        throw StateError('Attachment admission failed.');
+      final outcome = responsePayload['outcome']?.toString() ?? '';
+      if (outcome != 'accepted') {
+        throw AttachmentAdmissionException(
+          outcome.isEmpty ? 'admission_failed' : outcome,
+        );
       }
     } else {
       attachmentIds = await _gateway.admitHostedAttachments(
@@ -158,8 +185,17 @@ class ConversationCommands {
         attachments: attachments,
       );
     }
-    if (attachmentIds.length != attachments.length) {
-      throw StateError('Attachment admission failed.');
+    if (attachmentIds.length != expectedAttachmentCount) {
+      throw const AttachmentAdmissionException('attachment_count_mismatch');
+    }
+    // The count is the identity guarantee: the caller may now map each
+    // submitted file to the exact staged id the daemon returned.
+    onAdmittedAttachmentIds?.call(attachmentIds);
+    if (!_gateway.isConnected) {
+      // Admission only reserved the files; the turn never reached the daemon,
+      // so the grant stays re-usable. Refuse instead of returning a request id
+      // whose acceptance never comes, and the composer keeps the draft.
+      throw const AttachmentAdmissionException('attachment_turn_not_sent');
     }
 
     _conversationStore.beginOutgoingRequest(
@@ -183,6 +219,57 @@ class ConversationCommands {
       },
     );
     return requestId;
+  }
+
+  /// Builds the one ordered admission array: restored file groups first, in
+  /// their recovered order, then the composer's own byte files.
+  ///
+  /// A recovery entry is the daemon's existing recovery shape — the opaque
+  /// grant plus the attachment ids the user kept — so partial removal is a
+  /// smaller kept list, never a different protocol. A restored row without a
+  /// linked grant is refused here instead of being silently omitted.
+  List<Map<String, dynamic>> _wireAttachments(
+    List<Map<String, dynamic>> attachments,
+    List<RecoveredDraftAttachment> recoveredAttachments,
+  ) {
+    final restorable = recoveredAttachments
+        .where((row) => row.isRestorable)
+        .toList(growable: false)
+      ..sort((left, right) => left.order.compareTo(right.order));
+    if (recoveredAttachments.any((row) => !row.isRestorable)) {
+      throw const AttachmentAdmissionException('recovery_not_restored');
+    }
+    final groups = <String, List<String>>{};
+    for (final row in restorable) {
+      (groups[row.grantId] ??= <String>[]).add(row.attachmentId);
+    }
+    return [
+      for (final entry in groups.entries)
+        {
+          'recovery': {'grant_id': entry.key},
+          'attachment_ids': entry.value,
+        },
+      ...attachments,
+    ];
+  }
+
+  /// The actor a re-admission replays, or null when no file is being restored.
+  ///
+  /// One admission carries one authenticated actor, so a draft that mixes
+  /// grants from two differently acknowledged stops is refused locally rather
+  /// than silently admitting one group under the wrong actor.
+  RecoveredDraftAttachment? _requireSingleRecoveryActor(
+    List<RecoveredDraftAttachment> recoveredAttachments,
+  ) {
+    final restorable = recoveredAttachments.where((row) => row.isRestorable);
+    if (restorable.isEmpty) return null;
+    final first = restorable.first;
+    for (final row in restorable) {
+      if (row.actorToken != first.actorToken || row.actorKind != first.actorKind) {
+        throw const AttachmentAdmissionException('recovery_actor_conflict');
+      }
+    }
+    return first;
   }
 
   Future<void> steerMessage(

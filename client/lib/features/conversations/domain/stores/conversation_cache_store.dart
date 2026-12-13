@@ -6,7 +6,9 @@ import 'package:sanad_client/features/conversations/domain/models/device_convers
 import 'package:sanad_client/features/conversations/domain/models/device_sidebar_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/request_generation.dart';
+import 'package:sanad_client/features/conversations/domain/models/recovered_draft_attachment.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_recovery_ack_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/cache_generation_guard.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_draft_cache.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_section_cache.dart';
@@ -324,13 +326,44 @@ class ConversationCacheStore {
     String sessionId, {
     required String stopRequestId,
     required Iterable<String> texts,
+    Iterable<RecoveredDraftAttachment> attachments = const [],
   }) =>
       _draftCache.prependStopRecovery(
         deviceId,
         sessionId,
         stopRequestId: stopRequestId,
         texts: texts,
+        attachments: attachments,
       );
+
+  bool applyStopRecoveryGrants(
+    String deviceId,
+    String sessionId, {
+    required String stopRequestId,
+    required Iterable<RecoveryGrantAssignment> grants,
+    required String actorToken,
+    required RecoveredAttachmentActor actorKind,
+  }) =>
+      _draftCache.applyStopRecoveryGrants(
+        deviceId,
+        sessionId,
+        stopRequestId: stopRequestId,
+        grants: grants,
+        actorToken: actorToken,
+        actorKind: actorKind,
+      );
+
+  bool clearStopRecoveryAuthority(
+    String deviceId,
+    String sessionId,
+    String stopRequestId,
+  ) => _draftCache.clearStopRecoveryAuthority(deviceId, sessionId, stopRequestId);
+
+  bool removeRecoveredAttachment(
+    String deviceId,
+    String sessionId,
+    String attachmentId,
+  ) => _draftCache.removeRecoveredAttachment(deviceId, sessionId, attachmentId);
 
   void markStopRecoveryPending(
     String deviceId,

@@ -120,6 +120,7 @@ class ConversationInputComposer extends StatelessWidget {
               const SizedBox(height: 10),
             ],
             ComposerPasteCapture(
+              isLocalTransport: composerIsLocalTransport(context, agentSlice.activeAgent),
               chatController: chatController,
               chatFocusNode: chatFocusNode,
               agentSlice: agentSlice,
@@ -142,6 +143,7 @@ class ConversationInputComposer extends StatelessWidget {
                 sessionId: sessionId,
                 onConfirmFullAccess: onConfirmFullAccess,
                 supportsKeyboardSlashNavigation: supportsKeyboardSlashNavigation,
+                isLocalTransport: composerIsLocalTransport(context, agentSlice.activeAgent),
                 slashState: slashState,
                 context: context,
                 agentSelectorKey: agentSelectorKey,

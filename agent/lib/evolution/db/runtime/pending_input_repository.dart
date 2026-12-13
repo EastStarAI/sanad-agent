@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../../models/pending_steer_record.dart';
 import '../../models/stop_recovery_outcome.dart';
+import '../../attachments/attachment_recovery_grant.dart';
+import '../../attachments/recovery_attachments.dart';
 import '../agent_state_database.dart';
 
 class PendingInputRepository {
@@ -36,6 +38,13 @@ class PendingInputRepository {
           receivedAt.toUtc().toIso8601String(),
           DateTime.now().toUtc().toIso8601String(),
         ],
+      );
+      // The durable pending row is the acceptance point of this request id:
+      // only now may a recovery grant that was reserved by admission be spent.
+      consumeRecoveryReservations(
+        tx,
+        sessionId: sessionId,
+        requestId: requestId,
       );
       return find(sessionId, requestId, transaction: tx)!;
     }
@@ -254,6 +263,11 @@ class PendingInputRepository {
         source: 'pending_steer',
         text: record.text,
         receivedAt: record.receivedAt,
+        attachments: recoveryAttachmentsForAdmission(
+          transaction.db,
+          sessionId: record.sessionId,
+          admissionId: record.requestId,
+        ),
       ).toJson(),
     );
     transaction.db.execute(
@@ -392,24 +406,71 @@ class PendingInputRepository {
     String stopRequestId, {
     String? claimantId,
     String? recoveryOwnerToken,
+  }) =>
+      acknowledgeStopOutcomeWithGrants(
+        sessionId,
+        stopRequestId,
+        claimantId: claimantId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      ).acknowledged;
+
+  /// Acknowledges once and returns the grants minted for this exact actor.
+  ///
+  /// A repeated acknowledgement returns the same grants instead of minting new
+  /// ones, so a lost response is recoverable by replay. A different actor never
+  /// reaches this point: the existing claimed-by comparison fails first.
+  ({bool acknowledged, List<RecoveryGrantDelivery> grants})
+  acknowledgeStopOutcomeWithGrants(
+    String sessionId,
+    String stopRequestId, {
+    String? claimantId,
+    String? recoveryOwnerToken,
   }) {
-    return _state.transaction((tx) {
+    return _state.transaction<
+      ({bool acknowledged, List<RecoveryGrantDelivery> grants})
+    >((tx) {
       final current = findStopOutcome(stopRequestId, transaction: tx);
-      if (current == null || current.sessionId != sessionId) return false;
+      if (current == null || current.sessionId != sessionId) {
+        return (acknowledged: false, grants: const []);
+      }
       final presentedOwner = current.recoveryReason == 'user_stop'
           ? recoveryOwnerToken
           : claimantId;
       if (current.claimedBy == null || current.claimedBy != presentedOwner) {
-        return false;
+        return (acknowledged: false, grants: const []);
       }
-      if (current.isAcknowledged) return true;
+      if (current.isAcknowledged) {
+        return (
+          acknowledged: true,
+          grants: recoveryGrantsForOutcome(
+            tx,
+            sessionId: sessionId,
+            stopRequestId: stopRequestId,
+            actorId: presentedOwner!,
+          ),
+        );
+      }
       tx.db.execute(
         '''UPDATE session_stop_recovery_outcomes
            SET acknowledged_at = ?, items_json = '[]'
            WHERE session_id = ? AND stop_request_id = ? AND acknowledged_at IS NULL''',
         [DateTime.now().toUtc().toIso8601String(), sessionId, stopRequestId],
       );
-      return tx.db.updatedRows == 1;
+      if (tx.db.updatedRows != 1) {
+        return (acknowledged: false, grants: const []);
+      }
+      // Insert after the wipe succeeded and inside the same transaction: the
+      // grant is the only surviving proof of what this actor was surfaced.
+      return (
+        acknowledged: true,
+        grants: createRecoveryGrants(
+          tx,
+          sessionId: sessionId,
+          stopRequestId: stopRequestId,
+          actorId: presentedOwner!,
+          items: current.items,
+        ),
+      );
     });
   }
 
@@ -449,6 +510,11 @@ class PendingInputRepository {
                   source: 'pending_steer',
                   text: record.text,
                   receivedAt: record.receivedAt,
+                  attachments: recoveryAttachmentsForAdmission(
+                    tx.db,
+                    sessionId: sessionId,
+                    admissionId: record.requestId,
+                  ),
                 ),
               )
               .toList(),
