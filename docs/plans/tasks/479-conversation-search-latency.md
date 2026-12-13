@@ -289,8 +289,8 @@ The operator's real-snapshot run has since produced the write verdict and the
 preparation-window correctness parity recorded below. The matched partial-arm
 timing was not taken, so the operator benchmark evidence remains incomplete and
 gate 7 remains a known failure the owner accepted rather than a gate that
-passed. The independent reviewer's re-check in their own session is still
-outstanding.
+passed. An independent reviewer's re-check in its own session has since completed and
+accepted this record with the wording fixes below applied.
 
 ## Write-gate correction (benchmark only)
 
@@ -344,10 +344,11 @@ comparable pre-479 funnel, under production WAL, with 50 writes per arm:
 That overhead is far above the unchanged 10 % ceiling, so gate 7 fails exactly
 as written.
 
-What this record does not establish: one host, one snapshot, and a synthetic
-upper-bound pre-479 comparator, not an instrumented live writer; the reviewer
-also notes that the shipped `persist` self-wraps each write, so the candidate
-arm is an upper bound of its own. No figure here is a first-run latency curve,
+What this record does not establish: one host, one snapshot, and a pinned
+pre-479 comparator rather than an instrumented live writer. That comparator can
+only be cheaper than the real pre-479 funnel, so the measured write regression
+is an upper bound; the reviewer also notes that the shipped `persist` self-wraps
+each write, so the candidate arm is an upper bound of its own. No figure here is a first-run latency curve,
 no live UI measurement was taken, and no read gate is affected: the write
 correction and this exception stay inside the benchmark and its runbook.
 
@@ -356,10 +357,13 @@ correction and this exception stay inside the benchmark and its runbook.
 On the same real copy, correctness during the preparation window was measured
 with 10 terms, one sample each, with 1250 of 1275 sessions unprojected: the
 ordered hit digest and the ordered page digest both equal the baseline's. That
-is parity while the projection is still being built, not a timing.
+is the gate-8 exactness leg (gates 4 and 5 parity) while the projection is still
+being built, not a timing; it does not make gates 4 and 5 green for a copy that
+is still partly projected.
 
-The matched 10×10 partial-arm timing was **not** measured, so gate 8's cost
-comparison stays `not_measured`: neither a pass nor a failure. The owner already
-accepted that this one-time preparation may exceed the Client's existing
-deadline (gate 8b), and that acceptance relaxes no timeout, boot step, or
-answer.
+No matched partial-arm artifacts were retained, so gate 8 reports `not_measured`
+for its cost comparison: neither a pass nor a failure. The one-sample partial run
+above is a parity witness only and cannot stand in for the matched 10×10
+affordability leg. The owner already accepted that this one-time preparation may
+exceed the Client's existing deadline (gate 8b), and that acceptance relaxes no
+timeout, boot step, or answer.

@@ -244,13 +244,18 @@ applicable.
 Measured on the real offline copy, on the comparable pre-479 funnel, with
 production WAL and 50 writes per arm: message insert p95 0.234 ms -> 0.552 ms,
 i.e. +0.318 ms per message (about 0.64 ms per two-row turn), against a steady
-search p95 that moved 9182.183 ms -> 55.408 ms on the same copy. No timeout,
-boot step, or Client UX change accompanies it.
+search p95 that moved 9182.183 ms -> 55.408 ms on the same copy. The larger
+12.482 s and 12.367 s figures in the projection's technical doc come from a
+different copy and sampling, and the pinned-statement baseline measured here is
+the one the gates score against. No timeout, boot step, or Client UX change
+accompanies it.
 
-Limits of that figure: one host, one snapshot, a synthetic upper-bound pre-479
-comparator, and the reviewer's note that the shipped `persist` self-wraps each
-write. It is not a first-run latency curve, it carries no live UI evidence, and
-it licenses no read-gate claim.
+Limits of that figure: one host, one snapshot, and a pinned pre-479 comparator
+rather than an instrumented live writer — that comparator can only be cheaper
+than the real funnel, so the measured write regression is an upper bound — plus
+the reviewer's note that the shipped `persist` self-wraps each write. It is not
+a first-run latency curve, it carries no live UI evidence, and it licenses no
+read-gate claim.
 
 ### Read-path witnesses
 
@@ -390,13 +395,16 @@ cost", never as the product's steady-state latency.
 
 On the real copy, correctness during the preparation window was measured with 10
 terms, one sample each, and 1250 of 1275 sessions unprojected: the ordered hit
-digest and the ordered page digest both equal the baseline's. That is gates 4
-and 5 parity for a database that is still being projected, and it is not a
-timing.
+digest and the ordered page digest both equal the baseline's. That is the
+gate-8 exactness leg (gates 4 and 5 parity) for a database that is still being
+projected, and it is not a timing; it does not turn gates 4 and 5 green for the
+copy as a whole, which stays partly projected.
 
-The matched 10×10 partial-arm timing was **not** measured, so gate 8's cost
-comparison stays `not_measured` — neither a pass nor a failure — and the
-operator evidence attached to the plan remains incomplete. Gate 7 separately
+No matched partial-arm artifacts were retained, so gate 8 reports `not_measured`
+for its cost comparison — neither a pass nor a failure — and the operator
+evidence attached to the plan remains incomplete. The one-sample partial run
+above is a parity witness only and cannot stand in for the matched 10×10
+affordability leg. Gate 7 separately
 fails and is recorded as the owner-accepted exception above; the verdict as a
 whole is unchanged and is not a pass.
 
