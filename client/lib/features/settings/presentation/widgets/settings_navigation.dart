@@ -13,8 +13,7 @@ enum SettingsDestination {
   sessionsDevices,
   overview,
   providers,
-  mcp,
-  skills,
+  capabilities,
   privacySecurity,
   workspace,
 }
@@ -127,8 +126,12 @@ class SettingsNavigation extends StatelessWidget {
             for (final item in [
               (SettingsDestination.overview, Icons.dashboard_outlined, AppLocalizations.of(context)!.overview, 'overview'),
               (SettingsDestination.providers, Icons.hub_outlined, AppLocalizations.of(context)!.providers, 'providers'),
-              (SettingsDestination.mcp, Icons.dns_outlined, AppLocalizations.of(context)!.mcpServers, 'mcp_servers'),
-              (SettingsDestination.skills, Icons.auto_awesome_outlined, AppLocalizations.of(context)!.skills, 'skills'),
+              (
+                SettingsDestination.capabilities,
+                Icons.extension_outlined,
+                AppLocalizations.of(context)!.capabilities,
+                'capabilities',
+              ),
             ])
               Padding(
                 padding: const EdgeInsets.only(left: 0),

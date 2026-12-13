@@ -16,7 +16,7 @@ Settings is the single place to manage the Sanad client, account, installed agen
 
 The primary Settings navigation contains Profile, General, and **Sessions & Devices**, followed by devices. Sessions & Devices is account-scoped: Client Sessions shows the current Client marker, normalized platform/app details, a privacy-safe stable short reference that matches Agent lifecycle logs, authoritative `Online` or `Offline` status, independent Last active time, and confirmed revoke. A presence-registry outage is shown as `Status unavailable` while retaining the last snapshot; it is never presented as Offline. Connected Agents reuses the existing device inventory, opens the selected device's Overview, and offers account revoke only for an account-backed device. Per-row operations are single-flight, and unknown outcomes refresh rather than claiming success. A confirmed revoke of the current Client completes the normal logout flow.
 
-The remaining device navigation follows these rules. On desktop, the current local device is pinned first; remaining devices are oldest-to-newest. On desktop, the current local device is pinned first; remaining devices are oldest-to-newest. Web and mobile show the complete device list oldest-to-newest. Selecting a device reveals Overview, Providers, MCP Servers, Skills, and its Workspaces. Up to six workspaces are visible initially; Show all and Show less expand or collapse the remainder.
+The remaining device navigation follows these rules. On desktop, the current local device is pinned first; remaining devices are oldest-to-newest. On desktop, the current local device is pinned first; remaining devices are oldest-to-newest. Web and mobile show the complete device list oldest-to-newest. Selecting a device reveals Overview, Providers, Capabilities, and its Workspaces. Up to six workspaces are visible initially; Show all and Show less expand or collapse the remainder.
 
 Selecting a device changes only the Settings inspection target. The conversation device changes only through Set as active in Overview.
 
@@ -34,7 +34,7 @@ The selected font applies to every text surface in the Client: conversation cont
 
 ## Privacy & Security
 
-Selecting a device reveals Overview, Providers, MCP Servers, Skills, **Privacy & Security**, and its Workspaces. Privacy & Security currently contains **Secrets** (Task 140).
+Selecting a device reveals Overview, Providers, Capabilities, **Privacy & Security**, and its Workspaces. Privacy & Security currently contains **Secrets** (Task 140).
 
 Secrets lists the device's own user secrets: the ones the Agent stores in its local vault, keyed by environment variable name. Provider credentials and MCP credentials never appear here; they keep their own screens.
 
@@ -46,11 +46,23 @@ Secrets lists the device's own user secrets: the ones the Agent stores in its lo
 - A device that is not online shows an Unavailable banner, disables every action, and never presents the previous list as current; it reads again when the device comes back. A failed read or mutation is reported as a typed reason plus Retry, never as raw Agent text.
 - The page states only what is stored and that values are write-only. It does not restate the Full Access prompt rule, which is unchanged.
 
-A secret lives in one device's Home vault, so this destination is device-scoped like Providers and Skills. The screen speaks only the shared device-command protocol, so its behavior does not depend on whether the device is reached locally or through the cloud. Any other Client on the same device refreshes its list after a change instead of showing a stale row.
+A secret lives in one device's Home vault, so this destination is device-scoped like Providers and Capabilities. The screen speaks only the shared device-command protocol, so its behavior does not depend on whether the device is reached locally or through the cloud. Any other Client on the same device refreshes its list after a change instead of showing a stale row.
+
+## Capabilities
+
+Capabilities is one device-scoped page with three tabs. It replaces the separate MCP Servers and Skills destinations, so each of those settings now has exactly one entry.
+
+- **Skills** renders the existing device skills list unchanged: user-level skills discovered by the agent, with origin and active or shadowed state. It keeps its own read, and it is the tab the page opens on.
+- **Connectors** renders the existing connector management surface unchanged: the card-first server list, scope segments, transport filter, typed add and edit form, import with preview, and one-server Advanced JSON. It keeps its own drafts, connection probes, and OAuth polling. The connector directory arrives in a later change; the custom-server configuration stays reachable inside this tab.
+- **Tools** lists the tool groups this device already supports: one group per connector with the enable state that connector owns, and the core groups the runtime contributes. Connector groups are presented read-only here because the single writable control for a connector stays in the Connectors tab; a group's detail names that tab and offers a shortcut to it. Core groups are marked view-only until group switches land, so this surface never implies a control it does not have.
+
+The tab selection is not persisted across launches. A removed destination keeps working: `?section=mcp`, `?section=skills`, and `?section=tools` open Capabilities on the tab that owns that content, `?section=capabilities&tab=<tab>` opens a named tab, and the legacy `/settings/mcp/*` routes redirect to the Connectors tab instead of rendering a second entry.
+
+On compact widths the tab strip scrolls horizontally and a tool-group detail is pushed as its own page. A wide layout shows that detail in a side pane beside the group list; no list-detail pair is rendered side by side on a compact window.
 
 ## Scope presentation
 
-- Device MCP lists and edits only device-level servers.
+- Device Connectors lists and edits only device-level servers.
 - Device Skills lists only user-level skills discovered by the agent.
 - Workspace MCP shows Device and Workspace origins. A same-name workspace definition is effective and the inherited device definition is identified as overridden.
 - MCP management is card-first: each server presents enabled, connection, authentication, tools, transport, and origin independently. Add and Edit share a typed Remote/Local form with structured arguments, environment variables, headers, configured-secret replacement, real daemon testing, and tool review.

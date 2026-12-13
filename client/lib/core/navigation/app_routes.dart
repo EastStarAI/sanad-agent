@@ -36,7 +36,12 @@ class AppRoutes {
   // ── Settings ──────────────────────────────────────────────────────────────
 
   static const settings = '/settings';
+
+  /// Legacy MCP deep link. It redirects to the capabilities page, because MCP
+  /// configuration is reached through the Connectors tab.
   static const stdioMcpSettings = '/settings/mcp/stdio';
+
+  /// Legacy MCP deep link. It redirects to the capabilities page.
   static const mcpServers = '/settings/mcp/servers';
   static const addMcpServer = '/settings/mcp/servers/add';
 
