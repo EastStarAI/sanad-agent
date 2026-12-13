@@ -1,0 +1,416 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
+import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
+import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/settings/data/device_skills_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_navigation.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_page.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:toastification/toastification.dart';
+
+import '../../mocks/mock_socket_service.dart';
+
+/// Task 546d — one capabilities page with Skills, Connectors, and Tools.
+void main() {
+  late FakeSanadSocketService cloudSocket;
+  late FakeSanadSocketService localSocket;
+  late DeviceConnectionCoordinator coordinator;
+  late _StubMcpClient mcpClient;
+  late _StubSkillsClient skillsClient;
+  late DeviceConfig device;
+
+  setUp(() async {
+    await getIt.reset();
+    getIt.registerSingleton<WorkspaceToolRuntimeContext>(WorkspaceToolRuntimeContext());
+    cloudSocket = FakeSanadSocketService();
+    localSocket = FakeSanadSocketService()..setConnected(true);
+    coordinator = DeviceConnectionCoordinator(
+      cloudSocketService: cloudSocket,
+      localSocketService: localSocket,
+      currentDeviceId: 'device-1',
+    );
+    device = DeviceConfig(
+      id: 'agent-1',
+      name: 'Test device',
+      hardwareId: 'device-1',
+      isOnline: true,
+    );
+    mcpClient = _StubMcpClient(coordinator);
+    getIt.registerSingleton<McpRuntimeClient>(mcpClient);
+    skillsClient = _StubSkillsClient(
+      coordinator,
+      const [
+        DeviceSkillEntry(
+          name: 'release-notes',
+          origin: 'device',
+          active: true,
+          description: 'Drafts release notes.',
+        ),
+      ],
+    );
+    getIt.registerSingleton<DeviceSkillsClient>(skillsClient);
+  });
+
+  tearDown(() async {
+    await getIt.reset();
+    coordinator.dispose();
+    cloudSocket.dispose();
+    localSocket.dispose();
+  });
+
+  group('removed destinations resolve to the capabilities page', () {
+    test('a legacy section token opens the tab that owns its content', () {
+      expect(resolveCapabilityTab(section: 'mcp'), CapabilityTab.connectors);
+      expect(resolveCapabilityTab(section: 'connectors'), CapabilityTab.connectors);
+      expect(resolveCapabilityTab(section: 'skills'), CapabilityTab.skills);
+      expect(resolveCapabilityTab(section: 'tools'), CapabilityTab.tools);
+      expect(resolveCapabilityTab(section: 'capabilities'), CapabilityTab.skills);
+      expect(
+        resolveCapabilityTab(section: 'capabilities', tab: 'tools'),
+        CapabilityTab.tools,
+      );
+      expect(resolveCapabilityTab(section: 'providers'), isNull);
+      expect(resolveCapabilityTab(section: null), isNull);
+    });
+
+    test('the capability destinations no longer exist', () {
+      final names = SettingsDestination.values.map((value) => value.name);
+      expect(names, contains('capabilities'));
+      expect(names, isNot(contains('mcp')));
+      expect(names, isNot(contains('skills')));
+    });
+  });
+
+  group('device navigation', () {
+    testWidgets('holds exactly one capabilities entry and no removed entry', (tester) async {
+      tester.view.physicalSize = const Size(420, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final selected = <SettingsDestination>[];
+      await tester.pumpWidget(
+        _localized(
+          SettingsNavigation(
+            devices: const <DeviceConfig>[],
+            activeDeviceId: device.id,
+            selectedDevice: device,
+            selectedDestination: SettingsDestination.capabilities,
+            workspaces: const [],
+            selectedWorkspaceId: null,
+            showAllWorkspaces: false,
+            onSelectPersonal: (_) {},
+            onSelectDevice: (_) {},
+            onSelectDeviceSection: selected.add,
+            onSelectWorkspace: (_) {},
+            onToggleWorkspaces: () {},
+          ),
+        ),
+      );
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.byKey(const Key('nav_tile_capabilities')), findsOneWidget);
+      expect(find.text(l10n.capabilities), findsOneWidget);
+      // The removed destinations keep no navigation entry of their own, so no
+      // setting is reachable through two entries.
+      expect(find.byKey(const Key('nav_tile_mcp_servers')), findsNothing);
+      expect(find.byKey(const Key('nav_tile_mcp')), findsNothing);
+      expect(find.byKey(const Key('nav_tile_skills')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('nav_tile_capabilities')));
+      expect(selected, [SettingsDestination.capabilities]);
+    });
+  });
+
+  group('capabilities page', () {
+    testWidgets('hosts the three tabs and each renders its existing content', (tester) async {
+      await _pumpPage(tester);
+
+      expect(find.byKey(const Key('capabilities_tab_skills')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tab_connectors')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tab_tools')), findsOneWidget);
+
+      // Skills opens first and renders the unchanged skills content.
+      expect(find.text('release-notes'), findsOneWidget);
+      expect(find.byKey(const Key('add-mcp-server')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('capabilities_tab_connectors')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
+      expect(find.text('demo-server'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('capabilities_tab_tools')));
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('capabilities_tool_group_core:computer_use')), findsOneWidget);
+    });
+
+    testWidgets('opens on the tab a removed destination owned', (tester) async {
+      await _pumpPage(tester, initialTab: CapabilityTab.connectors);
+
+      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
+      expect(find.text('release-notes'), findsNothing);
+    });
+
+    testWidgets('renders view-only core groups and the connector enable state', (tester) async {
+      await _pumpPage(tester, initialTab: CapabilityTab.tools);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.capabilitiesToolGroupsConnectors), findsOneWidget);
+      expect(find.text(l10n.capabilitiesToolGroupsCore), findsOneWidget);
+      // The connector mirrors the enable state its connector owns; the single
+      // writable control stays in the Connectors tab.
+      expect(find.text(l10n.capabilitiesToolGroupEnabled), findsWidgets);
+      expect(find.text(l10n.capabilitiesToolGroupViewOnly), findsWidgets);
+      expect(find.byType(Switch), findsNothing);
+    });
+
+    testWidgets('compact strip scrolls and pushes the group detail', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(700, 1200),
+      );
+
+      final strip = tester.widget<TabBar>(find.byKey(const Key('capabilities_tab_strip')));
+      expect(strip.isScrollable, isTrue, reason: 'a compact strip scrolls horizontally');
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_connector:demo-server')));
+      await _pumpFrames(tester);
+
+      // Detail is pushed as its own page instead of sitting beside the list: it
+      // carries its own route chrome, which the side pane never has.
+      expect(find.byKey(const Key('capabilities_tool_group_detail')), findsOneWidget);
+      expect(find.byType(BackButton), findsOneWidget);
+
+      // The pushed detail leaves through its own back action.
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('capabilities_tool_group_detail')), findsNothing);
+      expect(find.byType(BackButton), findsNothing);
+      expect(find.byKey(const Key('capabilities_tool_groups')), findsOneWidget);
+    });
+
+    testWidgets('wide layout renders the group detail beside the list', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      final strip = tester.widget<TabBar>(find.byKey(const Key('capabilities_tab_strip')));
+      expect(strip.isScrollable, isFalse);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.capabilitiesToolGroupSelectHint), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_core:files')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('capabilities_tool_group_detail')), findsOneWidget);
+      // The list stays mounted next to the detail pane, and the pane is not a
+      // pushed page.
+      expect(find.byKey(const Key('capabilities_tool_groups')), findsOneWidget);
+      expect(find.byType(BackButton), findsNothing);
+      expect(find.byKey(const Key('capabilities_tool_group_view_only')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_open_connectors_btn')), findsNothing);
+    });
+
+    testWidgets('the connector detail hands off to the Connectors tab', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_connector:demo-server')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('capabilities_open_connectors_btn')));
+      await _pumpFrames(tester);
+
+      // One writable control per setting: the group detail forwards to the tab
+      // that owns connector enablement instead of toggling it.
+      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
+    });
+  });
+
+  group('tools tab device scope', () {
+    testWidgets('an offline device reads nothing and a reconnected one refreshes', (tester) async {
+      final offline = DeviceConfig(
+        id: 'agent-1',
+        name: 'Test device',
+        hardwareId: 'device-1',
+        isOnline: false,
+      );
+
+      await _pumpToolsTab(tester, offline);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.capabilitiesToolsOffline), findsOneWidget);
+      expect(mcpClient.listServersCalls, 0);
+
+      await _pumpToolsTab(tester, offline.copyWith(isOnline: true));
+
+      expect(mcpClient.listServersCalls, 1);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+        findsOneWidget,
+      );
+    });
+  });
+}
+
+Widget _localized(Widget child) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: const [Locale('en'), Locale('ar')],
+  home: Scaffold(body: child),
+);
+
+Future<void> _pumpPage(
+  WidgetTester tester, {
+  CapabilityTab initialTab = CapabilityTab.skills,
+  Size size = const Size(1200, 1200),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  final device = DeviceConfig(
+    id: 'agent-1',
+    name: 'Test device',
+    hardwareId: 'device-1',
+    isOnline: true,
+  );
+  await tester.pumpWidget(
+    Provider<McpRuntimeClient>.value(
+      value: getIt<McpRuntimeClient>(),
+      child: ToastificationWrapper(
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: CapabilitiesPage(device: device, initialTab: initialTab),
+          ),
+        ),
+      ),
+    ),
+  );
+  await _pumpFrames(tester);
+}
+
+Future<void> _pumpFrames(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _pumpToolsTab(WidgetTester tester, DeviceConfig device) async {
+  tester.view.physicalSize = const Size(1200, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    Provider<McpRuntimeClient>.value(
+      value: getIt<McpRuntimeClient>(),
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en'), Locale('ar')],
+        home: Scaffold(
+          body: CapabilityToolsTab(device: device, compact: false),
+        ),
+      ),
+    ),
+  );
+  await _pumpFrames(tester);
+}
+
+/// A daemon snapshot with one enabled connector.
+McpRuntimeSnapshot _snapshot() => McpRuntimeSnapshot.fromJson({
+  'workspace_id': null,
+  'global': {
+    'scope': 'global',
+    'document': {
+      'mcpServers': {
+        'demo-server': {'url': 'https://example.test/mcp'},
+      },
+    },
+    'servers': [
+      {
+        'name': 'demo-server',
+        'source': 'global',
+        'config': {
+          'name': 'demo-server',
+          'url': 'https://example.test/mcp',
+          'transport': 'streamableHttp',
+        },
+      },
+    ],
+  },
+  'workspace': const {'scope': 'workspace', 'document': {'mcpServers': {}}, 'servers': []},
+  'effective': {
+    'scope': 'effective',
+    'document': {'mcpServers': <String, dynamic>{}},
+    'servers': [
+      {
+        'name': 'demo-server',
+        'source': 'global',
+        'config': {
+          'name': 'demo-server',
+          'url': 'https://example.test/mcp',
+          'transport': 'streamableHttp',
+        },
+      },
+    ],
+  },
+});
+
+class _StubMcpClient extends McpRuntimeClient {
+  _StubMcpClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  int listServersCalls = 0;
+
+  @override
+  Future<McpRuntimeSnapshot> listServers({DeviceConfig? device, String? workspaceId}) async {
+    listServersCalls++;
+    return _snapshot();
+  }
+
+  @override
+  Future<McpServerInspection> inspectServer({
+    DeviceConfig? device,
+    required String serverName,
+    McpConfigScope scope = McpConfigScope.effective,
+    String? workspaceId,
+    McpServerConfig? draft,
+    Map<String, dynamic> secrets = const {},
+  }) async => McpServerInspection(
+    name: serverName,
+    success: true,
+    tools: const [],
+    scope: scope,
+    workspaceId: workspaceId,
+  );
+}
+
+class _StubSkillsClient extends DeviceSkillsClient {
+  _StubSkillsClient(DeviceConnectionCoordinator coordinator, this.entries)
+    : super(DeviceCommandClient(connectionCoordinator: coordinator));
+
+  final List<DeviceSkillEntry> entries;
+
+  @override
+  Future<List<DeviceSkillEntry>> list(DeviceConfig device, {String? workspaceId}) async => entries;
+}

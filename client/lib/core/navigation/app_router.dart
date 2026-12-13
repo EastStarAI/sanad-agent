@@ -181,10 +181,14 @@ class AppRouter {
         ),
         GoRoute(
           path: AppRoutes.stdioMcpSettings,
+          // A legacy deep link to the removed MCP destination opens the
+          // capabilities page on its Connectors tab instead of a second entry.
+          redirect: (context, state) => _legacyCapabilitiesLocation('connectors'),
           builder: builders.stdioMcpSettingsBuilder ?? (context, state) => const McpServerManagementScreen(),
         ),
         GoRoute(
           path: AppRoutes.mcpServers,
+          redirect: (context, state) => _legacyCapabilitiesLocation('connectors'),
           builder: builders.mcpServersBuilder ?? (context, state) => const McpServerManagementScreen(),
         ),
         GoRoute(
@@ -512,6 +516,15 @@ class AppRouter {
         deviceId: state.pathParameters['deviceId'] ?? '',
         scheduleId: state.pathParameters['scheduleId'] ?? '',
       );
+
+  /// The capabilities location that owns a removed Settings destination.
+  ///
+  /// Kept as one owner so every legacy deep link lands on the same page and
+  /// tab instead of reopening a destination that no longer exists.
+  static String _legacyCapabilitiesLocation(String tab) => Uri(
+    path: AppRoutes.settings,
+    queryParameters: {'section': 'capabilities', 'tab': tab},
+  ).toString();
 
   /// A device-scoped route that is not the conversation surface itself.
   static Page<void> _buildPlainPage(

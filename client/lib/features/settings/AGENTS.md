@@ -25,6 +25,7 @@ This contract applies to `client/lib/features/settings/`.
   conversation rows.
 - Settings mutation failures use the project `ToastUtils` surface with the actionable daemon-provided reason; do not use `SnackBar` or replace known reasons with generic copy.
 - Keep `/agents` as a redirect to the selected device Overview; do not recreate a separate Manage Devices surface.
+- One capabilities destination owns Skills, Connectors, and Tools. `SettingsDestination.capabilities` is the only navigation entry for that content, and the Skills and connector-management destinations no longer exist as entries of their own. Their old `?section=mcp`, `?section=skills`, and `?section=tools` tokens stay supported as aliases resolved by `resolveCapabilityTab`, so a removed destination still opens the capabilities page on the tab that owns its content instead of a second entry or a dead link. `/settings/mcp/stdio` and `/settings/mcp/servers` redirect to the Connectors tab.
 - Keep workspace destinations in primary Settings navigation. Show a bounded initial set with Show all / Show less rather than another navigation hierarchy.
 
 ## Workspace Security
@@ -76,8 +77,11 @@ This contract applies to `client/lib/features/settings/`.
 
 ## Presentation Layout
 - Settings pages are one library each under `client/lib/features/settings/presentation/widgets/settings_pages/`; `settings_screen.dart` composes them and owns destination selection.
+- `capabilities_page.dart` owns the capabilities shell (page title, the `CapabilityTab` vocabulary, the tab strip, and the tab children) and is the only place that decides whether the layout is compact. `SkillsPage` and `McpServerManagementScreen` keep their own reads, drafts, and polling; the page passes them a device and nothing else. The tab selection is not persisted across launches: the page opens on Skills unless a route names another tab.
+- `capabilities_tools_tab.dart` owns the Tools tab projection. A connector group mirrors the enable state its connector owns and never offers a second writable control; core groups come from a declared list that task 546f replaces with daemon-derived groups, and they are marked view-only until then. The tab reads the connector snapshot once per mounted device from its own lifecycle.
+- `SettingsLayout.isCompact` in `settings_widgets.dart` is the one compact breakpoint owner. On compact widths the capabilities tab strip scrolls horizontally and a tool-group detail is pushed as its own page; a wide layout renders that detail in a side pane beside the group list.
 - Shared page chrome (`PageFrame`, `SettingsCard`) stays in `client/lib/features/settings/presentation/widgets/settings_widgets.dart`; a page keeps its own private helpers in its own file.
-- Cross-page embedding that already existed stays explicit: `workspace_page.dart` renders the Skills page and the embedded MCP screen rather than duplicating them.
+- Cross-page embedding that already existed stays explicit: `workspace_page.dart` renders the Skills page and the embedded MCP screen rather than duplicating them, and `capabilities_page.dart` hosts the same two surfaces as tabs.
 - The desktop update-check copy pinned by `client/test/tool/settings_update_contract_test.dart` lives in `settings_pages/general_page.dart`.
 
 ## Client-Owned Preferences

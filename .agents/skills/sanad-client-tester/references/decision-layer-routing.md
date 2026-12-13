@@ -99,7 +99,7 @@ precedence, and `unknown` rather than a guess.
 | `model_picker` | `model_picker_search_input`, `model_picker_close_btn`, `model_option_*`, `recent_model_option_*` | `list`, `filtered` |
 | `composer_popup` | `composer_permission_mode_*`, `thinking_mode_option_*`, `sidebar_device_item_*` | `permission_mode`, `thinking_mode`, `device_switcher` |
 | `conversation_search` | `conversation_search_field`, `conversation_search_result:*` | `empty`, `results` |
-| `settings` | `settings_back_to_conversations_btn`, `nav_tile_*`, `nav_device_*`, `nav_workspace_*` | page slug: `general`, `providers`, `mcp_servers`, `skills`, `overview`, `workspace`, `profile`, `device`, `navigation` |
+| `settings` | `settings_back_to_conversations_btn`, `nav_tile_*`, `nav_device_*`, `nav_workspace_*`, `capabilities_tab_*` | page slug: `general`, `providers`, `capabilities`, `overview`, `workspace`, `profile`, `device`, `navigation` |
 | `conversation_running` | `stop_message_btn` | — |
 | `conversation_idle` | `chat_input`, `send_message_btn` | — |
 | `unknown` | none of the above | — |

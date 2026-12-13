@@ -128,7 +128,44 @@
   "devicesLoading": "Loading devices…",
   "deviceSettings": "{device} Settings",
   "overview": "Overview",
-  "mcpServers": "MCP Servers",
+  "capabilities": "Capabilities",
+  "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
+  "@capabilitiesSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesTabConnectors": "Connectors",
+  "capabilitiesTabTools": "Tools",
+  "capabilitiesToolsSubtitle": "Tool groups available on {device}.",
+  "@capabilitiesToolsSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsConnectors": "Connector groups",
+  "capabilitiesToolGroupsCore": "Core groups",
+  "capabilitiesToolGroupConnector": "Connector",
+  "capabilitiesToolGroupCore": "Core",
+  "capabilitiesToolGroupEnabled": "Enabled",
+  "capabilitiesToolGroupDisabled": "Disabled",
+  "capabilitiesToolGroupViewOnly": "View only",
+  "capabilitiesToolGroupConnectorNote": "This group follows its connector. Connector enablement is managed in the Connectors tab.",
+  "capabilitiesToolGroupCoreNote": "Core group switches arrive in a later release, so this group is view-only for now.",
+  "capabilitiesOpenConnectors": "Open Connectors",
+  "capabilitiesToolGroupSelectHint": "Select a group to see its details.",
+  "capabilitiesToolGroupDetails": "Tool group",
+  "capabilitiesToolGroupsEmptyConnectors": "No connectors are configured on this device yet.",
+  "capabilitiesToolGroupsFailed": "Tool groups could not be loaded.",
+  "capabilitiesToolsOffline": "This device is offline. Tool groups return when it reconnects.",
+  "capabilitiesCoreGroupFiles": "Files",
+  "capabilitiesCoreGroupShell": "Shell",
+  "capabilitiesCoreGroupWebSearch": "Web search",
+  "capabilitiesCoreGroupComputerUse": "Computer use",
   "skills": "Skills",
   "workspaces": "Workspaces",
   "showLess": "Show less",
