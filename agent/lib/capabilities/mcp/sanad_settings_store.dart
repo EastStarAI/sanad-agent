@@ -6,11 +6,28 @@ import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 
 import 'mcp_secret_store.dart';
 import 'mcp_server_config.dart';
+import 'workspace_settings_home.dart';
+
+/// One settings document of one scope: where it lives owns how it is read and
+/// written, so no caller chooses a file path or a writer.
+class _SettingsDocument {
+  const _SettingsDocument({required this.read, required this.write});
+
+  final Future<Map<String, dynamic>> Function() read;
+  final Future<void> Function(Map<String, dynamic> document) write;
+}
 
 class SanadSettingsStore {
-  const SanadSettingsStore({this.homeDirectoryPath});
+  const SanadSettingsStore({
+    this.homeDirectoryPath,
+    this.workspaceSettingsHome,
+  });
 
   final String? homeDirectoryPath;
+
+  /// Overrides the workspace document owner, for a caller that resolves one
+  /// workspace identity itself. The default derives it from the Home.
+  final WorkspaceSettingsHome? workspaceSettingsHome;
 
   McpSecretStore get _secrets =>
       McpSecretStore(homeDirectoryPath: _resolveSanadHomeDirectory());
@@ -31,9 +48,9 @@ class SanadSettingsStore {
     for (final server in await readUserMcpServers()) {
       merged[server.name.trim().toLowerCase()] = server;
     }
-    final normalized = _normalizeWorkspacePath(workspacePath);
-    if (normalized != null) {
-      for (final server in await readWorkspaceMcpServers(normalized)) {
+    final workspace = workspacePath?.trim() ?? '';
+    if (workspace.isNotEmpty) {
+      for (final server in await readWorkspaceMcpServers(workspace)) {
         merged[server.name.trim().toLowerCase()] = server;
       }
     }
@@ -41,28 +58,42 @@ class SanadSettingsStore {
   }
 
   Future<Map<String, dynamic>> readUserMcpConfigDocument() =>
-      _readAndMigrateMcpDocument(_userMcpConfigFile());
+      _readAndMigrateMcpDocument(_userConnectorDocument());
 
   Future<void> saveUserMcpConfigDocument(Map<String, dynamic> document) =>
-      _writeSettingsMap(_userMcpConfigFile(), document);
+      _userConnectorDocument().write(document);
 
   Future<Map<String, dynamic>> readWorkspaceMcpConfigDocument(
     String workspacePath,
-  ) => _readAndMigrateMcpDocument(_workspaceMcpConfigFile(workspacePath));
+  ) => _readAndMigrateMcpDocument(
+    _workspaceDocument(
+      workspacePath,
+      WorkspaceSettingsHome.connectorDocumentName,
+    ),
+  );
 
   Future<void> saveWorkspaceMcpConfigDocument(
     String workspacePath,
     Map<String, dynamic> document,
-  ) => _writeSettingsMap(_workspaceMcpConfigFile(workspacePath), document);
+  ) => _workspaceDocument(
+    workspacePath,
+    WorkspaceSettingsHome.connectorDocumentName,
+  ).write(document);
 
   Future<Map<String, dynamic>> readWorkspaceSettingsDocument(
     String workspacePath,
-  ) => _readSettingsMap(settingsFileForWorkspace(workspacePath));
+  ) => _workspaceDocument(
+    workspacePath,
+    WorkspaceSettingsHome.settingsDocumentName,
+  ).read();
 
   Future<void> saveWorkspaceSettingsDocument(
     String workspacePath,
     Map<String, dynamic> settings,
-  ) => _writeSettingsMap(settingsFileForWorkspace(workspacePath), settings);
+  ) => _workspaceDocument(
+    workspacePath,
+    WorkspaceSettingsHome.settingsDocumentName,
+  ).write(settings);
 
   Map<String, dynamic> encodeMcpServersDocument(
     List<McpServerConfig> servers,
@@ -198,22 +229,29 @@ class SanadSettingsStore {
     ..._secrets.resolveMany(config.secretEnv),
   };
 
-  static Directory sanadDirectoryForWorkspace(
-    String workspacePath,
-  ) => Directory(
-    '${_normalizeWorkspacePath(workspacePath) ?? workspacePath.trim()}${Platform.pathSeparator}.sanad',
-  );
+  /// Previous project-folder directory of a workspace's Sanad documents.
+  ///
+  /// Read-only since the move under the Agent Home: the one-time migration
+  /// reads this folder, and no code path writes it any more.
+  static Directory sanadDirectoryForWorkspace(String workspacePath) =>
+      WorkspaceSettingsHome.legacyDirectory(workspacePath);
 
-  static File settingsFileForWorkspace(String workspacePath) => File(
-    '${sanadDirectoryForWorkspace(workspacePath).path}${Platform.pathSeparator}settings.json',
-  );
+  static File settingsFileForWorkspace(String workspacePath) =>
+      WorkspaceSettingsHome.legacyDocument(
+        workspacePath,
+        WorkspaceSettingsHome.settingsDocumentName,
+      );
 
-  static File mcpConfigFileForWorkspace(String workspacePath) => File(
-    '${sanadDirectoryForWorkspace(workspacePath).path}${Platform.pathSeparator}mcp_config.json',
-  );
+  static File mcpConfigFileForWorkspace(String workspacePath) =>
+      WorkspaceSettingsHome.legacyDocument(
+        workspacePath,
+        WorkspaceSettingsHome.connectorDocumentName,
+      );
 
-  Future<Map<String, dynamic>> _readAndMigrateMcpDocument(File file) async {
-    final original = await _readSettingsMap(file);
+  Future<Map<String, dynamic>> _readAndMigrateMcpDocument(
+    _SettingsDocument document,
+  ) async {
+    final original = await document.read();
     if (original.isEmpty) return original;
     final root = original['mcpServers'] ?? original['mcp_servers'];
     if (root is! Map) return original;
@@ -332,55 +370,49 @@ class SanadSettingsStore {
     final next = Map<String, dynamic>.from(original)
       ..remove('mcp_servers')
       ..['mcpServers'] = migrated;
-    await _writeSettingsMap(file, next);
+    await document.write(next);
     return next;
   }
 
-  Future<Map<String, dynamic>> _readSettingsMap(File file) async {
-    final isUserFile = file.path == _userMcpConfigFile().path;
-    final boundary = isUserFile
-        ? SanadHomeBootstrap.atRoot(
-            _resolveSanadHomeDirectory(),
-            scope: SanadHomeScope.identity,
-          )
-        : null;
-    if (isUserFile
-        ? !boundary!.fileExists('mcp_config.json')
-        : !await file.exists()) {
-      return <String, dynamic>{};
-    }
-    final raw = isUserFile
-        ? utf8.decode(boundary!.readSecretBytes('mcp_config.json'))
-        : await file.readAsString();
-    if (raw.trim().isEmpty) return <String, dynamic>{};
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map) {
-      throw const FormatException('Sanad settings must be a JSON object.');
-    }
-    return Map<String, dynamic>.from(decoded);
+  /// The user-scope connector document at the root of the Agent Home.
+  _SettingsDocument _userConnectorDocument() {
+    const name = WorkspaceSettingsHome.connectorDocumentName;
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    return _SettingsDocument(
+      read: () async => boundary.fileExists(name)
+          ? WorkspaceSettingsHome.decodeDocument(
+              utf8.decode(boundary.readSecretBytes(name)),
+            )
+          : <String, dynamic>{},
+      write: (document) => boundary.writeConfigText(
+        name,
+        WorkspaceSettingsHome.encodeDocument(document),
+      ),
+    );
   }
 
-  File _userMcpConfigFile() => File(
-    '${_resolveSanadHomeDirectory()}${Platform.pathSeparator}mcp_config.json',
-  );
-
-  File _workspaceMcpConfigFile(String workspacePath) =>
-      mcpConfigFileForWorkspace(workspacePath);
+  /// One workspace-scoped document, owned by the Home of the resolved Agent.
+  _SettingsDocument _workspaceDocument(
+    String workspacePath,
+    String documentName,
+  ) {
+    final home =
+        workspaceSettingsHome ??
+        WorkspaceSettingsHome(homeDirectoryPath: _resolveSanadHomeDirectory());
+    return _SettingsDocument(
+      read: () => home.readDocument(workspacePath, documentName),
+      write: (document) =>
+          home.writeDocument(workspacePath, documentName, document),
+    );
+  }
 
   String _resolveSanadHomeDirectory() =>
       homeDirectoryPath?.trim().isNotEmpty == true
       ? homeDirectoryPath!.trim()
       : getSanadHome();
-
-  static String? _normalizeWorkspacePath(String? workspacePath) {
-    final trimmed = workspacePath?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    try {
-      return Directory(trimmed).resolveSymbolicLinksSync();
-    } catch (_) {
-      return Directory(trimmed).absolute.path;
-    }
-  }
 
   List<McpServerConfig> _parseMcpServers(Object? rawValue) {
     if (rawValue is List) {
@@ -400,22 +432,6 @@ class SanadSettingsStore {
           return McpServerConfig.fromJson(json);
         })
         .toList(growable: false);
-  }
-
-  Future<void> _writeSettingsMap(
-    File file,
-    Map<String, dynamic> settings,
-  ) async {
-    final text = const JsonEncoder.withIndent('  ').convert(settings);
-    if (file.path == _userMcpConfigFile().path) {
-      await SanadHomeBootstrap.atRoot(
-        _resolveSanadHomeDirectory(),
-        scope: SanadHomeScope.identity,
-      ).writeConfigText('mcp_config.json', text);
-      return;
-    }
-    await file.parent.create(recursive: true);
-    await file.writeAsString(text);
   }
 
   Map<String, dynamic> _encodeMcpServers(
