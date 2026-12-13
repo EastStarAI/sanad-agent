@@ -16,6 +16,7 @@ This contract applies to `client/lib/features/mcp/`.
 
 ## Presentation Layout
 - `AddMcpServerScreen` and `McpServerManagementScreen` remain the screen hosts: they own draft, connection, expansion, and mutation state, and they are the only owners that call `McpRuntimeClient` for those flows.
+- Connector management is reached through the Connectors tab of the device capabilities page (`McpServerManagementScreen(embedded: true)`); the legacy `/settings/mcp/stdio` and `/settings/mcp/servers` routes redirect there and are not a second entry.
 - The typed form fields, the inspection review, the server card, and the one-server Advanced JSON dialog are one library each under `client/lib/features/mcp/presentation/widgets/`. The hosts compose them and pass typed callbacks; the extracted widgets own no draft or connection state.
 - The Advanced JSON dialog keeps the daemon preview mandatory: Save stays disabled until the same document previews, and the host reloads the snapshot only after the dialog reports a save.
 - Keys and semantics are protocol. The `mcp_form_*` keys, `mcp_scope_segment_btn`, `add-mcp-server`, `mcp_server_toggle_<name>`, and `mcp_server_remove_<name>` stay byte-identical across any further decomposition.

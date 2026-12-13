@@ -17,19 +17,18 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
 import 'package:sanad_client/features/settings/presentation/bloc/account_lifecycle_cubit.dart';
 
-import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
-
 import '../widgets/settings_navigation.dart';
+import '../widgets/settings_pages/capabilities_page.dart';
 import '../widgets/settings_pages/device_overview_page.dart';
 import '../widgets/settings_pages/empty_device_page.dart';
 import '../widgets/settings_pages/general_page.dart';
 import '../widgets/settings_pages/profile_page.dart';
 import '../widgets/settings_pages/providers_page.dart';
 import '../widgets/settings_pages/secrets_page.dart';
-import '../widgets/settings_pages/skills_page.dart';
 import '../widgets/settings_pages/workspace_change_path.dart';
 import '../widgets/settings_pages/workspace_page.dart';
 import '../widgets/sessions_devices_page.dart';
+import '../widgets/settings_widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -41,6 +40,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _cache = getIt<ConversationCacheRepository>();
   SettingsDestination _destination = SettingsDestination.general;
+  CapabilityTab _capabilitiesTab = CapabilityTab.skills;
   String? _selectedDeviceId;
   String? _selectedWorkspaceId;
   bool _showAllWorkspaces = false;
@@ -90,14 +90,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (targetDevice != null) {
           _destination = SettingsDestination.overview;
         }
-      } else if (section == 'providers') {
-        _destination = SettingsDestination.providers;
       } else if (section == 'device' || section == 'overview') {
         _destination = SettingsDestination.overview;
-      } else if (section == 'mcp') {
-        _destination = SettingsDestination.mcp;
-      } else if (section == 'skills') {
-        _destination = SettingsDestination.skills;
+      } else if (section == 'providers') {
+        _destination = SettingsDestination.providers;
+      } else if (resolveCapabilityTab(section: section, tab: queryParams['tab']) case final tab?) {
+        // Removed destinations keep resolving, on the capabilities tab that
+        // owns their content, so no setting is reachable through two entries.
+        _destination = SettingsDestination.capabilities;
+        _capabilitiesTab = tab;
       } else {
         final matchedDest = SettingsDestination.values.where((d) => d.name == section).firstOrNull;
         if (matchedDest != null) {
@@ -246,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               return LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 820;
+                  final compact = SettingsLayout.isCompact(constraints.maxWidth);
                   final navigation = SettingsNavigation(
                     devices: devices,
                     activeDeviceId: activeDevice?.id,
@@ -393,14 +394,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('providers-${selected.id}'),
         device: selected,
       ),
-      SettingsDestination.mcp => McpServerManagementScreen(
-        key: ValueKey('mcp-${selected.id}'),
+      SettingsDestination.capabilities => CapabilitiesPage(
+        key: ValueKey('capabilities-${selected.id}'),
         device: selected,
-        embedded: true,
-      ),
-      SettingsDestination.skills => SkillsPage(
-        key: ValueKey('skills-${selected.id}'),
-        device: selected,
+        initialTab: _capabilitiesTab,
+        onTabChanged: (tab) => setState(() => _capabilitiesTab = tab),
       ),
       SettingsDestination.privacySecurity => SettingsSecretsPage(
         key: ValueKey('secrets-${selected.id}'),
