@@ -231,6 +231,27 @@ describe different snapshots, targets, workloads, storage settings, or a
 candidate that was not fully projected, gate 7 is `not_measured` and
 `write_evidence.reasons` names the mismatch. It never passes.
 
+#### Recorded outcome: an owner-accepted exception, not a waiver
+
+Gate 7 keeps its exact wording and its 10 % ceiling. No tool behaviour, test, CI
+check, gate definition, threshold, or ratchet was relaxed; the maintainer
+accepted the measured overhead as a documented **owner-accepted exception**
+against a gate that still fails. The verdict stays unchanged in shape: `compare`
+reports gate 7 `false`, names it in `failed_gates`, and leaves `passed` false.
+Never present this gate as measured-and-passed, as unmeasured, or as no longer
+applicable.
+
+Measured on the real offline copy, on the comparable pre-479 funnel, with
+production WAL and 50 writes per arm: message insert p95 0.234 ms -> 0.552 ms,
+i.e. +0.318 ms per message (about 0.64 ms per two-row turn), against a steady
+search p95 that moved 9182.183 ms -> 55.408 ms on the same copy. No timeout,
+boot step, or Client UX change accompanies it.
+
+Limits of that figure: one host, one snapshot, a synthetic upper-bound pre-479
+comparator, and the reviewer's note that the shipped `persist` self-wraps each
+write. It is not a first-run latency curve, it carries no live UI evidence, and
+it licenses no read-gate claim.
+
 ### Read-path witnesses
 
 `compare` must not trust the label on the arm; it has to know which statement
@@ -364,6 +385,20 @@ projected database costs about the baseline and cannot meet gate 1 by
 construction; the honest question there is whether the fallback costs *more* than
 the baseline on the same snapshot. Report the mid-backfill number as "fallback
 cost", never as the product's steady-state latency.
+
+#### Recorded outlook for the first-run gates
+
+On the real copy, correctness during the preparation window was measured with 10
+terms, one sample each, and 1250 of 1275 sessions unprojected: the ordered hit
+digest and the ordered page digest both equal the baseline's. That is gates 4
+and 5 parity for a database that is still being projected, and it is not a
+timing.
+
+The matched 10×10 partial-arm timing was **not** measured, so gate 8's cost
+comparison stays `not_measured` — neither a pass nor a failure — and the
+operator evidence attached to the plan remains incomplete. Gate 7 separately
+fails and is recorded as the owner-accepted exception above; the verdict as a
+whole is unchanged and is not a pass.
 
 ### Which historic read facts remain valid
 

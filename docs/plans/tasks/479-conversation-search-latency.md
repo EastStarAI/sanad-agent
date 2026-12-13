@@ -285,10 +285,12 @@ integrity check, because any other open creates the sidecars the harness refuses
 its single-recipe ordering, and its statement of what the unit suites can and
 cannot prove about parity.
 
-Remaining work is the operator's real-snapshot benchmark
-(`docs/qa_maintenance/search_479_benchmark.md`), which needs the operator's own
-database copy and cannot run in this worktree, and the independent reviewer's
-re-check in their own session.
+The operator's real-snapshot run has since produced the write verdict and the
+preparation-window correctness parity recorded below. The matched partial-arm
+timing was not taken, so the operator benchmark evidence remains incomplete and
+gate 7 remains a known failure the owner accepted rather than a gate that
+passed. The independent reviewer's re-check in their own session is still
+outstanding.
 
 ## Write-gate correction (benchmark only)
 
@@ -319,3 +321,45 @@ The corrected measurement is expected to be *less* favourable than the old one:
 with WAL and `synchronous = NORMAL`, a message write no longer pays a per-commit
 fsync, so the projection's per-message CPU and page work is a larger share. A
 failing number is a finding for review, not a reason to widen the gate.
+
+## Owner-accepted write-gate exception (documented, not waived in code)
+
+Gate 7 keeps its exact wording and its 10 % ceiling. No tool behaviour, test, CI
+check, gate definition, threshold, or ratchet was relaxed, and the maintainer
+accepted the measured write overhead as a documented exception against a gate
+that still fails. The harness therefore still reports gate 7 `false`, still
+names it in `failed_gates`, and `compare.passed` stays `false`. This is an
+owner-accepted exception, not a waiver in code, and it must not be re-described
+as a pass, as a measurement gap, or as a demoted gate.
+
+The measurement that decides the gate was taken on the real offline copy, on the
+comparable pre-479 funnel, under production WAL, with 50 writes per arm:
+
+- message insert p95: 0.234 ms pre-479 -> 0.552 ms with the projection, i.e.
+  +0.318 ms per message (about 0.64 ms per two-row turn);
+- against a steady search p95 on the same copy that moved from 9182.183 ms to
+  55.408 ms;
+- with no timeout, boot step, or Client UX change accompanying it.
+
+That overhead is far above the unchanged 10 % ceiling, so gate 7 fails exactly
+as written.
+
+What this record does not establish: one host, one snapshot, and a synthetic
+upper-bound pre-479 comparator, not an instrumented live writer; the reviewer
+also notes that the shipped `persist` self-wraps each write, so the candidate
+arm is an upper bound of its own. No figure here is a first-run latency curve,
+no live UI measurement was taken, and no read gate is affected: the write
+correction and this exception stay inside the benchmark and its runbook.
+
+## Preparation-window evidence (gate 8)
+
+On the same real copy, correctness during the preparation window was measured
+with 10 terms, one sample each, with 1250 of 1275 sessions unprojected: the
+ordered hit digest and the ordered page digest both equal the baseline's. That
+is parity while the projection is still being built, not a timing.
+
+The matched 10×10 partial-arm timing was **not** measured, so gate 8's cost
+comparison stays `not_measured`: neither a pass nor a failure. The owner already
+accepted that this one-time preparation may exceed the Client's existing
+deadline (gate 8b), and that acceptance relaxes no timeout, boot step, or
+answer.
