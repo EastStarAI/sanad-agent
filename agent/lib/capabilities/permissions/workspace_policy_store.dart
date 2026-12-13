@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
-import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -60,8 +59,12 @@ class EffectiveWorkspacePolicy {
 /// Daemon-authoritative workspace security policy facade.
 ///
 /// Policy is keyed by a registered workspace UUID (or an `exec_root:` key)
-/// and stored in the Agent state database. `<workspace>/.sanad/settings.json`
-/// is never read as authority, never seeded from, and never written.
+/// and stored in the Agent state database. The workspace settings document —
+/// `<SANAD_HOME>/workspaces/<workspace-id>/settings.json` since the move under
+/// the Agent Home — is never read as authority, never seeded from, and never
+/// written, and neither is the previous `<workspace>/.sanad/settings.json`,
+/// which the settings owner reads once for its own migration and which never
+/// yields policy.
 class WorkspacePolicyStore {
   WorkspacePolicyStore({
     AgentStateDatabase Function()? database,
@@ -376,13 +379,5 @@ class WorkspacePolicyStore {
       throw StateError('Workspace policy storage is unavailable.');
     }
     return (binding, repository);
-  }
-
-  static Directory sanadDirectoryForWorkspace(String workspacePath) {
-    return SanadSettingsStore.sanadDirectoryForWorkspace(workspacePath);
-  }
-
-  static File settingsFileForWorkspace(String workspacePath) {
-    return SanadSettingsStore.settingsFileForWorkspace(workspacePath);
   }
 }
