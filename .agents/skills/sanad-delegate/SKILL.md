@@ -164,8 +164,8 @@ Published from a complete temporary file at startup and updated through serializ
   "status": "completed",
   "exit_code": 0,
   "error": null,
-  "provider": "OpenCode Go",
-  "model": "deepseek-v4-flash",
+  "provider": "<provider>",
+  "model": "<model>",
   "started_at": "2026-09-22T04:30:00.000Z",
   "ended_at": "2026-09-22T04:30:45.000Z",
   "duration_ms": 45000,
@@ -174,8 +174,8 @@ Published from a complete temporary file at startup and updated through serializ
     "session_id": "c1f76d49-4114-4a4b-8e10-c48c48a91f54",
     "status": "completed",
     "exit_code": 0,
-    "model": "deepseek-v4-flash",
-    "provider": "OpenCode Go"
+    "model": "<model>",
+    "provider": "<provider>"
   }
 }
 ```

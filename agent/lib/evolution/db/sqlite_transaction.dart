@@ -60,6 +60,15 @@ class SqliteTransaction {
     run<void>(db, action, immediate: immediate);
   }
 
+  /// Runs [action] inside a transaction, or inside the caller's when [db] is
+  /// already in one.
+  ///
+  /// A caller that owns an aggregate boundary keeps it; a caller that forgot
+  /// one still gets one atomic unit instead of a sequence of autocommit
+  /// statements. [action] must be synchronous, like [run].
+  static T joinOrRun<T>(Database db, T Function() action) =>
+      db.autocommit ? run(db, action) : action();
+
   /// Runs [read] as one durable read snapshot.
   ///
   /// SQLite opens the read transaction at the callback's first statement and
