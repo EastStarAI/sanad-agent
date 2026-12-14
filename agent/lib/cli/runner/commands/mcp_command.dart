@@ -13,7 +13,6 @@ const String mcpConfigDocumentName = 'mcp_config.json';
 /// Command to inspect the MCP servers configured in the selected Sanad Home.
 class McpCommand extends SanadCommand {
   McpCommand({super.customAction}) {
-    addCommonOptions(argParser);
     addSubcommand(
       McpListCommand(
         customAction: customAction != null ? (cmd) => customAction!(cmd) : null,

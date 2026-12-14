@@ -20,7 +20,11 @@ void main() {
     err = StringBuffer();
   });
 
-  String documentPathIn(String home) => p.join(home, 'mcp_config.json');
+  /// The boundary resolves the Home root through symbolic links before it
+  /// returns the child path (for example `/private/var` on macOS), so the
+  /// expected document path is canonicalized the same way.
+  String documentPathIn(String home) =>
+      p.join(Directory(home).resolveSymbolicLinksSync(), 'mcp_config.json');
 
   Future<int> run(List<String> args) =>
       SanadCommandRunner(stdoutSink: out, stderrSink: err).run(args);
@@ -32,11 +36,13 @@ void main() {
     "filesystem": {
       "transport": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": {"API_TOKEN": "secret-env-marker"}
     },
     "docs-remote": {
       "transport": "streamableHttp",
-      "url": "https://mcp.example.test/sse"
+      "url": "https://mcp.example.test/sse",
+      "headers": {"Authorization": "Bearer secret-header-marker"}
     }
   }
 }
@@ -72,6 +78,10 @@ void main() {
       expect(printed, contains('streamableHttp'));
       expect(printed, contains('https://mcp.example.test/sse'));
       expect(printed, isNot(contains('No MCP servers are configured')));
+      // Arguments, environment, and headers stay out of the listing.
+      expect(printed, isNot(contains('server-filesystem')));
+      expect(printed, isNot(contains('secret-env-marker')));
+      expect(printed, isNot(contains('secret-header-marker')));
     });
 
     test('reports the Home named by --home, not the default one', () async {
@@ -82,6 +92,20 @@ void main() {
       seedDocument(other.path);
 
       expect(await run(['mcp', 'list', '--home', other.path]), 0);
+      final printed = out.toString();
+      expect(printed, contains('Document: ${documentPathIn(other.path)}'));
+      expect(printed, contains('docs-remote'));
+      expect(printed, isNot(contains(documentPathIn(getSanadHome()))));
+    });
+
+    test('resolves --home placed before the subcommand too', () async {
+      final other = Directory.systemTemp.createTempSync('sanad-mcp-other-');
+      addTearDown(() {
+        if (other.existsSync()) other.deleteSync(recursive: true);
+      });
+      seedDocument(other.path);
+
+      expect(await run(['mcp', '--home', other.path, 'list']), 0);
       final printed = out.toString();
       expect(printed, contains('Document: ${documentPathIn(other.path)}'));
       expect(printed, contains('docs-remote'));
