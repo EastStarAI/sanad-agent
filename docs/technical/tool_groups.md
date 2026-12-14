@@ -92,6 +92,30 @@ excludes a disabled server or a disabled tool when it assembles connector specs,
 `executeTool` refuses a disabled server or tool, so a reconnect keeps the connector's
 own decision without a second source of truth.
 
+## Deferred tools
+
+Deferral and group policy compose in one direction. A tool the workspace switched off
+is withheld from the payload *and* absent from the deferred set, so the deferred path
+narrows what the model sees but never restores what the workspace disabled:
+
+- `tool_search` does not list or return it, and `tool_call` refuses it with the same
+  named `permission_denied` reason the executor reports;
+- `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so a call
+  by the tool's own name is refused by policy instead of being wrapped for the bridge.
+
+A plugin tool is the case where both rules meet: plugins are deferred by source, and a
+plugin that declares a core category is subject to that category's group.
+`agent/test/capabilities/tool_group_deferred_path_test.dart` proves both directions of
+this composition.
+
+A connector's own `enabled` flag and `disabledTools` list are a second, independent
+gate on the same deferred set. `McpRuntimeManager.listToolSpecs` already answers which
+connector tools the turn offers; the catalog records that answer as the turn's
+connector offering, and a tool outside it leaves the deferred listing and the bridge
+lookups with an ordinary `not_found` while its registration stays. A group switched off
+and a connector switched off therefore both narrow discovery, and neither unregisters
+a tool.
+
 ## Protocol
 
 | Command | Result event | Meaning |
