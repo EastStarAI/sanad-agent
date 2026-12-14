@@ -1,7 +1,7 @@
 ---
 title: "Task 546g — User-Supplied OAuth Client and Authorization Revocation"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/546"
-status: planned
+status: implemented
 reference_grounding: "required"
 evidence_id: "E546"
 ---
@@ -29,47 +29,73 @@ shared secret, and give the user a real off switch: revoke the authorization.
 
 ### G0 — Discovery
 
-- [ ] Confirm the existing discovery, PKCE, registration, and refresh paths and where a supplied
-      client slots in.
-- [ ] Enumerate the vault namespaces and the exact reference format used for secrets.
-- [ ] Define the scope display source and its fallback when the provider reports none.
+- [x] Confirm the existing discovery, PKCE, registration, and refresh paths and where a supplied
+      client slots in. The decision lives in `McpOAuthClientResolution.resolvePath` and is applied by
+      `McpOAuthService.start` after discovery, so the registration advertisement is known first.
+- [x] Enumerate the vault namespaces and the exact reference format used for secrets: `McpSecretStore`
+      writes into the Agent vault `mcp:` namespace with opaque `mcp-secret://<uuid>` references, and
+      the previous owner-only `mcp_secrets.json` file is only read when the process did not open the
+      vault for that Home.
+- [x] Define the scope display source and its fallback when the provider reports none: the token
+      response `scope`, stored as `oauth.grantedScopes` and projected as `granted_scopes`; when it is
+      absent the declared `scopes` are shown and labelled as requested, and with neither no block is
+      rendered.
 
 ### G1 — Supplied client
 
-- [ ] Accept a client id and optional secret for one connector, with validation before any network
-      call.
-- [ ] Store the secret in the vault and the remaining values in configuration.
-- [ ] Drive the flow with the pinned redirect when the provider requires an exact match.
+- [x] Accept a client id and optional secret for one connector, with validation before any network
+      call (`McpOAuthClientResolution.validateClientId` / `validateClientSecret`; the rejected value is
+      never repeated).
+- [x] Store the secret in the vault and the remaining values in configuration: `complete_mcp_oauth`
+      writes the client secret through the vault mutation and the client id, endpoints, expiry, and
+      granted scopes into the configuration.
+- [x] Drive the flow with the pinned redirect when the provider requires an exact match: the entry
+      declares `authorization.redirect`, the daemon binds that port, and an unavailable port is
+      reported as `connector_redirect_mismatch` naming the exact expected address.
 
 ### G2 — Transparency
 
-- [ ] Show granted scopes and connection state for each connector.
-- [ ] Provide reauthorization without recreating the configuration.
-- [ ] Provide revocation with a confirmation that states what is removed.
+- [x] Show granted scopes and connection state for each connector (card state chip plus the scope
+      block, with the requested-scope fallback).
+- [x] Provide reauthorization without recreating the configuration (`connect_connector` for the same
+      entry id; a stored client is reused, so the dialog does not return).
+- [x] Provide revocation with a confirmation that states what is removed
+      (`revoke_connector_authorization` behind a dialog that names the sign-in and its tools as removed
+      and settings, tool choices, and configuration as kept).
 
 ### G3 — Verification
 
-- [ ] Prove no secret reaches a snapshot, log line, export, or advanced editor.
-- [ ] Prove revocation clears credentials, drops tools, and keeps configuration.
-- [ ] Cover each failure state with a focused test.
+- [x] Prove no secret reaches a snapshot, log line, export, or advanced editor:
+      `agent/test/capabilities/mcp_oauth_client_paths_test.dart` projects the flow snapshot, status,
+      configuration snapshot, export document, Advanced JSON, and captured log records through the
+      forbidden-value list.
+- [x] Prove revocation clears credentials, drops tools, and keeps configuration:
+      `agent/test/interfaces/connector_authorization_revocation_test.dart` checks the vault, the
+      configuration document, the catalog state, and the model-facing tool catalog.
+- [x] Cover each failure state with a focused test: registration unavailable, invalid client, redirect
+      mismatch (service and connect levels), scope denied, expired flow, revoked grant, and a connector
+      with nothing to revoke.
 
 ## Acceptance Criteria
 
-- [ ] Given a provider without dynamic registration, when the user supplies a client, then
+- [x] Given a provider without dynamic registration, when the user supplies a client, then
       authorization completes and the connector becomes usable.
-- [ ] Given a wrong redirect port, when authorization is attempted, then the failure is reported in
+- [x] Given a wrong redirect port, when authorization is attempted, then the failure is reported in
       plain language with the exact expected value.
-- [ ] Given a connected connector, when the user revokes it, then its tools are gone from the
+- [x] Given a connected connector, when the user revokes it, then its tools are gone from the
       catalog and the entry reads disconnected.
-- [ ] Given any state, when the client requests a snapshot, then it contains no token or client
+- [x] Given any state, when the client requests a snapshot, then it contains no token or client
       secret.
-- [ ] Automated coverage proves the three-path priority, secret projection, and revocation.
+- [x] Automated coverage proves the three-path priority, secret projection, and revocation.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`; `fvm flutter analyze` clean in `client/`.
-- [ ] Focused OAuth and settings suites pass.
-- [ ] Authorization documentation updated, including the provider setup steps a user must follow.
-- [ ] Localization for `en` and `ar` complete.
-- [ ] `graphify update .` run after the change.
-- [ ] Delivered in the shared feature pull request.
+- [x] `fvm dart analyze` clean in `agent/`; `fvm flutter analyze` clean in `client/`.
+- [x] Focused OAuth and settings suites pass.
+- [x] Authorization documentation updated, including the provider setup steps a user must follow
+      (`docs/technical/mcp_server_configuration.md`).
+- [x] Localization for `en` and `ar` complete (`untranslated.txt` is empty).
+- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
+      worktree has no `graphify-out/`, so the graph refresh is an open item.
+- [ ] Delivered in the shared feature pull request — left to the coordinating session; this branch is
+      pushed without a pull request by instruction.

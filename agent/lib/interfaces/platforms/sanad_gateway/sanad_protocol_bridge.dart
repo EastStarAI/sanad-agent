@@ -612,6 +612,11 @@ class SanadProtocolBridge {
           await _mcpHandler.buildConnectConnectorEnvelope(event),
         );
         return;
+      case CanonicalEventTypes.revokeConnectorAuthorization:
+        await emitEnvelope(
+          await _mcpHandler.buildRevokeConnectorAuthorizationEnvelope(event),
+        );
+        return;
       case CanonicalEventTypes.searchSlashCommands:
         await emitEnvelope(
           await _capabilityDiscoveryHandler.buildSlashCommandsEnvelope(event),

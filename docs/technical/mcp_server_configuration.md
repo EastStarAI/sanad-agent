@@ -100,6 +100,70 @@ Two protocol commands expose that:
 Both join the managed cloud admission set, so a cloud-origin connect passes the same reviewed save
 preview ticket as `save_mcp_server`.
 
+## Authorization identity, scopes, and revocation
+
+Three authorization paths exist, and their order is fixed:
+
+1. **A client already stored on the connector configuration.** A user who entered a client once never
+   enters it again: reauthorizing, or reconnecting after a failure or a revocation, reuses the stored
+   client ID and reads its secret back from the Agent vault.
+2. **Dynamic client registration, when the provider advertises it.** `registration_endpoint` in the
+   authorization-server metadata is the advertisement; the daemon registers itself and no user action
+   is needed, so it outranks a supplied client even when one was passed.
+3. **A client the user supplies.** The daemon accepts a public application ID and an optional secret,
+   validates both before any network call, and stores the secret in the Agent vault under the `mcp:`
+   namespace behind an opaque `mcp-secret://` reference. The client ID, the endpoints, the token
+   expiry, and the granted scopes are non-secret and live in the connector configuration.
+
+If none applies the connect fails with `connector_registration_unavailable`; it never falls back to an
+anonymous flow or to a committed shared secret. `connector_client_required` answers a
+`oauth_user_client` entry that has neither a stored client nor a supplied one, and
+`connector_client_invalid` answers a value that cannot be a client identity. A rejected value is never
+repeated in the failure, because a user can paste a secret into that field.
+
+**Pinned redirects.** A provider that matches its redirect exactly declares the one address it accepts
+in its catalog entry, as `authorization.redirect: {host, port}`. Only the loopback literal of the
+machine the daemon runs on is accepted, and the daemon binds exactly that port instead of an
+OS-assigned one. The catalog row reports `authorization.redirect.uri` (for example
+`http://127.0.0.1:27418/callback`), so the surface shows the exact value a user registers with the
+provider **before** signing in, and states that the browser must run on the same machine as the
+daemon. A port this machine cannot open is reported as `connector_redirect_mismatch`, whose message
+names the exact expected address; the flow writes nothing.
+
+**Scopes.** The catalog declares the non-secret scopes an entry asks for, and the daemon requests them
+with the authorization. The display source is what the provider reports granting (the token response
+`scope`), stored as `oauth.grantedScopes` and projected as `granted_scopes` on the catalog row. When a
+provider reports nothing, the surface falls back to the declared `scopes` and labels them as requested
+rather than granted; with neither, it shows no scope block at all.
+
+**Bounded failures.** An authorization ends in one of a closed set of codes, and the Client maps each
+to localized copy instead of rendering daemon text: `registration_unavailable`, `redirect_mismatch`,
+`scope_denied`, `flow_expired`, `authorization_revoked` (a refresh answered `invalid_grant`),
+`invalid_client`, `callback_invalid`, `token_exchange_failed`, and `metadata_unavailable`. The connect
+command answers the matching `connector_*` code. A flow snapshot carries `flow_id`, `status`,
+`redirect_uri`, `client_path` (`configured`, `dynamic_registration`, or `user_supplied`), the requested
+and granted scopes, and the bounded error — never a token, a verifier, or a client secret.
+
+**Revocation.** `revoke_connector_authorization` answers `connector_authorization_revoked`. It deletes
+every OAuth credential the connector held from the Agent vault, detaches the references from the
+configuration, clears the recorded scopes and token expiry, and drops the connector's live session and
+cached tools so they leave the model-facing catalog on the same change. The connector configuration
+stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry
+reads `authorization_required` and the user signs in again instead of recreating it. The command
+accepts `global` or `workspace` scope like `connect_connector`, passes the same reviewed cloud
+admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
+
+A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
+tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
+
+**Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
+Microsoft Entra ID is the seeded example — the steps are: open the provider's app registration, create
+a public client, register the exact redirect address the card shows (for example
+`http://127.0.0.1:27418/callback`), keep the sign-in browser on the machine that runs the daemon, then
+paste the application (client) ID into the connector. A provider that issues a client secret accepts it
+as a daemon mutation argument; the connector surface collects the public application ID only and never
+renders, holds, or asks for a secret.
+
 ## Connector directory (Client)
 
 The Connectors tab of the capabilities page is the product surface over those two commands. It is a
@@ -112,6 +176,17 @@ directory first and a configuration screen second, and it owns no connector trut
 - **Search and state.** One search field filters by name, id, and description. Each card states the
   connection state the daemon reported (`not_connected`, `connected`, `disabled`,
   `authorization_required`); the Client never infers a state from a local cache.
+- **Scopes.** The card shows the permissions the daemon reported, labelled as granted when the provider
+  confirmed them and as requested when it reported none, with no block when the entry declares no
+  scopes. A scope name is a permission label, so nothing here is a credential.
+- **Sign-in controls.** A connected entry that needs consent offers **Sign in again**, which runs the
+  same `connect_connector` command for the same entry id — so it updates one configuration instead of
+  creating a second — and asks for nothing, because the daemon already stores the client. **Remove
+  sign-in** asks for confirmation first, naming what is removed (the saved sign-in and its tools) and
+  what stays (settings, tool choices, configuration), then sends
+  `revoke_connector_authorization`. On success the card collapses, reads `authorization_required`, and
+  the connector's tools are gone; on failure the user sees one bounded message and the daemon snapshot
+  is reloaded rather than retried.
 - **Connect.** Connecting sends `connect_connector` for the entry's id. A no-auth entry is connected
   by that command. An OAuth entry returns the started flow; the Client opens the daemon-provided
   authorization URL in the browser, polls the opaque flow id with a bounded wait, and completes

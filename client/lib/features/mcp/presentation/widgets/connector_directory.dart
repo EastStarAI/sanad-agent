@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_authorization_section.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_brand_icon.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_panel.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -88,6 +89,8 @@ class ConnectorDirectory extends StatelessWidget {
     required this.onToggleTool,
     required this.onToggleEnabled,
     required this.onRemove,
+    required this.onReauthorize,
+    required this.onRevoke,
   });
 
   /// The entries matching the current search, in catalog order.
@@ -106,6 +109,8 @@ class ConnectorDirectory extends StatelessWidget {
   onToggleTool;
   final void Function(ConnectorCatalogEntrySummary entry, bool enabled) onToggleEnabled;
   final ValueChanged<ConnectorCatalogEntrySummary> onRemove;
+  final ValueChanged<ConnectorCatalogEntrySummary> onReauthorize;
+  final ValueChanged<ConnectorCatalogEntrySummary> onRevoke;
 
   @override
   Widget build(BuildContext context) {
@@ -188,6 +193,8 @@ class ConnectorDirectory extends StatelessWidget {
                               onToggleEnabled: (enabled) =>
                                   onToggleEnabled(entry, enabled),
                               onRemove: () => onRemove(entry),
+                              onReauthorize: () => onReauthorize(entry),
+                              onRevoke: () => onRevoke(entry),
                             ),
                           ),
                       ],
@@ -261,6 +268,8 @@ class ConnectorEntryCard extends StatelessWidget {
     required this.onToggleTool,
     required this.onToggleEnabled,
     required this.onRemove,
+    required this.onReauthorize,
+    required this.onRevoke,
   });
 
   final ConnectorCatalogEntrySummary entry;
@@ -273,6 +282,8 @@ class ConnectorEntryCard extends StatelessWidget {
   final void Function(String tool, bool enabled) onToggleTool;
   final ValueChanged<bool> onToggleEnabled;
   final VoidCallback onRemove;
+  final VoidCallback onReauthorize;
+  final VoidCallback onRevoke;
 
   @override
   Widget build(BuildContext context) {
@@ -349,6 +360,9 @@ class ConnectorEntryCard extends StatelessWidget {
                                 _StateChip(label: l10n.mcpDisabled),
                             ],
                           ),
+                          if (entry.displayedScopes.values.isNotEmpty)
+                            ConnectorScopesView(entry: entry),
+                          if (!installed) ConnectorRedirectNote(entry: entry),
                           if (!installed && entry.setupNote != null) ...[
                             const SizedBox(height: 10),
                             Text(
@@ -490,6 +504,16 @@ class ConnectorEntryCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                     ],
+                    if (entry.authorization.needsBrowserConsent)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: ConnectorAuthorizationActions(
+                          entry: entry,
+                          busy: state.connecting || state.authorizing,
+                          onReauthorize: onReauthorize,
+                          onRevoke: onRevoke,
+                        ),
+                      ),
                     Row(
                       children: [
                         Semantics(

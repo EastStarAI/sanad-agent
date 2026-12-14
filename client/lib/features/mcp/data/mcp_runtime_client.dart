@@ -107,6 +107,30 @@ class McpRuntimeClient {
     return ConnectorConnectResult.fromJson(payload);
   }
 
+  /// Revokes one connector's authorization through the daemon.
+  ///
+  /// Only the entry id crosses the wire: the credentials live in the Agent
+  /// vault, and the daemon answers with the connection state after the write.
+  Future<ConnectorRevocationResult> revokeConnectorAuthorization({
+    DeviceConfig? device,
+    required String entryId,
+    McpConfigScope scope = McpConfigScope.global,
+    String? workspaceId,
+  }) async {
+    final payload = await _request(
+      device: _resolveDevice(device),
+      command: 'revoke_connector_authorization',
+      payload: {
+        'entry_id': entryId,
+        'scope': scope.wireValue,
+        if (workspaceId != null && workspaceId.trim().isNotEmpty) 'workspace_id': workspaceId.trim(),
+      },
+      expectedEvent: 'connector_authorization_revoked',
+      timeout: const Duration(seconds: 30),
+    );
+    return ConnectorRevocationResult.fromJson(payload);
+  }
+
   Future<McpRuntimeSnapshot> deleteServer({
     DeviceConfig? device,
     required McpConfigScope scope,
@@ -366,6 +390,8 @@ class McpRuntimeClient {
     return switch (command) {
       'save_mcp_server' || 'save_advanced_mcp_server' => 'mcp.server.save.preview',
       'connect_connector' => 'mcp.server.save.preview',
+      'revoke_connector_authorization' =>
+        'connector.authorization.revoke.preview',
       'delete_mcp_server' => 'mcp.server.delete.preview',
       'inspect_mcp_server' => 'mcp.server.inspect.preview',
       'complete_mcp_oauth' => 'mcp.oauth.complete.preview',

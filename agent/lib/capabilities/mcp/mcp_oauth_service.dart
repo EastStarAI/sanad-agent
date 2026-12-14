@@ -7,7 +7,10 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import 'mcp_oauth_failure.dart';
 import 'mcp_server_config.dart';
+
+export 'mcp_oauth_failure.dart';
 
 enum McpOAuthStatus {
   pending,
@@ -27,6 +30,7 @@ class McpOAuthGrant {
     this.clientSecret,
     required this.authorizationUrl,
     required this.tokenUrl,
+    this.scopes = const <String>[],
   });
 
   final String accessToken;
@@ -36,6 +40,13 @@ class McpOAuthGrant {
   final String? clientSecret;
   final String authorizationUrl;
   final String tokenUrl;
+
+  /// The scopes the provider reported granting, when it reported any.
+  ///
+  /// An empty list means the provider said nothing, which is different from
+  /// granting nothing; the surface falls back to the declared scopes and
+  /// labels them as requested.
+  final List<String> scopes;
 }
 
 class McpOAuthService {
@@ -51,9 +62,20 @@ class McpOAuthService {
   final DateTime Function() _clock;
   final Map<String, _McpOAuthFlow> _flows = {};
 
+  /// Starts one authorization flow.
+  ///
+  /// [clientId] and [clientSecret] are the identity a user supplied for this
+  /// connector. The three paths keep their locked order: a client id already
+  /// stored on the configuration wins, then dynamic registration when the
+  /// provider advertises it, then the supplied client. [scopes] are the
+  /// non-secret scopes the connector declares, and [redirect] pins the exact
+  /// loopback address a provider with an exact-match requirement demands.
   Future<Map<String, dynamic>> start({
     required McpServerConfig config,
+    String? clientId,
     String? clientSecret,
+    List<String> scopes = const <String>[],
+    McpOAuthRedirect? redirect,
   }) async {
     if (config.authType != McpAuthType.oauth) {
       throw const FormatException('OAuth flow requires OAuth authentication.');
@@ -65,23 +87,50 @@ class McpOAuthService {
         'OAuth requires a valid HTTP or HTTPS server URL.',
       );
     }
-
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final redirectUri = Uri.parse(
-      'http://${InternetAddress.loopbackIPv4.address}:${server.port}/callback',
+    // A client identity is validated before any network call, and a rejected
+    // value is never repeated: a user can paste a secret into this field.
+    final suppliedClientId = McpOAuthClientResolution.validateClientId(clientId);
+    final suppliedClientSecret = McpOAuthClientResolution.validateClientSecret(
+      clientSecret,
     );
+    final target = redirect ?? McpOAuthRedirect.ephemeral;
+    if (!target.isBindable) {
+      throw const McpOAuthException(
+        McpOAuthFailureCode.redirectMismatch,
+        'The sign-in redirect must be the loopback address of the machine the '
+        'daemon runs on.',
+      );
+    }
+    final requestedScopes = _scopes(scopes);
+
+    final server = await _bind(target);
+    final redirectUri = target.uriFor(server.port);
     try {
-      final metadata = await _discover(config, resource);
-      var clientId = config.oauthClientId;
-      var resolvedSecret = clientSecret;
-      if (clientId?.trim().isEmpty != false) {
-        final registered = await _register(metadata, redirectUri);
-        clientId = registered.clientId;
-        resolvedSecret = registered.clientSecret;
+      final metadata = await _discoverOrFail(config, resource);
+      final path = McpOAuthClientResolution.resolvePath(
+        configuredClientId: config.oauthClientId,
+        suppliedClientId: suppliedClientId,
+        dynamicRegistrationAdvertised: metadata.registrationEndpoint != null,
+      );
+      String? resolvedClientId;
+      String? resolvedSecret;
+      switch (path) {
+        case McpOAuthClientPath.configured:
+          resolvedClientId = config.oauthClientId!.trim();
+          resolvedSecret = suppliedClientSecret;
+        case McpOAuthClientPath.userSupplied:
+          resolvedClientId = suppliedClientId;
+          resolvedSecret = suppliedClientSecret;
+        case McpOAuthClientPath.dynamicRegistration:
+          final registered = await _registerOrFail(metadata, redirectUri);
+          resolvedClientId = registered.clientId;
+          resolvedSecret = registered.clientSecret;
       }
-      if (clientId == null || clientId.trim().isEmpty) {
-        throw const FormatException(
-          'OAuth client ID is required when dynamic registration is unavailable.',
+      if (resolvedClientId == null || resolvedClientId.trim().isEmpty) {
+        throw const McpOAuthException(
+          McpOAuthFailureCode.registrationUnavailable,
+          'OAuth client ID is required when dynamic registration is '
+          'unavailable.',
         );
       }
 
@@ -95,12 +144,13 @@ class McpOAuthService {
         queryParameters: {
           ...metadata.authorizationEndpoint.queryParameters,
           'response_type': 'code',
-          'client_id': clientId,
+          'client_id': resolvedClientId,
           'redirect_uri': redirectUri.toString(),
           'code_challenge': challenge,
           'code_challenge_method': 'S256',
           'state': state,
           'resource': resource.toString(),
+          if (requestedScopes.isNotEmpty) 'scope': requestedScopes.join(' '),
         },
       );
       final flow = _McpOAuthFlow(
@@ -110,8 +160,10 @@ class McpOAuthService {
         redirectUri: redirectUri,
         verifier: verifier,
         state: state,
-        clientId: clientId,
+        clientId: resolvedClientId,
         clientSecret: resolvedSecret,
+        clientPath: path,
+        requestedScopes: requestedScopes,
         authorizationEndpoint: metadata.authorizationEndpoint,
         tokenEndpoint: metadata.tokenEndpoint,
         authorizationUri: authorizationUri,
@@ -121,6 +173,7 @@ class McpOAuthService {
       flow.expiryTimer = Timer(flowLifetime, () {
         if (!_terminal(flow.status)) {
           flow.status = McpOAuthStatus.expired;
+          flow.errorCode = McpOAuthFailureCode.flowExpired;
           flow.error = 'Authorization expired. Start a new flow.';
           unawaited(flow.server.close(force: true));
         }
@@ -186,6 +239,14 @@ class McpOAuthService {
         )
         .timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      // A provider that withdrew the grant answers `invalid_grant`; that is a
+      // revoked authorization, not a transient failure.
+      if (response.body.contains('invalid_grant')) {
+        throw const McpOAuthException(
+          McpOAuthFailureCode.authorizationRevoked,
+          'The provider revoked this authorization. Reconnect the connector.',
+        );
+      }
       throw StateError('OAuth refresh failed.');
     }
     final json = _jsonObject(response.body, 'OAuth refresh response');
@@ -203,6 +264,9 @@ class McpOAuthService {
       clientSecret: clientSecret,
       authorizationUrl: config.oauthAuthUrl ?? '',
       tokenUrl: tokenEndpoint.toString(),
+      scopes: _scopes(
+        json['scope']?.toString().split(' ') ?? const <String>[],
+      ),
     );
   }
 
@@ -233,12 +297,21 @@ class McpOAuthService {
         final returnedState = request.uri.queryParameters['state'];
         final code = request.uri.queryParameters['code'];
         if (error != null) {
+          // A provider that refuses the scopes and a user who declines both
+          // end here; the code keeps them distinguishable without echoing the
+          // provider's error string.
           flow.status = McpOAuthStatus.error;
-          flow.error = 'Authorization server rejected the request.';
+          flow.errorCode = error == 'access_denied' || error == 'invalid_scope'
+              ? McpOAuthFailureCode.scopeDenied
+              : McpOAuthFailureCode.callbackInvalid;
+          flow.error = error == 'access_denied' || error == 'invalid_scope'
+              ? 'The provider did not grant the requested permissions.'
+              : 'Authorization server rejected the request.';
         } else if (returnedState != flow.state ||
             code == null ||
             code.isEmpty) {
           flow.status = McpOAuthStatus.error;
+          flow.errorCode = McpOAuthFailureCode.callbackInvalid;
           flow.error = 'OAuth callback validation failed.';
         } else {
           flow.status = McpOAuthStatus.pending;
@@ -247,6 +320,7 @@ class McpOAuthService {
             flow.status = McpOAuthStatus.approved;
           } catch (_) {
             flow.status = McpOAuthStatus.error;
+            flow.errorCode = McpOAuthFailureCode.tokenExchangeFailed;
             flow.error = 'OAuth token exchange failed.';
           }
         }
@@ -301,8 +375,83 @@ class McpOAuthService {
       clientSecret: flow.clientSecret,
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
+      scopes: _scopes(
+        json['scope']?.toString().split(' ') ?? const <String>[],
+      ),
     );
   }
+
+  /// Binds the loopback listener, reporting an exact-match failure in plain
+  /// language with the address the provider will accept.
+  Future<HttpServer> _bind(McpOAuthRedirect redirect) async {
+    try {
+      return await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        redirect.port ?? 0,
+      );
+    } on SocketException {
+      throw McpOAuthException(
+        McpOAuthFailureCode.redirectMismatch,
+        redirect.isPinned
+            ? 'Could not open the sign-in redirect ${redirect.pinnedUri} on '
+                  'this machine. Free that port, register exactly that address '
+                  'with the provider, and keep the browser on the machine that '
+                  'runs the daemon.'
+            : 'Could not open a loopback sign-in redirect on this machine. Keep '
+                  'the browser on the machine that runs the daemon.',
+      );
+    }
+  }
+
+  /// Discovery, mapped to one typed failure without echoing provider content.
+  Future<_OAuthMetadata> _discoverOrFail(
+    McpServerConfig config,
+    Uri resource,
+  ) async {
+    try {
+      return await _discover(config, resource);
+    } on McpOAuthException {
+      rethrow;
+    } catch (error) {
+      throw McpOAuthException(
+        McpOAuthFailureCode.metadataUnavailable,
+        _boundedReason(error),
+      );
+    }
+  }
+
+  /// Dynamic registration, mapped to one typed failure.
+  Future<({String clientId, String? clientSecret})> _registerOrFail(
+    _OAuthMetadata metadata,
+    Uri redirectUri,
+  ) async {
+    try {
+      return await _register(metadata, redirectUri);
+    } on McpOAuthException {
+      rethrow;
+    } catch (error) {
+      throw McpOAuthException(
+        McpOAuthFailureCode.metadataUnavailable,
+        _boundedReason(error),
+      );
+    }
+  }
+
+  /// One bounded sentence from a failure, never a body or a token.
+  static String _boundedReason(Object error) {
+    final text = error
+        .toString()
+        .replaceAll('Bad state: ', '')
+        .replaceAll('\n', ' ')
+        .trim();
+    return text.length <= 160 ? text : '${text.substring(0, 160)}...';
+  }
+
+  static List<String> _scopes(Iterable<Object?> values) => List.unmodifiable(
+    values
+        .map((value) => value.toString().trim())
+        .where((value) => value.isNotEmpty),
+  );
 
   Future<_OAuthMetadata> _discover(McpServerConfig config, Uri resource) async {
     final explicitAuthorization = Uri.tryParse(config.oauthAuthUrl ?? '');
@@ -425,6 +574,15 @@ class McpOAuthService {
     if (flow.status == McpOAuthStatus.authorizationRequired)
       'authorization_url': flow.authorizationUri.toString(),
     if (flow.error != null) 'error': flow.error,
+    if (flow.errorCode != null) 'error_code': flow.errorCode!.wireName,
+    // Both are public: the redirect is what the provider must accept, and the
+    // path says which identity decision authorized the flow. No token,
+    // verifier, or client secret is ever part of a snapshot.
+    'redirect_uri': flow.redirectUri.toString(),
+    'client_path': flow.clientPath.wireName,
+    if (flow.requestedScopes.isNotEmpty) 'requested_scopes': flow.requestedScopes,
+    if (flow.grant?.scopes case final granted? when granted.isNotEmpty)
+      'granted_scopes': granted,
     'expires_at': flow.expiresAt.toUtc().toIso8601String(),
   };
 
@@ -439,6 +597,7 @@ class McpOAuthService {
   void _expireIfNeeded(_McpOAuthFlow flow) {
     if (!_terminal(flow.status) && !_clock().isBefore(flow.expiresAt)) {
       flow.status = McpOAuthStatus.expired;
+      flow.errorCode = McpOAuthFailureCode.flowExpired;
       flow.error = 'Authorization expired. Start a new flow.';
       unawaited(flow.server.close(force: true));
     }
@@ -500,6 +659,8 @@ class _McpOAuthFlow {
     required this.state,
     required this.clientId,
     required this.clientSecret,
+    required this.clientPath,
+    required this.requestedScopes,
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     required this.authorizationUri,
@@ -514,11 +675,14 @@ class _McpOAuthFlow {
   final String state;
   final String clientId;
   final String? clientSecret;
+  final McpOAuthClientPath clientPath;
+  final List<String> requestedScopes;
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;
   final Uri authorizationUri;
   final DateTime expiresAt;
   McpOAuthStatus status = McpOAuthStatus.pending;
+  McpOAuthFailureCode? errorCode;
   String? error;
   McpOAuthGrant? grant;
   Timer? expiryTimer;

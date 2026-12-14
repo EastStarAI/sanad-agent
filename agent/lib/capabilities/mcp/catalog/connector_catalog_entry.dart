@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_failure.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
 
@@ -144,6 +145,8 @@ class ConnectorCatalogEntry {
     this.scopes = const <String>[],
     this.defaultToolSelection,
     this.setupNote,
+    this.redirectHost,
+    this.redirectPort,
     this.postConnect,
   });
 
@@ -182,6 +185,20 @@ class ConnectorCatalogEntry {
   /// Advisory text shown before the connector is authorized.
   final String? setupNote;
 
+  /// The exact loopback host a provider with an exact-match requirement
+  /// demands, declared with [redirectPort].
+  final String? redirectHost;
+
+  /// The exact loopback port that provider demands.
+  final int? redirectPort;
+
+  /// The pinned redirect this entry requires, or `null` when any loopback
+  /// address is acceptable.
+  McpOAuthRedirect? get oauthRedirect =>
+      redirectHost == null || redirectPort == null
+      ? null
+      : McpOAuthRedirect(host: redirectHost!, port: redirectPort);
+
   /// Advisory text shown after the connector is connected.
   final String? postConnect;
 
@@ -211,7 +228,12 @@ class ConnectorCatalogEntry {
   };
   static const Set<String> _remoteTransportKeys = <String>{'kind', 'url'};
   static const Set<String> _localTransportKeys = <String>{'kind', 'command_id'};
-  static const Set<String> _authorizationKeys = <String>{'kind', 'setup_note'};
+  static const Set<String> _authorizationKeys = <String>{
+    'kind',
+    'setup_note',
+    'redirect',
+  };
+  static const Set<String> _redirectKeys = <String>{'host', 'port'};
   static const Set<String> _toolsKeys = <String>{'include', 'exclude'};
 
   /// Field names that would grant a catalog entry execution authority.
@@ -381,6 +403,8 @@ class ConnectorCatalogEntry {
       scopes: scopes,
       defaultToolSelection: defaultToolSelection,
       setupNote: authorization.setupNote,
+      redirectHost: authorization.redirect?.host,
+      redirectPort: authorization.redirect?.port,
       postConnect: postConnect,
     );
   }
@@ -424,6 +448,15 @@ class ConnectorCatalogEntry {
     'authorization': {
       'kind': authorization.wireName,
       if (setupNote != null) 'setup_note': setupNote,
+      // A provider with an exact-match requirement states the one address it
+      // will accept, so the surface can show the exact value before sign-in
+      // instead of after a failed attempt.
+      if (oauthRedirect case final redirect?)
+        'redirect': {
+          'host': redirect.host,
+          'port': redirect.port,
+          'uri': redirect.pinnedUri.toString(),
+        },
     },
     if (scopes.isNotEmpty) 'scopes': scopes,
     if (defaultToolSelection != null)
@@ -502,6 +535,7 @@ class ConnectorCatalogEntry {
   static ({
     ConnectorAuthorizationKind kind,
     String? setupNote,
+    McpOAuthRedirect? redirect,
   })
   _parseAuthorization(Object? raw) {
     if (raw is! Map) {
@@ -523,6 +557,7 @@ class ConnectorCatalogEntry {
         'A catalog entry authorization kind is not supported.',
       );
     }
+    final redirect = _parseRedirect(json['redirect'], kind: kind);
     return (
       kind: kind,
       setupNote: _optionalText(
@@ -530,7 +565,57 @@ class ConnectorCatalogEntry {
         'setup_note',
         maxLength: _maxAdvisoryLength,
       ),
+      redirect: redirect,
     );
+  }
+
+  /// The exact loopback redirect a provider with an exact-match requirement
+  /// demands.
+  ///
+  /// Only the loopback literal of the machine the daemon runs on is accepted,
+  /// so a catalog edit can never point a sign-in at another host while the
+  /// surface states the browser must run beside the daemon.
+  static McpOAuthRedirect? _parseRedirect(
+    Object? raw, {
+    required ConnectorAuthorizationKind kind,
+  }) {
+    if (raw == null) return null;
+    if (kind == ConnectorAuthorizationKind.none) {
+      throw const ConnectorCatalogRejection(
+        'invalid_redirect',
+        'A catalog entry without authorization cannot declare a redirect.',
+      );
+    }
+    if (raw is! Map) {
+      throw const ConnectorCatalogRejection(
+        'invalid_redirect',
+        'A catalog entry redirect must be an object.',
+      );
+    }
+    final json = <String, Object?>{};
+    for (final entry in raw.entries) {
+      json[entry.key.toString()] = entry.value;
+    }
+    _rejectForbiddenKeys(json.keys, scope: 'redirect');
+    _rejectUnknownKeys(json.keys, _redirectKeys, scope: 'redirect');
+    final host = json['host'];
+    final port = json['port'];
+    if (host is! String || port is! int) {
+      throw const ConnectorCatalogRejection(
+        'invalid_redirect',
+        'A catalog entry redirect must declare a host and an integer port.',
+      );
+    }
+    if (host != McpOAuthRedirect.loopbackHost ||
+        port < 1024 ||
+        port > 65535) {
+      throw const ConnectorCatalogRejection(
+        'invalid_redirect',
+        'A catalog entry redirect must be the loopback address of the machine '
+        'the daemon runs on.',
+      );
+    }
+    return McpOAuthRedirect(host: host, port: port);
   }
 
   static List<String> _parseScopes(Object? raw) {
