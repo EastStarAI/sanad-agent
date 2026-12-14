@@ -130,6 +130,30 @@ void main() {
       );
     });
 
+    test('still rejects an unknown field on the Gmail entry shape', () {
+      final document = _entry();
+      document['id'] = 'gmail';
+      document['category'] = 'mail_calendar';
+      document['transport'] = {
+        'kind': 'streamable_http',
+        'url': 'https://gmailmcp.googleapis.com/mcp/v1',
+      };
+      document['authorization'] = {
+        'kind': 'oauth_user_client',
+        'requires_client_secret': true,
+        'offline_access': true,
+        'setup_note': 'Create a Desktop OAuth client and register the redirect.',
+        'redirect': {'host': '127.0.0.1', 'port': 27420},
+      };
+      document['scopes'] = [
+        'https://www.googleapis.com/auth/gmail.readonly',
+        'https://www.googleapis.com/auth/gmail.send',
+      ];
+      document['unexpected'] = true;
+
+      expect(_rejectionCode(document), 'unknown_key');
+    });
+
     test('rejects an unknown nested field', () {
       expect(
         _rejectionCode(
@@ -509,7 +533,7 @@ void main() {
       expect(catalog.skips, isEmpty);
       expect(
         catalog.entries.map((entry) => entry.id),
-        ['azure-devops', 'deepwiki', 'googledrive', 'linear'],
+        ['azure-devops', 'deepwiki', 'gmail', 'googledrive', 'linear'],
       );
       final linear = catalog.entryById('linear')!;
       expect(linear.url, 'https://mcp.linear.app/mcp');
@@ -589,6 +613,43 @@ void main() {
       );
       expect(
         drive.toCatalogJson()['authorization'],
+        containsPair('requires_client_secret', true),
+      );
+
+      // Gmail is the same kind of user-supplied client as Drive, on its own
+      // fixed loopback port so the two Google sign-ins never share a listener.
+      final gmail = catalog.entryById('gmail')!;
+      expect(gmail.name, 'Gmail');
+      expect(gmail.category, ConnectorCategory.mailCalendar);
+      expect(gmail.authorization, ConnectorAuthorizationKind.userSuppliedClient);
+      expect(gmail.requiresClientSecret, isTrue);
+      expect(gmail.url, 'https://gmailmcp.googleapis.com/mcp/v1');
+      expect(
+        gmail.source,
+        'https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server',
+      );
+      expect(gmail.offlineAccess, isTrue);
+      expect(gmail.scopes, [
+        'https://www.googleapis.com/auth/gmail.readonly',
+        'https://www.googleapis.com/auth/gmail.send',
+      ]);
+      expect(gmail.redirectHost, '127.0.0.1');
+      expect(gmail.redirectPort, 27420);
+      expect(gmail.redirectPort, isNot(drive.redirectPort));
+      expect(gmail.redirectPort, isNot(azure.redirectPort));
+      expect(
+        gmail.oauthRedirect!.pinnedUri.toString(),
+        'http://127.0.0.1:27420/callback',
+      );
+      expect(
+        gmail.setupNote,
+        contains('http://127.0.0.1:27420/callback'),
+        reason: 'the note names the exact redirect a user must register',
+      );
+      expect(gmail.setupNote, contains('gmail.readonly'));
+      expect(gmail.setupNote, contains('gmail.send'));
+      expect(
+        gmail.toCatalogJson()['authorization'],
         containsPair('requires_client_secret', true),
       );
     });
