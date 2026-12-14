@@ -120,6 +120,15 @@ the custom maximize caption observes native maximize and full-screen changes,
 switches to the restore glyph while either state is active, and restores rather
 than requesting maximize again.
 
+The two Schedules pages use that same conversation content slot. Opening
+**Schedules** from the navigation surface replaces the conversation with the
+device's schedule list, and opening one schedule replaces it with that
+schedule's detail. Neither page renders an app bar of its own, so a compact
+layout gives each header a leading back control: the list's returns to the
+device's conversations, and the detail's returns to the list. A wide layout
+keeps the list header unchanged, because the persistent sidebar already carries
+that navigation.
+
 Opening a conversation with active work shows its latest event so current
 progress is immediately visible. An idle conversation resumes from the event
 where the user last stopped after manually scrolling. If no saved reading
@@ -206,7 +215,17 @@ exists.
 
 The composer accepts files through image paste, drag-and-drop, and a File Picker
 opened by the `+` button on the left beside Permission Mode, which now share one
-behavior. Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
+behavior. On iOS and Android the `+` button first asks for the source: Camera,
+Photo Library, or Files. Camera captures one photo with the system camera, Photo
+Library uses the system photo picker and admits every chosen image, and Files
+opens exactly the same File Picker as every other platform. All three converge on
+the routing described below, so the attachment limits, ordering, and admission
+are identical whichever source produced the file, and Android also re-admits a
+capture the system kept while it destroyed the activity that started the camera
+intent. Desktop and web show no source sheet and keep the direct File Picker.
+Camera and gallery picks are bounded to a 2560 px long edge at JPEG quality 85,
+because a full-resolution capture otherwise exceeds the 5 MiB attachment cap.
+Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
 attachment-rail items above the text field. Other image formats and non-image
 files become inline file tokens (displaying a file-type icon and name) when the
 active agent runs on the same machine; the token exports as a Markdown link (label: the file name;
@@ -269,8 +288,14 @@ paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on
-activation. Local and remote routes present the same row; expired or pruned
-media leaves the row visible with `Image no longer available`.
+activation. Local and remote routes present the same row. On a remote device the
+client asks the hosted relay for at most two images at a time and queues the
+rest, so a conversation holding many images no longer loses a subset of them. A
+row states what it knows: media that is gone (a pruned or expired descriptor, or
+a definite not-found answer) reads `Image no longer available` with no action, a
+temporary failure reads that the image could not be loaded right now and offers
+`Retry`, and any other failure keeps the neutral `Image unavailable` state with
+no action. An attached image follows the same three states.
 
 When several images sit together (a gallery of consecutive View Image or
 screenshot results, or the images attached to one message), the lightbox shows
