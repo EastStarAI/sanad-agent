@@ -28,6 +28,12 @@ abstract final class McpElicitation {
   static Map<String, dynamic> declineResult() => const {'action': actionDecline};
   static Map<String, dynamic> cancelResult() => const {'action': actionCancel};
 
+  /// The MCP result for a zero-field form accepted without values.
+  static Map<String, dynamic> acceptEmptyResult() => const {
+    'action': actionAccept,
+    'content': <String, dynamic>{},
+  };
+
   /// Whether [value] contains a control, bidi, or Unicode tag character that
   /// could render invisibly or reorder visible text in the confirmation card.
   static bool hasUnsafeDisplayText(String value) {
@@ -865,6 +871,12 @@ class McpElicitationDecision {
       content: Map.unmodifiable(normalized),
     );
   }
+
+  /// Validates one submitted value against a normalized form field.
+  ///
+  /// Returns a typed failure code, or `null` when the value is valid.
+  static String? validateFieldValue(McpElicitationField field, Object? value) =>
+      _validateValue(field, value);
 
   static String? _validateValue(McpElicitationField field, Object? value) {
     switch (field.type) {

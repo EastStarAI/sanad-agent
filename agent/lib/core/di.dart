@@ -587,6 +587,7 @@ void setupDI() {
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       webSearchService: getIt<WebSearchService>(),
       webFetchService: getIt<WebFetchService>(),
+      workspacePolicyStore: getIt<WorkspacePolicyStore>(),
     ),
   );
 

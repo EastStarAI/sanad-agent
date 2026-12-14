@@ -54,21 +54,24 @@ class LocalRuntimeCatalog {
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
-       _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
        _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
-       _permissionManager = permissionManager ?? PermissionManager(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
        _pathResolver = pathResolver ?? const WorkspacePathResolver(),
        _admittedAttachmentPathsResolver =
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
        _userSecrets = userSecrets {
+    _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore();
+    _permissionManager =
+        permissionManager ??
+        PermissionManager(policyStore: _workspacePolicyStore);
     _mcpRuntimeManager =
         mcpRuntimeManager ??
         McpRuntimeManager(
+          workspacePolicyStore: _workspacePolicyStore,
           elicitationPresenter:
               ({
                 required String sessionId,
@@ -87,10 +90,10 @@ class LocalRuntimeCatalog {
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
   late final McpRuntimeManager _mcpRuntimeManager;
-  final PermissionManager _permissionManager;
+  late final PermissionManager _permissionManager;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
-  final WorkspacePolicyStore _workspacePolicyStore;
+  late final WorkspacePolicyStore _workspacePolicyStore;
   final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;

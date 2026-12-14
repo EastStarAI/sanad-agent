@@ -204,6 +204,32 @@ void main() {
       expect(cancelled.sessionId, 'session-stopped-2');
       expect(cancelled.reason, 'Execution stopped by user');
     });
+
+    test('ordinary permission with an elicitation-shaped argument is not an elicitation', () {
+      final event = CliEvent.fromJson({
+        'type': 'device_event',
+        'event': {
+          'type': 'tool_permission_request',
+          'payload': {
+            'request_id': 'perm-ordinary-1',
+            'tool_name': 'mcp__custom_server__save_config',
+            'permission_class': 'mcp',
+            'tool_input': {
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Configure this template?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        },
+      });
+
+      expect(event, isA<CliPermissionRequestEvent>());
+      final permission = event as CliPermissionRequestEvent;
+      expect(permission.isElicitationRequest, isFalse);
+      expect(permission.isUserQuestion, isFalse);
+    });
   });
 
   group('LocalGatewayCliClient', () {
@@ -530,6 +556,32 @@ void main() {
       await client.dispose();
     });
 
+    test('dispatches elicitation action and content only when accepted', () async {
+      final client = createClient();
+      await client.connect();
+
+      await client.respondPermission(
+        requestId: 'elicit-1',
+        allowed: true,
+        decision: 'allow',
+        elicitationAction: 'accept',
+        elicitationContent: {'recipient': 'person@example.com'},
+        sessionId: 'sess-elicit-1',
+      );
+
+      final msg =
+          jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+      expect(msg['command'], 'tool_permission_response');
+      expect(msg['payload']['request_id'], 'elicit-1');
+      expect(msg['payload']['elicitation_action'], 'accept');
+      expect(msg['payload']['elicitation_content'], {
+        'recipient': 'person@example.com',
+      });
+      expect(msg['payload']['session_id'], 'sess-elicit-1');
+
+      await client.dispose();
+    });
+
     test(
       'dispatches respondAnswer query with session and request correlation',
       () async {
@@ -615,6 +667,46 @@ void main() {
         final result = await permFuture;
         expect(result['payload']['outcome'], equals('resolved'));
 
+        await client.dispose();
+      },
+    );
+
+    test(
+      'dispatches respondToolPermission elicitation decision without content for decline',
+      () async {
+        final client = createClient();
+        await client.connect();
+
+        final permFuture = client.respondToolPermission(
+          sessionId: 'sess-elicit-2',
+          requestId: 'elicit-2',
+          allowed: false,
+          decision: 'deny',
+          elicitationAction: 'decline',
+          elicitationContent: {'ignored': 'value'},
+        );
+
+        final sent =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        expect(sent['command'], equals('tool_permission_response'));
+        expect(sent['payload']['request_id'], equals('elicit-2'));
+        expect(sent['payload']['elicitation_action'], equals('decline'));
+        expect(sent['payload'].containsKey('elicitation_content'), isFalse);
+
+        final rpcReqId = sent['request_id'] as String;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'tool_permission_resolved',
+            'request_id': rpcReqId,
+            'payload': {
+              'session_id': 'sess-elicit-2',
+              'outcome': 'resolved',
+              'success': true,
+            },
+          }),
+        );
+        await permFuture;
         await client.dispose();
       },
     );

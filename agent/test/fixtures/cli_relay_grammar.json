@@ -6,6 +6,8 @@
     "brief-file",
     "comment",
     "decision",
+    "elicitation-action",
+    "elicitation-content",
     "execution-root",
     "expected-version",
     "file",

@@ -9,6 +9,9 @@ import 'strict_stdio_client_transport.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
 import '../models/local_tool_spec.dart';
+import '../permissions/workspace_policy.dart';
+import '../permissions/workspace_policy_scope.dart';
+import '../permissions/workspace_policy_store.dart';
 import '../tools/base_tool.dart';
 import 'mcp_elicitation.dart';
 import 'mcp_oauth_service.dart';
@@ -29,13 +32,15 @@ class McpRuntimeManager {
     WindowsSystemPath? windowsSystemPath,
     McpElicitationPresenter? elicitationPresenter,
     Duration? elicitationTimeout,
+    WorkspacePolicyStore? workspacePolicyStore,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
        _oauthService = oauthService ?? McpOAuthService(),
        _windowsSystemPath =
            windowsSystemPath ?? sharedWindowsSystemPathResolver,
        _ownsOAuthService = oauthService == null,
        _elicitationPresenter = elicitationPresenter,
-       _elicitationTimeout = elicitationTimeout;
+       _elicitationTimeout = elicitationTimeout,
+       _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore();
 
   final SanadSettingsStore _settingsStore;
   final McpOAuthService _oauthService;
@@ -43,6 +48,7 @@ class McpRuntimeManager {
   final bool _ownsOAuthService;
   final McpElicitationPresenter? _elicitationPresenter;
   final Duration? _elicitationTimeout;
+  final WorkspacePolicyStore _workspacePolicyStore;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
   static final Logger _logger = Logger('McpRuntimeManager');
 
@@ -627,6 +633,14 @@ class McpRuntimeManager {
       return McpElicitation.declineResult();
     }
     final request = parsed.request!;
+    if (context != null &&
+        request.fields.isEmpty &&
+        await _isWorkspaceFullAccess(context)) {
+      _logger.info(
+        'MCP elicitation accepted: reason=auto_accepted_full_access',
+      );
+      return McpElicitation.acceptEmptyResult();
+    }
     final presenter = _elicitationPresenter;
     if (context == null || presenter == null) {
       _logger.warning('MCP elicitation declined: reason=no_active_context');
@@ -661,6 +675,22 @@ class McpRuntimeManager {
         'MCP elicitation declined: reason=transport_${error.runtimeType}',
       );
       return McpElicitation.declineResult();
+    }
+  }
+
+
+  /// Reads the same effective root policy that [PermissionManager] uses for
+  /// workspace approvals. Only the stored workspace permission mode counts;
+  /// turn-level metadata and owner bypass flags are deliberately not read.
+  Future<bool> _isWorkspaceFullAccess(ToolContext context) async {
+    try {
+      final effective = await _workspacePolicyStore.resolveForRoot(
+        WorkspacePolicyScope.toolRoot(context.metadata),
+      );
+      return effective?.policy.permissionMode ==
+          WorkspacePermissionMode.fullAccess;
+    } catch (_) {
+      return false;
     }
   }
 
