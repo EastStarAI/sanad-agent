@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -399,6 +401,36 @@ void main() {
     });
   });
 
+  group('tools tab loading state', () {
+    testWidgets('a pending read paints a modest strip, not a filled surface', (tester) async {
+      final pending = Completer<ToolGroupSnapshot>();
+      groupsClient.pendingRead = pending;
+
+      await _pumpToolsTab(tester, device);
+
+      final indicator = find.byType(LinearProgressIndicator);
+      expect(indicator, findsOneWidget);
+      final size = tester.getSize(indicator);
+      // The loading state is a strip at the top of the body, the way the other
+      // Settings pages state one; it never paints the whole surface.
+      expect(
+        size.height,
+        lessThanOrEqualTo(8),
+        reason: 'the pending Tools tab body was ${size.height}px tall',
+      );
+      expect(size.width, greaterThan(0));
+      // Nothing is claimed as current before the answer lands.
+      expect(find.byKey(const Key('capabilities_tool_group_core:shell')), findsNothing);
+
+      groupsClient.pendingRead = null;
+      pending.complete(groupsClient._projection());
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('capabilities_tool_group_core:shell')), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+  });
+
   group('tools tab device scope', () {
     testWidgets('an offline device reads nothing and a reconnected one refreshes', (tester) async {
       final offline = DeviceConfig(
@@ -646,11 +678,16 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     unresolvedGroupIds: const {},
   );
 
+  /// When set, a read stays unanswered so a test can observe the pending state.
+  Completer<ToolGroupSnapshot>? pendingRead;
+
   @override
-  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) async {
+  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) {
     listCalls++;
     lastWorkspaceId = workspaceId;
-    return _projection();
+    final pending = pendingRead;
+    if (pending != null) return pending.future;
+    return Future<ToolGroupSnapshot>.value(_projection());
   }
 
   @override

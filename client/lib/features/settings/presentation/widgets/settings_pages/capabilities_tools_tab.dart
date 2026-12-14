@@ -494,9 +494,15 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab> {
       return _message(context, l10n.capabilitiesToolsOffline);
     }
     if (_connectorsLoading || _groupsLoading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 28),
-        child: LinearProgressIndicator(),
+      // A pending read states itself as one modest strip at the top of the body,
+      // the same way the other Settings pages do. Stretched into the expanded
+      // body the indicator would paint the whole surface instead.
+      return const Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(28, 16, 28, 0),
+          child: LinearProgressIndicator(),
+        ),
       );
     }
     if (_connectorsFailed || _groupsFailed) {
