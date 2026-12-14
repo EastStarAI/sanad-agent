@@ -439,6 +439,8 @@
     }
   },
   "connectorsToolSaveFailed": "The tool setting was not saved, so the previous setting is kept.",
+  "connectorsConnectorSaveFailed": "The connector setting was not saved, so the previous setting is kept.",
+  "connectorsRemoveFailed": "The connector was not removed. Try again.",
   "connectorsRemoved": "Removed {name}.",
   "@connectorsRemoved": {
     "placeholders": {

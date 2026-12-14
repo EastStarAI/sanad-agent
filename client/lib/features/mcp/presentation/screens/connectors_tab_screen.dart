@@ -298,6 +298,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
           'name': entry.id,
         }),
         scope: McpConfigScope.global,
+        // The completion writes the configuration the daemon then stores, so it
+        // returns the selection the daemon resolved: a completed entry keeps the
+        // tools it was allowed before consent instead of widening to all of them.
+        toolSelection: result.toolSelection.isAll ? null : result.toolSelection,
       );
       await _afterConnect(entry);
     } catch (_) {
@@ -494,7 +498,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       await _reloadCatalog();
     } catch (_) {
       if (!mounted) return;
-      ToastUtils.showError(context, _toolSaveFailedMessage);
+      ToastUtils.showError(context, _connectorSaveFailedMessage);
       await _reloadTruth();
       await _reloadCatalog();
     } finally {
@@ -539,7 +543,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       ToastUtils.showSuccess(context, l10n.connectorsRemoved(entry.name));
     } catch (_) {
       if (!mounted) return;
-      ToastUtils.showError(context, _toolSaveFailedMessage);
+      ToastUtils.showError(context, _removeFailedMessage);
       await _reloadTruth();
       await _reloadCatalog();
     }
@@ -567,6 +571,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   String get _toolSaveFailedMessage =>
       AppLocalizations.of(context)!.connectorsToolSaveFailed;
+
+  String get _connectorSaveFailedMessage =>
+      AppLocalizations.of(context)!.connectorsConnectorSaveFailed;
+
+  String get _removeFailedMessage =>
+      AppLocalizations.of(context)!.connectorsRemoveFailed;
 
   // ------------------------------------------------------------------ build
 

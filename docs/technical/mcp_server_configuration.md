@@ -116,7 +116,10 @@ directory first and a configuration screen second, and it owns no connector trut
   by that command. An OAuth entry returns the started flow; the Client opens the daemon-provided
   authorization URL in the browser, polls the opaque flow id with a bounded wait, and completes
   through `complete_mcp_oauth` with the daemon-provided configuration, so an approval started in the
-  browser lands back in the running Client and the card refreshes without a manual reload. A failed
+  browser lands back in the running Client and the card refreshes without a manual reload. The
+  completion also carries the tool selection the daemon resolved beside that configuration, because
+  the ordinary configuration model holds no selection: a completed entry keeps the tools it was
+  allowed before consent instead of widening to every tool the server offers. A failed
   or refused start writes nothing and keeps the previous configuration, and Retry reuses the same
   entry id, so a retry updates one configuration instead of creating a second one. A
   `oauth_user_client` entry asks for the public application ID only; no secret is requested,

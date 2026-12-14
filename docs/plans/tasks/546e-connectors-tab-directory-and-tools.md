@@ -49,6 +49,10 @@ consent, see what the connector contributes, and adjust which of its tools the a
 - [x] Render the catalog with search and category grouping plus connection state.
 - [x] Connect an entry through the daemon command and follow the authorization flow to completion.
 - [x] Show a bounded failure message with a retry that does not duplicate the configuration.
+- [x] Carry the selection the daemon resolved through `complete_mcp_oauth`, so an approved OAuth
+      entry keeps its narrow selection instead of widening to every tool the server offers.
+      Independent-review repair: the completion previously sent only the ordinary configuration,
+      which holds no selection, so a catalog-declared default would have been lost on first approval.
 
 ### G2 — Tool panel
 

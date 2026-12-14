@@ -374,6 +374,8 @@
   "connectorsToolEnable": "تفعيل أداة {tool}",
   "connectorsToolDisable": "تعطيل أداة {tool}",
   "connectorsToolSaveFailed": "لم يُحفظ إعداد الأداة، لذا بقي الإعداد السابق.",
+  "connectorsConnectorSaveFailed": "لم يُحفظ إعداد الموصل، لذا بقي الإعداد السابق.",
+  "connectorsRemoveFailed": "لم نتمكن من إزالة الموصل. حاول مرة أخرى.",
   "connectorsRemoved": "أُزيل {name}.",
   "connectorsCustomSectionHint": "تُدار موصلات الدليل من الدليل. أما الخوادم التي تضيفها بنفسك فتُدار هنا.",
   "timeNow": "الآن",
