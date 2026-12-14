@@ -58,7 +58,7 @@ signature. The entry fields are exactly:
   vendor, and the Client folds it into a user-outcome group,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
 - `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
-  redirect?, requires_client_secret?, resource_indicator?}`,
+  redirect?, requires_client_secret?, resource_indicator?, offline_access?}`,
 - `scopes` — required scopes as non-secret metadata,
 - `tools` — the optional default tool selection (`include`/`exclude` patterns),
 - `post_connect` — advisory text shown after connecting,
@@ -70,7 +70,10 @@ dynamic registration and no public-client mode. Only an `oauth_user_client` entr
 non-boolean is rejected as `invalid_authorization`, and the row projects `requires_client_secret: true`
 so the surface can ask. `authorization.resource_indicator` is the matching opt-in for RFC 8707 resource
 indicators: a reviewed entry that needs the indicator may declare it when its authorization server
-publishes no advertisement of its own.
+publishes no advertisement of its own. `authorization.offline_access` is the third flag: a reviewed
+entry whose provider issues a refresh token only for an offline grant declares it, the daemon adds
+`access_type=offline` to that entry's authorization request alone, and a non-boolean is rejected the
+same way.
 
 What a catalog entry may never contain, and what validation rejects:
 
@@ -132,6 +135,29 @@ anonymous flow or to a committed shared secret. `connector_client_required` answ
 `connector_client_invalid` answers a value that cannot be a client identity. Both identity checks run
 before any network call, and a rejected value is never repeated in the failure, because a user can
 paste a secret into either field.
+
+**Discovery.** The daemon reads OAuth metadata in one fixed, provider-neutral order. It requests
+the RFC 9728 protected-resource document at the path-suffixed well-known location of the exact MCP
+endpoint first (`https://drivemcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1` for
+Google Drive, whose hosted endpoint publishes nothing at the root), then the root location of the
+same host as a fallback for a server that serves one document for every resource, and only when
+neither answers does it send one bounded unauthenticated `initialize` to the endpoint and follow the
+`resource_metadata` URL a 401 `WWW-Authenticate` challenge advertises (Linear publishes its document
+only through that challenge). The authorization-server document is then requested from the first
+`authorization_servers` entry with the RFC 8414 well-known suffix inserted at the host, and from the
+resource host root when the protected-resource document names no server. A protected-resource
+document whose `resource` names another identifier is refused rather than used, so an impersonating
+document cannot redirect a sign-in. Nothing in that order is keyed on a hostname; a provider is
+reachable when it publishes a document, not because it was named in code.
+
+**Offline access.** A provider that issues a refresh token only for an offline grant declares the
+`authorization.offline_access` capability in its catalog entry, and the daemon adds
+`access_type=offline` to that entry's authorization request. The capability is an entry declaration,
+never a provider list in code: an entry that does not declare it sends exactly the request it sent
+before, and RFC 6749 requires an authorization server to ignore a request parameter it does not
+recognize. The refresh token that comes back is stored in the Agent vault behind
+`oauth.refreshTokenRef`, and the runtime manager renews with it when the recorded expiry has passed,
+writing the rotated pair back so the next connection presents the new access token.
 
 **Resource indicators.** The daemon sends the RFC 8707 `resource` parameter only when the authorization
 server advertises the resource model — its metadata publishes a `resource` identifier, or it declares

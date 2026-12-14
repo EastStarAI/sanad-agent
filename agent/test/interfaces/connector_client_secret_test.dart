@@ -184,6 +184,13 @@ void main() {
     // never the identity material that produced them.
     expect(jsonEncode(envelope), isNot(contains(secret)));
     expect(jsonEncode(envelope), isNot(contains('client_secret')));
+    // Google issues a refresh token only for an offline grant, and the Drive
+    // entry is the one that declares the capability.
+    expect(
+      Uri.parse(oauth['authorization_url'] as String)
+          .queryParameters['access_type'],
+      'offline',
+    );
   });
 
   test(
@@ -300,6 +307,43 @@ void main() {
     );
     expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
   });
+
+  test(
+    'an approved flow stores the refresh token the provider returned',
+    () async {
+      registerRuntime();
+      final connected = await send(CanonicalEventTypes.connectConnector, {
+        'request_id': 'connect-secret-5',
+        'entry_id': 'googledrive',
+        'scope': 'global',
+        'client_id': 'client-1',
+        'client_secret': secret,
+      });
+      final oauth = oauthOf(connected);
+      await approve(oauth);
+
+      final completed = await send(CanonicalEventTypes.completeMcpOAuth, {
+        'request_id': 'complete-secret-5',
+        'flow_id': oauth['flow_id'],
+        'scope': 'global',
+        'config': {
+          ...(connected['payload']['config'] as Map<String, dynamic>),
+          'name': 'googledrive',
+        },
+      });
+      expect(completed['event'], CanonicalEventTypes.mcpOAuthCompleted);
+
+      final store = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      final saved = (await store.readUserMcpServers()).single;
+      expect(saved.oauthRefreshTokenRef, isNotNull);
+      // The offline grant is only useful if what came back is readable later,
+      // so the stored reference must resolve to the provider's token.
+      expect(
+        store.resolveOAuthRefreshToken(saved),
+        'refresh-token-value',
+      );
+    },
+  );
 
   test(
     'the resource indicator follows the advertisement, not the entry',

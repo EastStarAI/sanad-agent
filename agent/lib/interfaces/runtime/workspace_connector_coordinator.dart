@@ -348,6 +348,7 @@ class WorkspaceConnectorCoordinator {
         scopes: entry.scopes,
         redirect: entry.oauthRedirect,
         resourceIndicator: entry.resourceIndicator,
+        offlineAccess: entry.offlineAccess,
       );
     } on McpOAuthException catch (error) {
       throw ConnectorCommandException(
