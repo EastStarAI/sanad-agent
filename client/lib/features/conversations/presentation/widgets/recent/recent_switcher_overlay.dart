@@ -83,8 +83,15 @@ class RecentSwitcherOverlay extends StatelessWidget {
                                   vertical: 24,
                                 ),
                                 child: Text(
-                                  l10n.noRecentConversations,
-                                  key: const Key('recent_switcher_empty'),
+                                  // An empty list the device failed to refresh is
+                                  // not "no conversations": say so instead of
+                                  // letting a stale answer read as an empty one.
+                                  state.hasFailedFetch
+                                      ? l10n.conversationsUnavailable
+                                      : l10n.noRecentConversations,
+                                  key: state.hasFailedFetch
+                                      ? const Key('recent_switcher_unavailable')
+                                      : const Key('recent_switcher_empty'),
                                   style: TextStyle(
                                     color: theme.colorScheme.onSurfaceVariant,
                                     fontSize: 12,

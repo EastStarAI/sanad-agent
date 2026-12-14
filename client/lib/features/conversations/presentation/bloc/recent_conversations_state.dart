@@ -50,6 +50,14 @@ class RecentConversationsState extends Equatable {
   bool deviceFailed(String deviceId) =>
       deviceStates[deviceId] == ConversationResourceState.staleError;
 
+  /// Whether any device answered its last refresh with a failure.
+  ///
+  /// An empty projection with a failed refresh is not "no conversations": the
+  /// surfaces must say that the list could not be loaded instead.
+  bool get hasFailedFetch => deviceStates.values.any(
+    (deviceState) => deviceState == ConversationResourceState.staleError,
+  );
+
   bool deviceOnline(String deviceId) {
     for (final item in items) {
       if (item.deviceId == deviceId) return item.deviceOnline;

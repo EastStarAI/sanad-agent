@@ -54,6 +54,31 @@ switcher. It paints from cache before any request resolves, merges by session id
 with `compareSessionsByRecency`/`mergeSessionsByRecency`, and never queries an
 offline device, whose cached conversations remain visible and unopenable.
 
+The store, not a device answer, is what the projection cannot do without. The
+cubit subscribes to the cache snapshot stream and re-projects on every change
+(skipping an identical projection), so a conversation the sidebar loaded while
+the window was closed is a row in the window too. Each device the registry has
+ever reported is remembered, and a device the store still holds sessions for
+keeps contributing its rows through that memory even when the registry reports no
+agents at all — the startup, reconnect, and inventory-loading frames. A
+remembered device is dropped once neither the registry nor the store knows it,
+and a device the registry no longer names renders with its last known name and
+reachability. A registry gap therefore can never empty a projection the store
+still fills, which is the state that reads as "no conversations" while the daemon
+holds several.
+
+An empty or failed projection is never answered by the cheap read. `refreshAll`
+(what opening the window does) uses `refreshSessions` — the authoritative read
+that bypasses the transport's session-query cache — whenever the projection is
+empty or any device's last refresh failed; with rows on screen and no failure it
+keeps using `getSessions`. This is the difference between a window that heals on
+the next open and one that replays the empty answer that produced it, with no
+request in the device log. A press of the chord while fewer than two rows are
+known asks the devices again instead of returning silently. An empty projection
+the device failed to refresh renders `conversationsUnavailable`
+(`recent_switcher_unavailable`) rather than `noRecentConversations`
+(`recent_switcher_empty`), so a stale answer is never dressed as an empty list.
+
 Each refresh carries a monotonic generation and its in-flight key includes that
 generation, so a newer open supersedes an older request instead of joining it,
 and a late answer from an older open is discarded. A per-device failure marks
@@ -65,8 +90,18 @@ devices' rows intact.
 keyboard contract lives in `RecentSwitcherMachine`: the first `Ctrl+Tab`
 highlights the neighbour for an immediate jump, a second press or a hold past
 `220 ms` reveals the window, releasing `Ctrl` commits, and `Enter` confirms.
-`RecentSwitcherHost` installs the `Ctrl+Tab` / `Ctrl+Shift+Tab` shortcuts,
-watches the modifier key-up, and renders an in-app `Stack` overlay: a
+`RecentSwitcherHost` claims every one of those keys in its global
+`HardwareKeyboard` handler, which runs before the focus system dispatches the
+event, so the window opens whatever holds focus — a composer field, a focused
+permission card, a dialog, or a shell where the widget that held focus was just
+removed (an answered permission card leaves exactly that state). A
+focus-scoped `Shortcuts` binding would only work while a focused widget inside
+the host subtree had this widget as an ancestor; that gap is what made `Ctrl+Tab`
+dead until the user clicked something focusable. Only the modifier chords and
+`Esc` are claimed, and only while the shell's own route is current, so typing in
+the composer, plain `Tab` traversal, and any surface pushed above the shell keep
+their keys. Auto-repeat arrives as `KeyRepeatEvent` and is not a second press.
+The host watches the modifier key-up and renders an in-app `Stack` overlay: a
 top-anchored panel at `96 px` (at most `560 × 420`) on desktop, and a
 bottom-anchored sheet capped at 70 % of the window on compact layouts. The quick
 tap navigates without clearing the pending press, so the hold that started it can

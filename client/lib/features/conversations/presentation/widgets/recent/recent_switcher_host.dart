@@ -16,16 +16,6 @@ import '../../bloc/session_cubit.dart';
 import 'recent_switcher_machine.dart';
 import 'recent_switcher_overlay.dart';
 
-/// Intent for the next recent conversation.
-class RecentNextIntent extends Intent {
-  const RecentNextIntent();
-}
-
-/// Intent for the previous recent conversation.
-class RecentPreviousIntent extends Intent {
-  const RecentPreviousIntent();
-}
-
 /// Hosts the cross-device switcher: shortcuts, reveal/commit wiring, and the
 /// overlay itself.
 ///
@@ -34,6 +24,15 @@ class RecentPreviousIntent extends Intent {
 /// [RecentSwitcherMachine.revealDelay] (or pressing `Tab` again while `Ctrl` is
 /// down) reveals the window, releasing `Ctrl` commits the highlighted
 /// conversation, `Enter` commits, and `Esc` cancels.
+///
+/// Every one of those keys is claimed by the host's global key handler, which
+/// runs before the focus system sees the event. The chord therefore opens the
+/// window whatever the focus happens to be — a focused composer field, a focused
+/// permission card, a dialog, or a shell where the widget that held focus has
+/// just been removed — instead of depending on the focused node's ancestor chain
+/// reaching this subtree. Only the modifier chords and `Esc` are claimed, and
+/// only while the shell's own route is the current one, so typing in the
+/// composer and any surface pushed above the shell keep their keys.
 ///
 /// A quick tap navigates without closing the pending press, so the same hold
 /// that started it can still reveal the window: the machine stays pending until
@@ -129,7 +128,13 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
   /// `Ctrl+Shift+Tab` (`direction = -1`) key-down.
   void handleTabDown(int direction) {
     final items = _cubit.state.windowItems;
-    if (items.length < 2) return;
+    if (items.length < 2) {
+      // One conversation cannot be switched to, and an empty projection is not
+      // "no conversations": a press is evidence the user expected a list, so
+      // ask the devices again instead of dropping the press silently.
+      unawaited(_cubit.refreshAll());
+      return;
+    }
     _tabHeld = true;
 
     final wasOpen = _machine.isOpen;
@@ -184,6 +189,19 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
     }
 
     if (event is! KeyDownEvent) return false;
+
+    // The chord is claimed here, before the focus system dispatches it: a held
+    // modifier plus `Tab` is the shell's, never the focused field's. Auto-repeat
+    // arrives as [KeyRepeatEvent], so it is not a second press. A pushed route or
+    // a dialog is the surface the user is looking at, so it keeps its keys: the
+    // shell's window would be revealed behind it while still committing on
+    // release.
+    if (event.logicalKey == LogicalKeyboardKey.tab &&
+        HardwareKeyboard.instance.isControlPressed &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      handleTabDown(HardwareKeyboard.instance.isShiftPressed ? -1 : 1);
+      return true;
+    }
 
     // Esc is the escape hatch for a chord the desktop grabbed: it cancels an
     // open window and a press that never got its release, and it never asks
@@ -359,43 +377,20 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
       skipTraversal: true,
       includeSemantics: false,
       onFocusChange: _onHostFocusChanged,
-      child: Shortcuts(
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.tab, control: true, includeRepeats: false): RecentNextIntent(),
-          SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true, includeRepeats: false):
-              RecentPreviousIntent(),
-        },
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            RecentNextIntent: CallbackAction<RecentNextIntent>(
-              onInvoke: (_) {
-                handleTabDown(1);
-                return null;
-              },
-            ),
-            RecentPreviousIntent: CallbackAction<RecentPreviousIntent>(
-              onInvoke: (_) {
-                handleTabDown(-1);
-                return null;
-              },
-            ),
-          },
-          child: RecentSwitcherScope(
-            controller: this,
-            child: Stack(
-              children: [
-                widget.child,
-                if (_machine.isOpen)
-                  RecentSwitcherOverlay(
-                    state: state,
-                    highlightedIndex: _machine.highlighted,
-                    isCompact: isCompact,
-                    onSelected: (index) => unawaited(_commitIndex(index)),
-                    onDismiss: _close,
-                  ),
-              ],
-            ),
-          ),
+      child: RecentSwitcherScope(
+        controller: this,
+        child: Stack(
+          children: [
+            widget.child,
+            if (_machine.isOpen)
+              RecentSwitcherOverlay(
+                state: state,
+                highlightedIndex: _machine.highlighted,
+                isCompact: isCompact,
+                onSelected: (index) => unawaited(_commitIndex(index)),
+                onDismiss: _close,
+              ),
+          ],
         ),
       ),
     );

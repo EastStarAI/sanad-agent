@@ -290,3 +290,48 @@ Notes:
   request is pending (`session_attention_state.dart`); and the dense identity is the same widget with
   smaller `iconSize`/`dotSize`, not a second composition.
 - Consequence of the short fallback: a user who opens the window with the chord and then holds `Ctrl` without pressing any key for `900 ms` is dismissed without navigating. That is the intended bound for a grabbed chord; a pointer-opened window is not armed at all.
+
+Live-verification fixes (2026-12-14, fourth round — two defects found by live acceptance):
+
+- **The window went empty while the daemon held the conversations.** Observed: no rows for about
+  thirteen minutes while all three sessions stayed in the store and in the sidebar, and no
+  `get_sessions` request in the device log even though the window was opened repeatedly. Root cause
+  reproduced: the projection was rebuilt only on construction, on a refresh intent, and on a device
+  registry change; it never followed the store, and `_publish` can only render a device it knows
+  from the registry. In the startup/reconnect/inventory frame the registry reports no agents, so the
+  projection empties while the store still holds every conversation, and `refreshAll` finds no
+  online device to ask — which is exactly the missing request. The cheap read had the second half of
+  the defect: `getSessions` answers from the transport's session-query cache, so re-opening could
+  replay the empty answer with no socket command at all.
+  Fix: the cubit subscribes to the cache snapshot stream (republishing only when the projection
+  actually changes), remembers every device config the registry has reported and keeps rendering a
+  device whose sessions the store still holds, drops that memory only when neither the registry nor
+  the store knows the device, and issues the authoritative `refreshSessions` on open whenever the
+  projection is empty or a device failed last time. A chord press with fewer than two known rows now
+  refreshes instead of returning silently, and an empty projection the device failed to refresh
+  renders `conversationsUnavailable` instead of `noRecentConversations`.
+  Evidence: with the cubit reverted, four cases fail — "a session that reaches the store after
+  construction appears without a device query", "a device registry gap never blanks rows the store
+  still holds", "an empty projection re-reads the device instead of trusting the cached answer", "a
+  device that failed last time is re-read authoritatively on the next open" — and the widget case
+  "opening the window shows conversations the store holds while the device registry is empty" finds
+  zero rows instead of four. All pass with the fix.
+
+- **`Ctrl+Tab` was dead while a permission card owned focus.** Reproduced: the permission card takes
+  focus when it appears, and answering it removes the card without returning focus to the composer,
+  so the primary focus falls to the route's own `FocusScopeNode` — above the shell's `Shortcuts`. A
+  focus-scoped binding only fires while a focused widget inside the host subtree has the host as an
+  ancestor, so the chord did nothing until the user clicked something focusable ("clicking elsewhere
+  restores it"). Fix: the host claims `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Enter` and `Esc` in its global
+  `HardwareKeyboard` handler, which runs before the focus system dispatches the event, and claims the
+  chord only while the shell's own route is current so a pushed route or a dialog keeps its keys.
+  The `Shortcuts`/`Actions` mapping and its two intent classes are gone, so there is one owner and no
+  double step; auto-repeat is a `KeyRepeatEvent` and is not a second press; plain `Tab` traversal,
+  letters, and composing are untouched.
+  Evidence: "the chord opens the window after an answered permission card drops focus" finds no panel
+  with the host reverted and the panel after the fix; "a focused composer field keeps its typing and
+  plain Tab" passes in both directions.
+
+Not proven here: the multi-device live path (a second real device) stays a declared blocker, and the
+exact live focus state that killed the chord was reproduced as the state an answered permission card
+leaves behind (focus on the route scope), not from a recorded session trace.

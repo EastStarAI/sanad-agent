@@ -41,6 +41,50 @@ class _RecordingRepository extends FakeConversationRepository {
   }
 }
 
+/// Models the transport's session-query cache: the cheap read replays the empty
+/// answer that produced an empty window, and only the authoritative read (which
+/// invalidates that cache) reaches the inventory.
+class _StaleCacheRepository extends FakeConversationRepository {
+  int cheapReads = 0;
+  int authoritativeReads = 0;
+
+  @override
+  Future<SessionQueryResult> getSessions(DeviceConfig agent, {SessionQueryRequest? query}) async {
+    cheapReads++;
+    return SessionQueryResult(sessions: const [], hasMore: false);
+  }
+
+  @override
+  Future<SessionQueryResult> refreshSessions(DeviceConfig agent, {SessionQueryRequest? query}) {
+    authoritativeReads++;
+    return super.getSessions(agent, query: query);
+  }
+}
+
+/// One device fails its first cheap read and then answers from the cache with no
+/// rows, while the authoritative read reaches the inventory: the shape a failed
+/// device leaves behind while the other devices keep their rows visible.
+class _FlakyRepository extends FakeConversationRepository {
+  final String flakyDeviceId;
+  bool _failedOnce = false;
+
+  _FlakyRepository(this.flakyDeviceId);
+
+  @override
+  Future<SessionQueryResult> getSessions(DeviceConfig agent, {SessionQueryRequest? query}) async {
+    if (agent.id == flakyDeviceId && !_failedOnce) {
+      _failedOnce = true;
+      throw StateError('device unreachable');
+    }
+    return SessionQueryResult(sessions: const [], hasMore: false);
+  }
+
+  @override
+  Future<SessionQueryResult> refreshSessions(DeviceConfig agent, {SessionQueryRequest? query}) {
+    return super.getSessions(agent, query: query);
+  }
+}
+
 Session _session(String id, DateTime lastMessageAt, {String? workspaceId}) {
   return Session(
     id: id,
@@ -172,6 +216,102 @@ void main() {
     await firstOpen;
 
     expect(cubit.state.windowItems.map((entry) => entry.conversationId).toList(), ['newer']);
+    await cubit.close();
+  });
+
+  test('a session that reaches the store after construction appears without a device query', () async {
+    final a = _device('a');
+    final repository = _RecordingRepository();
+    final cubit = await build(repository, [a]);
+    expect(cubit.state.windowItems, isEmpty);
+    expect(repository.queriedDeviceIds, isEmpty);
+
+    // The sidebar's own section fetch (or a canonical event) puts a conversation
+    // in the store while the window is closed. Nothing asked this cubit to
+    // refresh, so only the store subscription can surface it.
+    cacheStore.applySessionCreated(a.id, _session('sidebar-1', DateTime(2026, 1, 5)));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      cubit.state.windowItems.map((entry) => entry.conversationId).toList(),
+      ['sidebar-1'],
+      reason: 'a conversation the store holds is never invisible to the window',
+    );
+    expect(repository.queriedDeviceIds, isEmpty, reason: 'the store alone answers this state');
+    await cubit.close();
+  });
+
+  test('a device registry gap never blanks rows the store still holds', () async {
+    final a = _device('a');
+    final repository = _RecordingRepository();
+    cacheStore.setActiveDevice(a.id);
+    cacheStore.applySessionCreated(a.id, _session('kept-1', DateTime(2026, 1, 5)));
+    final cubit = await build(repository, [a]);
+    expect(cubit.state.windowItems, hasLength(1));
+
+    // A reconnect or an inventory fetch that reports no agents is not evidence
+    // that the conversations vanished: the daemon still holds them.
+    deviceCubit.emitState(const DeviceNoActive(agents: []));
+    await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.windowItems, hasLength(1), reason: 'a registry gap must not empty the projection');
+
+    deviceCubit.emitState(DeviceLoading());
+    await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.windowItems, hasLength(1), reason: 'a loading frame must not empty the projection');
+
+    // Opening the window in exactly this state still produces rows and stays
+    // honest about the device it cannot reach.
+    await cubit.refreshAll();
+    expect(cubit.state.windowItems.map((entry) => entry.conversationId).toList(), ['kept-1']);
+    expect(repository.queriedDeviceIds, isEmpty, reason: 'no online device means no query');
+    await cubit.close();
+  });
+
+  test('an empty projection re-reads the device instead of trusting the cached answer', () async {
+    final a = _device('a');
+    final repository = _StaleCacheRepository();
+    repository.seedSessions(a, [_session('fresh-1', DateTime(2026, 1, 5))]);
+    final cubit = await build(repository, [a]);
+    expect(cubit.state.windowItems, isEmpty);
+
+    // The window is empty: the cheap read is the cache that produced this state,
+    // so opening must ask the device for an authoritative answer.
+    await cubit.refreshAll();
+
+    expect(repository.cheapReads, 0, reason: 'an empty window must not replay the stale cache');
+    expect(repository.authoritativeReads, 1, reason: 'opening an empty window asks the device again');
+    expect(
+      cubit.state.windowItems.map((entry) => entry.conversationId).toList(),
+      ['fresh-1'],
+      reason: 'opening an empty window re-reads the device',
+    );
+    await cubit.close();
+  });
+
+  test('a device that failed last time is re-read authoritatively on the next open', () async {
+    final cached = _device('cached');
+    final flaky = _device('flaky');
+    final repository = _FlakyRepository(flaky.id);
+    repository.seedSessions(cached, [_session('cached-1', DateTime(2026, 1, 5))]);
+    repository.seedSessions(flaky, [_session('flaky-1', DateTime(2026, 1, 6))]);
+    // The store already holds one row, so the projection is not empty: only the
+    // failed device justifies an authoritative re-read.
+    cacheStore.setActiveDevice(cached.id);
+    cacheStore.applySessionCreated(cached.id, _session('cached-1', DateTime(2026, 1, 5)));
+    final cubit = await build(repository, [cached, flaky]);
+
+    await cubit.refreshAll();
+    expect(cubit.state.hasFailedFetch, isTrue);
+    expect(cubit.state.windowItems.map((entry) => entry.conversationId).toList(), ['cached-1']);
+
+    // The next open must not replay the answer that hid the device's rows.
+    await cubit.refreshAll();
+    expect(
+      cubit.state.windowItems.map((entry) => entry.conversationId).toList(),
+      ['flaky-1', 'cached-1'],
+      reason: 'a previously failed device is re-read instead of replayed',
+    );
+    expect(cubit.state.hasFailedFetch, isFalse);
     await cubit.close();
   });
 

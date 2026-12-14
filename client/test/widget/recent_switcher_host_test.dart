@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/presentation/bloc/recent_conversations_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_state_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_conversation_row.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_host.dart';
@@ -53,23 +55,37 @@ class _StubDeviceClient implements DeviceClient, ConversationClient {
 ///
 /// The small control is the sidebar's `Recent` affordance: the only way to open
 /// the window without touching the keyboard.
-Page<void> _buildPage(GoRouterState state) {
+/// Mirrors `app_router._buildHomePage`: every conversation route renders the
+/// same keyed page, so navigating between conversations updates the page in
+/// place and the host keeps its state instead of being disposed mid-hold.
+///
+/// [extras] is the page content a test can mount and remove — the composer's
+/// permission card, a focused field — so a test can reproduce the focus state the
+/// real screen leaves behind. The small control is the sidebar's `Recent`
+/// affordance: the only way to open the window without touching the keyboard.
+Page<void> _buildPage(GoRouterState state, ValueListenable<Widget?> extras) {
   return NoTransitionPage<void>(
     key: const ValueKey('home-router-page'),
     child: RecentSwitcherHost(
       child: Focus(
         autofocus: true,
-        child: Builder(
-          builder: (context) => Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text('at:${state.uri.path}', key: const Key('route_location')),
-              TextButton(
-                key: const Key('open_switcher'),
-                onPressed: () => RecentSwitcherScope.maybeOf(context)?.openFromButton(),
-                child: const Text('recent'),
+        child: Material(
+          child: ValueListenableBuilder<Widget?>(
+            valueListenable: extras,
+            builder: (context, extra, _) => Builder(
+              builder: (context) => Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text('at:${state.uri.path}', key: const Key('route_location')),
+                  TextButton(
+                    key: const Key('open_switcher'),
+                    onPressed: () => RecentSwitcherScope.maybeOf(context)?.openFromButton(),
+                    child: const Text('recent'),
+                  ),
+                  if (extra != null) extra,
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -104,6 +120,10 @@ void main() {
   late DeviceConfig device;
   late GoRouter router;
 
+  /// Page content a test mounts and removes: the composer's permission card, a
+  /// focused field. Reset between tests so one test's focus state cannot leak.
+  late ValueNotifier<Widget?> pageExtras;
+
   Session session(String id, int day) => Session(
     id: id,
     title: 'Session $day',
@@ -114,6 +134,7 @@ void main() {
   );
 
   setUp(() async {
+    pageExtras = ValueNotifier<Widget?>(null);
     socket = FakeSanadSocketService()..setConnected(true);
     agentRepository = FakeDeviceRepository();
     agentClientRegistry = FakeDeviceClientRegistry();
@@ -164,10 +185,10 @@ void main() {
     router = GoRouter(
       initialLocation: '/home',
       routes: [
-        GoRoute(path: '/home', pageBuilder: (context, state) => _buildPage(state)),
+        GoRoute(path: '/home', pageBuilder: (context, state) => _buildPage(state, pageExtras)),
         GoRoute(
           path: '/conversations/:deviceId/:sessionId',
-          pageBuilder: (context, state) => _buildPage(state),
+          pageBuilder: (context, state) => _buildPage(state, pageExtras),
         ),
       ],
     );
@@ -175,6 +196,7 @@ void main() {
   });
 
   tearDown(() async {
+    pageExtras.dispose();
     router.dispose();
     await recentCubit.close();
     await sessionCubit.close();
@@ -691,6 +713,104 @@ void main() {
     expect(compactRect.top, greaterThan(compactSize.height / 2), reason: 'the compact surface is a bottom sheet');
 
     await releaseCtrl(tester);
+  });
+
+  testWidgets('opening the window shows conversations the store holds while the device registry is empty', (tester) async {
+    await pumpSwitcher(tester);
+
+    // The registry is between states (startup, a reconnect, an inventory fetch)
+    // and reports no agents. The conversations are still in the store and the
+    // sidebar still lists them, so the window must show them too: an empty
+    // projection here reads as "no conversations" while the daemon holds three.
+    agentCubit.emitState(DeviceLoading());
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('open_switcher')));
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsOneWidget);
+    expect(
+      find.byType(RecentConversationRow),
+      findsNWidgets(4),
+      reason: 'a session in the store is a row in the window, whatever the registry says',
+    );
+  });
+
+  testWidgets('the chord opens the window after an answered permission card drops focus', (tester) async {
+    pageExtras.value = PermissionRequestCard(
+      request: _request('s2'),
+      borderColor: Colors.grey,
+    );
+    await pumpSwitcher(tester);
+
+    // The card takes focus when it appears, exactly as the composer's card does.
+    final cardNode = tester
+        .widgetList<Focus>(
+          find.descendant(
+            of: find.byType(PermissionRequestCard),
+            matching: find.byType(Focus),
+          ),
+        )
+        .map((focus) => focus.focusNode)
+        .whereType<FocusNode>()
+        .firstWhere((node) => node.hasFocus);
+    expect(cardNode.hasFocus, isTrue, reason: 'the card owns focus while it is waiting');
+
+    // While it owns focus the chord already works; the window must keep working
+    // once the request is answered.
+    await holdUntilRevealed(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
+
+    // Answered: the card is removed and the shell is left with nothing focused.
+    pageExtras.value = null;
+    await tester.pump();
+    await tester.pump();
+
+    await pressCtrlTab(tester);
+    await tester.pump(RecentSwitcherMachine.revealDelay + const Duration(milliseconds: 40));
+    expect(
+      find.byKey(panelKey),
+      findsOneWidget,
+      reason: 'a shell with no focused widget must still answer the chord',
+    );
+    expect(find.byType(RecentConversationRow), findsWidgets);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await releaseCtrl(tester);
+  });
+
+  testWidgets('a focused composer field keeps its typing and plain Tab', (tester) async {
+    final controller = TextEditingController();
+    final focusNode = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focusNode.dispose);
+    pageExtras.value = TextField(controller: controller, focusNode: focusNode);
+    await pumpSwitcher(tester);
+
+    focusNode.requestFocus();
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    // The host claims the modifier chord only: a letter and a plain Tab still
+    // belong to the field, so composing a message is unchanged.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await pressTab(tester);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), '/home');
+
+    // And the chord still reaches the shell from that same focused field.
+    await holdUntilRevealed(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
   });
 }
 
