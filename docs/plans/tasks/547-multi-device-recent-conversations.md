@@ -2,7 +2,7 @@
 title: "Task 547 — Recent Conversations Across Devices and Sidebar View Modes"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/547"
 status: in_progress
-current_gate: G4 (live verification pending)
+current_gate: "G4 — live acceptance ran: five behaviors passed, one blocked (multi-device proof); both defects it found were repaired and re-reviewed"
 remaining_estimate: 15%
 reference_grounding: "required"
 evidence_id: "E547"
