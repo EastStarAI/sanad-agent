@@ -18,10 +18,15 @@ import 'package:sanad_agent/interfaces/runtime/workspace_connector_coordinator.d
 import 'package:test/test.dart';
 
 /// OAuth discovery and dynamic registration for a remote connector.
+///
+/// [calls] records the provider endpoints the daemon reached, so a test can
+/// prove a path was taken without reading the flow snapshot alone.
 http.Client _oauthClient({
   bool discoveryFails = false,
   bool advertisesRegistration = true,
+  List<String>? calls,
 }) => MockClient((request) async {
+      calls?.add(request.url.path);
       if (discoveryFails) return http.Response('unavailable', 500);
       if (request.url.path == '/.well-known/oauth-authorization-server') {
         return http.Response(
@@ -62,11 +67,13 @@ void main() {
   void registerRuntime({
     bool oauthDiscoveryFails = false,
     bool advertisesRegistration = true,
+    List<String>? oauthCalls,
   }) {
     final oauthService = McpOAuthService(
       client: _oauthClient(
         discoveryFails: oauthDiscoveryFails,
         advertisesRegistration: advertisesRegistration,
+        calls: oauthCalls,
       ),
     );
     addTearDown(oauthService.dispose);
@@ -367,6 +374,49 @@ void main() {
     );
     // Authorization is not persisted before consent.
     expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
+  });
+
+  test('a stored client wins over an advertised registration', () async {
+    // Linear advertises dynamic registration, so a stored client is the case
+    // that proves the locked order: the configuration already names an
+    // identity, and registering a new one would silently discard it.
+    final oauthCalls = <String>[];
+    registerRuntime(oauthCalls: oauthCalls);
+    await File('${tempDir.path}/mcp_config.json').writeAsString('''
+{
+  "mcpServers": {
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "transport": "streamableHttp",
+      "authType": "oauth",
+      "oauth": {"clientId": "stored-client"}
+    }
+  }
+}
+''');
+
+    final envelope = await send(CanonicalEventTypes.connectConnector, {
+      'request_id': 'connect-reauth-registration',
+      'entry_id': 'linear',
+      'scope': 'global',
+    });
+
+    expect(envelope['event'], CanonicalEventTypes.connectorConnected);
+    final oauth = envelope['payload']['oauth'] as Map<String, dynamic>;
+    expect(oauth['client_path'], 'configured');
+    expect(oauthCalls, isNot(contains('/register')));
+    expect(
+      Uri.parse(oauth['authorization_url'] as String)
+          .queryParameters['client_id'],
+      'stored-client',
+    );
+    // The draft the client returns to `complete_mcp_oauth` repeats the identity
+    // the stored configuration already holds.
+    expect(
+      ((envelope['payload']['config'] as Map<String, dynamic>)['oauth']
+          as Map)['clientId'],
+      'stored-client',
+    );
   });
 
   test('a refused authorization start keeps the previous tool selection', () async {

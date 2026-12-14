@@ -75,6 +75,9 @@ shared secret, and give the user a real off switch: revoke the authorization.
 - [x] Cover each failure state with a focused test: registration unavailable, invalid client, redirect
       mismatch (service and connect levels), scope denied, expired flow, revoked grant, and a connector
       with nothing to revoke.
+- [x] Prove the priority at the connector boundary, not only in the resolver: a stored client on a
+      provider that also advertises dynamic registration resolves as `configured` and reaches no
+      registration endpoint (`connector_catalog_commands_test.dart`).
 
 ## Acceptance Criteria
 
