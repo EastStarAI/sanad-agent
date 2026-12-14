@@ -60,20 +60,34 @@ class LocalRuntimeCatalog {
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
-       _mcpRuntimeManager = mcpRuntimeManager ?? McpRuntimeManager(),
        _permissionManager = permissionManager ?? PermissionManager(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
        _pathResolver = pathResolver ?? const WorkspacePathResolver(),
        _admittedAttachmentPathsResolver =
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
-       _userSecrets = userSecrets;
+       _userSecrets = userSecrets {
+    _mcpRuntimeManager =
+        mcpRuntimeManager ??
+        McpRuntimeManager(
+          elicitationPresenter:
+              ({
+                required String sessionId,
+                required Map<String, dynamic> payload,
+                required Duration? timeout,
+              }) => _platformRuntimeBridge.requestElicitationPermission(
+                sessionId: sessionId,
+                payload: payload,
+                timeout: timeout,
+              ),
+        );
+  }
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final WorkspacePathResolver _pathResolver;
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
-  final McpRuntimeManager _mcpRuntimeManager;
+  late final McpRuntimeManager _mcpRuntimeManager;
   final PermissionManager _permissionManager;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
@@ -112,9 +126,6 @@ class LocalRuntimeCatalog {
     // decision so a name that reaches the executor anyway is rejected there.
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
-<<<<<<< HEAD
-    bool allowed(BaseTool tool) => toolGroupPolicy.allows(registry.specFor(tool));
-=======
     // The discovery bridges are exempt from the group filter because they carry
     // no core group; their `tool_search` spec projects the deferred set on read,
     // so evaluating it here would simply rebuild the listing for a filter that
@@ -122,7 +133,6 @@ class LocalRuntimeCatalog {
     bool allowed(BaseTool tool) =>
         tool is DiscoveryBridge ||
         toolGroupPolicy.allows(registry.specFor(tool));
->>>>>>> ae5802b8 (546h: project deferred listing on read for order stability)
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -271,6 +281,7 @@ class LocalRuntimeCatalog {
               spec.name,
               args,
               workspacePath: workspacePath,
+              context: toolContext,
             );
           },
         ),

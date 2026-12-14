@@ -65,6 +65,7 @@ class FakeMcpRuntimeManager extends McpRuntimeManager {
     String namespacedToolName,
     Map<String, dynamic> arguments, {
     String? workspacePath,
+    ToolContext? context,
   }) async {
     lastToolName = namespacedToolName;
     lastArguments = arguments;

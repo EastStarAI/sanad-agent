@@ -287,6 +287,8 @@ This classification is stable across repeated force stops. Until a decision is
 received, the same ask-user or permission request remains `waiting`; startup
 does not synthesize a tool result, allocate a new request, or invoke the model.
 
+Server-initiated MCP elicitation reuses the same canonical suspension family. `PlatformRuntimeBridge.requestElicitationPermission` validates the normalized form, emits `tool.permission_request` only to the owning session, honors an optional caller-configured timeout (unset by default, matching existing approval waits) and emits a value-free `tool.permission_resolved` (`resolved`, or `timed_out` when a configured timeout elapses), and accepts only same-session, schema-valid decisions. Accepted values reach only the waiting MCP call; the in-memory resolution record retains the action alone, and no answer value enters logs or events.
+
 `SuspendedResumeService` reconstructs runtime context, reapplies the persisted
 permission decision, atomically claims `waiting` or `blocked` work as
 `resuming`, and resumes the assistant stream through normal canonical

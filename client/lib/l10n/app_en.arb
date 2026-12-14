@@ -1867,6 +1867,43 @@
   },
   "connectorsRevokeConfirm": "Remove sign-in",
   "connectorsRevokeFailed": "The sign-in was not removed. Try again.",
+  "elicitationRequestTitle": "Confirmation required",
+  "elicitationRequestConnector": "From {connector}",
+  "@elicitationRequestConnector": {
+    "description": "Names the MCP connector that requested user confirmation",
+    "placeholders": {
+      "connector": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestFieldTypeString": "Text",
+  "elicitationRequestFieldTypeNumber": "Number",
+  "elicitationRequestFieldTypeInteger": "Whole number",
+  "elicitationRequestFieldTypeBoolean": "Yes / No",
+  "elicitationRequestRequired": "Required",
+  "elicitationRequestOptional": "Optional",
+  "elicitationRequestAccept": "Accept",
+  "elicitationRequestDecline": "Decline",
+  "elicitationRequestCancel": "Cancel",
+  "elicitationRequestMissingField": "Complete {field}.",
+  "@elicitationRequestMissingField": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestInvalidValue": "Enter a valid value for {field}.",
+  "@elicitationRequestInvalidValue": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestMaskedNotice": "Masked value — not stored.",
+  "elicitationRequestEnumPlaceholder": "Select an option",
   "remove": "Remove",
   "providerSetupEditTitle": "Edit Provider Instance",
   "providerSetupAddTitle": "Add {name}",

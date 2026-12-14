@@ -12,6 +12,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Do not cache mutable workspace/MCP catalogs across turns without an identity/fingerprint invalidation boundary.
 - Preserve local tool source, execution target, approval, workspace, availability, and replay metadata.
 - Every sensitive MCP tool executes through `PermissionManager` before `McpRuntimeManager`; denial prevents the server call, and once/session/workspace grants use the canonical approval owner.
+- `LocalRuntimeCatalog` installs the bridge-backed elicitation presenter on its `McpRuntimeManager` and passes each MCP tool's `ToolContext` into `executeTool`, so a server-initiated elicitation is routed to the session that owns the active call.
 - Return the assembled catalog to the engine; do not execute the model loop here.
 - Catalog and runtime-context discovery emit bounded stage markers only through the active `TurnStageTrace`: `discovery_workspace`, `discovery_attachments`, `discovery_host`, `discovery_mcp`, `build_tools`, `context_instructions`, `context_skills`, and `build_runtime_context`. Fields are counts, characters, booleans, cache/result tokens, and durations only; workspace or attachment paths, instruction or skill text, and tool descriptions never enter markers, and discovery behavior is unchanged.
 

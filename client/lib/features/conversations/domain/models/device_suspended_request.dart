@@ -35,7 +35,7 @@ class DeviceSuspendedRequest {
     }
     // `system_request_secret` form description (Plan 84). It carries names
     // and labels only; values never travel to the Client in any payload.
-    for (final key in const ['fields', 'reason', 'replaces']) {
+    for (final key in const ['fields', 'reason', 'replaces', 'elicitation']) {
       if (json.containsKey(key)) toolInputMap[key] = json[key];
     }
     return DeviceSuspendedRequest(
@@ -88,8 +88,36 @@ class DeviceSuspendedRequest {
   }
 
   static const secretRequestToolName = 'system_request_secret';
+  static const elicitationRequestToolName = 'mcp_elicitation';
 
   bool get isSecretRequest => toolName == secretRequestToolName;
+
+  bool get isElicitationRequest =>
+      toolName == elicitationRequestToolName ||
+      toolInput['elicitation'] is Map ||
+      tool['elicitation'] is Map;
+
+  Map<String, dynamic> get _elicitationPayload {
+    final raw = toolInput['elicitation'] ?? tool['elicitation'];
+    return raw is Map ? Map<String, dynamic>.from(raw) : const {};
+  }
+
+  String get elicitationServerName =>
+      _elicitationPayload['server_name']?.toString() ?? '';
+
+  String get elicitationMessage =>
+      _elicitationPayload['message']?.toString() ?? '';
+
+  List<ElicitationRequestFieldSpec> get elicitationFields {
+    final raw = _elicitationPayload['fields'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          if (ElicitationRequestFieldSpec.tryParse(item) case final field?)
+            field,
+    ];
+  }
 
   /// Requested secret inputs, each with `name`, `label`, optional
   /// `description`, `masked` and `required`.
@@ -170,4 +198,123 @@ class SecretRequestFieldSpec {
     required this.masked,
     required this.required,
   });
+}
+/// One input of a server-initiated MCP elicitation form.
+class ElicitationRequestFieldSpec {
+  final String name;
+  final String type;
+  final String title;
+  final String description;
+  final bool required;
+  final bool masked;
+  final String? format;
+  final List<ElicitationRequestOptionSpec> options;
+  final int? minLength;
+  final int? maxLength;
+  final num? minimum;
+  final num? maximum;
+
+  const ElicitationRequestFieldSpec({
+    required this.name,
+    required this.type,
+    required this.title,
+    required this.description,
+    required this.required,
+    required this.masked,
+    required this.format,
+    required this.options,
+    required this.minLength,
+    required this.maxLength,
+    required this.minimum,
+    required this.maximum,
+  });
+
+  static ElicitationRequestFieldSpec? tryParse(Map raw) {
+    final name = raw['name'];
+    final type = raw['type'];
+    if (name is! String || name.isEmpty) return null;
+    if (type is! String ||
+        !const {'string', 'number', 'integer', 'boolean'}.contains(type)) {
+      return null;
+    }
+    final title = raw['title']?.toString() ?? '';
+    final description = raw['description']?.toString() ?? '';
+    final format = raw['format']?.toString();
+    final optionsRaw = raw['options'];
+    final options = <ElicitationRequestOptionSpec>[];
+    if (optionsRaw is List) {
+      for (final item in optionsRaw) {
+        if (item is Map && item['value'] is String) {
+          options.add(
+            ElicitationRequestOptionSpec(
+              value: item['value'] as String,
+              label: item['label']?.toString() ?? item['value'] as String,
+            ),
+          );
+        }
+      }
+    }
+    final maskedRaw = raw['masked'];
+    // Never unmask a secret-looking field just because a payload says so.
+    final masked = maskedRaw == true || _looksSecret(name, format);
+    final minLength = raw['min_length'];
+    final maxLength = raw['max_length'];
+    final minimum = raw['minimum'];
+    final maximum = raw['maximum'];
+    return ElicitationRequestFieldSpec(
+      name: name,
+      type: type,
+      title: title,
+      description: description,
+      required: raw['required'] == true,
+      masked: masked,
+      format: format,
+      options: List.unmodifiable(options),
+      minLength: minLength is int ? minLength : null,
+      maxLength: maxLength is int ? maxLength : null,
+      minimum: minimum is num ? minimum : null,
+      maximum: maximum is num ? maximum : null,
+    );
+  }
+
+  static bool _looksSecret(String name, String? format) {
+    final normalizedFormat = format?.toLowerCase() ?? '';
+    if (normalizedFormat.contains('password') ||
+        normalizedFormat.contains('secret') ||
+        normalizedFormat.contains('token')) {
+      return true;
+    }
+    final normalizedName = name.toLowerCase();
+    for (final marker in const [
+      'password',
+      'passwd',
+      'passcode',
+      'secret',
+      'token',
+      'apikey',
+      'api_key',
+      'credential',
+      'private_key',
+      'privatekey',
+      'authorization',
+    ]) {
+      if (normalizedName.contains(marker)) return true;
+    }
+    return false;
+  }
+
+  String get label => title.isEmpty ? name : title;
+
+  bool get isBoolean => type == 'boolean';
+  bool get isInteger => type == 'integer';
+  bool get isNumber => type == 'number';
+  bool get isString => type == 'string';
+  bool get isEnum => options.isNotEmpty;
+}
+
+class ElicitationRequestOptionSpec {
+  final String value;
+  final String label;
+
+  const ElicitationRequestOptionSpec({required this.value, required this.label});
 }

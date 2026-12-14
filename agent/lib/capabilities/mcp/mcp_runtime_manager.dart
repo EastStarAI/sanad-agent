@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meta/meta.dart';
 import 'package:mcp_client/mcp_client.dart';
 
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
@@ -10,26 +11,50 @@ import 'strict_stdio_client_transport.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
 import '../models/local_tool_spec.dart';
+import '../tools/base_tool.dart';
+import 'mcp_elicitation.dart';
 import 'mcp_oauth_service.dart';
 import 'mcp_server_config.dart';
 import 'sanad_settings_store.dart';
+
+typedef McpElicitationPresenter =
+    Future<Map<String, dynamic>> Function({
+      required String sessionId,
+      required Map<String, dynamic> payload,
+      required Duration? timeout,
+    });
 
 class McpRuntimeManager {
   McpRuntimeManager({
     SanadSettingsStore? settingsStore,
     McpOAuthService? oauthService,
     WindowsSystemPath? windowsSystemPath,
+    McpElicitationPresenter? elicitationPresenter,
+    Duration? elicitationTimeout,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
        _oauthService = oauthService ?? McpOAuthService(),
        _windowsSystemPath =
            windowsSystemPath ?? sharedWindowsSystemPathResolver,
-       _ownsOAuthService = oauthService == null;
+       _ownsOAuthService = oauthService == null,
+       _elicitationPresenter = elicitationPresenter,
+       _elicitationTimeout = elicitationTimeout;
 
   final SanadSettingsStore _settingsStore;
   final McpOAuthService _oauthService;
   final WindowsSystemPath _windowsSystemPath;
   final bool _ownsOAuthService;
+  final McpElicitationPresenter? _elicitationPresenter;
+  final Duration? _elicitationTimeout;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
+  static final Logger _logger = Logger('McpRuntimeManager');
+
+  // Only one tool call per server runs at a time, so a server-initiated
+  // elicitation can never be routed to another session's active call.
+  final Map<String, Future<void>> _serverExecutionTails = {};
+  final Map<String, ToolContext?> _activeElicitationContexts = {};
+  final Map<String, int> _elicitationRequestCounts = {};
+
+  bool get supportsElicitation => _elicitationPresenter != null;
 
   // Active persistent connection instances map: serverName -> client
   final Map<String, dynamic> _activeClients = {};
@@ -168,6 +193,7 @@ class McpRuntimeManager {
     String namespacedToolName,
     Map<String, dynamic> arguments, {
     String? workspacePath,
+    ToolContext? context,
   }) async {
     final resolution = _resolveToolName(namespacedToolName);
     final serverName = resolution.serverName;
@@ -189,42 +215,88 @@ class McpRuntimeManager {
       );
     }
 
-    dynamic client;
-    try {
-      client = await _getOrConnectClient(server);
-    } catch (connectError) {
-      throw StateError(
-        _sanitizeError(
-          "Failed to connect to MCP server '$serverName': $connectError",
-        ),
-      );
-    }
-
-    try {
-      final dynamicClient = client as dynamic;
-      final result = await dynamicClient
-          .callTool(toolName, arguments)
-          .timeout(const Duration(seconds: 60));
-      return _formatResult(result, toolName, serverName);
-    } catch (executionError) {
-      // Self-healing: if the execution failed, the persistent socket might have closed.
-      // Clean up the dead connection, reconnect, and try once more.
-      await _closeConnection(serverName);
+    return _serializeServerExecution(serverName, () async {
+      dynamic client;
       try {
-        final freshClient = await _getOrConnectClient(server);
-        final dynamicClient = freshClient as dynamic;
+        client = await _getOrConnectClient(server);
+      } catch (connectError) {
+        throw StateError(
+          _sanitizeError(
+            "Failed to connect to MCP server '$serverName': $connectError",
+          ),
+        );
+      }
+
+      _elicitationRequestCounts[serverName] = 0;
+      _activeElicitationContexts[serverName] = context;
+      try {
+        final dynamicClient = client as dynamic;
         final result = await dynamicClient
             .callTool(toolName, arguments)
             .timeout(const Duration(seconds: 60));
         return _formatResult(result, toolName, serverName);
-      } catch (retryError) {
-        throw StateError(
-          _sanitizeError(
-            "Failed to execute tool '$toolName' on MCP server '$serverName' after retry: $retryError",
-          ),
-        );
+      } catch (executionError) {
+        if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
+          // A call that exchanged a user elicitation is never replayed
+          // automatically: the user's decision belongs to this exact call,
+          // and a non-idempotent action (such as sending a message) must not
+          // run twice without a new explicit request.
+          await _closeConnection(serverName);
+          throw StateError(
+            "MCP tool '$toolName' on server '$serverName' failed after an "
+            'elicitation request and was not retried automatically.',
+          );
+        }
+        // Self-healing: if the execution failed, the persistent socket might have closed.
+        // Clean up the dead connection, reconnect, and try once more.
+        await _closeConnection(serverName);
+        try {
+          final freshClient = await _getOrConnectClient(server);
+          _elicitationRequestCounts[serverName] = 0;
+          _activeElicitationContexts[serverName] = context;
+          final dynamicClient = freshClient as dynamic;
+          final result = await dynamicClient
+              .callTool(toolName, arguments)
+              .timeout(const Duration(seconds: 60));
+          return _formatResult(result, toolName, serverName);
+        } catch (retryError) {
+          throw StateError(
+            _sanitizeError(
+              "Failed to execute tool '$toolName' on MCP server '$serverName' after retry: $retryError",
+            ),
+          );
+        }
+      } finally {
+        _activeElicitationContexts.remove(serverName);
+        _elicitationRequestCounts.remove(serverName);
       }
-    }
+    });
+  }
+
+  Future<T> _serializeServerExecution<T>(
+    String serverName,
+    Future<T> Function() action,
+  ) {
+    final previous = _serverExecutionTails[serverName] ?? Future<void>.value();
+    final completer = Completer<T>();
+    final tail = Completer<void>();
+    final tailFuture = tail.future;
+    _serverExecutionTails[serverName] = tailFuture;
+    unawaited(
+      previous.whenComplete(() async {
+        try {
+          completer.complete(await action());
+        } catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        } finally {
+          tail.complete();
+          if (identical(_serverExecutionTails[serverName], tailFuture)) {
+            _serverExecutionTails.remove(serverName);
+          }
+        }
+      }),
+    );
+    return completer.future;
   }
 
   Future<
@@ -419,7 +491,14 @@ class McpRuntimeManager {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
   }) async {
-    final clientConfig = managedClientConfig();
+    final clientConfig = managedClientConfig(
+      elicitation: _elicitationPresenter != null,
+    );
+    Future<Map<String, dynamic>> Function(Map<String, dynamic>)? onElicitationRequest;
+    if (_elicitationPresenter != null) {
+      onElicitationRequest = (params) =>
+          _handleElicitationRequest(config.name, params);
+    }
 
     _lastConnectedTransport = null;
     if (config.transport == McpTransportType.stdio) {
@@ -435,7 +514,10 @@ class McpRuntimeManager {
         );
         final result = await Results.catchingAsync(() async {
           final client = McpClient.createClient(clientConfig);
-          applyManagedClientPolicy(client);
+          applyManagedClientPolicy(
+            client,
+            onElicitationRequest: onElicitationRequest,
+          );
           await client.connectWithRetry(
             () => StrictStdioClientTransport.start(
               command: config.command!,
@@ -493,7 +575,10 @@ class McpRuntimeManager {
         if (connection != null) {
           // Applied after connect: the policy is read at call time, and
           // `createAndConnect` owns client construction.
-          applyManagedClientPolicy(connection);
+          applyManagedClientPolicy(
+            connection,
+            onElicitationRequest: onElicitationRequest,
+          );
           _lastConnectedTransport = candidate;
           return (client: connection, error: null);
         }
@@ -513,10 +598,19 @@ class McpRuntimeManager {
   /// 5s here) on every connection, including servers that only answer after
   /// `initialize`. Adopting the probe is a separate, observable change; it is
   /// also the seam a 2026-07-28 stateless connector would need.
-  static McpClientConfig managedClientConfig() => McpClient.simpleConfig(
-    name: 'Sanad Agent',
-    version: '1.0.0',
-  ).copyWith(era: ProtocolEra.legacy);
+  ///
+  /// Elicitation is advertised only when a presenter is installed, because a
+  /// capability the daemon cannot honour end to end must never be declared.
+  static McpClientConfig managedClientConfig({bool elicitation = false}) =>
+      McpClient.simpleConfig(
+        name: 'Sanad Agent',
+        version: '1.0.0',
+      ).copyWith(
+        era: ProtocolEra.legacy,
+        capabilities: elicitation
+            ? const ClientCapabilities(elicitation: true, elicitationForm: true)
+            : const ClientCapabilities(),
+      );
 
   /// Client behavior that the constructor configuration does not carry.
   ///
@@ -525,8 +619,90 @@ class McpRuntimeManager {
   /// `content` of the result, so the check protects no consumer while turning
   /// a working server into a failed call — which the execution retry then runs
   /// a second time. It stays off until a Sanad path reads `structuredContent`.
-  static void applyManagedClientPolicy(Client client) {
+  static void applyManagedClientPolicy(
+    Client client, {
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> params)?
+    onElicitationRequest,
+  }) {
     client.validateToolOutput = false;
+    if (onElicitationRequest != null) {
+      client.onElicitationRequest(onElicitationRequest);
+    }
+  }
+
+  Future<Map<String, dynamic>> _handleElicitationRequest(
+    String serverName,
+    Map<String, dynamic> params,
+  ) => _resolveElicitationRequest(
+    serverName,
+    params,
+    _activeElicitationContexts[serverName],
+  );
+
+  /// Test seam for the server-initiated `elicitation/create` handler.
+  ///
+  /// Production binds [context] from the active serialized tool call; tests
+  /// pass it explicitly to exercise validation, masking and timeout behavior.
+  @visibleForTesting
+  Future<Map<String, dynamic>> debugHandleElicitationRequest({
+    required String serverName,
+    required Map<String, dynamic> params,
+    required ToolContext? context,
+  }) => _resolveElicitationRequest(serverName, params, context);
+
+  Future<Map<String, dynamic>> _resolveElicitationRequest(
+    String serverName,
+    Map<String, dynamic> params,
+    ToolContext? context,
+  ) async {
+    _elicitationRequestCounts[serverName] =
+        (_elicitationRequestCounts[serverName] ?? 0) + 1;
+    final parsed = McpElicitationRequest.parseParams(
+      params,
+      serverName: serverName,
+    );
+    if (!parsed.isSuccess) {
+      _logger.warning(
+        'MCP elicitation declined: reason=${parsed.failureCode}',
+      );
+      return McpElicitation.declineResult();
+    }
+    final request = parsed.request!;
+    final presenter = _elicitationPresenter;
+    if (context == null || presenter == null) {
+      _logger.warning('MCP elicitation declined: reason=no_active_context');
+      return McpElicitation.declineResult();
+    }
+    final workspace = context.metadata['workspace'];
+    final workspaceId = workspace is Map
+        ? workspace['id']?.toString()
+        : context.metadata['workspace_id']?.toString();
+    try {
+      final presenterFuture = presenter(
+        sessionId: context.sessionId,
+        payload: request.toPayload(workspaceId: workspaceId),
+        timeout: _elicitationTimeout,
+      );
+      final response = _elicitationTimeout == null
+          ? await presenterFuture
+          : await presenterFuture.timeout(_elicitationTimeout);
+      final decision = McpElicitationDecision.validate(request, response);
+      if (decision.failure != null) {
+        _logger.warning(
+          'MCP elicitation declined: reason=${decision.failure!.code}',
+        );
+        return McpElicitation.declineResult();
+      }
+      return decision.toWireResult();
+    } on TimeoutException {
+      _logger.warning('MCP elicitation declined: reason=timeout');
+      return McpElicitation.declineResult();
+    } catch (error) {
+      _logger.warning(
+        'MCP elicitation declined: reason=transport_${error.runtimeType}',
+      );
+      return McpElicitation.declineResult();
+    }
   }
 
   Future<void> disconnectClient(dynamic client) async {

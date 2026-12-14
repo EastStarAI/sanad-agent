@@ -337,6 +337,8 @@ abstract class ConversationRepository {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   });
   Future<WorkspacePolicy> getWorkspacePolicy(
     DeviceConfig agent,

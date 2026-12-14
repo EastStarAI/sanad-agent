@@ -61,6 +61,11 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 - `PlatformRuntimeBridge` resolves a `system_request_secret` response only with stamped `owner` authority and through `SecretAcquisition`: values go to the vault before the waiter completes, and only the value-free decision is retained, claimed into the durable checkpoint, or resumed. A refused response stays pending and logs its code only.
 - `SuspendedResumeService` resumes a secret checkpoint with the sanitized result and never re-runs the tool.
 
+## MCP Elicitation Decisions
+- `PlatformRuntimeBridge.requestElicitationPermission` forwards a validated form to the session that owns the active MCP call over the canonical `tool.permission_request` event, honors any caller-configured elicitation timeout (unset by default, matching existing approval waits), and emits a value-free `tool.permission_resolved` with outcome `resolved` or `timed_out` so a timed-out card clears while the caller declines the server request.
+- A response resolves only the pending request of the same session and kind. Cross-session, unknown, wrong-kind, malformed, empty, or schema-invalid answers are refused without consuming the pending request. Accepted values complete the waiter; only the action is retained in the in-memory resolution record, and no answer value enters logs, events, or resolution records.
+- The in-process CLI declines `mcp_elicitation` explicitly; terminals never render the form.
+
 ## Terminal Commit
 - Deliver final assistant output only after an idempotent durable commit validates the exact session, work item, run, generation, and expected running/resuming state.
 - Stale, recovery-owned, or persistence-failed terminal outcomes do not deliver content.
