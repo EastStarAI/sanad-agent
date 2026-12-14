@@ -70,6 +70,30 @@ class _FakeClient {
   }
 }
 
+class _MultiServerManager extends McpRuntimeManager {
+  _MultiServerManager({
+    required this.clients,
+    required this.servers,
+  });
+
+  final Map<String, _FakeClient> clients;
+  final Map<String, McpServerConfig> servers;
+
+  @override
+  Future<List<McpServerConfig>> listServers({String? workspacePath}) async =>
+      servers.values.toList();
+
+  @override
+  Future<({dynamic client, String? error})> connectToClient(
+    McpServerConfig config, {
+    Map<String, String>? resolvedHeaders,
+    Map<String, String>? resolvedEnvironment,
+  }) async => (client: clients[config.name], error: null);
+
+  @override
+  Future<void> disconnectClient(dynamic client) async {}
+}
+
 class _TestableManager extends McpRuntimeManager {
   _TestableManager({
     super.settingsStore,
@@ -383,6 +407,40 @@ void main() {
       }
     });
 
+    test('zero-field confirmation reaches the presenter and accepts with empty content', () async {
+      List<dynamic>? seenFields;
+      final managerWithPresenter = McpRuntimeManager(
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          seenFields = (payload['elicitation'] as Map)['fields'] as List;
+          return {'elicitation_action': 'accept'};
+        },
+      );
+      addTearDown(managerWithPresenter.dispose);
+
+      final result = await managerWithPresenter.debugHandleElicitationRequest(
+        serverName: 'gmail',
+        params: {
+          'mode': 'form',
+          'message': 'Send the prepared email?',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        context: _context('session-1'),
+      );
+
+      expect(seenFields, isEmpty);
+      expect(result, {
+        'action': 'accept',
+        'content': <String, dynamic>{},
+      });
+    });
+
     test('timeout declines the request and logs no values', () async {
       final never = Completer<Map<String, dynamic>>();
       final managerWithTimeout = McpRuntimeManager(
@@ -473,6 +531,75 @@ void main() {
 
       expect(result, 'The user declined the action.');
       expect(client.callCount, 1);
+    });
+  });
+
+  group('routing and concurrency', () {
+    test('same-server calls serialize while another server is not blocked', () async {
+      final gmail = _FakeClient('gmail');
+      final slack = _FakeClient('slack');
+      final firstStarted = Completer<void>();
+      final releaseFirst = Completer<void>();
+      var gmailInFlight = 0;
+      var maxGmailInFlight = 0;
+
+      gmail.onCallTool = (tool, args) async {
+        gmailInFlight++;
+        if (gmailInFlight > maxGmailInFlight) maxGmailInFlight = gmailInFlight;
+        try {
+          if (gmail.callCount == 1) {
+            firstStarted.complete();
+            await releaseFirst.future;
+          }
+          return const _FakeResult(content: [_FakeText('gmail-ok')]);
+        } finally {
+          gmailInFlight--;
+        }
+      };
+      slack.onCallTool = (tool, args) async =>
+          const _FakeResult(content: [_FakeText('slack-ok')]);
+
+      McpServerConfig config(String name) => McpServerConfig(
+        name: name,
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+
+      final parallelManager = _MultiServerManager(
+        clients: {'gmail': gmail, 'slack': slack},
+        servers: {'gmail': config('gmail'), 'slack': config('slack')},
+      );
+      addTearDown(parallelManager.dispose);
+
+      final first = parallelManager.executeTool(
+        'mcp__gmail__send_email',
+        const {'to': 'person@example.com'},
+        context: _context('session-a'),
+      );
+      await firstStarted.future;
+      final second = parallelManager.executeTool(
+        'mcp__gmail__send_email',
+        const {'to': 'other@example.com'},
+        context: _context('session-b'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(gmail.callCount, 1);
+
+      final slackResult = await parallelManager.executeTool(
+        'mcp__slack__send_email',
+        const {'to': 'person@example.com'},
+        context: _context('session-c'),
+      );
+      expect(slackResult, 'slack-ok');
+
+      releaseFirst.complete();
+      expect(await first, 'gmail-ok');
+      expect(await second, 'gmail-ok');
+      expect(gmail.callCount, 2);
+      expect(maxGmailInFlight, 1);
+      expect(slack.callCount, 1);
     });
   });
 }

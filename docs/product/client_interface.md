@@ -390,7 +390,7 @@ Permission cards ask whether Sanad may perform the specific command, file,
 search, or MCP action. The primary command, path, or `server / tool` identity
 appears without a redundant label; only secondary inputs use readable labels.
 Unknown tools retain a generic fallback prompt. The request content uses a darker surface than the prompt and choices. For file access outside the selected workspace, the card shows
-the canonical target path without exposing write or edit content. Approval grants may cover once, session, or workspace; denial stops only the current invocation so a later request can ask again. Permission decisions remain distinct from ordinary clarification answers. While suspended, the matching running tool row shows a permission shield, or a question icon for `system_ask_user`, instead of indefinite progress.
+the canonical target path without exposing write or edit content. Approval grants may cover once, session, or workspace; denial stops only the current invocation so a later request can ask again. Permission decisions remain distinct from ordinary clarification answers. A server-initiated MCP confirmation appears in the same composer area with bounded typed fields, masked secret-looking inputs, and Accept/Decline/Cancel; a plain confirmation with no fields can be accepted as-is, and server text is stripped of invisible display-spoofing characters. While suspended, the matching running tool row shows a permission shield, or a question icon for `system_ask_user`, instead of indefinite progress.
 
 ## Providers and models
 

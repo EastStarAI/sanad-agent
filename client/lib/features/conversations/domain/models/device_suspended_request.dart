@@ -103,10 +103,27 @@ class DeviceSuspendedRequest {
   }
 
   String get elicitationServerName =>
-      _elicitationPayload['server_name']?.toString() ?? '';
+      _sanitizeDisplayText(_elicitationPayload['server_name']?.toString() ?? '');
 
-  String get elicitationMessage =>
-      _elicitationPayload['message']?.toString() ?? '';
+  String get elicitationMessage {
+    final raw = _elicitationPayload['message'];
+    if (raw is! String || raw.length > 4000) return '';
+    return _sanitizeDisplayText(raw);
+  }
+
+  /// Whether the daemon-provided form is complete and renderable. A zero-field
+  /// form is valid (plain confirmation); a malformed field or message is not.
+  bool get hasValidElicitationForm {
+    final raw = _elicitationPayload['fields'];
+    if (raw is! List || raw.length > 16) return false;
+    if (elicitationMessage.trim().isEmpty) return false;
+    for (final item in raw) {
+      if (item is! Map || ElicitationRequestFieldSpec.tryParse(item) == null) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   List<ElicitationRequestFieldSpec> get elicitationFields {
     final raw = _elicitationPayload['fields'];
@@ -232,31 +249,65 @@ class ElicitationRequestFieldSpec {
   static ElicitationRequestFieldSpec? tryParse(Map raw) {
     final name = raw['name'];
     final type = raw['type'];
-    if (name is! String || name.isEmpty) return null;
+    if (name is! String ||
+        name.isEmpty ||
+        name.length > 128 ||
+        _hasUnsafeDisplayText(name)) {
+      return null;
+    }
     if (type is! String ||
         !const {'string', 'number', 'integer', 'boolean'}.contains(type)) {
       return null;
     }
-    final title = raw['title']?.toString() ?? '';
-    final description = raw['description']?.toString() ?? '';
-    final format = raw['format']?.toString();
+    final rawTitle = raw['title'];
+    if (rawTitle != null &&
+        (rawTitle is! String || rawTitle.length > 200)) {
+      return null;
+    }
+    final rawDescription = raw['description'];
+    if (rawDescription != null &&
+        (rawDescription is! String || rawDescription.length > 1000)) {
+      return null;
+    }
+    final title = _sanitizeDisplayText((rawTitle as String?) ?? '');
+    final description = _sanitizeDisplayText((rawDescription as String?) ?? '');
+    final rawFormat = raw['format'];
+    if (rawFormat != null &&
+        (rawFormat is! String || rawFormat.isEmpty || rawFormat.length > 64)) {
+      return null;
+    }
+    final format = rawFormat as String?;
     final optionsRaw = raw['options'];
+    if (optionsRaw != null && (optionsRaw is! List || optionsRaw.length > 64)) {
+      return null;
+    }
     final options = <ElicitationRequestOptionSpec>[];
-    if (optionsRaw is List) {
+    if (optionsRaw is List && optionsRaw.isNotEmpty) {
+      if (type != 'string') return null;
       for (final item in optionsRaw) {
-        if (item is Map && item['value'] is String) {
-          options.add(
-            ElicitationRequestOptionSpec(
-              value: item['value'] as String,
-              label: item['label']?.toString() ?? item['value'] as String,
-            ),
-          );
+        if (item is! Map || item['value'] is! String) return null;
+        final value = item['value'] as String;
+        if (value.length > 160 || _hasUnsafeDisplayText(value)) return null;
+        final rawLabel = item['label'];
+        if (rawLabel != null &&
+            (rawLabel is! String || rawLabel.length > 200)) {
+          return null;
         }
+        final label = _sanitizeDisplayText((rawLabel as String?) ?? value);
+        if (options.any((existing) => existing.value == value)) return null;
+        options.add(
+          ElicitationRequestOptionSpec(
+            value: value,
+            label: label.trim().isEmpty ? value : label,
+          ),
+        );
       }
     }
     final maskedRaw = raw['masked'];
+    if (maskedRaw != null && maskedRaw is! bool) return null;
     // Never unmask a secret-looking field just because a payload says so.
-    final masked = maskedRaw == true || _looksSecret(name, format);
+    final masked =
+        maskedRaw == true || _looksSecret(name, format, title: title);
     final minLength = raw['min_length'];
     final maxLength = raw['max_length'];
     final minimum = raw['minimum'];
@@ -277,14 +328,14 @@ class ElicitationRequestFieldSpec {
     );
   }
 
-  static bool _looksSecret(String name, String? format) {
+  static bool _looksSecret(String name, String? format, {String? title}) {
     final normalizedFormat = format?.toLowerCase() ?? '';
     if (normalizedFormat.contains('password') ||
         normalizedFormat.contains('secret') ||
         normalizedFormat.contains('token')) {
       return true;
     }
-    final normalizedName = name.toLowerCase();
+    final normalizedText = '${name.toLowerCase()} ${title?.toLowerCase() ?? ''}';
     for (final marker in const [
       'password',
       'passwd',
@@ -298,12 +349,14 @@ class ElicitationRequestFieldSpec {
       'privatekey',
       'authorization',
     ]) {
-      if (normalizedName.contains(marker)) return true;
+      if (normalizedText.contains(marker)) return true;
     }
     return false;
   }
 
-  String get label => title.isEmpty ? name : title;
+  String get label => title.isEmpty ? displayName : title;
+
+  String get displayName => _sanitizeDisplayText(name);
 
   bool get isBoolean => type == 'boolean';
   bool get isInteger => type == 'integer';
@@ -317,4 +370,37 @@ class ElicitationRequestOptionSpec {
   final String label;
 
   const ElicitationRequestOptionSpec({required this.value, required this.label});
+}
+
+bool _hasUnsafeDisplayText(String value) {
+  for (final rune in value.runes) {
+    if (_isUnsafeDisplayRune(rune)) return true;
+  }
+  return false;
+}
+
+String _sanitizeDisplayText(String value) {
+  var normalized = value;
+  if (normalized.contains('\r')) {
+    normalized = normalized.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  }
+  if (!_hasUnsafeDisplayText(normalized)) return normalized;
+  final buffer = StringBuffer();
+  for (final rune in normalized.runes) {
+    if (_isUnsafeDisplayRune(rune)) continue;
+    buffer.writeCharCode(rune);
+  }
+  return buffer.toString();
+}
+
+bool _isUnsafeDisplayRune(int rune) {
+  if (rune == 0x0A || rune == 0x09) return false;
+  if (rune <= 0x1F || (rune >= 0x7F && rune <= 0x9F)) return true;
+  if (rune >= 0xE0000 && rune <= 0xE007F) return true;
+  if (rune >= 0x202A && rune <= 0x202E) return true;
+  if (rune >= 0x2066 && rune <= 0x2069) return true;
+  if (rune == 0x200E || rune == 0x200F || rune == 0x061C) return true;
+  if (rune == 0x200B || rune == 0x2060 || rune == 0xFEFF) return true;
+  if (rune == 0x2028 || rune == 0x2029) return true;
+  return false;
 }
