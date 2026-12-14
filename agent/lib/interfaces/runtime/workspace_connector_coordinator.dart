@@ -291,7 +291,16 @@ class WorkspaceConnectorCoordinator {
         ? McpOAuthClientResolution.validateClientSecret(clientSecret)
         : _storedClientSecret(existing);
 
-    final config = entry.toServerConfig(toolSelection: selection);
+    // A stored client belongs in the configuration, not in the supplied-client
+    // channel: the resolver reads the configured identity from there, so this
+    // is what keeps the locked order intact when the provider also advertises
+    // dynamic registration. A freshly supplied client is deliberately left out
+    // of the draft, because the completion stores the identity the daemon
+    // authorized with instead of one the client sent back.
+    final config = entry.toServerConfig(
+      toolSelection: selection,
+      clientId: storedClientId.isEmpty ? null : storedClientId,
+    );
 
     if (entry.authorization == ConnectorAuthorizationKind.none) {
       final snapshot = await _mcpCoordinator.saveMcpServer(
