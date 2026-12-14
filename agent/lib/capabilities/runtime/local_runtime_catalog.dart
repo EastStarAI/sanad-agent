@@ -197,6 +197,12 @@ class LocalRuntimeCatalog {
     final mcpSpecs = await _mcpRuntimeManager.listToolSpecs(
       workspacePath: workspacePath,
     );
+    // The runtime manager owns connector liveness, so its per-turn answer is
+    // the authoritative offering: a connector the user removed or disabled is
+    // absent from it, and the registry stops serving tools whose connector is
+    // no longer behind them. Recording it instead of unregistering keeps the
+    // registry's no-removal invariant for live tools intact.
+    registry.applyConnectorOffering({for (final spec in mcpSpecs) spec.name});
     for (final spec in mcpSpecs) {
       tools.add(
         CallbackTool(

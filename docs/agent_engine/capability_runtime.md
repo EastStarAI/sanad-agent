@@ -154,6 +154,21 @@ undiscoverable while the payload stays bounded. The listing is read when the
 bridge registers, after the turn's connector specs, so it names exactly what
 that turn withheld.
 
+A connector that is removed or disabled stops naming its tools on the next turn.
+The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
+— the same per-turn answer the turn registers connector tools from — is recorded
+as that turn's connector offering, and the deferred listing, the search index,
+`tool_describe`, `tool_call`, and call resolution all stop serving a connector
+tool outside it. A call to a withdrawn name fails closed with the ordinary
+`not_found` result, exactly as an unregistered name does, and a plugin tool is
+never withdrawn because no runtime manager owns it.
+
+The payload array has one order, and the projection owns it rather than
+registration: `payloadTools` returns names ascending with the three bridges
+closing the array, so the same tool set transmits the same bytes after a restart,
+after a shuffled assembly order, and after a connector joins the session. That is
+what keeps a provider's cached request prefix valid across those events.
+
 A model that emits a deferred tool's own name is routed through `tool_call`
 instead of failing lookup: the executor resolves every call through the registry
 and rewrites a deferrable target into the bridge arguments. The bridge then runs
