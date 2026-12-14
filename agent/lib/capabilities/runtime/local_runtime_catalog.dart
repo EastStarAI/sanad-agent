@@ -5,6 +5,7 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -49,10 +50,12 @@ class LocalRuntimeCatalog {
     WorkspacePathResolver? pathResolver,
     AdmittedAttachmentPathsResolver? admittedAttachmentPathsResolver,
     WorkspacePolicyStore? workspacePolicyStore,
+    ToolGroupStore? toolGroupStore,
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
@@ -74,6 +77,7 @@ class LocalRuntimeCatalog {
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
   final WorkspacePolicyStore _workspacePolicyStore;
+  final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;
 
@@ -102,6 +106,12 @@ class LocalRuntimeCatalog {
       },
     );
     final attachmentsWatch = trace?.begin();
+    // One read per turn: the workspace's switched-off groups decide what this
+    // turn may offer and what it may execute. The registry keeps the same
+    // decision so a name that reaches the executor anyway is rejected there.
+    final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
+    registry.applyToolGroupPolicy(toolGroupPolicy);
+    bool allowed(BaseTool tool) => toolGroupPolicy.allows(registry.specFor(tool));
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -160,7 +170,11 @@ class LocalRuntimeCatalog {
         ),
       );
       final hostWatch = trace?.begin();
-      final discovery = await _hostDiscoveryTool(request, workspacePath, tools);
+      final discovery = await _hostDiscoveryTool(
+        request,
+        workspacePath,
+        tools.where(allowed).toList(growable: false),
+      );
       trace?.stage(
         'discovery_host',
         watch: hostWatch,
@@ -250,12 +264,15 @@ class LocalRuntimeCatalog {
     // deferrable set this turn actually contributes, connectors included.
     tools.addAll(buildToolSearchBridges(registry: registry));
 
+    // A tool group switched off for this workspace never reaches the payload:
+    // the turn only ever sees the tools it is allowed to run.
+    final allowedTools = tools.where(allowed).toList(growable: false);
     trace?.stage(
       'build_tools',
       watch: toolsWatch,
-      fields: {'tools': tools.length},
+      fields: {'tools': allowedTools.length},
     );
-    return tools;
+    return allowedTools;
   }
 
   Future<String?> _resolveTargetWorkspacePath(AgentTurnRequest request) async {

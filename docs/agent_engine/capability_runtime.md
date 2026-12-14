@@ -147,6 +147,19 @@ two lookups are parallel safe; `tool_call` is not, because the wrapped tool's ow
 concurrency is unknown. A bridge call is restart-replay safe only when the
 wrapped tool is, which the executor takes from the model-emitted target name.
 
+## Tool Groups
+
+A workspace can switch a whole tool family off. Core groups are derived from the
+category each tool declares (`files`, `shell`, `web_search`, `computer_use`) and
+connector groups from the MCP server namespace; the disabled set is stored per
+workspace in the settings document the Agent Home owns, under the versioned
+`tool_groups` block. `LocalRuntimeCatalog` returns only allowed tools, and
+`ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
+that is off reaches neither the model-facing payload nor execution. Connector
+groups keep their own per-server `enabled` and `disabledTools` state instead of
+appearing in that document. [Workspace Tool Groups](../technical/tool_groups.md)
+owns the design, protocol, and surface rules.
+
 ## Tool Output Budgets
 
 The engine tool-execution boundary applies a provider-neutral output guard after

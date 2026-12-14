@@ -135,6 +135,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  /// Switches this page to one capability tab without leaving Settings.
+  void _openCapabilityTab(CapabilityTab tab) {
+    setState(() {
+      _destination = SettingsDestination.capabilities;
+      _capabilitiesTab = tab;
+    });
+  }
+
   Future<void> _renameWorkspace(
     DeviceConfig device,
     DeviceWorkspace workspace,
@@ -293,6 +301,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     selected,
                     activeDevice,
                     selectedWorkspace,
+                    workspaces.isEmpty ? null : workspaces.first,
                   );
 
                   if (compact) {
@@ -380,7 +389,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     DeviceConfig? selected,
     DeviceConfig? activeDevice,
     DeviceWorkspace? workspace,
+    DeviceWorkspace? fallbackWorkspace,
   ) {
+    // Core tool groups are workspace-scoped. The selected workspace owns them;
+    // with none selected the first one is used, so the Tools tab opens on a real
+    // scope instead of an empty one.
+    final toolGroupWorkspace = workspace ?? fallbackWorkspace;
     if (_destination == SettingsDestination.profile) return const ProfilePage();
     if (_destination == SettingsDestination.general) return const GeneralPage();
     if (_destination == SettingsDestination.sessionsDevices) {
@@ -396,6 +410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('overview-${selected.id}'),
         device: selected,
         isActive: selected.id == activeDevice?.id,
+        onOpenToolGroups: () => _openCapabilityTab(CapabilityTab.tools),
       ),
       SettingsDestination.providers => ProvidersPage(
         key: ValueKey('providers-${selected.id}'),
@@ -405,6 +420,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('capabilities-${selected.id}'),
         device: selected,
         initialTab: _capabilitiesTab,
+        workspaceId: toolGroupWorkspace?.id,
+        workspaceName: toolGroupWorkspace?.name,
         onTabChanged: (tab) => setState(() => _capabilitiesTab = tab),
       ),
       SettingsDestination.privacySecurity => SettingsSecretsPage(

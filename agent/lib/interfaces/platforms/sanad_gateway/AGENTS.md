@@ -83,6 +83,9 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
   owns MCP configuration, import/export, OAuth, and inspection;
   `CapabilityDiscoveryCommandHandler` owns skills and slash discovery;
   `ComputerUseCommandHandler` owns computer-use permissions;
+  `ToolGroupsCommandHandler` owns the workspace tool-group projection and its single-group write
+  (`tools.groups`, `tools.set_group`), requires device-owner authority to write, and returns the
+  Agent's authoritative projection rather than a locally patched one;
   `SecretCommandHandler` owns device-owner user secrets listing, rotation (set), and deletion without exposing or logging values.
   `ScheduleCommandHandler` owns the mutating schedule commands (create, update, pause, resume, run-now,
   delete) and `ScheduleQueryHandler` owns the schedule queries (list, preview, runs); both call
