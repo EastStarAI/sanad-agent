@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -26,6 +27,7 @@ class PendingPermissionEntry {
   final String requestId;
   final String toolName;
   final Map<String, dynamic> payload;
+  final McpElicitationRequest? elicitationRequest;
 
   const PendingPermissionEntry({
     required this.completer,
@@ -33,12 +35,17 @@ class PendingPermissionEntry {
     required this.requestId,
     required this.toolName,
     required this.payload,
+    this.elicitationRequest,
   });
 
   bool get isSecretRequest => toolName == SecretToolNames.request;
 
+  bool get isElicitationRequest =>
+      toolName == McpElicitation.toolName || payload['elicitation'] is Map;
+
   bool get isUserQuestion =>
       !isSecretRequest &&
+      !isElicitationRequest &&
       (toolName == 'system_ask_user' ||
           (payload['questions'] is List &&
               (payload['questions'] as List).isNotEmpty));
@@ -187,14 +194,52 @@ class PlatformRuntimeBridge {
     required String sessionId,
     required Map<String, dynamic> payload,
     Duration timeout = const Duration(seconds: 60),
+  }) => _requestPermission(
+    sessionId: sessionId,
+    payload: payload,
+    timeout: timeout,
+    requireElicitation: false,
+    enforceTimeout: false,
+  );
+
+  /// Presents one server-initiated MCP elicitation to the client that owns
+  /// [sessionId]. When a [timeout] is supplied it is enforced here and emits
+  /// a resolution so a timed-out card is cleared; the caller declines the
+  /// server request. With no timeout the request waits like ordinary approvals.
+  Future<Map<String, dynamic>> requestElicitationPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration? timeout,
+  }) => _requestPermission(
+    sessionId: sessionId,
+    payload: payload,
+    timeout: timeout,
+    requireElicitation: true,
+    enforceTimeout: true,
+  );
+
+  Future<Map<String, dynamic>> _requestPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    required Duration? timeout,
+    required bool requireElicitation,
+    required bool enforceTimeout,
   }) async {
+    final elicitationRequest = requireElicitation
+        ? McpElicitationRequest.fromPayload(payload)
+        : null;
+    if (requireElicitation && elicitationRequest == null) {
+      throw StateError('Invalid MCP elicitation request payload.');
+    }
+
     final localHandler = _permissionHandlers[sessionId];
     if (localHandler != null && !_sessionChannels.containsKey(sessionId)) {
       return localHandler(payload);
     }
 
     final requestId =
-        payload['request_id']?.toString() ?? _nextRequestId('permission');
+        payload['request_id']?.toString() ??
+        _nextRequestId(requireElicitation ? 'elicitation' : 'permission');
     final completer = Completer<Map<String, dynamic>>();
     _pendingPermissionRequests[requestId] = PendingPermissionEntry(
       completer: completer,
@@ -202,6 +247,7 @@ class PlatformRuntimeBridge {
       requestId: requestId,
       toolName: payload['tool_name']?.toString() ?? '',
       payload: Map<String, dynamic>.from(payload),
+      elicitationRequest: elicitationRequest,
     );
 
     final origin = _sessionOrigins[sessionId];
@@ -215,7 +261,10 @@ class PlatformRuntimeBridge {
     );
 
     try {
-      final decision = await completer.future;
+      final future = completer.future;
+      final decision = enforceTimeout && timeout != null
+          ? await future.timeout(timeout)
+          : await future;
       await _emitPermissionResolution(
         sessionId: sessionId,
         requestId: requestId,
@@ -224,6 +273,16 @@ class PlatformRuntimeBridge {
         origin: origin,
       );
       return decision;
+    } on TimeoutException {
+      _pendingPermissionRequests.remove(requestId);
+      await _emitPermissionResolution(
+        sessionId: sessionId,
+        requestId: requestId,
+        outcome: 'timed_out',
+        delivery: delivery,
+        origin: origin,
+      );
+      rethrow;
     } finally {
       _pendingPermissionRequests.remove(requestId);
     }
@@ -481,6 +540,43 @@ class PlatformRuntimeBridge {
       }
 
       // 2. Kind and consistency validation
+      if (pending.isElicitationRequest) {
+        final request = pending.elicitationRequest;
+        if (request == null) {
+          return const PermissionDecisionOutcome.failure(
+            outcome: 'invalid_request',
+            errorCode: 'INVALID_ELICITATION_REQUEST',
+            errorMessage: 'The elicitation request could not be validated.',
+          );
+        }
+        final decision = McpElicitationDecision.validate(
+          request,
+          event.payload,
+        );
+        if (decision.failure != null) {
+          _logger.warning(
+            'Validation failed for request $requestId: '
+            '${decision.failure!.code}',
+          );
+          return PermissionDecisionOutcome.failure(
+            outcome: 'invalid_decision',
+            errorCode: decision.failure!.code,
+            errorMessage: decision.failure!.message,
+          );
+        }
+        _pendingPermissionRequests.remove(requestId);
+        _rememberPermissionResolution(
+          requestId,
+          {'elicitation_action': decision.action},
+          sessionId: sessionId,
+        );
+        pending.completer.complete({
+          ...event.payload,
+          'elicitation_action': decision.action,
+          if (decision.content != null) 'elicitation_content': decision.content,
+        });
+        return const PermissionDecisionOutcome.success();
+      }
       if (pending.isSecretRequest) {
         return _resolvePendingSecret(pending, event.payload);
       }

@@ -716,6 +716,8 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) {
     return _commands!.respondToSuspendedRequest(
       request,
@@ -723,7 +725,9 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
       scope: scope,
       comment: comment,
       answer: answer,
-        secretValues: secretValues,
+      secretValues: secretValues,
+      elicitationAction: elicitationAction,
+      elicitationContent: elicitationContent,
     );
   }
 

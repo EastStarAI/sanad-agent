@@ -13,6 +13,16 @@ Device and Workspace definitions remain independent. A Workspace definition with
 
 Discovered MCP tools join the per-turn catalog with sensitive approval metadata. `LocalRuntimeCatalog` must call `PermissionManager` before `McpRuntimeManager.executeTool`; rejection never reaches the MCP server, while once, session, workspace, and full-access behavior remain owned by the canonical permission policy.
 
+## Server-initiated elicitation
+
+A managed MCP connection advertises the client `elicitation` form capability only when a presenter is installed; terminals and headless paths that cannot present a form never declare support. The presenter routes `elicitation/create` (form mode only) to the session that owns the active, serialized tool call for that server.
+
+`McpElicitation` bounds and validates the request before anything reaches the Client: at most 16 primitive fields (string, number, integer, boolean, with string enum options), message at most 4000 characters, request/response payloads at most 32/64 KiB, and no arrays, nested objects, unknown schema constraints, or unsupported schema dialects. Fields whose name or format indicates a secret are masked on both Agent and Client. Anything the parser cannot render and validate is declined without prompting.
+
+The request travels over the existing canonical `tool.permission_request` / `tool.permission_response` family under `tool_name: mcp_elicitation` with a normalized `elicitation` payload. `PlatformRuntimeBridge.requestElicitationPermission` binds it to one session, honors an optional caller-configured timeout (unset by default, matching existing approvals that wait without a timeout; when it elapses the caller declines and a value-free `tool.permission_resolved` with `outcome: timed_out` clears the card), and accepts only a response from that session with a valid `elicitation_action`. Accept requires schema-valid, non-empty `elicitation_content`; malformed, cross-session, wrong-kind, unknown, or invalid values are refused while the request stays pending. Only the action is retained in the in-memory resolution record; submitted values never enter logs, events, resolution records, or cache.
+
+The Sanad Client presents `ElicitationRequestCard` in the composer with localized controls and clears its controllers on Accept, Decline, or Cancel. Answer values exist only in the response command. A tool call that exchanged an elicitation is never retried automatically: if the server call fails after a confirmation exchange, the error is surfaced as not retried so a non-idempotent action such as sending an email is not replayed without a new explicit request. Ordinary tool calls keep the existing one-time reconnect retry.
+
 ## Storage location
 
 The Device (user-scope) connector document is `<SANAD_HOME>/mcp_config.json`.
