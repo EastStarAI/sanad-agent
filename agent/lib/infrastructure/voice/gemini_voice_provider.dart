@@ -89,9 +89,12 @@ class GeminiRealtimeVoiceProvider extends RealtimeVoiceProvider {
         sessionConfig['voice_name'] as String? ??
         'Aoede'; // Puck, Charon, Kore, Fenrir, Aoede
 
-    // Gather and format tools — strip 'required' as Gemini Live API rejects it
+    // Gather and format tools — strip 'required' as Gemini Live API rejects it.
+    // The voice session transmits the same model-facing projection as every
+    // provider request: deferrable connector and plugin tools stay behind the
+    // discovery bridges and never enter a model payload directly.
     final toolsRegistry = getIt<ToolsRegistry>();
-    final functionDeclarations = toolsRegistry.allTools.map((tool) {
+    final functionDeclarations = toolsRegistry.payloadTools.map((tool) {
       final rawParams = tool.schema.parameters.isNotEmpty
           ? _convertSchemaToUppercaseTypes(tool.schema.parameters)
           : <String, dynamic>{

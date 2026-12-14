@@ -1107,7 +1107,7 @@ class AgentRunner
       ctx: _checkpointCtx,
       resumeHistoryLength: history.length,
     );
-    final tools = registry.allTools.map((t) => t.schema).toList();
+    final tools = registry.payloadTools.map((t) => t.schema).toList();
 
     _steerCoordinator.drainPreApiSteer(_RunnerSteerCallbacks(this));
 
