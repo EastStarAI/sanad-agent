@@ -282,7 +282,7 @@ Notes:
 
 - The daemon needed no change: `get_sessions` without `workspace_id` already returns a device-wide recency list.
 - `flutter pub get` and `flutter gen-l10n` ran in this worktree; generated localization files are git-ignored.
-- Open finding: the live UI gate (G4) is intentionally not executed yet; delivery stays `in_progress` until it produces evidence.
+- The live UI gate (G4) ran: five behaviors passed, one is blocked (the multi-device path), and the two defects it found were repaired and re-reviewed (see the live-verification fixes and the independent review below).
 - The four absences the implementer declared are judged: an offline device's cached row is represented
   by reachability (grey dot, `Offline`, inert tap), not by a current state, and that is documented;
   "no snapshot" and `idle` deliberately render nothing; a withdrawn request cannot be mistaken for a
