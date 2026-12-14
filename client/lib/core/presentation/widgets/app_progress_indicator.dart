@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// A project-wide unified progress indicator.
@@ -56,7 +57,7 @@ class AppProgressIndicator extends StatelessWidget {
     final resolvedBg = backgroundColor ?? indicatorTheme.circularTrackColor;
 
     return Semantics(
-      label: semanticsLabel ?? 'Loading',
+      label: semanticsLabel ?? AppLocalizations.of(context)?.loadingLabel ?? '',
       value: semanticsValue,
       child: ConstrainedBox(
         constraints: const BoxConstraints(

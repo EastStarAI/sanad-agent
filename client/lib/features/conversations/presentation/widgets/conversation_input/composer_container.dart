@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -30,7 +31,6 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
@@ -200,9 +200,7 @@ class ComposerContainer extends StatelessWidget {
                       textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
                       textDirection: textDirection,
                       decoration: InputDecoration(
-                        hintText: Directionality.of(context) == TextDirection.rtl
-                            ? 'اسأل سند أي شيء'
-                            : 'Ask Sanad anything',
+                        hintText: AppLocalizations.of(context)!.composerHint,
                         hintStyle: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35),
                           fontSize: 15,

@@ -158,7 +158,9 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
               child: Semantics(
                 button: true,
                 selected: isSelected,
-                label: 'Conversation ${widget.session.title}',
+                label: AppLocalizations.of(
+                  context,
+                )!.conversationSemantics(widget.session.title),
                 child: ListTile(
                   dense: true,
                   minLeadingWidth: leadingWidth,
@@ -328,7 +330,10 @@ void _showMobileSessionOptions(
               if (caps.supportsUpdateSessionName)
                 ListTile(
                   leading: Icon(Icons.edit_outlined, size: 20, color: theme.colorScheme.onSurface),
-                  title: const Text('Rename', style: TextStyle(fontSize: 14)),
+                  title: Text(
+                    AppLocalizations.of(context)!.rename,
+                    style: const TextStyle(fontSize: 14),
+                  ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _showRenameDialog(context, sessionCubit, device, session);
@@ -337,7 +342,10 @@ void _showMobileSessionOptions(
               if (caps.supportsDeleteSession)
                 ListTile(
                   leading: const Icon(Icons.delete_outline, size: 20, color: Colors.redAccent),
-                  title: const Text('Delete', style: TextStyle(fontSize: 14, color: Colors.redAccent)),
+                  title: Text(
+                    AppLocalizations.of(context)!.delete,
+                    style: const TextStyle(fontSize: 14, color: Colors.redAccent),
+                  ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _showDeleteConfirmation(context, sessionCubit, device, session);
@@ -365,17 +373,25 @@ void _showRenameDialog(BuildContext context, SessionCubit sessionCubit, DeviceCo
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Rename Session'),
+        title: Text(AppLocalizations.of(context)!.renameSession),
         content: TextFormField(
           initialValue: session.title,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'New title'),
+          decoration: InputDecoration(
+            hintText: AppLocalizations.of(context)!.newTitleHint,
+          ),
           onChanged: (val) => titleText = val,
           onFieldSubmitted: (_) => onRename(),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          TextButton(onPressed: onRename, child: const Text('Rename')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(AppLocalizations.of(context)!.cancel),
+          ),
+          TextButton(
+            onPressed: onRename,
+            child: Text(AppLocalizations.of(context)!.rename),
+          ),
         ],
       ),
     ),
@@ -398,12 +414,14 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete Session'),
+        title: Text(AppLocalizations.of(context)!.deleteSession),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Are you sure you want to delete "${session.title}"? This cannot be undone.'),
+            Text(
+              AppLocalizations.of(context)!.deleteSessionBody(session.title),
+            ),
             ConversationDeleteWarning(hasOwnedSchedules: ownedScheduleExists),
           ],
         ),
@@ -411,7 +429,7 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
           TextButton(
             key: const Key('conversation_delete_cancel_btn'),
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: Text(AppLocalizations.of(context)!.cancel),
           ),
           TextButton(
             key: const Key('conversation_delete_confirm_btn'),
@@ -430,7 +448,10 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
                 ),
               );
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            child: Text(
+              AppLocalizations.of(context)!.delete,
+              style: const TextStyle(color: Colors.redAccent),
+            ),
           ),
         ],
       ),
@@ -548,7 +569,7 @@ class _SidebarSessionTrailing extends StatelessWidget {
                               Icon(Icons.edit_outlined, size: 14, color: theme.colorScheme.onSurfaceVariant),
                               const SizedBox(width: 8),
                               Text(
-                                'Rename',
+                                AppLocalizations.of(context)!.rename,
                                 style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 12),
                               ),
                             ],
@@ -566,7 +587,10 @@ class _SidebarSessionTrailing extends StatelessWidget {
                             children: [
                               Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
                               const SizedBox(width: 8),
-                              const Text('Delete', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                              Text(
+                                AppLocalizations.of(context)!.delete,
+                                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                              ),
                             ],
                           ),
                         ),

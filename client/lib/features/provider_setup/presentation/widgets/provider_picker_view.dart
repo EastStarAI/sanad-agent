@@ -52,7 +52,7 @@ class _ProviderPickerViewState extends State<ProviderPickerView> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                state.error ?? 'No providers available.',
+                state.error ?? l10n.providerSetupNoProviders,
                 style: TextStyle(
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
@@ -66,7 +66,7 @@ class _ProviderPickerViewState extends State<ProviderPickerView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Choose your AI provider',
+              l10n.providerSetupChooseProvider,
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
@@ -75,8 +75,7 @@ class _ProviderPickerViewState extends State<ProviderPickerView> {
             ),
             const SizedBox(height: 6),
             Text(
-              'The agent needs an LLM provider before you can start chatting. '
-              'Pick one below to configure it.',
+              l10n.providerSetupChooseProviderBody,
               style: TextStyle(
                 fontSize: 13,
                 height: 1.5,
@@ -221,6 +220,7 @@ class _ProviderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return Material(
       color: Colors.transparent,
@@ -275,12 +275,12 @@ class _ProviderCard extends StatelessWidget {
                         const SizedBox(width: 8),
                         if (provider.isCurrent)
                           _Badge(
-                            label: 'Active',
+                            label: l10n.providerSetupPickerActive,
                             color: theme.colorScheme.primary,
                           ),
                         if (provider.configured && !provider.isCurrent)
                           _Badge(
-                            label: 'Configured',
+                            label: l10n.providerSetupPickerConfigured,
                             color: theme.colorScheme.tertiary,
                           ),
                       ],

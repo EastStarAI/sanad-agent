@@ -238,7 +238,7 @@ Widget _buildDiffLine(
             child: SizedBox(
               width: 36,
               child: Text(
-                lineNumber != null ? '$lineNumber' : '',
+                lineNumber?.toString() ?? '',
                 style: lineNumbersStyle,
                 textAlign: TextAlign.right,
               ),

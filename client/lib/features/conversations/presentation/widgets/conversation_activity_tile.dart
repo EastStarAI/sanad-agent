@@ -132,14 +132,17 @@ class _ActivityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context);
-    final displayLabel = switch (text.label) {
-      'Running: ' => '${l10n?.statusRunning ?? 'Running'}: ',
-      _ => text.label,
+    final l10n = AppLocalizations.of(context)!;
+    final displayLabel = switch (text.kind) {
+      _ActivityKind.reasoning => l10n.activityThinking,
+      _ActivityKind.runningTool => l10n.activityRunning,
+      _ActivityKind.thinking => l10n.activityWorking,
     };
     return Semantics(
       label: [
-        text.detail.isEmpty ? displayLabel : '$displayLabel ${text.detail}',
+        text.detail.isEmpty
+            ? displayLabel
+            : [displayLabel, text.detail].join(' '),
         if (elapsedText != null) elapsedText!,
       ].join(' '),
       child: Padding(
@@ -207,9 +210,11 @@ class _ActivityRow extends StatelessWidget {
   }
 }
 
+enum _ActivityKind { reasoning, runningTool, thinking }
+
 class _ActivityText {
   const _ActivityText({
-    required this.label,
+    required this.kind,
     required this.detail,
   });
 
@@ -217,7 +222,7 @@ class _ActivityText {
     switch (activity.kind) {
       case ConversationActivityKind.reasoning:
         return _ActivityText(
-          label: 'Thinking: ',
+          kind: _ActivityKind.reasoning,
           detail: _firstWords(activity.event!.text, 5),
         );
       case ConversationActivityKind.runningTool:
@@ -228,22 +233,22 @@ class _ActivityText {
             event.toolName ?? '',
           );
           return _ActivityText(
-            label: 'Running: ',
-            detail: action == 'Ran' ? detail : '$action: $detail',
+            kind: _ActivityKind.runningTool,
+            detail: action == 'Ran' ? detail : [action, detail].join(': '),
           );
         }
         return _ActivityText(
-          label: 'Running: ',
+          kind: _ActivityKind.runningTool,
           detail: ToolPresentationHelper.cleanToolTitle(
             event.toolName ?? 'tool',
           ),
         );
       case ConversationActivityKind.thinking:
-        return const _ActivityText(label: 'Working…', detail: '');
+        return const _ActivityText(kind: _ActivityKind.thinking, detail: '');
     }
   }
 
-  final String label;
+  final _ActivityKind kind;
   final String detail;
 
   static String _firstWords(String text, int count) {
@@ -252,8 +257,9 @@ class _ActivityText {
   }
 
   @override
-  bool operator ==(Object other) => other is _ActivityText && label == other.label && detail == other.detail;
+  bool operator ==(Object other) =>
+      other is _ActivityText && kind == other.kind && detail == other.detail;
 
   @override
-  int get hashCode => Object.hash(label, detail);
+  int get hashCode => Object.hash(kind, detail);
 }

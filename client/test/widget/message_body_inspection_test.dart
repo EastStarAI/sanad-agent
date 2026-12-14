@@ -4,6 +4,7 @@ import 'package:sanad_client/driver/ui_inspection_text.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('user Markdown has an event-scoped body key and plain text', (
@@ -13,6 +14,8 @@ void main() {
     const markdown = '**User** message with `code`.';
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: UserMessageTile(
             event: CanonicalEvent(
@@ -45,6 +48,8 @@ void main() {
       const markdown = '## Result\n\nJEV_SANAD_GENERAL_OK';
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SizedBox(
               width: 600,
@@ -75,6 +80,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Column(
           children: [
             Text.rich(

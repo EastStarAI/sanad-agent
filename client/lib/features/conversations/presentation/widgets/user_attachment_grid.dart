@@ -221,7 +221,9 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
         }
         return Semantics(
           button: true,
-          label: 'Open attached image ${widget.attachment.safeName}',
+          label: AppLocalizations.of(
+            context,
+          )!.openAttachedImageSemantics(widget.attachment.safeName),
           child: InkWell(
             key: ValueKey('open_user_attachment_${widget.attachment.id}'),
             onTap: () => _showImage(context, bytes),
@@ -246,7 +248,11 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
     final available = widget.attachment.isAvailable && !_fileUnavailable;
     return Semantics(
       button: available,
-      label: available ? 'Open attached file ${widget.attachment.safeName}' : 'Attached file unavailable',
+      label: available
+          ? AppLocalizations.of(
+              context,
+            )!.openAttachedFileSemantics(widget.attachment.safeName)
+          : AppLocalizations.of(context)!.attachedFileUnavailable,
       child: Card(
         key: ValueKey('user_file_attachment_${widget.attachment.id}'),
         clipBehavior: Clip.antiAlias,
@@ -272,7 +278,11 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                 ),
-                if (!available) const Text('Unavailable', style: TextStyle(fontSize: 11)),
+                if (!available)
+                  Text(
+                    AppLocalizations.of(context)!.unavailable,
+                    style: const TextStyle(fontSize: 11),
+                  ),
               ],
             ),
           ),
@@ -330,7 +340,7 @@ class _UserAttachmentCardState extends State<UserAttachmentCard> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('Close'),
+          child: Text(AppLocalizations.of(context)!.close),
         ),
       ],
     ),
