@@ -42,9 +42,20 @@ enum ConnectorsSection {
 /// except that catalog connectors are hidden there: the directory is their only
 /// writable surface, so one connector never shows two switches for one setting.
 class ConnectorsTabScreen extends StatefulWidget {
-  const ConnectorsTabScreen({super.key, required this.device});
+  const ConnectorsTabScreen({
+    super.key,
+    required this.device,
+    this.authorizationLauncher,
+  });
 
   final DeviceConfig device;
+
+  /// How this surface opens an authorization address.
+  ///
+  /// Defaults to the platform's external launch; an injected launcher is how a
+  /// host without a browser handler — the case where no installed application
+  /// can take the address — is exercised.
+  final Future<bool> Function(Uri url)? authorizationLauncher;
 
   @override
   State<ConnectorsTabScreen> createState() => _ConnectorsTabScreenState();
@@ -264,7 +275,6 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     ConnectorCatalogEntrySummary entry,
     ConnectorConnectResult result,
   ) async {
-    final client = context.read<McpRuntimeClient>();
     final flow = McpOAuthFlow.fromJson(result.oauth ?? const {});
     _updateState(
       entry.id,
@@ -274,18 +284,102 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         clearFailure: true,
       ),
     );
+
     final authorizationUrl = flow.authorizationUrl;
-    if (authorizationUrl != null) {
-      final launched = await launchUrl(
-        authorizationUrl,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        _failConnect(entry, _openAuthUrlMessage);
-        return;
-      }
+    if (authorizationUrl != null &&
+        !await _openAuthorizationUrl(authorizationUrl)) {
+      // The host has no browser handler for the address. Aborting here would
+      // make a connectable connector unreachable on that host, so the address
+      // is handed to the user instead and the daemon flow stays pending for
+      // its own timeout.
+      if (!mounted) return;
+      await _authorizeFromAddress(entry, result, flow, authorizationUrl);
+      return;
     }
 
+    final current = await _pollAuthorization(entry, flow);
+    if (!mounted || _cancelledAuthorizations.remove(entry.id)) return;
+    await _resolveAuthorization(entry, result, current);
+  }
+
+  /// Opens the authorization address in the host's browser.
+  ///
+  /// A launcher that answers false, or throws because no installed handler can
+  /// take the address, is the same fact for this surface: the browser step has
+  /// to happen outside the Client's control.
+  Future<bool> _openAuthorizationUrl(Uri url) async {
+    final launcher = widget.authorizationLauncher ?? _launchInBrowser;
+    try {
+      return await launcher(url);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> _launchInBrowser(Uri url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  /// Runs the sign-in when the browser could not be started.
+  ///
+  /// The flow is never re-started: the daemon keeps the pending flow this
+  /// connect already began, the address is shown, and every check re-reads
+  /// that same flow. Cancelling ends the daemon flow, so no pending
+  /// authorization outlives the prompt.
+  Future<void> _authorizeFromAddress(
+    ConnectorCatalogEntrySummary entry,
+    ConnectorConnectResult result,
+    McpOAuthFlow flow,
+    Uri authorizationUrl,
+  ) async {
+    final client = context.read<McpRuntimeClient>();
+    final settled = await showDialog<McpOAuthFlow>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => ConnectorAuthorizationUrlDialog(
+        entryId: entry.id,
+        authorizationUrl: authorizationUrl,
+        onCheck: () => client.oauthStatus(
+          device: widget.device,
+          flowId: flow.flowId,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (settled == null) {
+      await _abandonAuthorization(entry, flow);
+      return;
+    }
+    await _resolveAuthorization(entry, result, settled);
+  }
+
+  /// Ends an authorization the user closed from the address prompt.
+  ///
+  /// The prompt's address is the only handle the user had on a host without a
+  /// browser handler, so cancelling it also cancels the daemon flow instead of
+  /// leaving a listener and a pending state nothing here can resolve.
+  Future<void> _abandonAuthorization(
+    ConnectorCatalogEntrySummary entry,
+    McpOAuthFlow flow,
+  ) async {
+    _updateState(entry.id, (state) => state.copyWith(authorizing: false));
+    try {
+      await context.read<McpRuntimeClient>().cancelOAuth(
+        device: widget.device,
+        flowId: flow.flowId,
+      );
+    } catch (_) {
+      // The daemon already dropped the flow (expired or cancelled elsewhere);
+      // this surface has stopped waiting, and there is nothing left to end.
+    }
+  }
+
+  /// Reads the daemon flow until it settles, the user cancels, or the bounded
+  /// wait ends. The caller consumes the cancellation marker.
+  Future<McpOAuthFlow> _pollAuthorization(
+    ConnectorCatalogEntrySummary entry,
+    McpOAuthFlow flow,
+  ) async {
+    final client = context.read<McpRuntimeClient>();
     var current = flow;
     var polls = 0;
     while (mounted &&
@@ -300,16 +394,23 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         flowId: current.flowId,
       );
     }
-    if (!mounted || _cancelledAuthorizations.remove(entry.id)) return;
+    return current;
+  }
 
-    if (current.status != McpOAuthStatus.approved) {
-      _failConnect(entry, _authorizationFailureMessage(current.errorCode));
+  /// Completes a settled flow, or reports its bounded failure.
+  Future<void> _resolveAuthorization(
+    ConnectorCatalogEntrySummary entry,
+    ConnectorConnectResult result,
+    McpOAuthFlow flow,
+  ) async {
+    if (flow.status != McpOAuthStatus.approved) {
+      _failConnect(entry, _authorizationFailureMessage(flow.errorCode));
       return;
     }
     try {
-      await client.completeOAuth(
+      await context.read<McpRuntimeClient>().completeOAuth(
         device: widget.device,
-        flowId: current.flowId,
+        flowId: flow.flowId,
         config: McpServerConfig.fromJson({
           ...result.config,
           'name': entry.id,
@@ -680,9 +781,6 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   String get _connectFailedMessage =>
       AppLocalizations.of(context)!.connectorsConnectFailed;
-
-  String get _openAuthUrlMessage =>
-      AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl;
 
   String get _toolSaveFailedMessage =>
       AppLocalizations.of(context)!.connectorsToolSaveFailed;

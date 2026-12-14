@@ -251,6 +251,16 @@ directory first and a configuration screen second, and it owns no connector trut
   `oauth_user_client` entry asks for the public application ID; an entry that also declares
   `requires_client_secret` asks for the secret after the ID, in a masked field, and cancelling either
   prompt sends no command, so no partial connector state and no half-collected identity exist.
+- **No browser handler.** Opening the address can fail: no installed handler answers it, the platform
+  launcher returns false, or it throws. The Client never aborts in that case, because a host without
+  an `https` handler would otherwise be unable to connect anything. It keeps the pending daemon flow
+  for its own timeout and shows the address in one prompt that offers a copy action, **Check again**
+  — which re-reads the same flow id instead of sending a second `connect_connector` — and **Cancel
+  sign-in**, which sends `cancel_mcp_oauth` so no pending flow outlives the prompt. Returning to the
+  app re-reads the flow too, so an approval completed in an external browser resolves back into the
+  running Client exactly as the polling path does. The address is shown on that surface only: it is
+  never logged, never stored in a snapshot or entry state, and never placed in a failure message. A
+  host that does have a handler keeps the unchanged launch-and-poll behaviour and sees no prompt.
 - **Tool panel.** Expanding a connected entry lists the tools the server actually reports, each with
   a plain-language label beside its real name, its declared description, one switch, and an
   access hint. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a
