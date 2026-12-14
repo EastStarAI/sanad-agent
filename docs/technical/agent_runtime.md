@@ -179,13 +179,16 @@ are also `final`; fork children and named schedules start `final` and are never
 regenerated. The placeholder is published to every client before anything else
 and is the only name the conversation needs while the model title is missing.
 
-The model upgrade starts as soon as the turn is admitted — after the durable
-session row and work item exist, and before the turn's first provider call — and
-runs concurrently with the turn. It is started with `unawaited` from
-`SessionTurnExecutor`, so title work can never delay the turn, terminal
-delivery, cleanup, or queue drain, and a long tool-heavy turn no longer holds
-the conversation under its placeholder for the whole turn. Resumed turns,
-queued turns, and non-user admissions never start one.
+The model upgrade starts on the admitted turn's first stream signal — its first
+content chunk, tool event, or thought/reasoning delta — once the turn's own
+provider request is already in flight, so the turn queues first on a shared
+rate-limit permit — and runs concurrently with the turn. It is started once per
+turn with `unawaited` from `SessionTurnExecutor`, so title work can never delay
+the turn, terminal delivery, cleanup, or queue drain, and a long tool-heavy turn
+no longer holds the conversation under its placeholder for the whole turn.
+Resumed turns and non-user admissions never start one; a queued user turn that
+is later drained does start a title when it runs, because it is a fresh admitted
+user turn.
 
 The input is the user's opening message alone. When that message carries no
 text, the input is an attachment preview built from each attachment's safe
@@ -195,21 +198,30 @@ provider request, keeps its predictable provisional (placeholder) title, and
 stays `pending` so a later substantive message can upgrade it. `TitleService`
 asks for 3–7 words in the user's own language and takes a JSON-only reply
 (`{"title": "..."}`), accepting a fenced or prose-prefixed object and falling
-back to the first line of prose. Answer-shaped output above about twelve words,
-an echo of the prompt's own examples, and an unparseable structured fragment are
-all rejected; a rejected or empty reply is never written, so the placeholder
-stays eligible rather than being finalized under a guessed name. The request
-keeps the 30-second Future timeout, the 500-token output bound, and the
-80-character storage cap. If a structured HTTP 400 response explicitly rejects
-the protocol's output-token field, the service records that adapter capability
-and retries once without the optional bound; unrelated HTTP errors do not retry.
+back to the first line of prose. Every opening brace is tried in turn so a brace
+in the preamble cannot hide the JSON object after it, and a prose line with a
+title label (`Here is a title for this conversation: ...`) is stripped to the
+labelled text, with an empty remainder rejected. Answer-shaped output above
+about twelve words, an echo of the prompt's own examples, and an unparseable
+structured fragment are all rejected; an echo is accepted only when the user's
+own opener says exactly that text. A rejected or empty reply is never written,
+so the placeholder stays eligible rather than being finalized under a guessed
+name. The request keeps the 30-second Future timeout, the 500-token output
+bound, and the 80-character storage cap; the opener bound and the storage cap
+truncate without splitting a surrogate pair. If a structured HTTP 400 response
+explicitly rejects the protocol's output-token field, the service records that
+adapter capability and retries once without the optional bound; unrelated HTTP
+errors do not retry.
 
 The title request always stays on the session's own provider route: the session's
 persisted provider instance and model are authoritative, which is exactly what
 admission just wrote, and the live completed-turn signature is only a fallback
-for a row without one. The route is the cached base adapter, never the turn's
-rate-limit/recovery wrapper, so a background request cannot inherit a completed
-or running turn's cancellation token or runtime-notice callbacks.
+for a row that is missing either. The route is built by
+`AgentRuntimeService.titleAdapterFor`: the cached provider adapter wrapped in
+the same per-instance `ProviderRateLimiter` permit the turn uses, so a title can
+never jump ahead of the turn's own request, but deliberately carrying neither
+the turn's cancellation token nor its runtime-notice callback, so a background
+request cannot be cancelled or publish notices for the turn it runs beside.
 `AgentRuntimeService.defaultAdapter` is never used, because a default provider
 instance does not own another session's model and would answer with a
 model-not-found error. A session whose own route cannot be resolved (no
@@ -220,11 +232,16 @@ The write is one SQLite compare-and-set requiring both the captured placeholder
 and `pending` status, so a manual rename, deletion, or newer winner prevents
 both the mutation and the `session_updated` event. Live execution permits at
 most one in-flight request per session, and a session that stays `pending`
-spends at most three attempts in that process — never one per turn forever. A
-provider that already consumed this session's full timeout budget is not asked
-again while the session stays on that same provider; a changed route is a new
-question. This accounting is in memory only: it is not durable state and a
-restart simply starts a fresh budget for a session that is still pending.
+spends at most three attempts in that process — never one per turn forever. An
+accounting entry exists only for a session that was actually charged an attempt,
+is pruned as soon as that session is final or gone, and the map is bounded in
+size. A provider that already consumed this session's full timeout budget is not
+asked again while the session's route resolves to that same provider — compared
+against the provider the attempt would actually resolve to, not the bare session
+row, so a route that falls back to the live signature is still recognized; a
+changed route is a new question. This accounting is in memory only: it is not
+durable state and a restart simply starts a fresh budget for a session that is
+still pending.
 
 Daemon startup scans pending sessions and restarts interrupted title work from
 the first persisted user message alone — text, or the attachment preview when
@@ -232,9 +249,11 @@ that opener is attachment-only — because a first-message-triggered title no
 longer guarantees a persisted user + assistant exchange. Recovery never invents
 a title: a session without a usable opener, without its own route, or whose
 opener is a bare greeting keeps its placeholder and its `pending` status, and a
-`final` title is never regenerated. Hydration delivers recovered titles without
-requiring the pre-restart transport connection; durable compare-and-set remains
-the cross-restart winner authority.
+`final` title is never regenerated. A session with an active durable work item
+(running, resuming, waiting, or blocked) is skipped, because its live turn owns
+the admission-time title attempt and recovery must not race it. Hydration
+delivers recovered titles without requiring the pre-restart transport
+connection; durable compare-and-set remains the cross-restart winner authority.
 
 `RuntimeRecoveryService` scopes cancellation tokens and stopped reasons by
 `session_id + run_id`, while retaining the latest run identity as a tombstone.
@@ -499,9 +518,9 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
-| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, and starting the concurrent title at admission | 988 |
+| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, and starting the concurrent title on the first stream signal | 961 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
-| `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication | 167 |
+| `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
 | `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, and preserving an interactive user-input wait across a managed daemon stop | ~382 |
 | `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |

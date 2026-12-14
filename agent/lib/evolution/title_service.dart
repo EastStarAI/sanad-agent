@@ -10,6 +10,7 @@ import '../core/models/user_attachment.dart';
 import '../engine/adapters/llm_adapter.dart';
 import '../engine/adapters/llm_http_exception.dart';
 import '../engine/adapters/llm_request_options.dart';
+import 'db/persisted_runtime_state_repository.dart';
 import 'models/session_state.dart';
 import 'session_manager.dart';
 
@@ -244,7 +245,10 @@ class TitleService {
         providerInstanceId: providerInstanceId,
       );
 
-      final extraction = _extractTitle(response.message.content ?? '');
+      final extraction = _extractTitle(
+        response.message.content ?? '',
+        opener: openingMessage.content ?? '',
+      );
       final title = extraction.title;
       if (title == null) {
         // Never log the reply: it is derived from the conversation.
@@ -378,6 +382,10 @@ class TitleService {
     final sessionManager = getIt<SessionManager>();
     var updatedCount = 0;
     for (final session in sessionManager.getPendingTitleSessions()) {
+      // A session with active durable work belongs to a live turn, whose own
+      // admission-time title attempt owns this write; racing it would send a
+      // duplicate request and could replace a newer title.
+      if (_hasActiveDurableWork(session.sessionId)) continue;
       final opener = _firstPersistedOpener(session);
       if (opener == null) continue;
       final expectedTitle = session.title;
@@ -398,6 +406,14 @@ class TitleService {
       _logger.info('Recovered $updatedCount pending session title(s).');
     }
     return updatedCount;
+  }
+
+  bool _hasActiveDurableWork(String sessionId) {
+    if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) return false;
+    return getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
+          sessionId,
+        ) !=
+        null;
   }
 
   /// The user's opening message as persisted, including attachments so an
@@ -452,17 +468,32 @@ class TitleService {
   }
 
   String _bounded(String value) => value.length > _maxOpenerCharacters
-      ? value.substring(0, _maxOpenerCharacters).trim()
+      ? _truncate(value, _maxOpenerCharacters).trim()
       : value.trim();
+
+  /// Truncates without splitting a surrogate pair, so an emoji or a non-BMP
+  /// character at the boundary is dropped whole instead of becoming garbage.
+  String _truncate(String value, int limit) {
+    if (value.length <= limit) return value;
+    var end = limit;
+    if (end > 0 && _isHighSurrogate(value.codeUnitAt(end - 1))) {
+      end -= 1;
+    }
+    return value.substring(0, end);
+  }
+
+  bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
 
   /// Extracts one title from a provider reply.
   ///
-  /// Tolerant by design: a fenced or prefixed JSON object is read first, then
-  /// the first line of prose. A reply that opens a structured `"title"` object
+  /// Tolerant by design: every opening brace is tried in turn, a prose preamble
+  /// ending in a title label is stripped to the labelled text, and an empty
+  /// remainder is rejected. A reply that opens a structured `"title"` object
   /// without closing it is rejected outright — a truncated fragment must never
   /// become a name — and a reply that reads like an answer, or that repeats one
-  /// of the prompt's own examples, is rejected too.
-  _TitleExtraction _extractTitle(String rawContent) {
+  /// of the prompt's own examples (unless the user's own [opener] says exactly
+  /// that text), is rejected too.
+  _TitleExtraction _extractTitle(String rawContent, {String opener = ''}) {
     final stripped = _stripReasoningAndMarkup(rawContent);
     if (stripped.isEmpty) {
       return const _TitleExtraction.reject(_TitleRejection.empty);
@@ -473,7 +504,7 @@ class TitleService {
       if (structured.title == null) {
         return const _TitleExtraction.reject(_TitleRejection.fragment);
       }
-      return _validate(structured.title!);
+      return _validate(structured.title!, opener: opener);
     }
 
     final line = _firstProseLine(stripped);
@@ -483,10 +514,10 @@ class TitleService {
     if (_looksTruncatedStructured(line)) {
       return const _TitleExtraction.reject(_TitleRejection.fragment);
     }
-    return _validate(line);
+    return _validate(line, opener: opener);
   }
 
-  _TitleExtraction _validate(String candidate) {
+  _TitleExtraction _validate(String candidate, {String opener = ''}) {
     final cleaned = _cleanTitle(candidate);
     if (cleaned.isEmpty) {
       return const _TitleExtraction.reject(_TitleRejection.empty);
@@ -495,8 +526,13 @@ class TitleService {
       return const _TitleExtraction.reject(_TitleRejection.answerShaped);
     }
     final normalized = _normalizeForComparison(cleaned);
+    final normalizedOpener = _normalizeForComparison(opener);
     for (final example in _promptExamples) {
-      if (normalized == _normalizeForComparison(example)) {
+      final normalizedExample = _normalizeForComparison(example);
+      // A reply that repeats an example is a model echo — unless the user's own
+      // opener is that text, where the same words are a legitimate title.
+      if (normalized == normalizedExample &&
+          normalizedOpener != normalizedExample) {
         return const _TitleExtraction.reject(_TitleRejection.exampleEcho);
       }
     }
@@ -521,28 +557,41 @@ class TitleService {
         .replaceAll(RegExp(r'```[a-zA-Z]*'), '')
         .replaceAll('```', '')
         .trim();
-    final start = unfenced.indexOf('{');
-    if (start < 0) {
+    if (!unfenced.contains('{')) {
       return unfenced.contains('"title"')
           ? const _StructuredTitle.structured(null)
           : const _StructuredTitle.notStructured();
     }
-    final object = _balancedJsonObject(unfenced, start);
-    if (object == null) {
-      // An unterminated object that was introducing a title is a fragment.
-      return unfenced.substring(start).contains('"title"')
-          ? const _StructuredTitle.structured(null)
-          : const _StructuredTitle.notStructured();
+    // A preamble may carry its own brace (a code sample, a `{` in prose), so
+    // every opening brace is tried in turn until one parses into a title.
+    // A brace that is never closed marks the rest as broken and ends the scan.
+    var unterminated = false;
+    var sawTitleKey = false;
+    for (
+      var start = unfenced.indexOf('{');
+      start >= 0;
+      start = unfenced.indexOf('{', start + 1)
+    ) {
+      final object = _balancedJsonObject(unfenced, start);
+      if (object == null) {
+        if (unfenced.substring(start).contains('"title"')) unterminated = true;
+        break;
+      }
+      final decoded = _tryDecode(object);
+      if (decoded == null) {
+        sawTitleKey = sawTitleKey || object.contains('"title"');
+        continue;
+      }
+      final title = decoded['title'];
+      if (title is String && title.trim().isNotEmpty) {
+        return _StructuredTitle.structured(title);
+      }
+      sawTitleKey = true;
     }
-    final decoded = _tryDecode(object);
-    if (decoded == null) {
-      return const _StructuredTitle.structured(null);
-    }
-    final title = decoded['title'];
-    if (title is! String || title.trim().isEmpty) {
-      return const _StructuredTitle.structured(null);
-    }
-    return _StructuredTitle.structured(title);
+    if (unterminated) return const _StructuredTitle.structured(null);
+    return sawTitleKey
+        ? const _StructuredTitle.structured(null)
+        : const _StructuredTitle.notStructured();
   }
 
   /// The first balanced `{...}` object starting at [start], respecting quoted
@@ -589,6 +638,16 @@ class TitleService {
       var candidate = line.trim();
       if (candidate.isEmpty) continue;
       candidate = candidate.replaceAll(RegExp(r'^[-*•]\s*'), '').trim();
+      // A reply that opens with a sentence ending in a title label ("Here is a
+      // title for this conversation: ...") still names the title after the
+      // label. A label with nothing after it is a reply with no title at all.
+      final preamble = RegExp(
+        r'^.*\btitle\b[^:\n]{0,40}:\s*',
+        caseSensitive: false,
+      ).firstMatch(candidate);
+      if (preamble != null) {
+        return candidate.substring(preamble.end).trim();
+      }
       candidate = candidate.replaceFirst(
         RegExp(r'^(?:title|thread title)\s*[:\-—]\s*', caseSensitive: false),
         '',
@@ -655,9 +714,21 @@ class TitleService {
     title = title.replaceAll(RegExp(r'[ .،,؛;:：-]+$'), '').trim();
 
     if (title.length > _maxStoredTitleLength) {
-      title = title.substring(0, _maxStoredTitleLength).trim();
+      title = _truncate(title, _maxStoredTitleLength).trim();
     }
     return title;
+  }
+
+  /// The provider instance a title request for [sessionId] would be sent to,
+  /// or null when no route resolves (or an adapter was injected).
+  String? titleProviderInstanceId(String sessionId) {
+    if (_adapter != null || !getIt.isRegistered<AgentRuntimeService>()) {
+      return null;
+    }
+    return _sessionSignature(
+      getIt<AgentRuntimeService>(),
+      sessionId,
+    )?.providerInstanceId;
   }
 
   /// Resolves the provider-bound route a title request must use.
@@ -682,14 +753,12 @@ class TitleService {
     }
 
     final runtime = getIt<AgentRuntimeService>();
-    final signature =
-        _persistedSessionSignature(runtime, sessionId) ??
-        runtime.sessionSignature(sessionId);
+    final signature = _sessionSignature(runtime, sessionId);
     if (signature == null) return null;
 
     try {
       return (
-        adapter: runtime.adapterFor(signature),
+        adapter: runtime.titleAdapterFor(signature),
         modelOverride: signature.modelId,
         providerInstanceId: signature.providerInstanceId,
       );
@@ -701,6 +770,16 @@ class TitleService {
       return null;
     }
   }
+
+  /// The session's route: its persisted provider and model are authoritative,
+  /// and the live completed-turn signature is only a fallback for a row that
+  /// is missing either.
+  RouteSignature? _sessionSignature(
+    AgentRuntimeService runtime,
+    String sessionId,
+  ) =>
+      _persistedSessionSignature(runtime, sessionId) ??
+      runtime.sessionSignature(sessionId);
 
   /// Rebuilds the signature from the provider instance and model the session
   /// persisted, so a route is available before this process has run a turn.

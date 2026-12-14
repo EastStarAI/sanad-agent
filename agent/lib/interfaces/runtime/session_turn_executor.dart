@@ -151,9 +151,10 @@ class SessionTurnExecutor {
     captureContextUsage: _captureContextUsage,
   );
 
-  /// Owns the model title of a session: it starts right after admission, so the
-  /// request runs concurrently with the turn and never delays it. The
-  /// per-session in-flight guard and the retry ceiling live there.
+  /// Owns the model title of a session: it starts on the admitted turn's first
+  /// stream signal, so the request runs concurrently with the turn and never
+  /// delays it. The per-session in-flight guard and the retry ceiling live
+  /// there.
   late final SessionTitleRefresher _titleRefresher = SessionTitleRefresher(
     emitResponse: emitResponse,
   );
@@ -249,7 +250,10 @@ class SessionTurnExecutor {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
     final content = turnRequest.message;
-    if (content.isEmpty) return;
+    final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
+    final hasAttachments =
+        rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
+    if (content.isEmpty && !hasAttachments) return;
 
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
@@ -277,6 +281,26 @@ class SessionTurnExecutor {
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
       );
       final owner = activeRun;
+      Message? committedRoot;
+      var titleStarted = false;
+      // Starts the title once, on the turn's first stream signal: the turn's
+      // own provider request is already in flight (so it queues first) and the
+      // committed root message is final. Never awaited — title work cannot
+      // delay the turn, terminal delivery, cleanup, or queue drain. A resumed
+      // turn is not a new user opener.
+      void startTitleOnce() {
+        if (isResume || titleStarted || !ownsRun(owner)) return;
+        titleStarted = true;
+        unawaited(
+          _titleRefresher.startForAdmittedTurn(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            opener: committedRoot ?? event.message,
+            runId: runId,
+          ),
+        );
+      }
+
       activeRuns[event.sessionId] = activeRun;
       agentRunner.attachCancellationScope(owner.cancellationScope);
       agentRunner.beginAuthoritativeRun(
@@ -286,6 +310,7 @@ class SessionTurnExecutor {
       );
       if (!isResume) {
         agentRunner.configureRootMessageCommitted((message) {
+          committedRoot = message;
           final identity = MessageHistoryIdentity.read(message);
           owner.bindTurnId(identity.turnId);
           emitResponse(
@@ -342,19 +367,68 @@ class SessionTurnExecutor {
         });
       }
 
-      // The turn is admitted and still owns the run, and its first provider call
-      // has not been made yet: this is the seam where the model title starts so
-      // it runs concurrently with the turn instead of after it. It is never
-      // awaited here — title work cannot delay the turn, terminal delivery,
-      // cleanup, or queue drain. A resumed turn is not a new user opener.
-      if (!isResume) {
-        unawaited(
-          _titleRefresher.startForAdmittedTurn(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            opener: event.message,
-            runId: runId,
-          ),
+      Future<void> onToolEvent({
+        required String toolName,
+        String? input,
+        String? output,
+        ViewImageMediaMetadata? media,
+        required bool isError,
+        required bool isStart,
+        String? toolRunId,
+        DateTime? startedAt,
+        DateTime? terminalAt,
+        int? runtimeMs,
+        String? errorCode,
+      }) async {
+        startTitleOnce();
+        await _events.emitToolEvent(
+          owner: owner,
+          event: event,
+          runId: runId,
+          toolName: toolName,
+          input: input,
+          output: output,
+          media: media,
+          isError: isError,
+          isStart: isStart,
+          toolRunId: toolRunId,
+          startedAt: startedAt,
+          terminalAt: terminalAt,
+          runtimeMs: runtimeMs,
+          errorCode: errorCode,
+          onResetFullContent: fullContent.clear,
+        );
+      }
+
+      void onSteerContinuation() {
+        if (!ownsRun(owner)) return;
+        _events.emitCompletedSteerSegment(
+          owner: owner,
+          event: event,
+          content: fullContent.toString(),
+        );
+        fullContent.clear();
+        sessionManager.clearInFlightSnapshot(event.sessionId);
+      }
+
+      void onThoughtDelta(String thought) {
+        startTitleOnce();
+        _events.emitThoughtDelta(
+          owner: owner,
+          event: event,
+          agentRunner: agentRunner,
+          thought: thought,
+        );
+      }
+
+      void onReasoningDelta(String reasoning) {
+        startTitleOnce();
+        _events.emitReasoningDelta(
+          owner: owner,
+          event: event,
+          agentRunner: agentRunner,
+          fallbackRunId: runId,
+          reasoning: reasoning,
         );
       }
 
@@ -362,120 +436,18 @@ class SessionTurnExecutor {
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
               request: turnRequest,
-              onToolEvent:
-                  ({
-                    required String toolName,
-                    String? input,
-                    String? output,
-                    ViewImageMediaMetadata? media,
-                    required bool isError,
-                    required bool isStart,
-                    String? toolRunId,
-                    DateTime? startedAt,
-                    DateTime? terminalAt,
-                    int? runtimeMs,
-                    String? errorCode,
-                  }) async {
-                    await _events.emitToolEvent(
-                      owner: owner,
-                      event: event,
-                      runId: runId,
-                      toolName: toolName,
-                      input: input,
-                      output: output,
-                      media: media,
-                      isError: isError,
-                      isStart: isStart,
-                      toolRunId: toolRunId,
-                      startedAt: startedAt,
-                      terminalAt: terminalAt,
-                      runtimeMs: runtimeMs,
-                      errorCode: errorCode,
-                      onResetFullContent: fullContent.clear,
-                    );
-                  },
-              onSteerContinuation: () {
-                if (!ownsRun(owner)) return;
-                _events.emitCompletedSteerSegment(
-                  owner: owner,
-                  event: event,
-                  content: fullContent.toString(),
-                );
-                fullContent.clear();
-                sessionManager.clearInFlightSnapshot(event.sessionId);
-              },
-              onThoughtDelta: (thought) => _events.emitThoughtDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                thought: thought,
-              ),
-              onReasoningDelta: (reasoning) => _events.emitReasoningDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                fallbackRunId: runId,
-                reasoning: reasoning,
-              ),
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
             )
           : runtimeOrchestrator.streamTurn(
               agentRunner: agentRunner,
               request: turnRequest,
-              onToolEvent:
-                  ({
-                    required String toolName,
-                    String? input,
-                    String? output,
-                    ViewImageMediaMetadata? media,
-                    required bool isError,
-                    required bool isStart,
-                    String? toolRunId,
-                    DateTime? startedAt,
-                    DateTime? terminalAt,
-                    int? runtimeMs,
-                    String? errorCode,
-                  }) async {
-                    await _events.emitToolEvent(
-                      owner: owner,
-                      event: event,
-                      runId: runId,
-                      toolName: toolName,
-                      input: input,
-                      output: output,
-                      media: media,
-                      isError: isError,
-                      isStart: isStart,
-                      toolRunId: toolRunId,
-                      startedAt: startedAt,
-                      terminalAt: terminalAt,
-                      runtimeMs: runtimeMs,
-                      errorCode: errorCode,
-                      onResetFullContent: fullContent.clear,
-                    );
-                  },
-              onSteerContinuation: () {
-                if (!ownsRun(owner)) return;
-                _events.emitCompletedSteerSegment(
-                  owner: owner,
-                  event: event,
-                  content: fullContent.toString(),
-                );
-                fullContent.clear();
-                sessionManager.clearInFlightSnapshot(event.sessionId);
-              },
-              onThoughtDelta: (thought) => _events.emitThoughtDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                thought: thought,
-              ),
-              onReasoningDelta: (reasoning) => _events.emitReasoningDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                fallbackRunId: runId,
-                reasoning: reasoning,
-              ),
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
             );
 
       late StreamSubscription<String> runSubscription;
@@ -491,6 +463,7 @@ class SessionTurnExecutor {
             owner.complete();
             return;
           }
+          startTitleOnce();
           fullContent.write(chunk);
           if (getIt.isRegistered<RuntimeRecoveryService>()) {
             getIt<RuntimeRecoveryService>().clearResumingOnProgress(

@@ -2707,4 +2707,11 @@ class MockTitleService extends _i1.Mock implements _i41.TitleService {
             returnValue: _i27.Future<int>.value(0),
           )
           as _i27.Future<int>);
+
+  @override
+  String? titleProviderInstanceId(String? sessionId) =>
+      (super.noSuchMethod(
+            Invocation.method(#titleProviderInstanceId, [sessionId]),
+          )
+          as String?);
 }

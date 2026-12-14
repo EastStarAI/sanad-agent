@@ -2,7 +2,7 @@
 title: "Conversation title at admission — model upgrade concurrent with the turn"
 status: in-review
 current_gate: handoff
-remaining: "Independent review; no live runtime, provider call, or Client verification was run"
+remaining: "Independent-review fix pass complete locally; no live runtime, provider call, or Client verification was run"
 ---
 
 # Conversation title at admission
@@ -31,7 +31,8 @@ Accepted direction (owner-approved, unchanged):
 - The instant placeholder stays exactly as it is: a bounded slice of the first
   user message persisted with `title_status = pending`; the eager Client
   creation command still carries `title_is_placeholder = true`.
-- The model upgrade starts right after turn admission and runs concurrently
+- The model upgrade starts on the admitted turn's first stream signal (first
+  content chunk, tool event, or thought/reasoning delta) and runs concurrently
   with the turn. It is never awaited by the turn, terminal commit, delivery,
   cleanup, or queue drain.
 - One request per admitted turn at most, one in-flight request per session, and
@@ -123,14 +124,18 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
       in-flight guard, the bounded retry budget, and timeout-provider
       suppression; it publishes `session_updated` only after the
       compare-and-set succeeds.
-- [x] `SessionTurnExecutor.runTurn` starts it once, after admission and before
-      the turn's first provider call, and never waits for it; the post-terminal
-      title block, its in-flight set, and its now-unused `isNewSession`,
-      `existingSession`, and `payloadModel` parameters are gone.
+- [x] `SessionTurnExecutor.runTurn` starts it once, on the admitted turn's first
+      stream signal — so the turn's own provider request is already in flight
+      and queues first on a shared rate-limit permit — and never waits for it;
+      the post-terminal title block, its in-flight set, and its now-unused
+      `isNewSession`, `existingSession`, and `payloadModel` parameters are gone.
+      The opener is the committed canonical root message when available.
 - [x] `SessionRunOrchestrator` and `SessionCreationProjector` stop carrying the
       terminal title owner.
-- [x] Resumed turns, queued turns, fork children, and schedules never start a
-      title upgrade; a session that is already `final` is skipped.
+- [x] Resumed turns, fork children, and schedules never start a title upgrade;
+      a session that is already `final` is skipped. A queued user turn that is
+      later drained does start one, because it runs as a fresh admitted user
+      turn.
 - [x] Bounded retry: at most three attempts per session while it stays
       `pending`, no attempt for a greeting or missing route, and no attempt on
       the provider that already timed out at full budget.
@@ -145,8 +150,9 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
 
 ### G4 — Verification
 - [x] Focused failing-then-passing coverage for: instant placeholder, the
-      request starting after admission and before the turn ends, a long
-      tool-heavy turn not delaying it, greeting provisional then later upgrade,
+      request starting on the first stream signal while the turn is still
+      streaming, a long tool-heavy turn not delaying it, greeting provisional
+      then later upgrade,
       failure keeping the placeholder upgradeable, manual rename winning over a
       late title, restart recovery finalizing from the opener, no request
       without a resolved route, and no transcript in logs.
@@ -202,47 +208,96 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
 
 ## Evidence
 
+Base commit for this pass: `a1eff2e0` (the implementation and documentation
+commit); the fix pass is one local commit on top of it.
+
 - `cd agent && fvm dart analyze` → `No issues found!`
-- `fvm dart test test/evolution/title_service_test.dart` → 26 passed.
+- `fvm dart test test/evolution/title_service_test.dart` → 35 passed.
 - `fvm dart test test/interfaces/runtime/session_title_refresher_test.dart` →
-  7 passed.
+  10 passed.
 - `fvm dart test test/interfaces/runtime/session_title_admission_test.dart` →
-  2 passed.
+  3 passed.
 - `fvm dart test test/interfaces/interfaces_test.dart` → 83 passed.
-- `fvm dart test test/interfaces/gateway_delivery_routing_test.dart
-  test/interfaces/run_session_permission_projection_test.dart
-  test/interfaces/compaction_queue_integration_test.dart
-  test/guards/file_size_ratchet_guard_test.dart
-  test/evolution/session_title_update_test.dart` → 33 passed.
-- Mockito mocks regenerated for the changed `TitleService` signature
-  (`fvm dart run build_runner build --delete-conflicting-outputs`, 12 outputs).
-- Size ratchet lowered, never raised: `session_run_orchestrator.dart` 1557 →
-  1547, and `session_turn_executor.dart` dropped under the 1000-line limit so its
-  allowlist entry was removed instead of renumbered.
+- `fvm dart test test/interfaces/gateway_delivery_routing_test.dart` → 7 passed;
+  `test/interfaces/run_session_permission_projection_test.dart` → 15 passed;
+  `test/interfaces/compaction_queue_integration_test.dart` → 2 passed;
+  `test/guards/file_size_ratchet_guard_test.dart` → 3 passed;
+  `test/evolution/session_title_update_test.dart` → 6 passed.
+- Mockito mocks regenerated for the added `TitleService.titleProviderInstanceId`
+  (`fvm dart run build_runner build --delete-conflicting-outputs`, 2 outputs:
+  `interfaces_test.mocks.dart` and `compaction_queue_integration_test.mocks.dart`).
+- Size ratchet lowered, never raised: `session_run_orchestrator.dart` stayed at
+  1547, `session_turn_executor.dart` is 961 lines with no allowlist entry (the
+  entry was removed in the base commit), and no other touched file approaches
+  the limit.
 - Documentation updated: `docs/technical/agent_runtime.md` (title section and
   owner table), `docs/technical/agent_interface_runtime.md`,
   `docs/qa_maintenance/session_title_generation_qa.md`,
   `agent/lib/evolution/AGENTS.md`, `agent/lib/interfaces/runtime/AGENTS.md`, and
-  this page indexed in `docs/llms.txt`.
+  this page.
 - Not run, by instruction: any live runtime, any provider call, any Home or user
   data, any Client suite, E2E, release, or private-repository action.
+
+## Review fix pass
+
+An independent review of commit `a1eff2e0` raised findings; every fix is in the
+same worktree with a focused test where one was asked for.
+
+- Title start timing and ordering: the title starts once per turn on the first
+  stream signal (first content chunk or first tool/thought/reasoning event), so
+  the turn's own provider request is already sent first; later signals never
+  start a second request. The shared per-turn callbacks were extracted so the
+  start-once hook lives in one place.
+- Attachment-only openers: the executor no longer drops a turn whose text is
+  empty when admitted attachment IDs are present, and the title opener is the
+  committed canonical root message (attachments included).
+- Rate-limit fairness: `AgentRuntimeService.titleAdapterFor` wraps the cached
+  adapter with the same per-instance `ProviderRateLimiter` permit the turn uses,
+  waits behind a full window, and carries neither the turn's cancellation token
+  nor its runtime-notice callback.
+- Route binding: persisted provider + model stay authoritative; the live
+  signature is only a fallback for a row missing either.
+- Extraction hardening: every opening brace is tried in turn, a prose preamble
+  ending in a title label is stripped (empty remainder rejected), the prompt
+  example echo is accepted when the opener itself says it, and truncation at the
+  opener bound and the 80-character cap never splits a surrogate pair.
+- Refresher accounting: budgets are created only when an attempt is charged,
+  pruned when the session becomes final or is deleted, bounded in size, and
+  timeout suppression is keyed to the provider the attempt resolves to.
+- Recovery safety: startup recovery skips a session with an active durable work
+  item (`running`, `resuming`, `waiting`, or `blocked`) so it never races a live
+  turn's own title attempt.
+- Errors at admission are caught and logged with the session id and error type
+  only; no title, opener, reply, or transcript text is logged.
+- Queued turns: a drained queued user turn does start a title (it is a fresh
+  admitted user turn); only resumed turns and non-user admissions start none.
+- Tests: admission assertions are event-synchronized rather than delay-based.
 
 ## Acceptance evidence map
 
 | Acceptance criterion | Test |
 | --- | --- |
-| Placeholder published first, row `pending` at creation | `session_title_admission_test.dart` › publishes the placeholder first and starts the title mid-turn |
-| Title starts at admission, not at turn end; one request per turn | same test (`titleRequests == 1` before and after the terminal answer) |
+| Placeholder published first, row `pending` at creation | `session_title_admission_test.dart` › publishes the placeholder first and starts the title on the first chunk |
+| Title starts on the first stream signal, not at turn end; one request per turn | same test (no request before the first chunk, `session_updated` before the terminal answer, `titleRequests == 1` afterwards) |
 | Long tool-heavy turn does not gate the title | `session_title_admission_test.dart` › a long tool-heavy turn does not gate the title |
+| Title opener is the committed root message, attachments included | `session_title_admission_test.dart` › passes the committed root message, attachments included, as the opener |
 | Greeting keeps a provisional title, later message upgrades it | `session_title_refresher_test.dart` › a greeting stays provisional and a later message upgrades it; `title_service_test.dart` › bare greeting makes no provider request |
 | Failure keeps the placeholder upgradeable | `session_title_refresher_test.dart` › a provider failure leaves the placeholder upgradeable |
 | Real output written once, never over a manual rename | `session_title_refresher_test.dart` › a manual rename wins over a late generated title; › writes once per attempt and stops after the title is final |
 | Restart recovery finalizes from the opener alone | `title_service_test.dart` › restart recovery finalizes from a persisted opener alone; › still finalizes a pending session with an exchange |
+| Restart recovery never races a live turn | `title_service_test.dart` › restart recovery skips a session with active durable work |
 | No request without a resolved route | `title_service_test.dart` › skips without a request when no route resolves; `session_title_refresher_test.dart` › makes no request when the session route cannot resolve |
 | No transcript or title text in logs | `title_service_test.dart` › a generated title is logged by size, never by text; › a rejected or failed reply is never logged |
 | JSON-only handling rejects answers, echoes, fragments | `title_service_test.dart` › rejects answer-shaped output; › rejects an echo of the prompt examples; › rejects a truncated JSON fragment instead of storing it |
+| Example echo accepted when the opener says it | `title_service_test.dart` › keeps a prompt example when it is the user opener itself |
+| Preamble title label stripped; empty remainder rejected | `title_service_test.dart` › strips a prose preamble that ends in a title label; › rejects a title label that carries nothing after it |
+| Brace in the preamble cannot hide the JSON title | `title_service_test.dart` › skips a brace in the preamble and reads the JSON title after it |
+| Surrogate pairs never split | `title_service_test.dart` › never splits a surrogate pair at the opener bound; › never splits a surrogate pair at the stored title cap |
+| Attachment-only opener preview | `title_service_test.dart` › names an attachment-only opener from its safe attachment names |
+| Title queues behind a turn for the shared rate-limit permit | `title_service_test.dart` › waits behind the turn for the shared rate-limit permit |
 | Arabic input survives greeting detection and cleaning | `title_service_test.dart` › bare greeting makes no provider request and writes no title (Arabic greeting); › keeps an Arabic title intact through extraction and cleaning |
-| Bounded retry and timeout-provider suppression | `session_title_refresher_test.dart` › spends at most three attempts while the session is pending; › never asks again after a full-budget timeout on that provider |
+| Bounded retry and timeout-provider suppression | `session_title_refresher_test.dart` › spends at most three attempts while the session is pending; › never asks again after a full-budget timeout on that provider; › keys timeout suppression to the provider the route resolves to |
+| Budgets charged only when attempted, pruned, and bounded | `session_title_refresher_test.dart` › charges a budget only for an attempted session and prunes it; › keeps tracked budgets bounded by evicting the oldest |
 
 ## One-shot processes and the title write
 
@@ -273,8 +328,14 @@ providers; a long turn usually outlives the request.
   labels, quotes, and trailing punctuation are normalized.
 - No live daemon or Client run: the mid-turn `session_updated` ordering is proven
   against the orchestrator with a mocked platform, not over a real socket.
+- An attachment-only first send was validated at the title boundary (preview
+  input and committed-root opener); no test drives admitted attachment bytes
+  through `AttachmentStore` and the whole turn executor in one flow.
+- The title-start ordering assertion is proven at the orchestrator with a
+  scripted rate limiter and fake provider adapter, not against a live provider.
 
 ## Current status
 
-Implementation, focused verification, and documentation are complete in this
-worktree. Delivery is a local commit only; independent review is the next step.
+Implementation, the independent-review fix pass, focused verification, and
+documentation are complete in this worktree. Delivery is a local commit only;
+no push, PR, runtime, or provider call is part of this pass.

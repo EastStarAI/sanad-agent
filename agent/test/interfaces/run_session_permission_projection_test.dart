@@ -825,4 +825,7 @@ class _FixedTitleService implements TitleService {
 
   @override
   Future<int> recoverPendingTitles() async => 0;
+
+  @override
+  String? titleProviderInstanceId(String sessionId) => null;
 }

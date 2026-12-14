@@ -12,17 +12,22 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 1. A new session publishes its placeholder projection (`session_created`) and
    persists it with `title_status = pending` before any title request exists.
 2. A new internal session emits its final answer without waiting for title
-   generation; the title request is started with `unawaited` at admission and is
-   never awaited by the turn, terminal commit, delivery, cleanup, or queue drain.
+   generation; the title request is started with `unawaited` on the admitted
+   turn's first stream signal and is never awaited by the turn, terminal commit,
+   delivery, cleanup, or queue drain.
 3. The model title request starts while the turn is still streaming — after the
-   durable session row and work item exist and before the turn's first provider
-   call — and its `session_updated` lands before the terminal answer when the
-   provider answers first.
-4. A long tool-heavy turn does not gate the title: the `session_updated` is
-   emitted while tools are still running and the turn's stream is still open.
-5. Exactly one title request is made per admitted turn. A resumed turn, a queued
-   turn, a fork child, a named schedule, and a session whose title is already
-   `final` start none.
+   durable session row and work item exist, on the turn's first content chunk or
+   first tool/thought/reasoning event, so the turn's own provider request is
+   already in flight and queues first on a shared rate-limit permit — and its
+   `session_updated` lands before the terminal answer when the provider answers
+   first. No request is made before that first signal.
+4. A long tool-heavy turn does not gate the title: the first tool event starts
+   the title, and the `session_updated` is emitted while tools are still running
+   and the turn's stream is still open.
+5. Exactly one title request is made per admitted turn, no matter how many
+   stream signals follow. A resumed turn, a fork child, a named schedule, and a
+   session whose title is already `final` start none; a queued user turn that is
+   later drained does start one, because it runs as a fresh admitted user turn.
 
 ### Opener-only input
 
@@ -30,7 +35,11 @@ description: "Regression coverage for the instant placeholder, the admission-tim
    never transmitted. Text is bounded to 500 characters.
 7. An opener with no text produces an attachment preview from each attachment's
    safe basename and kind. No Agent-local filesystem reference, and therefore no
-   truncated path, can reach the request.
+   truncated path, can reach the request. An attachment-only first send still
+   reaches the turn executor (empty text with admitted attachment IDs is a valid
+   turn), and the opener handed to the title is the committed canonical root
+   message, attachments included. Truncation at the 500-character opener bound
+   and the 80-character title cap never splits a surrogate pair.
 8. A bare greeting (bounded token set, at most four words, English and Arabic)
    makes no provider request, keeps its predictable provisional placeholder, and
    leaves the session `pending`; a later substantive message upgrades it.
@@ -41,10 +50,16 @@ description: "Regression coverage for the instant placeholder, the admission-tim
    JSON-only reply (`{"title": "..."}`), with in-prompt examples.
 10. Tolerant extraction accepts a fenced object, an object after prose, and a
     first-line prose fallback, and cleans reasoning tags, quotes, prefix labels,
-    trailing punctuation, and the 80-character cap.
+    trailing punctuation, and the 80-character cap. Every opening brace is tried
+    in turn, so a brace in a preamble cannot hide the JSON object after it. A
+    prose line carrying a title label (`Here is a title for this conversation:
+    ...`) is stripped to the labelled text; a label with nothing after it is
+    rejected as empty output.
 11. Answer-shaped output above about twelve words and an exact echo of the
-    prompt's examples are rejected. An unterminated structured fragment is
-    rejected rather than being truncated into a title.
+    prompt's examples are rejected. The one echo exception is the user's own
+    opener: when the opener itself says the example text, that title is kept. An
+    unterminated structured fragment is rejected rather than being truncated
+    into a title.
 12. Rejected, empty, failed, and timed-out attempts write nothing: the
     placeholder stays `pending` and remains upgradable by a later real user turn.
 
@@ -56,8 +71,12 @@ description: "Regression coverage for the instant placeholder, the admission-tim
     final and wins; the delayed generated title compares-and-sets to no change and
     emits no event. Deletion behaves the same way.
 15. A session that stays `pending` spends at most three attempts, and never a
-    fresh one per turn. A provider that already consumed this session's full
-    timeout budget is not asked again while the session stays on that provider;
+    fresh one per turn. A budget is charged only when a provider attempt was
+    actually made (greetings and unresolved routes charge nothing), is pruned
+    once the session is final or gone, and the tracked set is bounded. A
+    provider that already consumed this session's full timeout budget is not
+    asked again while the session's route resolves to that same provider —
+    including a route that falls back to the live completed-turn signature — and
     a changed route may be attempted once more.
 16. No log record carries title text, the provider reply, or transcript content.
     A title line states its length only; a discarded or failed attempt logs its
@@ -66,17 +85,23 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 ### Route binding and recovery
 
 17. The request always uses the session's own persisted provider instance and
-    model; the live completed-turn signature is only a fallback for a row without
-    one, and `AgentRuntimeService.defaultAdapter` is never used.
+    model; the live completed-turn signature is only a fallback for a row
+    missing either, and `AgentRuntimeService.defaultAdapter` is never used. The
+    adapter comes from `AgentRuntimeService.titleAdapterFor`: it shares the
+    per-instance rate-limit permit with the turn, waits behind the turn's own
+    request, and carries neither the turn's cancellation token nor its
+    runtime-notice callback.
 18. A session whose own provider route cannot be resolved is skipped without any
     provider call, and its title stays `pending`.
 19. Daemon startup regenerates a pending title from the first persisted user
     message alone — text or attachment preview — so a first-message-triggered
     title no longer needs a stored assistant exchange. A pending session that
     does have a persisted exchange still generates, legacy sessions migrate as
-    final, and a `final` title is never regenerated.
+    final, and a `final` title is never regenerated. A session with an active
+    durable work item (running, resuming, waiting, or blocked) is skipped, so
+    recovery never races the live turn that owns its title attempt.
 20. Startup recovery writes nothing for a greeting opener, a session without a
-    usable opener, or an unresolvable route.
+    usable opener, an unresolvable route, or a session with active durable work.
 21. A structured HTTP 400 that explicitly rejects `max_output_tokens`,
     `max_completion_tokens`, or `max_tokens` retries once without the optional
     bound and caches that adapter capability; unrelated 400 responses do not
@@ -90,16 +115,20 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 
 ## Test ownership
 
-- Admission ordering, placeholder publication, mid-turn title start, and the
-  long tool-heavy turn: `agent/test/interfaces/runtime/session_title_admission_test.dart`
+- Admission ordering, placeholder publication, first-stream-signal title start,
+  the committed-root opener, and the long tool-heavy turn (all assertions
+  event-synchronized): `agent/test/interfaces/runtime/session_title_admission_test.dart`
 - Greeting provisional title then upgrade, failure keeping the placeholder
   upgradable, manual rename winning, one write per attempt, the three-attempt
-  ceiling, the full-budget-timeout provider suppression, and the unresolved-route
-  skip: `agent/test/interfaces/runtime/session_title_refresher_test.dart`
-- Opener-only prompt and bounds, attachment preview, JSON extraction and
-  rejection rules, greeting detection, persisted-route authority, adaptive output
-  bound, timeout, startup recovery from an opener alone, and log hygiene:
-  `agent/test/evolution/title_service_test.dart`
+  ceiling, charged-only pruned and bounded budgets, timeout suppression by the
+  resolved provider, and the unresolved-route skip:
+  `agent/test/interfaces/runtime/session_title_refresher_test.dart`
+- Opener-only prompt and bounds (surrogate-safe), attachment preview, JSON
+  extraction (multi-brace scan, title-label preamble, example echo exception)
+  and rejection rules, greeting detection, persisted-route authority, shared
+  rate-limit ordering with no turn cancel token, adaptive output bound, timeout,
+  startup recovery from an opener alone, recovery skipping active durable work,
+  and log hygiene: `agent/test/evolution/title_service_test.dart`
 - Pending/final persistence, atomic placeholder ownership, and
   deletion/manual-rename rejection:
   `agent/test/evolution/session_title_update_test.dart`

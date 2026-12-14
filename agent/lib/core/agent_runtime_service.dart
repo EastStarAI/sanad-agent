@@ -247,6 +247,32 @@ class AgentRuntimeService {
     );
   }
 
+  /// Returns the adapter a background metadata request (a conversation title)
+  /// must use: the same cached provider adapter, gated by the same per-instance
+  /// [ProviderRateLimiter] permit as a turn so it can never jump the queue.
+  ///
+  /// It deliberately carries neither the turn's cancellation token nor its
+  /// runtime-notice callback: a title must not be cancelled by the turn it runs
+  /// beside, and must not publish rate-limit notices for it. Without a limiter
+  /// or an rpm ceiling this returns the raw cached adapter.
+  LLMAdapter titleAdapterFor(RouteSignature signature) {
+    final inner = adapterFor(signature);
+    final limiter = _rateLimiter;
+    if (limiter == null) return inner;
+    final rpm =
+        _instanceRepo
+            .findById(signature.providerInstanceId)
+            ?.requestsPerMinute ??
+        0;
+    if (rpm <= 0) return inner;
+    return RateLimitedLLMAdapter(
+      inner,
+      providerInstanceId: signature.providerInstanceId,
+      requestsPerMinute: rpm,
+      limiter: limiter,
+    );
+  }
+
   /// Returns the default adapter derived from the current default instance.
   LLMAdapter defaultAdapter() {
     try {

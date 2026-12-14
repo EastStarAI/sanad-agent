@@ -1,12 +1,19 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/user_attachment.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
@@ -27,6 +34,7 @@ class FakeLLMAdapter implements LLMAdapter {
   final List<LLMRequestOptions> optionsSeen = [];
   final List<Object> scriptedOutcomes = [];
   Duration? responseDelay;
+  void Function()? onCall;
 
   String? get lastUserContent {
     final history = lastHistory;
@@ -45,6 +53,7 @@ class FakeLLMAdapter implements LLMAdapter {
     lastHistory = history;
     lastOptions = options;
     optionsSeen.add(options);
+    onCall?.call();
     if (responseDelay != null) await Future<void>.delayed(responseDelay!);
     if (scriptedOutcomes.isNotEmpty) {
       final outcome = scriptedOutcomes.removeAt(0);
@@ -73,7 +82,12 @@ class FakeLLMAdapter implements LLMAdapter {
 /// Simulates the routing authority: the persisted session row is the route the
 /// request must use, and the live signature is only a fallback.
 class _FakeRuntime extends AgentRuntimeService {
-  _FakeRuntime(super.config, super.instanceRepo);
+  _FakeRuntime(
+    super.config,
+    super.instanceRepo, {
+    super.rateLimiter,
+    super.recoveryService,
+  });
 
   final Map<String, FakeLLMAdapter> providerAdapters = {};
   final List<({String? providerId, String? modelId})> resolvedSignatures = [];
@@ -156,6 +170,48 @@ void main() {
       expect(adapter.lastOptions?.maxOutputTokens, 500);
       expect(adapter.lastOptions?.timeout, const Duration(seconds: 30));
     });
+
+    test('never splits a surrogate pair at the opener bound', () async {
+      adapter.responseToReturn = _reply('{"title": "Safe Opener Bound"}');
+      final opener = '${List.filled(499, 'u').join()}😀tail';
+
+      await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'surrogate-opener',
+        openingMessage: _opener(opener),
+      );
+
+      expect(adapter.lastUserContent, List.filled(499, 'u').join());
+    });
+
+    test(
+      'names an attachment-only opener from its safe attachment names',
+      () async {
+        adapter.responseToReturn = _reply('{"title": "Review Invoice PDF"}');
+        final attachment = UserAttachment(
+          id: 'attachment-1',
+          safeName: 'invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 1024,
+          sha256: List.filled(64, 'a').join(),
+          kind: UserAttachmentKind.file,
+          agentLocalReference: '/Users/private/store/attachment-1/payload',
+          mediaId: 'media-1',
+        );
+
+        final attempt = await TitleService(adapter: adapter).generateTitle(
+          sessionId: 'attachment-opener',
+          openingMessage: Message(
+            role: MessageRole.user,
+            content: '',
+            attachments: [attachment],
+          ),
+        );
+
+        expect(attempt.title, 'Review Invoice PDF');
+        expect(adapter.lastUserContent, 'Attached: invoice.pdf (file)');
+        expect(adapter.lastUserContent, isNot(contains('/Users/')));
+      },
+    );
   });
 
   group('JSON-only reply handling', () {
@@ -220,6 +276,70 @@ void main() {
       expect(attempt.title, isNull);
     });
 
+    test('keeps a prompt example when it is the user opener itself', () async {
+      adapter.responseToReturn = _reply('{"title": "Help with code"}');
+      final attempt = await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'opener-is-example',
+        openingMessage: _opener('Help with code'),
+      );
+
+      expect(attempt.outcome, TitleAttemptOutcome.generated);
+      expect(attempt.title, 'Help with code');
+    });
+
+    test('strips a prose preamble that ends in a title label', () async {
+      adapter.responseToReturn = _reply(
+        'Here is a title for this conversation: Debugging the daemon restart',
+      );
+      final attempt = await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'paragraph-preamble',
+        openingMessage: _opener('my daemon restart hangs on macOS'),
+      );
+
+      expect(attempt.outcome, TitleAttemptOutcome.generated);
+      expect(attempt.title, 'Debugging the daemon restart');
+    });
+
+    test('rejects a title label that carries nothing after it', () async {
+      adapter.responseToReturn = _reply(
+        'Here is a title for this conversation:',
+      );
+      final attempt = await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'empty-preamble',
+        openingMessage: _opener('my daemon restart hangs on macOS'),
+      );
+
+      expect(attempt.outcome, TitleAttemptOutcome.emptyOutput);
+      expect(attempt.title, isNull);
+    });
+
+    test(
+      'skips a brace in the preamble and reads the JSON title after it',
+      () async {
+        adapter.responseToReturn = _reply(
+          'Use {this} as the label: {"title": "Braced Preamble Title"}',
+        );
+        final attempt = await TitleService(adapter: adapter).generateTitle(
+          sessionId: 'braced-preamble',
+          openingMessage: _opener('name the braced preamble work'),
+        );
+
+        expect(attempt.outcome, TitleAttemptOutcome.generated);
+        expect(attempt.title, 'Braced Preamble Title');
+      },
+    );
+
+    test('never splits a surrogate pair at the stored title cap', () async {
+      final longTitle = '${List.filled(79, 't').join()}😀extra';
+      adapter.responseToReturn = _reply('{"title": "$longTitle"}');
+      final attempt = await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'surrogate-title',
+        openingMessage: _opener('trim the long generated title'),
+      );
+
+      expect(attempt.title, List.filled(79, 't').join());
+    });
+
     test('keeps the first-line prose fallback and cleans it', () async {
       adapter.responseToReturn = _reply(
         '  "Title: How to Build Flutter Apps"  \n\nExplanation follows.',
@@ -245,18 +365,21 @@ void main() {
       expect(attempt.title, 'Introduction to LLMs');
     });
 
-    test('keeps an Arabic title intact through extraction and cleaning', () async {
-      adapter.responseToReturn = _reply(
-        '{"title": "تطوير تطبيق ديسكتوب ذكي"}',
-      );
-      final attempt = await TitleService(adapter: adapter).generateTitle(
-        sessionId: 'arabic-title',
-        openingMessage: _opener('كيف أنشئ تطبيق ديسكتوب ذكي؟'),
-      );
+    test(
+      'keeps an Arabic title intact through extraction and cleaning',
+      () async {
+        adapter.responseToReturn = _reply(
+          '{"title": "تطوير تطبيق ديسكتوب ذكي"}',
+        );
+        final attempt = await TitleService(adapter: adapter).generateTitle(
+          sessionId: 'arabic-title',
+          openingMessage: _opener('كيف أنشئ تطبيق ديسكتوب ذكي؟'),
+        );
 
-      expect(attempt.outcome, TitleAttemptOutcome.generated);
-      expect(attempt.title, 'تطوير تطبيق ديسكتوب ذكي');
-    });
+        expect(attempt.outcome, TitleAttemptOutcome.generated);
+        expect(attempt.title, 'تطوير تطبيق ديسكتوب ذكي');
+      },
+    );
 
     test('reports empty output without a title', () async {
       adapter.responseToReturn = _reply('   ');
@@ -273,7 +396,12 @@ void main() {
   group('bare greeting', () {
     test('makes no provider request and writes no title', () async {
       final service = TitleService(adapter: adapter);
-      for (final greeting in ['hi!', 'Good morning', 'thanks!', 'السلام عليكم']) {
+      for (final greeting in [
+        'hi!',
+        'Good morning',
+        'thanks!',
+        'السلام عليكم',
+      ]) {
         final attempt = await service.generateTitle(
           sessionId: 'greeting-$greeting',
           openingMessage: _opener(greeting),
@@ -390,6 +518,116 @@ void main() {
         expect(routed.lastModelOverride, 'new-model');
         expect(routed.lastOptions?.providerInstanceId, 'new-provider');
         expect(runtime.providerAdapters['old-provider']!.lastHistory, isNull);
+      } finally {
+        SessionManager.resetForTesting();
+        state.dispose();
+        await getIt.reset();
+      }
+    });
+
+    test('waits behind the turn for the shared rate-limit permit', () async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      final sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      final repo = ProviderInstanceRepository.fromDatabase(state.db);
+      final now = DateTime.utc(2026, 12, 14, 12);
+      repo.createInstance(
+        ProviderInstance(
+          id: 'limited-provider',
+          templateId: 'opencode-go',
+          displayName: 'Limited provider',
+          protocol: 'openai',
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'new-model',
+          status: InstanceStatus.ready,
+          requestsPerMinute: 1,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      // The shared window already holds the turn's request; the next tick
+      // lands exactly inside it and the one after opens the next window.
+      final ticks = <DateTime>[
+        now,
+        now.add(const Duration(seconds: 1)),
+        now.add(const Duration(minutes: 1, seconds: 1)),
+      ];
+      var clockReads = 0;
+      final limiter = ProviderRateLimiter(
+        now: () {
+          final tick =
+              ticks[clockReads < ticks.length ? clockReads : ticks.length - 1];
+          clockReads++;
+          return tick;
+        },
+        random: Random(1),
+      );
+      final notices = <Map<String, dynamic>>[];
+      final recovery = RuntimeRecoveryService(
+        repo,
+        limiter,
+        noticeSink: notices.add,
+      );
+      final runtime = _FakeRuntime(
+        Config(
+          environment: const {},
+          modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+        ),
+        repo,
+        rateLimiter: limiter,
+        recoveryService: recovery,
+      );
+      getIt.registerSingleton<AgentRuntimeService>(runtime);
+      try {
+        sessions.db.saveSession(
+          SessionState(
+            sessionId: 'rate-limited-route',
+            model: 'new-model',
+            providerId: 'limited-provider',
+            title: 'Rate limit placeholder',
+            titleStatus: SessionTitleStatus.pending,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final calls = <String>[];
+        final provider = FakeLLMAdapter()
+          ..responseToReturn = _reply('{"title": "Waits Behind Turn"}')
+          ..onCall = () => calls.add('provider');
+        runtime.providerAdapters['limited-provider'] = provider;
+
+        final signature = runtime.resolveSignature(
+          providerId: 'limited-provider',
+          modelId: 'new-model',
+        );
+        await runtime
+            .adapterForTurn(signature, sessionId: 'rate-limited-route')
+            .generateResponse([
+              Message(role: MessageRole.user, content: 'the turn request'),
+            ]);
+        // The turn was stopped after its request: a title that wrongly shared
+        // the turn's cancel token would abort instead of waiting for its slot.
+        recovery.abort('rate-limited-route');
+
+        final attempt = await TitleService().generateTitle(
+          sessionId: 'rate-limited-route',
+          openingMessage: _opener('the turn request'),
+        );
+
+        expect(attempt.title, 'Waits Behind Turn');
+        expect(attempt.providerInstanceId, 'limited-provider');
+        expect(calls, ['provider', 'provider']);
+        expect(provider.optionsSeen, hasLength(2));
+        expect(
+          provider.optionsSeen.last.providerInstanceId,
+          'limited-provider',
+        );
+        // Two title-side window checks: the denied probe, then the slot.
+        expect(clockReads, 3);
+        expect(notices, isEmpty);
       } finally {
         SessionManager.resetForTesting();
         state.dispose();
@@ -516,6 +754,33 @@ void main() {
       runtime.providerAdapters[providerId] = FakeLLMAdapter()
         ..responseToReturn = _reply('{"title": "$title"}');
     }
+
+    test('skips a session with active durable work', () async {
+      saveSession(
+        sessionId: 'active-work-recovery',
+        model: 'deepseek-v4.1-flash',
+        providerId: 'provider-1',
+        history: [_opener('Upgrade the pending title now')],
+      );
+      routeAdapter('provider-1', 'Recovered Title');
+      final persisted = PersistedRuntimeStateRepository.fromState(state);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+      persisted.executionState.enqueueWorkItem(
+        workItemId: 'work-active-recovery',
+        sessionId: 'active-work-recovery',
+        requestId: 'request-active-recovery',
+        state: SessionWorkState.running,
+      );
+
+      final recovered = await TitleService().recoverPendingTitles();
+
+      expect(recovered, 0);
+      expect(runtime.providerAdapters['provider-1']!.lastHistory, isNull);
+      expect(
+        sessions.getSession('active-work-recovery')?.titleStatus,
+        SessionTitleStatus.pending,
+      );
+    });
 
     test('finalizes from a persisted opener alone', () async {
       saveSession(

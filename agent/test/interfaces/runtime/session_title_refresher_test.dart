@@ -66,6 +66,10 @@ class _FakeRuntime extends AgentRuntimeService {
   _FakeRuntime(super.config, super.instanceRepo);
 
   final Map<String, _FakeTitleAdapter> providerAdapters = {};
+  RouteSignature? liveSignature;
+
+  @override
+  RouteSignature? sessionSignature(String sessionId) => liveSignature;
 
   @override
   RouteSignature resolveSignature({String? providerId, String? modelId}) =>
@@ -80,11 +84,8 @@ class _FakeRuntime extends AgentRuntimeService {
       );
 
   @override
-  LLMAdapter adapterFor(RouteSignature signature) =>
-      providerAdapters.putIfAbsent(
-        signature.providerInstanceId,
-        _FakeTitleAdapter.new,
-      );
+  LLMAdapter adapterFor(RouteSignature signature) => providerAdapters
+      .putIfAbsent(signature.providerInstanceId, _FakeTitleAdapter.new);
 }
 
 void main() {
@@ -134,35 +135,38 @@ void main() {
     );
   }
 
-  test('a greeting stays provisional and a later message upgrades it', () async {
-    savePendingSession(title: 'hi');
-    final owner = refresher();
+  test(
+    'a greeting stays provisional and a later message upgrades it',
+    () async {
+      savePendingSession(title: 'hi');
+      final owner = refresher();
 
-    await owner.startForAdmittedTurn(
-      sessionId: 'title-session',
-      platformId: 'local',
-      opener: _opener('hi'),
-    );
+      await owner.startForAdmittedTurn(
+        sessionId: 'title-session',
+        platformId: 'local',
+        opener: _opener('hi'),
+      );
 
-    expect(adapter.optionsSeen, isEmpty);
-    expect(emitted, isEmpty);
-    var session = sessions.getSession('title-session');
-    expect(session?.title, 'hi');
-    expect(session?.titleStatus, SessionTitleStatus.pending);
+      expect(adapter.optionsSeen, isEmpty);
+      expect(emitted, isEmpty);
+      var session = sessions.getSession('title-session');
+      expect(session?.title, 'hi');
+      expect(session?.titleStatus, SessionTitleStatus.pending);
 
-    adapter.responseToReturn = _reply('Fix failing macOS test');
-    await owner.startForAdmittedTurn(
-      sessionId: 'title-session',
-      platformId: 'local',
-      opener: _opener('the macOS test for dictation keeps failing'),
-    );
+      adapter.responseToReturn = _reply('Fix failing macOS test');
+      await owner.startForAdmittedTurn(
+        sessionId: 'title-session',
+        platformId: 'local',
+        opener: _opener('the macOS test for dictation keeps failing'),
+      );
 
-    session = sessions.getSession('title-session');
-    expect(session?.title, 'Fix failing macOS test');
-    expect(session?.titleStatus, SessionTitleStatus.finalized);
-    expect(emitted, hasLength(1));
-    expect(emitted.single.isSessionUpdated, isTrue);
-  });
+      session = sessions.getSession('title-session');
+      expect(session?.title, 'Fix failing macOS test');
+      expect(session?.titleStatus, SessionTitleStatus.finalized);
+      expect(emitted, hasLength(1));
+      expect(emitted.single.isSessionUpdated, isTrue);
+    },
+  );
 
   test('a provider failure leaves the placeholder upgradeable', () async {
     savePendingSession(title: 'Placeholder title');
@@ -257,67 +261,215 @@ void main() {
     );
   });
 
-  test('never asks again after a full-budget timeout on that provider', () async {
-    await getIt.reset();
-    SessionManager.resetForTesting();
-    final state = AgentStateDatabase.inMemory();
-    getIt.registerSingleton<AgentStateDatabase>(state);
-    final sessions = SessionManager();
-    getIt.registerSingleton<SessionManager>(sessions);
-    final runtime = _FakeRuntime(
-      Config(
-        environment: const {},
-        modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
-      ),
-      ProviderInstanceRepository.fromDatabase(state.db),
-    );
-    getIt.registerSingleton<AgentRuntimeService>(runtime);
-    getIt.registerSingleton<TitleService>(
-      TitleService(requestTimeout: const Duration(milliseconds: 5)),
-    );
-    final now = DateTime.utc(2026, 12, 14);
-    sessions.db.saveSession(
-      SessionState(
-        sessionId: 'timed-out',
-        model: 'deepseek-v4.1-flash',
-        providerId: 'provider-1',
-        title: 'Placeholder title',
-        titleStatus: SessionTitleStatus.pending,
-        createdAt: now,
-        updatedAt: now,
-      ),
-    );
-    final routed = _FakeTitleAdapter()
-      ..responseDelay = const Duration(milliseconds: 40)
-      ..responseToReturn = _reply('Too Late Title');
-    runtime.providerAdapters['provider-1'] = routed;
-    final owner = SessionTitleRefresher(emitResponse: emitted.add);
-    try {
-      await owner.startForAdmittedTurn(
-        sessionId: 'timed-out',
-        platformId: 'local',
-        opener: _opener('restart the failing daemon'),
-      );
-      expect(routed.optionsSeen, hasLength(1));
-      expect(
-        sessions.getSession('timed-out')?.titleStatus,
-        SessionTitleStatus.pending,
-      );
-
-      await owner.startForAdmittedTurn(
-        sessionId: 'timed-out',
-        platformId: 'local',
-        opener: _opener('restart the failing daemon'),
-      );
-
-      expect(routed.optionsSeen, hasLength(1));
-      expect(emitted, isEmpty);
-    } finally {
-      SessionManager.resetForTesting();
-      state.dispose();
+  test(
+    'never asks again after a full-budget timeout on that provider',
+    () async {
       await getIt.reset();
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      final sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      final runtime = _FakeRuntime(
+        Config(
+          environment: const {},
+          modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+        ),
+        ProviderInstanceRepository.fromDatabase(state.db),
+      );
+      getIt.registerSingleton<AgentRuntimeService>(runtime);
+      getIt.registerSingleton<TitleService>(
+        TitleService(requestTimeout: const Duration(milliseconds: 5)),
+      );
+      final now = DateTime.utc(2026, 12, 14);
+      sessions.db.saveSession(
+        SessionState(
+          sessionId: 'timed-out',
+          model: 'deepseek-v4.1-flash',
+          providerId: 'provider-1',
+          title: 'Placeholder title',
+          titleStatus: SessionTitleStatus.pending,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final routed = _FakeTitleAdapter()
+        ..responseDelay = const Duration(milliseconds: 40)
+        ..responseToReturn = _reply('Too Late Title');
+      runtime.providerAdapters['provider-1'] = routed;
+      final owner = SessionTitleRefresher(emitResponse: emitted.add);
+      try {
+        await owner.startForAdmittedTurn(
+          sessionId: 'timed-out',
+          platformId: 'local',
+          opener: _opener('restart the failing daemon'),
+        );
+        expect(routed.optionsSeen, hasLength(1));
+        expect(
+          sessions.getSession('timed-out')?.titleStatus,
+          SessionTitleStatus.pending,
+        );
+
+        await owner.startForAdmittedTurn(
+          sessionId: 'timed-out',
+          platformId: 'local',
+          opener: _opener('restart the failing daemon'),
+        );
+
+        expect(routed.optionsSeen, hasLength(1));
+        expect(emitted, isEmpty);
+      } finally {
+        SessionManager.resetForTesting();
+        state.dispose();
+        await getIt.reset();
+      }
+    },
+  );
+
+  test(
+    'charges a budget only for an attempted session and prunes it',
+    () async {
+      final owner = refresher();
+      savePendingSession(title: 'Placeholder title');
+      adapter.errorToThrow = Exception('provider down');
+
+      await owner.startForAdmittedTurn(
+        sessionId: 'title-session',
+        platformId: 'local',
+        opener: _opener('restart the failing daemon'),
+      );
+      expect(owner.trackedBudgetSessions, 1);
+
+      // A greeting spends no attempt and creates no entry.
+      savePendingSession(sessionId: 'greeting-only', title: 'hi');
+      await owner.startForAdmittedTurn(
+        sessionId: 'greeting-only',
+        platformId: 'local',
+        opener: _opener('hi'),
+      );
+      expect(owner.trackedBudgetSessions, 1);
+
+      // A manual rename finalizes the session and prunes its entry.
+      sessions.updateSessionTitle('title-session', 'Manual Title');
+      await owner.startForAdmittedTurn(
+        sessionId: 'title-session',
+        platformId: 'local',
+        opener: _opener('restart the failing daemon'),
+      );
+      expect(owner.trackedBudgetSessions, 0);
+
+      // A deleted session is pruned too.
+      savePendingSession(sessionId: 'deleted-session');
+      await owner.startForAdmittedTurn(
+        sessionId: 'deleted-session',
+        platformId: 'local',
+        opener: _opener('restart the failing daemon'),
+      );
+      expect(owner.trackedBudgetSessions, 1);
+      sessions.deleteSession('deleted-session');
+      await owner.startForAdmittedTurn(
+        sessionId: 'deleted-session',
+        platformId: 'local',
+        opener: _opener('restart the failing daemon'),
+      );
+      expect(owner.trackedBudgetSessions, 0);
+    },
+  );
+
+  test('keeps tracked budgets bounded by evicting the oldest', () async {
+    final owner = refresher();
+    adapter.errorToThrow = Exception('provider down');
+    for (
+      var index = 0;
+      index <= SessionTitleRefresher.maxTrackedSessions;
+      index++
+    ) {
+      final sessionId = 'bounded-$index';
+      savePendingSession(sessionId: sessionId);
+      await owner.startForAdmittedTurn(
+        sessionId: sessionId,
+        platformId: 'local',
+        opener: _opener('restart the failing daemon $index'),
+      );
     }
+
+    expect(
+      owner.trackedBudgetSessions,
+      SessionTitleRefresher.maxTrackedSessions,
+    );
   });
+
+  test(
+    'keys timeout suppression to the provider the route resolves to',
+    () async {
+      await getIt.reset();
+      SessionManager.resetForTesting();
+      final state = AgentStateDatabase.inMemory();
+      getIt.registerSingleton<AgentStateDatabase>(state);
+      final sessions = SessionManager();
+      getIt.registerSingleton<SessionManager>(sessions);
+      final runtime = _FakeRuntime(
+        Config(
+          environment: const {},
+          modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+        ),
+        ProviderInstanceRepository.fromDatabase(state.db),
+      );
+      runtime.liveSignature = const RouteSignature(
+        providerInstanceId: 'provider-live',
+        templateId: 'opencode-go',
+        protocol: 'openai',
+        normalizedBaseUrl: 'https://opencode.example/v1',
+        modelId: 'deepseek-v4.1-flash',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+      getIt.registerSingleton<AgentRuntimeService>(runtime);
+      getIt.registerSingleton<TitleService>(
+        TitleService(requestTimeout: const Duration(milliseconds: 5)),
+      );
+      final now = DateTime.utc(2026, 12, 14);
+      sessions.db.saveSession(
+        SessionState(
+          sessionId: 'live-route',
+          model: 'deepseek-v4.1-flash',
+          // The row recorded no provider: the route comes from the live signature.
+          providerId: null,
+          title: 'Placeholder title',
+          titleStatus: SessionTitleStatus.pending,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final routed = _FakeTitleAdapter()
+        ..responseDelay = const Duration(milliseconds: 40)
+        ..responseToReturn = _reply('Too Late Title');
+      runtime.providerAdapters['provider-live'] = routed;
+      final owner = SessionTitleRefresher(emitResponse: emitted.add);
+      try {
+        await owner.startForAdmittedTurn(
+          sessionId: 'live-route',
+          platformId: 'local',
+          opener: _opener('restart the failing daemon'),
+        );
+        expect(routed.optionsSeen, hasLength(1));
+        expect(owner.trackedBudgetSessions, 1);
+
+        await owner.startForAdmittedTurn(
+          sessionId: 'live-route',
+          platformId: 'local',
+          opener: _opener('restart the failing daemon'),
+        );
+
+        expect(routed.optionsSeen, hasLength(1));
+        expect(emitted, isEmpty);
+      } finally {
+        SessionManager.resetForTesting();
+        state.dispose();
+        await getIt.reset();
+      }
+    },
+  );
 
   test('makes no request when the session route cannot resolve', () async {
     await getIt.reset();
