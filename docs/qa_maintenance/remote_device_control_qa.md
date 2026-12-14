@@ -149,7 +149,7 @@ Automated owners:
 | Remote STDIO MCP Management | Remote test device + Flutter Client | PASS | A disposable fixture exposed one test tool and was removed after verification; host paths are omitted |
 | Remote HTTP/SSE MCP Management | Remote test device + Flutter Client | PASS | A loopback-only disposable fixture exposed one test tool; endpoint details are omitted |
 | Remote MCP confirmed delete | Flutter Client keyed card controls | PASS | Preview and one-time confirmation preceded `mcp_server_deleted`; the card disappeared and the fixture listener was removed |
-| Scope & Precedence Isolation | Global vs Workspace vs Effective | PASS | Workspace MCPs isolated to `<workspace_path>/.sanad/mcp_config.json`, Global in `~/.sanad/mcp_config.json` |
+| Scope & Precedence Isolation | Global vs Workspace vs Effective | PASS | Workspace MCPs isolated to `<SANAD_HOME>/workspaces/<workspace-id>/mcp_config.json`, Global in `~/.sanad/mcp_config.json`, and no document written inside the workspace folder |
 | Security admission & redaction | Cloud admission tickets | PASS | Mutation preview and confirmation tokens enforced, secrets redacted |
 
 ## G8 — Documentation and Hand-off Review

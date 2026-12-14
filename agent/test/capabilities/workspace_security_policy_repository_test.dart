@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
@@ -277,6 +278,39 @@ void main() {
       expect(stored.permissions.allow, ['k']);
       expect(stored.permissions.deny, isEmpty);
       expect(stored.permissionMode, WorkspacePermissionMode.defaultMode);
+    });
+
+    // Task 546a moved workspace settings under the Agent Home. Policy stays in
+    // the state database and never becomes a settings document in either
+    // location, so a repository can never ship one.
+    test('policy writes no workspace settings document', () async {
+      await store.updateModes(
+        'ws-1',
+        authority: CommandAuthority.owner,
+        permissionMode: WorkspacePermissionMode.fullAccess,
+      );
+      await store.recordDecision(
+        'ws-1',
+        approvalKey: 'shell_execute::ls',
+        allowed: true,
+      );
+
+      expect(
+        SanadSettingsStore.settingsFileForWorkspace(root.path).existsSync(),
+        isFalse,
+      );
+      expect(
+        SanadSettingsStore.mcpConfigFileForWorkspace(root.path).existsSync(),
+        isFalse,
+      );
+      expect(
+        Directory('${root.path}${Platform.pathSeparator}.sanad').existsSync(),
+        isFalse,
+      );
+      expect(
+        (await store.readPolicy('ws-1')).permissionMode,
+        WorkspacePermissionMode.fullAccess,
+      );
     });
   });
 }
