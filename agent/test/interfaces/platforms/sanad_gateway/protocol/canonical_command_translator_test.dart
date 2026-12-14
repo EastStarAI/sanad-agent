@@ -85,6 +85,23 @@ void main() {
       }
     });
 
+    test('admits the workspace tool-group commands', () {
+      for (final command in [
+        CanonicalEventTypes.toolsGroups,
+        CanonicalEventTypes.toolsSetGroup,
+      ]) {
+        final event = CanonicalCommandTranslator.translate({
+          'command': command,
+          'payload': {'request_id': 'req-groups-1', 'workspace_id': 'ws-1'},
+        });
+
+        expect(event, isNotNull, reason: '$command must be admitted');
+        expect(event!.type, command);
+        expect(event.payload['request_id'], 'req-groups-1');
+        expect(event.payload['workspace_id'], 'ws-1');
+      }
+    });
+
     test('keeps schedule run history off the unsupported list', () {
       final event = CanonicalCommandTranslator.translate({
         'command': 'schedule.unknown',

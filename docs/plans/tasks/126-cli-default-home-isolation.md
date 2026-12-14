@@ -84,5 +84,5 @@ Verdict: **PASS** (5/5). TH1 ran agent-only (`sanad-dev run agent --background -
 Findings:
 
 - **Low:** an unknown command name without `--home` (for example `sanad nosuchcmd`) exits `64` but first bootstraps the default Home (`.env`, bundled skills, `secret_vault.lock`, so the vault opens). It is not an option parse error, so the §2 "unparseable command line" row does not cover it. With `--home`, the default Home is untouched. Optional fix: resolve the command before bootstrap, or narrow the §2 wording.
-- **Cosmetic:** `mcp list` prints a hardcoded `~/.sanad/mcp/` (`agent/lib/cli/runner/commands/mcp_command.dart:44`; also `slash_command_handler.dart:755`) whatever Home is selected.
+- **Cosmetic:** `mcp list` prints a hardcoded `~/.sanad/mcp/` (`agent/lib/cli/runner/commands/mcp_command.dart:44`; also `slash_command_handler.dart:755`) whatever Home is selected. Fixed for `mcp list` in `fix/546-tools-admission`: it now reads the selected Home's `mcp_config.json` and names that path. The REPL slash-command copy at `slash_command_handler.dart` still carries the old wording.
 - **Harness note:** `fvm dart run` under a temporary `HOME` re-installs the Flutter SDK into it (about 1.5 GB). Live checks should call the pinned SDK `dart` directly.
