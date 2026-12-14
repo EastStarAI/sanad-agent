@@ -101,8 +101,9 @@ class LocalRuntimeCatalog {
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
     // The discovery bridges are exempt from the group filter because they carry
-    // no core group: reading their spec here, before this turn's connectors are
-    // registered, would freeze an empty deferred listing into `tool_search`.
+    // no core group; their `tool_search` spec projects the deferred set on read,
+    // so evaluating it here would simply rebuild the listing for a filter that
+    // always admits them.
     bool allowed(BaseTool tool) =>
         tool is DiscoveryBridge ||
         toolGroupPolicy.allows(registry.specFor(tool));

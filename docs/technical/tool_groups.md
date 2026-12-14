@@ -81,9 +81,8 @@ earlier turn is still reachable through the registry:
    turn, applies it to the registry, and returns only the allowed tools. Host
    discovery is decided from the filtered set, so a switched-off shell never grants a
    host-`PATH` tool. The three deferred-tool discovery bridges are exempt from that
-   filter: they carry the ungrouped `tool_discovery` category, and evaluating their
-   spec there would freeze an empty deferred listing before the turn's connectors are
-   registered.
+   filter: they carry the ungrouped `tool_discovery` category, so no group switch
+   narrows them.
 2. **Registry and executor.** `ToolsRegistry` filters `allTools`, `allSpecs`, `getTool`,
    `getSpec`, the model-facing payload, and the deferred set, which is what
    `tool_search` searches. `ToolExecutionCoordinator` rejects a call to a blocked name

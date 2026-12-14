@@ -121,6 +121,50 @@ void main() {
       );
     });
 
+    test(
+      'is byte-identical when a deferred connector registers before or after the bridges',
+      () {
+        final connector = _StubTool(
+          _spec('mcp__github__create_issue', sourceType: 'mcp_server'),
+        );
+
+        ToolsRegistry build({required bool bridgesFirst}) {
+          final registry = ToolsRegistry();
+          registry.applyConnectorOffering({'mcp__github__create_issue'});
+          final bridges = buildToolSearchBridges(registry: registry);
+          final tools = [..._coreTools(), connector];
+          if (bridgesFirst) {
+            registry.registerTools(bridges);
+            registry.registerTools(tools);
+          } else {
+            registry.registerTools(tools);
+            registry.registerTools(bridges);
+          }
+          return registry;
+        }
+
+        final forward = build(bridgesFirst: false);
+        final shuffled = build(bridgesFirst: true);
+
+        expect(
+          modelToolPayloadJson(shuffled.payloadTools),
+          modelToolPayloadJson(forward.payloadTools),
+        );
+        // The listing is part of the model-facing spec, so it must name the
+        // same deferred set in both assembly orders.
+        for (final registry in [forward, shuffled]) {
+          expect(
+            registry.getSpec(ReservedToolNames.search)!.description,
+            contains('mcp__github__create_issue'),
+          );
+        }
+        expect(
+          shuffled.payloadSpecs.map((spec) => spec.description).toList(),
+          forward.payloadSpecs.map((spec) => spec.description).toList(),
+        );
+      },
+    );
+
     test('pays no attention to when a tool joined the turn', () {
       final registry = _registryOf(_coreTools());
       final before = _names(registry.payloadTools);
@@ -170,13 +214,32 @@ void main() {
 
     test('a deferred connector never enters the order at all', () {
       final registry = _registryOf(_coreTools());
-      final before = modelToolPayloadJson(registry.payloadTools);
+      final beforeNames = _names(registry.payloadTools);
+      final beforeSpecNames = registry.payloadSpecs
+          .map((spec) => spec.name)
+          .toList();
 
       registry.registerTool(
         _StubTool(_spec('mcp__late__tool', sourceType: 'mcp_server')),
       );
 
-      expect(modelToolPayloadJson(registry.payloadTools), before);
+      // No payload entry joins or moves; only the deferred listing inside
+      // `tool_search` may name the newly withheld tool.
+      expect(_names(registry.payloadTools), beforeNames);
+      expect(
+        registry.payloadSpecs.map((spec) => spec.name).toList(),
+        beforeSpecNames,
+      );
+      expect(
+        registry.payloadTools
+            .map((tool) => tool.schema.name)
+            .where((name) => name == 'mcp__late__tool'),
+        isEmpty,
+      );
+      expect(
+        registry.getSpec(ReservedToolNames.search)!.description,
+        contains('mcp__late__tool'),
+      );
       expect(
         registry.deferredSpecs.map((spec) => spec.name),
         contains('mcp__late__tool'),

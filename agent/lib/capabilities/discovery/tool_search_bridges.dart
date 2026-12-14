@@ -11,9 +11,10 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 /// Builds the three deferred-tool discovery bridges for one turn.
 ///
 /// The bridges are bound to the registry that holds them for that turn: the
-/// search listing is read when the tool registers, and every lookup and call
-/// re-reads the current registration, so a tool removed between turns fails
-/// closed instead of running from a stale spec.
+/// search listing is projected from the registry's current deferred set, and
+/// every lookup and call re-reads the current registration, so the listing
+/// names what the turn withholds regardless of registration order and a tool
+/// removed between turns fails closed instead of running from a stale spec.
 List<BaseTool> buildToolSearchBridges({required ToolsRegistry registry}) => [
   ToolSearchTool(registry: registry),
   ToolDescribeTool(registry: registry),
@@ -48,13 +49,11 @@ final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   /// The per-turn registry whose deferred specs this bridge searches.
   final ToolsRegistry registry;
 
-  LocalToolSpec? _spec;
-
   @override
   String get reservedName => ReservedToolNames.search;
 
   @override
-  LocalToolSpec get toolSpec => _spec ??= _buildSpec();
+  LocalToolSpec get toolSpec => _buildSpec();
 
   LocalToolSpec _buildSpec() {
     final listing = DeferredToolCatalog(registry.deferredSpecs).listing;
