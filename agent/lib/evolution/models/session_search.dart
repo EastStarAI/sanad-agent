@@ -84,14 +84,40 @@ class SessionSearchHit {
   });
 }
 
+/// Which arm answered a search.
+enum SessionSearchArm {
+  /// Every hit came from the projection.
+  projection,
+
+  /// Every hit came from the exact fallback scan.
+  fallback,
+
+  /// Both arms contributed, which is the normal state during a build.
+  mixed,
+
+  /// No hit, so no arm was needed.
+  none,
+}
+
 class SessionSearchResult {
   final List<SessionSearchHit> hits;
   final String? nextCursor;
   final bool hasMore;
 
+  /// The arm that produced these hits, for the lifecycle line only.
+  final SessionSearchArm arm;
+
+  /// Sessions still on the fallback when this search ran.
+  ///
+  /// It is the measurement that makes a 47 ms and a 5.1 s search distinguishable
+  /// in a log, and it is what a time-indexed readiness curve is read against.
+  final int pendingSessions;
+
   const SessionSearchResult({
     required this.hits,
     this.nextCursor,
     required this.hasMore,
+    this.arm = SessionSearchArm.none,
+    this.pendingSessions = 0,
   });
 }
