@@ -205,6 +205,12 @@ class CanonicalEventTypes {
   static const String connectorCatalogList = 'connector_catalog_list';
   static const String connectConnector = 'connect_connector';
   static const String connectorConnected = 'connector_connected';
+  static const String revokeConnectorAuthorization =
+      'revoke_connector_authorization';
+  static const String connectorAuthorizationRevoked =
+      'connector_authorization_revoked';
+  static const String connectorAuthorizationRevokePreview =
+      'connector.authorization.revoke.preview';
   static const String searchSlashCommands = 'search_slash_commands';
   static const String slashCommandsList = 'slash_commands_list';
   static const String listSkills = 'list_skills';

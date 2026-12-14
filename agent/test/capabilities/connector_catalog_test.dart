@@ -57,6 +57,72 @@ void main() {
       expect(entry.postConnect, 'Ask about the current project.');
     });
 
+    test('accepts one exact loopback redirect for an authorizing entry', () {
+      final document = _entry();
+      document['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': '127.0.0.1', 'port': 27418},
+      };
+
+      final entry = ConnectorCatalogEntry.parse(document);
+
+      expect(entry.redirectHost, '127.0.0.1');
+      expect(entry.redirectPort, 27418);
+      expect(
+        entry.toCatalogJson()['authorization'],
+        containsPair('redirect', {
+          'host': '127.0.0.1',
+          'port': 27418,
+          'uri': 'http://127.0.0.1:27418/callback',
+        }),
+      );
+    });
+
+    test('rejects a redirect another machine would have to answer', () {
+      final nonLoopback = _entry();
+      nonLoopback['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': 'example.com', 'port': 27418},
+      };
+      expect(_rejectionCode(nonLoopback), 'invalid_redirect');
+
+      final privileged = _entry();
+      privileged['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': '127.0.0.1', 'port': 80},
+      };
+      expect(_rejectionCode(privileged), 'invalid_redirect');
+
+      final malformed = _entry();
+      malformed['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': '127.0.0.1', 'port': '27418'},
+      };
+      expect(_rejectionCode(malformed), 'invalid_redirect');
+
+      final unknownKey = _entry();
+      unknownKey['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': '127.0.0.1', 'port': 27418, 'path': '/cb'},
+      };
+      expect(_rejectionCode(unknownKey), 'unknown_key');
+    });
+
+    test('rejects a redirect on an entry that needs no authorization', () {
+      final document = _entry();
+      document['authorization'] = {
+        'kind': 'none',
+        'redirect': {'host': '127.0.0.1', 'port': 27418},
+      };
+
+      expect(_rejectionCode(document), 'invalid_redirect');
+    });
+
     test('rejects an unknown top-level field', () {
       expect(
         _rejectionCode(_entry()..['icon'] = 'logo.png'),
@@ -334,6 +400,22 @@ void main() {
       expect(azure.authorization, ConnectorAuthorizationKind.userSuppliedClient);
       expect(azure.setupNote, isNotEmpty);
       expect(azure.url, 'https://mcp.dev.azure.com/');
+      // The provider matches the redirect exactly, so the entry declares the
+      // one address the daemon listens on and a user registers.
+      expect(azure.redirectHost, '127.0.0.1');
+      expect(azure.redirectPort, 27418);
+      expect(
+        azure.oauthRedirect!.pinnedUri.toString(),
+        'http://127.0.0.1:27418/callback',
+      );
+      expect(
+        azure.toCatalogJson()['authorization'],
+        containsPair('redirect', {
+          'host': '127.0.0.1',
+          'port': 27418,
+          'uri': 'http://127.0.0.1:27418/callback',
+        }),
+      );
     });
   });
 

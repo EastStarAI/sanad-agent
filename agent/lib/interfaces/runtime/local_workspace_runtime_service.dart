@@ -352,6 +352,17 @@ class LocalWorkspaceRuntimeService {
         clientSecret: clientSecret,
       );
 
+  /// Revokes one connector's authorization without deleting its configuration.
+  Future<ConnectorRevocationOutcome> revokeConnectorAuthorization({
+    required String entryId,
+    required String scope,
+    String? workspaceId,
+  }) => _connectorCoordinator.revoke(
+    entryId: entryId,
+    scope: scope,
+    workspaceId: workspaceId,
+  );
+
   Future<Map<String, dynamic>> readMcpSnapshot({String? workspaceId}) =>
       _mcpCoordinator.readMcpSnapshot(workspaceId: workspaceId);
 

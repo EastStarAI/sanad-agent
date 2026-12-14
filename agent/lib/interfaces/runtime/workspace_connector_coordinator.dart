@@ -1,5 +1,6 @@
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog.dart';
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog_entry.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_failure.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
@@ -15,8 +16,33 @@ class ConnectorCommandErrorCodes {
   /// The entry needs a client the user creates, and none was supplied.
   static const clientRequired = 'connector_client_required';
 
+  /// A supplied client identity is not usable; nothing was sent to the
+  /// provider.
+  static const clientInvalid = 'connector_client_invalid';
+
+  /// No client is stored or supplied and the provider advertises no dynamic
+  /// registration.
+  static const registrationUnavailable = 'connector_registration_unavailable';
+
+  /// The pinned redirect could not be opened, so the provider would reject the
+  /// sign-in.
+  static const redirectMismatch = 'connector_redirect_mismatch';
+
+  /// The provider did not grant the scopes the connector asks for.
+  static const scopeDenied = 'connector_scope_denied';
+
+  /// The authorization flow outlived its lifetime.
+  static const authorizationExpired = 'connector_authorization_expired';
+
+  /// The provider no longer honors the stored authorization.
+  static const authorizationRevoked = 'connector_authorization_revoked';
+
   /// The authorization server could not be reached for this entry.
   static const authorizationUnavailable = 'connector_authorization_unavailable';
+
+  /// Revocation was requested for an entry with no stored authorization to
+  /// clear.
+  static const authorizationMissing = 'connector_authorization_missing';
 
   /// Workspace scope was requested without a resolvable workspace.
   static const scopeRequired = 'connector_scope_required';
@@ -105,6 +131,32 @@ class ConnectorConnectOutcome {
   };
 }
 
+/// The outcome of revoking one connector's authorization.
+///
+/// [removed] names only non-secret categories that were cleared, so a surface
+/// can state what was removed without ever handling a credential.
+class ConnectorRevocationOutcome {
+  const ConnectorRevocationOutcome({
+    required this.entryId,
+    required this.connectionState,
+    required this.removed,
+    required this.snapshot,
+  });
+
+  final String entryId;
+  final ConnectorConnectionState connectionState;
+  final List<String> removed;
+  final Map<String, dynamic> snapshot;
+
+  Map<String, dynamic> toJson() => {
+    'entry_id': entryId,
+    'connector_name': entryId,
+    'connection_state': connectionState.wireName,
+    'removed': removed,
+    'snapshot': snapshot,
+  };
+}
+
 /// Lists the daemon-owned connector catalog and connects one entry.
 ///
 /// The catalog is data the daemon already validated at load time, so this
@@ -175,6 +227,12 @@ class WorkspaceConnectorCoordinator {
 
   /// Connects one catalog entry, reusing the ordinary connector mutation.
   ///
+  /// The authorization identity keeps its locked order: a client already stored
+  /// on the connector's configuration, then dynamic registration when the
+  /// provider advertises it, then [clientId]. A stored client is reused, so
+  /// reauthorizing never asks the user to enter it again, and its secret is
+  /// read back from the Agent vault rather than re-collected.
+  ///
   /// Nothing is written before the entry's authorization start succeeds, so a
   /// failed or unreachable authorization server leaves the previous
   /// configuration — and its tool selection — exactly as it was.
@@ -212,18 +270,36 @@ class WorkspaceConnectorCoordinator {
       catalogDefault: entry.defaultToolSelection,
     );
 
-    final trimmedClientId = clientId?.trim() ?? '';
-    if (entry.authorization.requiresClientId && trimmedClientId.isEmpty) {
+    final suppliedClientId = clientId?.trim() ?? '';
+    final storedClientId = existing?.oauthClientId?.trim() ?? '';
+    if (entry.authorization.requiresClientId &&
+        storedClientId.isEmpty &&
+        suppliedClientId.isEmpty) {
       throw ConnectorCommandException(
         ConnectorCommandErrorCodes.clientRequired,
         'Connector "${entry.id}" needs a client ID you create with the '
         'provider.',
       );
     }
+    // Validation happens here, before any network call: an identity the
+    // provider could never accept is refused without contacting it, and the
+    // rejected value never appears in the failure.
+    final effectiveClientId = storedClientId.isNotEmpty
+        ? storedClientId
+        : McpOAuthClientResolution.validateClientId(suppliedClientId);
+    final effectiveClientSecret = clientSecret?.isNotEmpty == true
+        ? McpOAuthClientResolution.validateClientSecret(clientSecret)
+        : _storedClientSecret(existing);
 
+    // A stored client belongs in the configuration, not in the supplied-client
+    // channel: the resolver reads the configured identity from there, so this
+    // is what keeps the locked order intact when the provider also advertises
+    // dynamic registration. A freshly supplied client is deliberately left out
+    // of the draft, because the completion stores the identity the daemon
+    // authorized with instead of one the client sent back.
     final config = entry.toServerConfig(
       toolSelection: selection,
-      clientId: entry.authorization.requiresClientId ? trimmedClientId : null,
+      clientId: storedClientId.isEmpty ? null : storedClientId,
     );
 
     if (entry.authorization == ConnectorAuthorizationKind.none) {
@@ -248,11 +324,15 @@ class WorkspaceConnectorCoordinator {
       started = await _mcpCoordinator.startMcpOAuth(
         serverName: entry.id,
         draftConfig: config.toConfigJson(),
-        secretMutations: {
-          if (entry.authorization.requiresClientId &&
-              (clientSecret?.isNotEmpty ?? false))
-            'oauth': {'client_secret': clientSecret},
-        },
+        clientId: effectiveClientId,
+        clientSecret: effectiveClientSecret,
+        scopes: entry.scopes,
+        redirect: entry.oauthRedirect,
+      );
+    } on McpOAuthException catch (error) {
+      throw ConnectorCommandException(
+        connectorErrorCodeFor(error.code),
+        error.message,
       );
     } catch (error) {
       throw ConnectorCommandException(
@@ -274,6 +354,86 @@ class WorkspaceConnectorCoordinator {
     );
   }
 
+  /// Revokes one connector's authorization without deleting its configuration.
+  ///
+  /// Every stored OAuth credential for the entry leaves the Agent vault, the
+  /// entry reads as needing sign-in again, and its live session and cached
+  /// tools are dropped so the model-facing catalog loses them on this change.
+  /// The client identity, endpoints, enablement, and tool selection stay, so
+  /// the user signs in again instead of recreating the connector.
+  Future<ConnectorRevocationOutcome> revoke({
+    required String entryId,
+    required String scope,
+    String? workspaceId,
+  }) async {
+    final entry = catalog.entryById(entryId);
+    if (entry == null) {
+      throw ConnectorCommandException(
+        ConnectorCommandErrorCodes.notFound,
+        'Connector "$entryId" is not in this catalog.',
+      );
+    }
+    final normalizedScope = _connectScope(scope);
+    final resolvedWorkspacePath = await _connectWorkspacePath(
+      scope: normalizedScope,
+      workspaceId: workspaceId,
+    );
+    final installed = await _scopeConnectors(
+      scope: normalizedScope,
+      workspacePath: resolvedWorkspacePath,
+    );
+    final existing = installed[entry.id.toLowerCase()]?.config;
+    if (existing == null) {
+      throw ConnectorCommandException(
+        ConnectorCommandErrorCodes.authorizationMissing,
+        'Connector "${entry.id}" has no stored authorization to revoke.',
+      );
+    }
+    final removed = <String>[
+      if (existing.oauthAccessTokenRef != null) 'access_token',
+      if (existing.oauthRefreshTokenRef != null) 'refresh_token',
+      if (existing.oauthClientSecretRef != null) 'client_secret',
+      if (existing.oauthGrantedScopes.isNotEmpty) 'granted_scopes',
+    ];
+    final snapshot = await _mcpCoordinator.revokeMcpAuthorization(
+      scope: normalizedScope,
+      workspaceId: workspaceId,
+      serverName: entry.id,
+    );
+    await _mcpCoordinator.mcpRuntimeManager.forgetServer(entry.id);
+    return ConnectorRevocationOutcome(
+      entryId: entry.id,
+      connectionState: entry.authorization == ConnectorAuthorizationKind.none
+          ? ConnectorConnectionState.connected
+          : ConnectorConnectionState.authorizationRequired,
+      removed: removed,
+      snapshot: snapshot,
+    );
+  }
+
+  /// The connector failure code for one typed OAuth failure.
+  static String connectorErrorCodeFor(McpOAuthFailureCode code) => switch (code) {
+    McpOAuthFailureCode.registrationUnavailable =>
+      ConnectorCommandErrorCodes.registrationUnavailable,
+    McpOAuthFailureCode.redirectMismatch =>
+      ConnectorCommandErrorCodes.redirectMismatch,
+    McpOAuthFailureCode.scopeDenied => ConnectorCommandErrorCodes.scopeDenied,
+    McpOAuthFailureCode.flowExpired =>
+      ConnectorCommandErrorCodes.authorizationExpired,
+    McpOAuthFailureCode.authorizationRevoked =>
+      ConnectorCommandErrorCodes.authorizationRevoked,
+    McpOAuthFailureCode.invalidClient => ConnectorCommandErrorCodes.clientInvalid,
+    _ => ConnectorCommandErrorCodes.authorizationUnavailable,
+  };
+
+  /// The client secret a stored configuration already holds, if any.
+  String? _storedClientSecret(McpServerConfig? config) {
+    if (config == null || config.oauthClientSecretRef == null) return null;
+    return SanadSettingsStore(
+      homeDirectoryPath: _sanadHome,
+    ).resolveOAuthClientSecret(config);
+  }
+
   Map<String, dynamic> _catalogRow(
     ConnectorCatalogEntry entry,
     Map<String, _InstalledConnector> installed,
@@ -288,6 +448,11 @@ class WorkspaceConnectorCoordinator {
       'connector_name': entry.id,
       'connection_state': _connectionState(entry, match).wireName,
       if (match != null) 'installed_scope': match.scope,
+      // What the provider reported granting, when it reported anything. The
+      // declared `scopes` stay alongside it, so a surface can fall back to the
+      // requested set and label it as such.
+      if (match?.config.oauthGrantedScopes.isNotEmpty == true)
+        'granted_scopes': match!.config.oauthGrantedScopes,
       'tool_selection': selection.toJson(),
       'tool_selection_source': _selectionSource(
         userSelection: match?.config.toolSelection,

@@ -1,0 +1,325 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:mcp_client/mcp_client.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/core/auth/auth_manager.dart';
+import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
+import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:test/test.dart';
+
+/// Task 546g — revoking a connector authorization clears its credentials and
+/// drops its tools while its configuration stays.
+void main() {
+  late Directory tempDir;
+  late McpSecretStore secrets;
+  late String accessRef;
+  late String refreshRef;
+  late String clientSecretRef;
+
+  setUp(() async {
+    getIt.allowReassignment = true;
+    tempDir = await Directory.systemTemp.createTemp('connector-revocation');
+    setSanadHomeOverride(tempDir.path);
+    SessionManager.resetForTesting();
+    getIt.registerSingleton<AuthManager>(AuthManager());
+    getIt.registerSingleton<SessionManager>(SessionManager());
+    secrets = McpSecretStore(homeDirectoryPath: tempDir.path);
+    accessRef = await secrets.put('access-token-value');
+    refreshRef = await secrets.put('refresh-token-value');
+    clientSecretRef = await secrets.put('client-secret-value');
+  });
+
+  tearDown(() async {
+    SessionManager.resetForTesting();
+    setSanadHomeOverride(null);
+    await tempDir.delete(recursive: true);
+    await getIt.reset();
+  });
+
+  void registerRuntime() {
+    final oauthService = McpOAuthService(
+      client: MockClient((request) async => http.Response('not found', 404)),
+    );
+    addTearDown(oauthService.dispose);
+    getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+      LocalWorkspaceRuntimeService(
+        sanadHomePath: tempDir.path,
+        currentWorkingDirectory: tempDir.path,
+        mcpOAuthService: oauthService,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> send(
+    String command,
+    Map<String, dynamic> payload,
+  ) async {
+    final bridge = SanadProtocolBridge();
+    Map<String, dynamic>? emitted;
+    await bridge.handleCommand({
+      'command': command,
+      'payload': payload,
+    }, (envelope) async => emitted = envelope);
+    return emitted!;
+  }
+
+  /// A connector that already holds a complete authorized session.
+  Future<void> seedConnectedConnector() async {
+    await File('${tempDir.path}/mcp_config.json').writeAsString(
+      const JsonEncoder.withIndent('  ').convert({
+        'mcpServers': {
+          'azure-devops': {
+            'description': 'Read work items.',
+            'url': 'https://mcp.dev.azure.com/',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {
+              'clientId': 'app-1',
+              'clientSecretRef': clientSecretRef,
+              'accessTokenRef': accessRef,
+              'refreshTokenRef': refreshRef,
+              'grantedScopes': ['vso.work'],
+              'tokenExpiry': '2027-01-01T00:00:00.000Z',
+            },
+            'toolSelection': {
+              'include': ['wit_*'],
+            },
+            'disabledTools': ['wit_delete'],
+          },
+        },
+      }),
+    );
+  }
+
+  McpRuntimeManager toolCatalog() {
+    final manager = _OAuthGatedRuntimeManager(
+      store: SanadSettingsStore(homeDirectoryPath: tempDir.path),
+      oauthService: McpOAuthService(
+        client: MockClient((request) async => http.Response('not found', 404)),
+      ),
+    );
+    addTearDown(manager.dispose);
+    return manager;
+  }
+
+  Map<String, dynamic> entryFor(Map<String, dynamic> envelope, String id) =>
+      (envelope['payload']['entries'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((entry) => entry['id'] == id);
+
+  test('revocation clears credentials, drops tools, and keeps configuration '
+      'without exposing a secret', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final catalog = toolCatalog();
+
+    // Before revocation the connector contributes its tools.
+    expect(
+      (await catalog.listToolSpecs()).map((spec) => spec.name),
+      ['mcp__azure-devops__wit_query'],
+    );
+
+    final before = await send(CanonicalEventTypes.listConnectorCatalog, {});
+    final connected = entryFor(before, 'azure-devops');
+    expect(connected['connection_state'], 'connected');
+    expect(connected['granted_scopes'], ['vso.work']);
+    // The exact redirect a provider with an exact-match requirement demands is
+    // declared with the entry, so the surface can show it before sign-in.
+    expect(connected['authorization']['redirect'], {
+      'host': '127.0.0.1',
+      'port': 27418,
+      'uri': 'http://127.0.0.1:27418/callback',
+    });
+
+    final revoked = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-1', 'entry_id': 'azure-devops', 'scope': 'global'},
+    );
+
+    expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
+    expect(revoked['payload']['request_id'], 'revoke-1');
+    expect(revoked['payload']['entry_id'], 'azure-devops');
+    expect(revoked['payload']['connection_state'], 'authorization_required');
+    expect(
+      (revoked['payload']['removed'] as List).toSet(),
+      {'access_token', 'refresh_token', 'client_secret', 'granted_scopes'},
+    );
+    expect(
+      jsonEncode(revoked),
+      isNot(anyOf(
+        contains('access-token-value'),
+        contains('refresh-token-value'),
+        contains('client-secret-value'),
+        contains('mcp-secret://'),
+      )),
+      reason: 'a revocation response must not carry a credential',
+    );
+
+    // The three credentials are gone from the vault.
+    expect(secrets.resolve(accessRef), isNull);
+    expect(secrets.resolve(refreshRef), isNull);
+    expect(secrets.resolve(clientSecretRef), isNull);
+
+    // The configuration stays: one ordinary connector, same client identity,
+    // endpoints, enablement, tool selection, and disabled tools.
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    final server = (document['mcpServers'] as Map)['azure-devops'] as Map;
+    expect(server['url'], 'https://mcp.dev.azure.com/');
+    expect(server['description'], 'Read work items.');
+    expect(server['toolSelection'], {
+      'include': ['wit_*'],
+    });
+    expect(server['disabledTools'], ['wit_delete']);
+    final oauth = server['oauth'] as Map;
+    expect(oauth['clientId'], 'app-1');
+    expect(oauth['grantedScopes'], isNull);
+    expect(oauth['tokenExpiry'], isNull);
+    expect(
+      server.keys.where(
+        (key) => key.toString().toLowerCase().contains('ref'),
+      ),
+      isEmpty,
+    );
+    expect(oauth.keys.where((key) => key.toString().endsWith('Ref')), isEmpty);
+
+    // The entry reads disconnected and its granted scopes are gone.
+    final after = await send(CanonicalEventTypes.listConnectorCatalog, {});
+    final disconnected = entryFor(after, 'azure-devops');
+    expect(disconnected['connection_state'], 'authorization_required');
+    expect(disconnected['granted_scopes'], isNull);
+    expect(disconnected['installed_scope'], 'global');
+
+    // And its tools left the model-facing catalog.
+    expect(await catalog.listToolSpecs(), isEmpty);
+  });
+
+  test('revocation is a typed failure for a connector with no stored '
+      'authorization', () async {
+    registerRuntime();
+
+    final envelope = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-2', 'entry_id': 'linear', 'scope': 'global'},
+    );
+
+    expect(envelope['event'], 'error');
+    expect(envelope['payload']['request_id'], 'revoke-2');
+    expect(envelope['payload']['code'], 'connector_authorization_missing');
+    expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
+  });
+
+  test('a tool save keeps the grant scopes and expiry the daemon recorded', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+
+    await send(CanonicalEventTypes.saveMcpServer, {
+      'scope': 'global',
+      'config': {
+        'name': 'azure-devops',
+        'url': 'https://mcp.dev.azure.com/',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+        'disabledTools': ['wit_delete', 'wit_create'],
+      },
+    });
+
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    final server = (document['mcpServers'] as Map)['azure-devops'] as Map;
+    final oauth = server['oauth'] as Map;
+    expect(oauth['grantedScopes'], ['vso.work']);
+    expect(oauth['tokenExpiry'], '2027-01-01T00:00:00.000Z');
+    expect(oauth['accessTokenRef'], accessRef);
+    expect(server['disabledTools'], ['wit_delete', 'wit_create']);
+  });
+
+  test('reauthorizing a connected entry reuses the stored client instead of '
+      'asking for it again', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    // The authorization server is unreachable, so the connect reports a
+    // bounded failure — but only after it resolved the stored identity without
+    // a supplied client id, which is the behavior under test.
+    final envelope = await send(CanonicalEventTypes.connectConnector, {
+      'request_id': 'connect-reauth',
+      'entry_id': 'azure-devops',
+      'scope': 'global',
+    });
+
+    expect(envelope['event'], 'error');
+    expect(
+      envelope['payload']['code'],
+      isNot('connector_client_required'),
+      reason: 'the stored client identity is reused, so no prompt is needed',
+    );
+    // A failed reauthorization writes nothing.
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    expect(
+      ((document['mcpServers'] as Map)['azure-devops'] as Map)['oauth']
+          as Map,
+      containsPair('accessTokenRef', accessRef),
+    );
+  });
+}
+
+/// A runtime manager whose connector can only connect while it holds an OAuth
+/// session, like the daemon against a provider that revoked the grant.
+class _OAuthGatedRuntimeManager extends McpRuntimeManager {
+  _OAuthGatedRuntimeManager({
+    required this.store,
+    required super.oauthService,
+  }) : super(settingsStore: store);
+
+  final SanadSettingsStore store;
+
+  @override
+  Future<List<McpServerConfig>> listServers({String? workspacePath}) =>
+      store.readEffectiveMcpServers();
+
+  @override
+  Future<({dynamic client, String? error})> connectToClient(
+    McpServerConfig config, {
+    Map<String, String>? resolvedHeaders,
+    Map<String, String>? resolvedEnvironment,
+  }) async {
+    if (!config.hasConfiguredOAuth) {
+      return (client: null, error: '401 Unauthorized');
+    }
+    return (client: _FakeMcpClient(), error: null);
+  }
+
+  @override
+  Future<void> disconnectClient(dynamic client) async {}
+}
+
+class _FakeMcpClient {
+  Future<List<Tool>> listTools() async => [
+    const Tool(
+      name: 'wit_query',
+      description: 'Query work items.',
+      inputSchema: {'type': 'object'},
+    ),
+  ];
+}

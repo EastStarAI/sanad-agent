@@ -160,6 +160,16 @@ class SanadSettingsStore {
     }
 
     final oauth = _stringMap(mutations['oauth']);
+    if (mutations['reset_oauth'] == true) {
+      // Revocation: every OAuth credential this connector held is deleted from
+      // the vault and detached from configuration. The client identity,
+      // endpoints, enablement, and tool selection are untouched, so the entry
+      // reads as needing sign-in instead of becoming a new server.
+      await _secrets.remove(config.oauthClientSecretRef);
+      await _secrets.remove(config.oauthAccessTokenRef);
+      await _secrets.remove(config.oauthRefreshTokenRef);
+      next = next.copyWith(clearOAuthCredentials: true);
+    }
     if (oauth['client_secret'] case final value?) {
       next = next.copyWith(
         oauthClientSecretRef: await _secrets.put(

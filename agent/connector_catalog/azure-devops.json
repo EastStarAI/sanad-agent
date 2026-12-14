@@ -10,7 +10,11 @@
   },
   "authorization": {
     "kind": "oauth_user_client",
-    "setup_note": "Azure DevOps signs in through Microsoft Entra ID and this server has no dynamic client registration, so create a Microsoft Entra app registration for a public client, register the redirect URI that appears in the sign-in URL, then paste its application (client) ID."
+    "setup_note": "Azure DevOps signs in through Microsoft Entra ID and this server has no dynamic client registration. Create a Microsoft Entra app registration for a public client, register the loopback redirect address shown here, then paste its application (client) ID.",
+    "redirect": {
+      "host": "127.0.0.1",
+      "port": 27418
+    }
   },
   "post_connect": "Name your organization in the first request, for example list the work items of my organization.",
   "source": "https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server"

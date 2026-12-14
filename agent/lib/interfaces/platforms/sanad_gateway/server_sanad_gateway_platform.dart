@@ -67,6 +67,7 @@ class ServerSanadGatewayPlatform extends BasePlatform
     CanonicalEventTypes.completeMcpOAuth,
     CanonicalEventTypes.listConnectorCatalog,
     CanonicalEventTypes.connectConnector,
+    CanonicalEventTypes.revokeConnectorAuthorization,
   };
   static const _remoteMcpManagementDisabledCode =
       'remote_mcp_management_disabled';

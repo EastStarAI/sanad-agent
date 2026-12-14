@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -11,18 +14,27 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_connector_coordinator.dart';
 import 'package:test/test.dart';
 
 /// OAuth discovery and dynamic registration for a remote connector.
-http.Client _oauthClient({bool discoveryFails = false}) =>
-    MockClient((request) async {
+///
+/// [calls] records the provider endpoints the daemon reached, so a test can
+/// prove a path was taken without reading the flow snapshot alone.
+http.Client _oauthClient({
+  bool discoveryFails = false,
+  bool advertisesRegistration = true,
+  List<String>? calls,
+}) => MockClient((request) async {
+      calls?.add(request.url.path);
       if (discoveryFails) return http.Response('unavailable', 500);
       if (request.url.path == '/.well-known/oauth-authorization-server') {
         return http.Response(
           jsonEncode({
             'authorization_endpoint': 'https://auth.example/authorize',
             'token_endpoint': 'https://auth.example/token',
-            'registration_endpoint': 'https://auth.example/register',
+            if (advertisesRegistration)
+              'registration_endpoint': 'https://auth.example/register',
           }),
           200,
         );
@@ -52,9 +64,17 @@ void main() {
     await getIt.reset();
   });
 
-  void registerRuntime({bool oauthDiscoveryFails = false}) {
+  void registerRuntime({
+    bool oauthDiscoveryFails = false,
+    bool advertisesRegistration = true,
+    List<String>? oauthCalls,
+  }) {
     final oauthService = McpOAuthService(
-      client: _oauthClient(discoveryFails: oauthDiscoveryFails),
+      client: _oauthClient(
+        discoveryFails: oauthDiscoveryFails,
+        advertisesRegistration: advertisesRegistration,
+        calls: oauthCalls,
+      ),
     );
     addTearDown(oauthService.dispose);
     getIt.registerSingleton<LocalWorkspaceRuntimeService>(
@@ -131,6 +151,90 @@ void main() {
         reason: 'the catalog list must not carry $forbidden',
       );
     }
+  });
+
+  test('a user-supplied-required entry declares the exact redirect it accepts', () async {
+    registerRuntime();
+
+    final listed = await send(CanonicalEventTypes.listConnectorCatalog, {});
+    final azure = entryNamed(listed, 'azure-devops');
+    expect(azure['authorization']['kind'], 'oauth_user_client');
+    // The surface can show the exact value a user must register, before any
+    // sign-in is attempted.
+    expect(azure['authorization']['redirect'], {
+      'host': '127.0.0.1',
+      'port': 27418,
+      'uri': 'http://127.0.0.1:27418/callback',
+    });
+    final linear = entryNamed(listed, 'linear');
+    expect(
+      (linear['authorization'] as Map).containsKey('redirect'),
+      isFalse,
+      reason: 'a provider that registers dynamically pins no redirect',
+    );
+  });
+
+  test('connecting with a supplied client starts the flow on that path', () async {
+    // Azure DevOps advertises no dynamic registration, so the supplied client
+    // is the identity that authorizes the flow.
+    registerRuntime(advertisesRegistration: false);
+
+    // The declared 27418 port is what the provider accepts; a connect on a
+    // free machine reports that exact address in the flow.
+    final envelope = await send(CanonicalEventTypes.connectConnector, {
+      'request_id': 'connect-supplied',
+      'entry_id': 'azure-devops',
+      'scope': 'global',
+      'client_id': 'app-1',
+    });
+
+    expect(envelope['event'], CanonicalEventTypes.connectorConnected);
+    expect(envelope['payload']['authorization'], 'oauth_user_client');
+    final oauth = envelope['payload']['oauth'] as Map<String, dynamic>;
+    expect(oauth['client_path'], 'user_supplied');
+    expect(oauth['redirect_uri'], 'http://127.0.0.1:27418/callback');
+    expect(
+      Uri.parse(oauth['authorization_url'] as String)
+          .queryParameters['client_id'],
+      'app-1',
+    );
+    // The draft configuration the client returns to `complete_mcp_oauth`
+    // carries no client identity: the completion stores the one the daemon
+    // authorized with.
+    final draft = envelope['payload']['config'] as Map<String, dynamic>;
+    expect(draft.containsKey('oauth'), isFalse);
+  });
+
+  test('a pinned redirect the machine cannot open is reported with the exact '
+      'expected address', () async {
+    final occupied = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final coordinator = _pinnedConnectorCoordinator(
+      tempDir: tempDir,
+      port: occupied.port,
+    );
+    addTearDown(occupied.close);
+
+    await expectLater(
+      coordinator.connect(
+        entryId: 'pinned-provider',
+        scope: 'global',
+        clientId: 'app-1',
+      ),
+      throwsA(
+        isA<ConnectorCommandException>()
+            .having(
+              (error) => error.code,
+              'code',
+              ConnectorCommandErrorCodes.redirectMismatch,
+            )
+            .having(
+              (error) => error.message,
+              'message',
+              contains('http://127.0.0.1:${occupied.port}/callback'),
+            ),
+      ),
+    );
+    expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
   });
 
   test('connects a no-auth entry as one ordinary configuration under '
@@ -272,6 +376,49 @@ void main() {
     expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
   });
 
+  test('a stored client wins over an advertised registration', () async {
+    // Linear advertises dynamic registration, so a stored client is the case
+    // that proves the locked order: the configuration already names an
+    // identity, and registering a new one would silently discard it.
+    final oauthCalls = <String>[];
+    registerRuntime(oauthCalls: oauthCalls);
+    await File('${tempDir.path}/mcp_config.json').writeAsString('''
+{
+  "mcpServers": {
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "transport": "streamableHttp",
+      "authType": "oauth",
+      "oauth": {"clientId": "stored-client"}
+    }
+  }
+}
+''');
+
+    final envelope = await send(CanonicalEventTypes.connectConnector, {
+      'request_id': 'connect-reauth-registration',
+      'entry_id': 'linear',
+      'scope': 'global',
+    });
+
+    expect(envelope['event'], CanonicalEventTypes.connectorConnected);
+    final oauth = envelope['payload']['oauth'] as Map<String, dynamic>;
+    expect(oauth['client_path'], 'configured');
+    expect(oauthCalls, isNot(contains('/register')));
+    expect(
+      Uri.parse(oauth['authorization_url'] as String)
+          .queryParameters['client_id'],
+      'stored-client',
+    );
+    // The draft the client returns to `complete_mcp_oauth` repeats the identity
+    // the stored configuration already holds.
+    expect(
+      ((envelope['payload']['config'] as Map<String, dynamic>)['oauth']
+          as Map)['clientId'],
+      'stored-client',
+    );
+  });
+
   test('a refused authorization start keeps the previous tool selection', () async {
     registerRuntime(oauthDiscoveryFails: true);
     await File('${tempDir.path}/mcp_config.json').writeAsString('''
@@ -325,4 +472,58 @@ void main() {
       ConnectorCommandErrorCodes.scopeUnsupported,
     );
   });
+}
+
+/// A connector coordinator whose catalog declares a provider that accepts one
+/// exact loopback redirect, for the pinned-port failure path.
+WorkspaceConnectorCoordinator _pinnedConnectorCoordinator({
+  required Directory tempDir,
+  required int port,
+}) {
+  final oauthService = McpOAuthService(
+    client: MockClient((request) async => http.Response('not found', 404)),
+  );
+  addTearDown(oauthService.dispose);
+  final settingsStore = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+  final mcpCoordinator = WorkspaceMcpCoordinator(
+    getSanadHome: () => tempDir.path,
+    getCurrentWorkspacePath: () => tempDir.path,
+    getWorkspaceRecordById: (_) => null,
+    resolveWorkspacePathById: (_) async => null,
+    resolveWorkspacePath: (_) async => null,
+    mcpRuntimeManager: McpRuntimeManager(
+      settingsStore: settingsStore,
+      oauthService: oauthService,
+    ),
+    mcpOAuthService: oauthService,
+  );
+  final catalog = ConnectorCatalog.fromDocuments([
+    ConnectorCatalogDocument(
+      name: 'pinned-provider.json',
+      contents: jsonEncode({
+        'schema_version': 1,
+        'id': 'pinned-provider',
+        'name': 'Pinned provider',
+        'description': 'A provider that accepts one exact redirect.',
+        'category': 'developer_tools',
+        'transport': {'kind': 'streamable_http', 'url': 'https://mcp.pinned.test/'},
+        'authorization': {
+          'kind': 'oauth_user_client',
+          'setup_note': 'Create an app and register the redirect shown here.',
+          'redirect': {'host': '127.0.0.1', 'port': port},
+        },
+        'source': 'https://pinned.test/docs',
+      }),
+    ),
+  ]);
+  expect(catalog.skips, isEmpty);
+  return WorkspaceConnectorCoordinator(
+    getSanadHome: () => tempDir.path,
+    getCurrentWorkspacePath: () => tempDir.path,
+    getWorkspaceRecordById: (_) => null,
+    resolveWorkspacePathById: (_) async => null,
+    resolveWorkspacePath: (_) async => null,
+    mcpCoordinator: mcpCoordinator,
+    catalog: catalog,
+  );
 }
