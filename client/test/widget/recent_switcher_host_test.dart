@@ -1,0 +1,496 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/recent_conversations_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_conversation_row.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_host.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_machine.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
+
+import '../helpers/fake_conversation_repository.dart';
+import '../helpers/fake_device_repository.dart';
+import '../helpers/fake_socket.dart';
+import '../helpers/pump_app.dart';
+
+class _TestSessionCubit extends SessionCubit {
+  _TestSessionCubit({
+    required super.agentCubit,
+    required super.socketService,
+    required super.conversationRepository,
+    required super.conversationCacheRepository,
+  });
+}
+
+/// Registration is all this test needs: switching the active device asks the
+/// registry for a client, but the switcher never talks to that client itself.
+class _StubDeviceClient implements DeviceClient, ConversationClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Mirrors `app_router._buildHomePage`: every conversation route renders the
+/// same keyed page, so navigating between conversations updates the page in
+/// place and the host keeps its state instead of being disposed mid-hold.
+Page<void> _buildPage(GoRouterState state) {
+  return NoTransitionPage<void>(
+    key: const ValueKey('home-router-page'),
+    child: RecentSwitcherHost(
+      child: Focus(
+        autofocus: true,
+        child: Center(
+          child: Text('at:${state.uri.path}', key: const Key('route_location')),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The cross-device switcher driven through the real [RecentSwitcherHost].
+///
+/// `recent_switcher_machine_test.dart` proves the ring arithmetic in isolation.
+/// These tests prove the part that machine tests cannot: that the host wires the
+/// machine to the reveal timer, the router, and the lost-release guards. A jump
+/// that closed the pending press (so a hold could never reveal the window), a
+/// second press that navigated instead of cycling, or a missing key-up that
+/// stranded the overlay all fail here.
+void main() {
+  const panelKey = Key('recent_switcher_panel');
+  const desktopSize = Size(1200, 800);
+  const compactSize = Size(400, 800);
+
+  late FakeSanadSocketService socket;
+  late FakeDeviceRepository agentRepository;
+  late FakeDeviceClientRegistry agentClientRegistry;
+  late TestDeviceCubit agentCubit;
+  late DeviceCapabilitiesStore capabilities;
+  late DeviceConnectionCoordinator resolver;
+  late FakeConversationRepository conversationRepository;
+  late ConversationCacheStore cacheStore;
+  late ConversationCacheRepository cacheRepository;
+  late _TestSessionCubit sessionCubit;
+  late RecentConversationsCubit recentCubit;
+  late DeviceConfig device;
+  late GoRouter router;
+
+  Session session(String id, int day) => Session(
+    id: id,
+    title: 'Session $day',
+    deviceId: device.id,
+    createdAt: DateTime(2026, 1, day),
+    updatedAt: DateTime(2026, 1, day),
+    lastMessageAt: DateTime(2026, 1, day),
+  );
+
+  setUp(() async {
+    socket = FakeSanadSocketService()..setConnected(true);
+    agentRepository = FakeDeviceRepository();
+    agentClientRegistry = FakeDeviceClientRegistry();
+    agentCubit = TestDeviceCubit(
+      socketService: socket,
+      agentRepository: agentRepository,
+      agentClientRegistry: agentClientRegistry,
+    );
+    resolver = createTestResolver(cloudSocket: socket, localSocket: socket);
+    capabilities = DeviceCapabilitiesStore(resolver);
+    conversationRepository = FakeConversationRepository();
+    device = DeviceConfig(
+      id: 'device-1',
+      name: 'Sanad Desktop',
+      metadata: const {'is_local_reachable': true, 'preferred_connection_scope': 'local'},
+      isOnline: true,
+    );
+    agentRepository.seedAgents([device], activeAgentId: device.id);
+    agentCubit.emitState(DeviceActive(activeAgent: device, agents: [device]));
+
+    cacheStore = ConversationCacheStore();
+    cacheRepository = ConversationCacheRepository(cache: cacheStore, transport: conversationRepository);
+
+    // Newest first: s1 (oldest) … s4 (newest), so the ring is s4, s3, s2, s1.
+    final sessions = [session('s1', 1), session('s2', 2), session('s3', 3), session('s4', 4)];
+    conversationRepository.seedSessions(device, sessions);
+
+    sessionCubit = _TestSessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+      conversationCacheRepository: cacheRepository,
+    );
+    cacheStore.setActiveDevice(device.id);
+    for (final each in sessions) {
+      cacheStore.applySessionCreated(device.id, each);
+    }
+    // s2 starts selected, which is index 2 of the ring: the forward neighbour is
+    // s1 (index 3) and a second press wraps to s4 (index 0).
+    await sessionCubit.selectSession(sessions[1]);
+
+    recentCubit = RecentConversationsCubit(
+      repository: conversationRepository,
+      cacheRepository: cacheRepository,
+      deviceCubit: agentCubit,
+    );
+
+    router = GoRouter(
+      initialLocation: '/home',
+      routes: [
+        GoRoute(path: '/home', pageBuilder: (context, state) => _buildPage(state)),
+        GoRoute(
+          path: '/conversations/:deviceId/:sessionId',
+          pageBuilder: (context, state) => _buildPage(state),
+        ),
+      ],
+    );
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  tearDown(() async {
+    router.dispose();
+    await recentCubit.close();
+    await sessionCubit.close();
+    await agentCubit.close();
+    capabilities.dispose();
+    resolver.dispose();
+    await conversationRepository.dispose();
+    socket.dispose();
+  });
+
+  /// Mirrors `app_router._buildHomePage`: every conversation route renders the
+  /// same keyed page, so navigating between conversations updates the page in
+  /// place and the host keeps its state instead of being disposed mid-hold.
+  Future<void> pumpSwitcher(WidgetTester tester, {Size size = desktopSize}) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    await pumpTestApp(
+      tester,
+      router: router,
+      child: const SizedBox.shrink(),
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      recentConversationsCubit: recentCubit,
+      conversationCacheRepository: cacheRepository,
+      conversationRepository: conversationRepository,
+    );
+    // Autofocus lands on the frame after the first build.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// The mounted host page location, proving exactly one page is alive.
+  String location(WidgetTester tester) {
+    final found = tester
+        .widgetList<Text>(find.byKey(const Key('route_location')))
+        .map((text) => text.data!)
+        .toList(growable: false);
+    expect(found, hasLength(1), reason: 'exactly one home page must be mounted');
+    return found.single.substring('at:'.length);
+  }
+
+  String route(String sessionId) => '/conversations/device-1/$sessionId';
+
+  /// Pumps zero-duration frames until [predicate] holds, so pending timers never
+  /// fire by accident.
+  Future<void> waitFor(WidgetTester tester, bool Function() predicate, {required String reason}) async {
+    for (var attempt = 0; attempt < 30; attempt++) {
+      if (predicate()) return;
+      await tester.pump();
+    }
+    fail('Timed out waiting for: $reason');
+  }
+
+  /// The one highlighted row, by conversation id.
+  String highlighted(WidgetTester tester) {
+    final rows = tester
+        .widgetList<RecentConversationRow>(find.byType(RecentConversationRow))
+        .where((row) => row.isHighlighted)
+        .toList(growable: false);
+    expect(rows, hasLength(1), reason: 'exactly one row must be highlighted');
+    return rows.single.entry.conversationId;
+  }
+
+  Future<void> pressTab(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+
+  Future<void> pressCtrlTab(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await pressTab(tester);
+  }
+
+  Future<void> pressCtrlShiftTab(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await pressTab(tester);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  }
+
+  Future<void> releaseCtrl(WidgetTester tester) async {
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+  }
+
+  /// Holds the chord long enough for the reveal timer to open the window.
+  Future<void> holdUntilRevealed(WidgetTester tester) async {
+    await pressCtrlTab(tester);
+    await tester.pump(RecentSwitcherMachine.revealDelay + const Duration(milliseconds: 40));
+    expect(find.byKey(panelKey), findsOneWidget, reason: 'holding past the reveal delay must open the window');
+  }
+
+  testWidgets('a quick tap navigates and never opens the window', (tester) async {
+    await pumpSwitcher(tester);
+    expect(location(tester), '/home');
+
+    await pressCtrlTab(tester);
+    await waitFor(tester, () => location(tester) == route('s1'), reason: 'the quick tap to navigate to s1');
+
+    expect(find.byKey(panelKey), findsNothing);
+
+    // Releasing before the hold delay adds nothing: no window, no second jump.
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('holding the chord opens the window and releasing commits the highlight', (tester) async {
+    await pumpSwitcher(tester);
+
+    await pressCtrlTab(tester);
+    await waitFor(tester, () => location(tester) == route('s1'), reason: 'the jump half of the hold');
+    expect(find.byKey(panelKey), findsNothing);
+
+    // Still inside the reveal delay: the window is not up yet.
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byKey(panelKey), findsNothing);
+
+    // Past the delay the same hold opens the window on the jumped entry.
+    await tester.pump(RecentSwitcherMachine.revealDelay + const Duration(milliseconds: 40));
+    expect(find.byKey(panelKey), findsOneWidget);
+    expect(highlighted(tester), 's1');
+
+    // Repeated presses cycle inside the window instead of navigating.
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+    expect(location(tester), route('s1'));
+
+    // Releasing Ctrl opens the highlighted conversation.
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s4'));
+  });
+
+  testWidgets('a second press opens the window and cycles instead of navigating', (tester) async {
+    await pumpSwitcher(tester);
+
+    await pressCtrlTab(tester);
+    await waitFor(tester, () => location(tester) == route('s1'), reason: 'the first press to jump to s1');
+
+    // Second press inside the hold delay: it opens the window one step further
+    // and must never navigate on its own.
+    await pressTab(tester);
+    expect(find.byKey(panelKey), findsOneWidget);
+    expect(highlighted(tester), 's4');
+    expect(location(tester), route('s1'));
+
+    await pressTab(tester);
+    expect(highlighted(tester), 's3');
+    expect(location(tester), route('s1'));
+
+    await releaseCtrl(tester);
+    expect(location(tester), route('s3'));
+  });
+
+  testWidgets('Ctrl+Shift+Tab steps backwards and plain Tab does not open the window', (tester) async {
+    await pumpSwitcher(tester);
+
+    // Plain Tab is focus traversal, not the switcher chord.
+    await pressTab(tester);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), '/home');
+
+    await pressCtrlShiftTab(tester);
+    await waitFor(tester, () => location(tester) == route('s3'), reason: 'Ctrl+Shift+Tab to move to the previous entry');
+    expect(find.byKey(panelKey), findsNothing);
+
+    await releaseCtrl(tester);
+    expect(location(tester), route('s3'));
+  });
+
+  testWidgets('Enter confirms the highlighted conversation', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsNothing);
+    await waitFor(tester, () => location(tester) == route('s4'), reason: 'Enter to open the highlighted conversation');
+
+    // The release that eventually arrives must not commit a second time.
+    await releaseCtrl(tester);
+    expect(location(tester), route('s4'));
+  });
+
+  testWidgets('Escape cancels without changing the open conversation', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s1'));
+
+    // A late release must not resurrect the cancelled highlight.
+    await releaseCtrl(tester);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('a lost key-up closes the window when the window loses focus', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+    expect(location(tester), route('s1'));
+
+    // The user alt-tabs away while still holding Ctrl: the key-up is delivered
+    // to the other window and never reaches this one.
+    await sendLifecycle(tester, AppLifecycleState.inactive);
+
+    expect(find.byKey(panelKey), findsNothing, reason: 'window blur must dismiss the overlay');
+    expect(location(tester), route('s1'), reason: 'a lost release must never commit the highlight');
+
+    await sendLifecycle(tester, AppLifecycleState.resumed);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('a lost key-up closes the window when focus leaves the shell', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    // Something outside the host subtree (a dialog, another field) takes focus.
+    FocusManager.instance.primaryFocus?.unfocus();
+    // The focus manager resolves the new primary focus a microtask later.
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsNothing, reason: 'focus loss must dismiss the overlay');
+    expect(location(tester), route('s1'), reason: 'a lost release must never commit the highlight');
+  });
+
+  testWidgets('a lost key-up closes the window at the bounded timeout', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    // Every press restarts the deadline, so a press near the end keeps it open.
+    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(seconds: 2));
+    await pressTab(tester);
+    expect(find.byKey(panelKey), findsOneWidget);
+    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(seconds: 2));
+    expect(find.byKey(panelKey), findsOneWidget, reason: 'a fresh press must restart the deadline');
+
+    // Nothing else arrives: the guard dismisses without committing.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(panelKey), findsNothing, reason: 'the bounded timeout must dismiss the overlay');
+    expect(location(tester), route('s1'), reason: 'a lost release must never commit the highlight');
+  });
+
+  testWidgets('releasing Ctrl opens a conversation owned by another device', (tester) async {
+    // A second online device appears with the newest conversation of the ring.
+    final second = DeviceConfig(
+      id: 'device-2',
+      name: 'Remote Mac',
+      metadata: const {'is_local_reachable': false, 'preferred_connection_scope': 'cloud'},
+      isOnline: true,
+    );
+    final remote = Session(
+      id: 'r1',
+      title: 'Remote chat',
+      deviceId: second.id,
+      createdAt: DateTime(2026, 1, 5),
+      updatedAt: DateTime(2026, 1, 5),
+      lastMessageAt: DateTime(2026, 1, 5),
+    );
+    conversationRepository.seedSessions(second, [remote]);
+    cacheStore.applySessionCreated(second.id, remote);
+    agentRepository.seedAgents([device, second], activeAgentId: device.id);
+    agentClientRegistry.registerClient(second.id, _StubDeviceClient());
+    agentCubit.emitState(DeviceActive(activeAgent: device, agents: [device, second]));
+
+    await pumpSwitcher(tester);
+    expect(recentCubit.state.windowItems.first.conversationId, 'r1');
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 'r1');
+
+    await releaseCtrl(tester);
+    await waitFor(
+      tester,
+      () => location(tester) == '/conversations/device-2/r1',
+      reason: 'the highlighted conversation to open on its own device',
+    );
+    expect(find.byKey(panelKey), findsNothing);
+    final active = agentCubit.state;
+    expect(active is DeviceActive ? active.activeAgent.id : null, 'device-2');
+  });
+
+  testWidgets('the window renders a top panel on desktop and a bottom sheet when compact', (tester) async {
+    await pumpSwitcher(tester, size: desktopSize);
+
+    await holdUntilRevealed(tester);
+    final desktopRect = tester.getRect(find.byKey(panelKey));
+    expect(desktopRect.top, 96);
+    expect(desktopRect.width, 560);
+
+    // Resize the view, not just the layout surface: `MediaQuery` must report the
+    // compact width, exactly as it does when a small window is resized.
+    tester.view.physicalSize = compactSize;
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsOneWidget, reason: 'only one presentation exists at a time');
+    final compactRect = tester.getRect(find.byKey(panelKey));
+    expect(compactRect.bottom, compactSize.height);
+    expect(compactRect.width, compactSize.width);
+    expect(compactRect.top, greaterThan(compactSize.height / 2), reason: 'the compact surface is a bottom sheet');
+
+    await releaseCtrl(tester);
+  });
+}
+
+/// Delivers a real `flutter/lifecycle` notification, the same message the
+/// platform sends when the window loses or regains focus.
+Future<void> sendLifecycle(WidgetTester tester, AppLifecycleState state) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    SystemChannels.lifecycle.name,
+    const StringCodec().encodeMessage(state.toString()),
+    (_) {},
+  );
+  await tester.pump();
+}

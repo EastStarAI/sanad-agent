@@ -51,9 +51,16 @@ keyboard contract lives in `RecentSwitcherMachine`: the first `Ctrl+Tab`
 highlights the neighbour for an immediate jump, a second press or a hold past
 `220 ms` reveals the window, releasing `Ctrl` commits, `Enter` confirms, and
 `Esc` cancels. `RecentSwitcherHost` installs the `Ctrl+Tab` /
-`Ctrl+Shift+Tab` shortcuts, watches the modifier key-up, and renders the
-overlay as a dialog on desktop and a bottom sheet on compact layouts. Both
-surfaces are navigation-only; rename and delete remain in the workspace tree.
+`Ctrl+Shift+Tab` shortcuts, watches the modifier key-up, and renders an in-app
+`Stack` overlay: a top-anchored panel at `96 px` (at most `560 × 420`) on
+desktop, and a bottom-anchored sheet capped at 70 % of the window on compact
+layouts. The quick tap navigates without clearing the pending press, so the hold
+that started it can still reveal the window and a second press cycles instead of
+navigating again. A release that never arrives cannot strand the overlay: any
+non-`resumed` app lifecycle state (window blur or minimize), focus leaving the
+host subtree, and a `10 s` deadline while `Ctrl` is still held each dismiss it
+without committing. Both surfaces are navigation-only; rename and delete remain
+in the workspace tree.
 
 Grouping follows `Session.groupWorkspaceId`: a session belongs to a registered
 workspace group only when its `workspace_id` is a registered workspace. An

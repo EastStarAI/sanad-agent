@@ -66,8 +66,9 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
 - [x] Confirm the client-side aggregation point (`SessionSectionCache.sessionsForDevice`), the
       six-item per-section page size that makes the sidebar cache insufficient for a 20-item list,
       and the exact `Session` fields available for the row (title, device, workspace, last message).
-- [x] Confirm no existing `Tab`/`Ctrl+Tab` binding, and that `workspace_shortcut_handler.dart` is the
-      single owner for the new chords.
+- [x] Confirm no existing `Tab`/`Ctrl+Tab` binding; the new chords are owned in one place,
+      `recent_switcher_host.dart`, while `workspace_shortcut_handler.dart` keeps the sidebar
+      shortcuts.
 - [x] Confirm the sidebar section order (`Schedules` → new mode switch → `Workspaces`) and that the
       list body is a `CustomScrollView` whose scroll offsets must be kept per mode.
 - [x] Author the `E547` reference-grounding packet and record its fingerprint in the task frontmatter.
@@ -86,16 +87,19 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
 
 ### G2 — All-devices switcher window
 
-- [x] Overlay presentation: dialog on desktop, full-height bottom sheet on compact layouts, reusing
-      the conversation-search pattern.
-- [x] Row: title, device name, workspace name under it, running/attention marker, and a disabled
-      state with a reason for devices that are offline.
+- [x] Overlay presentation: in-app `Stack` overlay — a top-anchored panel at 96 px on desktop,
+      a bottom-anchored sheet capped at 70 % height on compact layouts.
+- [x] Row: title, device name, workspace name under it, and a disabled state with a visible reason
+      for devices that are offline.
+- [ ] Row running/attention marker — not implemented; the row carries no execution state.
 - [x] Keyboard: `Ctrl+Tab` / `Ctrl+Shift+Tab` with tap-jump, hold-to-reveal at 220 ms, commit on
-      Ctrl release, `Enter` commit, `Esc` cancel; `includeRepeats: false`; `Tab` intercepted before
-      focus traversal while the overlay is open.
+      Ctrl release, `Enter` commit, `Esc` cancel; `includeRepeats: false`; `Ctrl+Tab` resolves to
+      the switcher instead of focus traversal.
 - [x] Cross-device open: switch active device, select the session, route to it; never leave the
       route and the presented conversation describing different devices.
-- [x] Widget coverage: overlay open/cycle/commit, chord mapping, missing key-up recovery.
+- [x] Widget coverage in `test/widget/recent_switcher_host_test.dart`: overlay open/cycle/commit,
+      chord mapping, cross-device commit, both responsive presentations, and missing key-up
+      recovery through all three guards.
 
 ### G3 — Sidebar view modes
 
@@ -103,8 +107,9 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
       pinned outside the scrolling list.
 - [x] Rename the unscoped section to `No workspace` and keep the string key ownership in
       `app_en.arb` / `app_ar.arb`.
-- [x] Persist the selected mode as an app-level sidebar preference and restore it at startup; keep a
-      separate scroll offset per mode.
+- [x] Persist the selected mode as an app-level sidebar preference and restore it at startup.
+- [ ] Keep a separate scroll offset per mode — not implemented: each mode builds its own scroll view
+      at the same tree position, so the offset resets on every switch.
 - [x] Flat mode rows carry the workspace name under the title and keep the existing row keys used by
       tests and automation.
 - [x] Coverage: mode switch, persistence, row composition, and no conversation rendered twice inside
@@ -131,15 +136,22 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
       arrives, ordered by newest user message.
 - [ ] Given a device that is offline, when the switcher is open, its cached conversations are listed
       and cannot be opened, with a visible reason.
-- [ ] Given the switcher is open, when the user presses `Ctrl+Tab` repeatedly and releases `Ctrl`,
-      the highlighted conversation opens on its own device.
-- [ ] Given the switcher is open, when the user presses `Esc` or the release event never arrives, the
-      overlay closes without changing the open conversation.
-- [ ] Given the sidebar, when the user switches to `All conversations`, every conversation of the
+- [x] Given the switcher is open, when the user presses `Ctrl+Tab` repeatedly and releases `Ctrl`,
+      the highlighted conversation opens on its own device. Evidence:
+      `test/widget/recent_switcher_host_test.dart` — "holding the chord opens the window and
+      releasing commits the highlight", "a second press opens the window and cycles instead of
+      navigating", "releasing Ctrl opens a conversation owned by another device".
+- [x] Given the switcher is open, when the user presses `Esc` or the release event never arrives, the
+      overlay closes without changing the open conversation. Evidence: the same file — "Escape
+      cancels without changing the open conversation" and the three "a lost key-up closes the
+      window …" cases (window blur, focus loss, bounded timeout).
+- [x] Given the sidebar, when the user switches to `All conversations`, every conversation of the
       active device appears exactly once with its workspace name, and switching back restores the
-      workspace tree unchanged.
-- [ ] Automated coverage proves the aggregation order, the offline fallback, the stale-response
-      rejection, and both responsive presentations.
+      workspace tree unchanged. Evidence: `test/widget/sidebar_view_mode_test.dart`.
+- [x] Automated coverage proves the aggregation order, the offline fallback, the stale-response
+      rejection, and both responsive presentations. Evidence:
+      `test/unit/recent_conversations_cubit_test.dart` (five cases) and the presentation case in
+      `test/widget/recent_switcher_host_test.dart`.
 
 ## Definition of Done
 

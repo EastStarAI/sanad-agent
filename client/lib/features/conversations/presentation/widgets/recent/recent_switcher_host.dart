@@ -33,9 +33,17 @@ class RecentPreviousIntent extends Intent {
 /// a quick `Ctrl+Tab` jumps immediately, holding it past
 /// [RecentSwitcherMachine.revealDelay] (or pressing `Tab` again while `Ctrl` is
 /// down) reveals the window, releasing `Ctrl` commits the highlighted
-/// conversation, `Enter` commits, and `Esc` cancels. A key-up that never
-/// arrives only clears transient state, so a lost release can never strand the
-/// overlay or block keyboard traversal.
+/// conversation, `Enter` commits, and `Esc` cancels.
+///
+/// A quick tap navigates without closing the pending press, so the same hold
+/// that started it can still reveal the window: the machine stays pending until
+/// the release, a second press, or one of the guards below resolves it.
+///
+/// A release that never arrives is recovered by three independent guards, all
+/// of which dismiss the window without committing: the app leaving the
+/// foreground (window blur, minimize, or a backgrounded app), the host subtree
+/// losing keyboard focus, and a bounded [lostReleaseTimeout] while `Ctrl` is
+/// still held. None of them is part of the happy path.
 class RecentSwitcherHost extends StatefulWidget {
   final Widget child;
 
@@ -45,24 +53,51 @@ class RecentSwitcherHost extends StatefulWidget {
   State<RecentSwitcherHost> createState() => RecentSwitcherHostState();
 }
 
-class RecentSwitcherHostState extends State<RecentSwitcherHost> {
+class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBindingObserver {
+  /// How long a keyboard-opened window may wait for a release that never comes.
+  ///
+  /// The window is driven by a held modifier, so once the user has stopped
+  /// pressing keys the only sane outcome for a missing key-up is to dismiss
+  /// without navigating. The deadline restarts on every press while the window
+  /// is open.
+  static const Duration lostReleaseTimeout = Duration(seconds: 10);
+
   final RecentSwitcherMachine _machine = RecentSwitcherMachine();
   bool _tabHeld = false;
   Timer? _revealTimer;
+  Timer? _lostReleaseTimer;
 
   RecentConversationsCubit get _cubit => context.read<RecentConversationsCubit>();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _revealTimer?.cancel();
+    _lostReleaseTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Window blur, minimize, hide, or a backgrounded app: the key-up is
+    // delivered to another window, so this one must not wait for it.
+    if (state == AppLifecycleState.resumed) return;
+    _abandon();
+  }
+
+  /// The host subtree lost keyboard focus: a dialog, a pushed route, or a field
+  /// outside the shell took it, so the held chord can no longer be observed.
+  void _onHostFocusChanged(bool hasFocus) {
+    if (hasFocus) return;
+    _abandon();
   }
 
   // ---------------------------------------------------------------------------
@@ -87,6 +122,7 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
     if (items.length < 2) return;
     _tabHeld = true;
 
+    final wasOpen = _machine.isOpen;
     final jump = _machine.tabDown(
       direction: direction,
       count: items.length,
@@ -95,14 +131,21 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
     setState(() {});
 
     if (jump != null) {
-      unawaited(_commitIndex(jump));
+      // A quick tap navigates now, but the press stays pending in the machine so
+      // the same hold can still reveal the window and a second press can cycle
+      // instead of navigating again.
+      unawaited(_navigateToIndex(jump));
       _scheduleReveal();
       return;
     }
-    if (_machine.isOpen) {
-      _cancelReveal();
-      unawaited(_cubit.refreshAll());
-    }
+    if (!_machine.isOpen) return;
+
+    // A second press opened the window one step further; a later press cycled
+    // inside it. Neither navigates, and neither re-queries the devices: the
+    // list was refreshed when the window opened.
+    _cancelReveal();
+    _armLostReleaseGuard();
+    if (!wasOpen) unawaited(_cubit.refreshAll());
   }
 
   // ---------------------------------------------------------------------------
@@ -114,6 +157,7 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
       if (!_isModifierKey(event.logicalKey)) return false;
       _tabHeld = false;
       _cancelReveal();
+      _cancelLostReleaseGuard();
       final target = _machine.releaseModifier();
       if (target == null) {
         setState(() {});
@@ -127,7 +171,7 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
     if (event is! KeyDownEvent || !_machine.isOpen) return false;
 
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      setState(_machine.cancel);
+      _close();
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) {
@@ -152,6 +196,7 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
       if (!mounted || !_tabHeld) return;
       if (!_machine.revealIfHeld()) return;
       setState(() {});
+      _armLostReleaseGuard();
       unawaited(_cubit.refreshAll());
     });
   }
@@ -161,9 +206,42 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
     _revealTimer = null;
   }
 
+  /// Arms the bounded fallback for a keyboard-opened window.
+  ///
+  /// Only a held `Ctrl` can lose its release, so a window opened by the pointer
+  /// affordance never arms this: pointer dismissal stays explicit.
+  void _armLostReleaseGuard() {
+    _cancelLostReleaseGuard();
+    if (!_tabHeld) return;
+    _lostReleaseTimer = Timer(lostReleaseTimeout, () {
+      if (!mounted) return;
+      _abandon();
+    });
+  }
+
+  void _cancelLostReleaseGuard() {
+    _lostReleaseTimer?.cancel();
+    _lostReleaseTimer = null;
+  }
+
+  /// Dismisses the window and forgets the pending press without committing.
+  ///
+  /// This is what every lost-release guard calls, so recovery can never change
+  /// the open conversation.
+  void _abandon() {
+    if (!mounted) return;
+    if (!_machine.isOpen && !_machine.isPending) return;
+    _close();
+  }
+
   void _close() {
     _cancelReveal();
+    _cancelLostReleaseGuard();
     _tabHeld = false;
+    if (!mounted) {
+      _machine.cancel();
+      return;
+    }
     setState(_machine.cancel);
   }
 
@@ -171,17 +249,31 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
   // Navigation
   // ---------------------------------------------------------------------------
 
-  Future<void> _commitIndex(int index) async {
+  /// Resolves [index] against the current window list, or null when the list is
+  /// empty.
+  RecentConversation? _entryAt(int index) {
     final items = _cubit.state.windowItems;
-    if (items.isEmpty) {
-      _close();
-      return;
-    }
-    _close();
-    await _commitEntry(items[_machine.clampIndex(index)]);
+    if (items.isEmpty) return null;
+    return items[_machine.clampIndex(index)];
   }
 
-  Future<void> _commitEntry(RecentConversation entry) async {
+  /// Commits [index] and closes the window.
+  Future<void> _commitIndex(int index) async {
+    final entry = _entryAt(index);
+    _close();
+    if (entry == null) return;
+    await _openEntry(entry);
+  }
+
+  /// Navigates to [index] while keeping the pending press alive, which is what a
+  /// quick tap does before the hold window may open.
+  Future<void> _navigateToIndex(int index) async {
+    final entry = _entryAt(index);
+    if (entry == null) return;
+    await _openEntry(entry);
+  }
+
+  Future<void> _openEntry(RecentConversation entry) async {
     if (!mounted) return;
     final device = _deviceFor(entry.deviceId);
     if (device == null || !device.isOnline) return;
@@ -238,44 +330,50 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> {
     final state = context.watch<RecentConversationsCubit>().state;
     final isCompact = AppPlatform.isMobile || MediaQuery.sizeOf(context).width < 600;
 
-    return Shortcuts(
-      shortcuts: const <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.tab, control: true, includeRepeats: false): RecentNextIntent(),
-        SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true, includeRepeats: false):
-            RecentPreviousIntent(),
-      },
-      child: Actions(
-        actions: <Type, Action<Intent>>{
-          RecentNextIntent: CallbackAction<RecentNextIntent>(
-            onInvoke: (_) {
-              handleTabDown(1);
-              return null;
-            },
-          ),
-          RecentPreviousIntent: CallbackAction<RecentPreviousIntent>(
-            onInvoke: (_) {
-              handleTabDown(-1);
-              return null;
-            },
-          ),
+    return Focus(
+      // Only observes the subtree: it never takes focus itself, stays out of
+      // traversal, and adds no semantics node, but it reports when nothing
+      // inside the shell holds focus any more — the third lost-release guard.
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onFocusChange: _onHostFocusChanged,
+      child: Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.tab, control: true, includeRepeats: false): RecentNextIntent(),
+          SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true, includeRepeats: false):
+              RecentPreviousIntent(),
         },
-        child: RecentSwitcherScope(
-          controller: this,
-          child: Stack(
-            children: [
-              widget.child,
-              if (_machine.isOpen)
-                RecentSwitcherOverlay(
-                  state: state,
-                  highlightedIndex: _machine.highlighted,
-                  isCompact: isCompact,
-                  onSelected: (index) {
-                    _close();
-                    unawaited(_commitIndex(index));
-                  },
-                  onDismiss: _close,
-                ),
-            ],
+        child: Actions(
+          actions: <Type, Action<Intent>>{
+            RecentNextIntent: CallbackAction<RecentNextIntent>(
+              onInvoke: (_) {
+                handleTabDown(1);
+                return null;
+              },
+            ),
+            RecentPreviousIntent: CallbackAction<RecentPreviousIntent>(
+              onInvoke: (_) {
+                handleTabDown(-1);
+                return null;
+              },
+            ),
+          },
+          child: RecentSwitcherScope(
+            controller: this,
+            child: Stack(
+              children: [
+                widget.child,
+                if (_machine.isOpen)
+                  RecentSwitcherOverlay(
+                    state: state,
+                    highlightedIndex: _machine.highlighted,
+                    isCompact: isCompact,
+                    onSelected: (index) => unawaited(_commitIndex(index)),
+                    onDismiss: _close,
+                  ),
+              ],
+            ),
           ),
         ),
       ),
