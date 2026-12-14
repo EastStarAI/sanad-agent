@@ -29,8 +29,9 @@ owns admission and restart recovery.
 `SessionTurnExecutor` binds stream callbacks to an active run and delegates model
 execution to `AgentRunner`; its `TurnEventPublisher` publishes that run's live
 tool, thought, reasoning, in-flight-snapshot, and pre-steer segment events behind
-the executor's own ownership check, and its `SessionTitleRefresher` owns the
-post-terminal intelligent title. `SessionRecoveryRestorer` reconstructs queued,
+the executor's own ownership check, and its `SessionTitleRefresher` starts and
+owns the admission-time intelligent title, which runs concurrently with the turn
+and is never awaited by it. `SessionRecoveryRestorer` reconstructs queued,
 waiting, blocked, and interrupted work after daemon startup. Shared request and
 route helpers remain stateless so collaborators do not depend back on the
 orchestrator.

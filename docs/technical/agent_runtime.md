@@ -168,47 +168,73 @@ optimization: late provider completion remains safe because chunk, reasoning,
 tool, final, error, checkpoint, and recovery transitions pass the same run
 ownership gate.
 
-Conversation title generation is a post-terminal metadata job, not provider
-turn output. Automatic first-message snippets are persisted with
-`title_status = pending`; the eager client creation command carries its visible
-snippet with `title_is_placeholder = true` so it does not become an explicit
-title accidentally. An omitted or false marker keeps a supplied title explicit
-and final for backward compatibility. Manually renamed, generated, fallback,
-and legacy titles are also `final`. Every successful terminal completion checks this
-authoritative state, including resumed/recovered turns, then continues title
-work independently so title latency cannot delay final delivery or turn
-cleanup. The write is one SQLite compare-and-set requiring both the captured
-placeholder and `pending` status. A manual rename, deletion, or newer winner
-therefore prevents both the mutation and `session_updated` event. Daemon startup
-also scans pending sessions with a persisted user/assistant exchange and
-restarts interrupted title work; hydration delivers recovered titles without
-requiring the pre-restart transport connection. Live execution permits at most
-one in-memory title request per session; durable compare-and-set remains the
-cross-restart winner authority.
+Conversation title generation is an admission-time metadata job, not provider
+turn output, and it is never a post-terminal one. A new session is created with
+an automatic first-message snippet persisted as `title_status = pending`: the
+eager client creation command carries its visible snippet with
+`title_is_placeholder = true` so it does not become an explicit title
+accidentally, and an omitted or false marker keeps a supplied title explicit and
+final for backward compatibility. Manually renamed, generated, and legacy titles
+are also `final`; fork children and named schedules start `final` and are never
+regenerated. The placeholder is published to every client before anything else
+and is the only name the conversation needs while the model title is missing.
 
-A live title request uses an immutable snapshot of the exact provider adapter
-object, provider instance, and normalized model that completed the final LLM
-request. The snapshot removes only the turn-scoped rate-limit/recovery wrapper,
-preventing the background request from retaining the completed turn's
-cancellation token or runtime-notice callbacks. Startup recovery resolves the
-persisted session route because adapter objects cannot be serialized: the route
-is rebuilt from the session's own persisted provider instance and model, never
-from the process default adapter, because a default provider instance does not
-own another session's model and would answer with a model-not-found error. A
-session whose own route cannot be resolved (no persisted provider instance, a
-deleted instance, or a failed adapter build) is skipped without any provider
-request, and its title stays `pending` for a later terminal turn instead of
-being finalized from a failed call.
- Requests
-use the first 500 characters of the user message plus final assistant response
-and ask for a stable 3–7 word title in the user's language. `TitleService`
-applies a 30-second Future timeout independently of adapter behavior and asks
-for a 500-token output bound. If a structured HTTP 400 response explicitly
-rejects the protocol's output-token field, the service records that adapter
-capability and retries once without the optional bound; unrelated HTTP errors
-do not retry. Any non-empty cleaned title is valid, including one- or
-two-character titles. Empty or failed responses retain Sanad's bounded
-user-message fallback.
+The model upgrade starts as soon as the turn is admitted — after the durable
+session row and work item exist, and before the turn's first provider call — and
+runs concurrently with the turn. It is started with `unawaited` from
+`SessionTurnExecutor`, so title work can never delay the turn, terminal
+delivery, cleanup, or queue drain, and a long tool-heavy turn no longer holds
+the conversation under its placeholder for the whole turn. Resumed turns,
+queued turns, and non-user admissions never start one.
+
+The input is the user's opening message alone. When that message carries no
+text, the input is an attachment preview built from each attachment's safe
+basename and kind; the Agent-local filesystem reference is never read, so no
+path can become a title. A bare greeting is not a nameable request: it makes no
+provider request, keeps its predictable provisional (placeholder) title, and
+stays `pending` so a later substantive message can upgrade it. `TitleService`
+asks for 3–7 words in the user's own language and takes a JSON-only reply
+(`{"title": "..."}`), accepting a fenced or prose-prefixed object and falling
+back to the first line of prose. Answer-shaped output above about twelve words,
+an echo of the prompt's own examples, and an unparseable structured fragment are
+all rejected; a rejected or empty reply is never written, so the placeholder
+stays eligible rather than being finalized under a guessed name. The request
+keeps the 30-second Future timeout, the 500-token output bound, and the
+80-character storage cap. If a structured HTTP 400 response explicitly rejects
+the protocol's output-token field, the service records that adapter capability
+and retries once without the optional bound; unrelated HTTP errors do not retry.
+
+The title request always stays on the session's own provider route: the session's
+persisted provider instance and model are authoritative, which is exactly what
+admission just wrote, and the live completed-turn signature is only a fallback
+for a row without one. The route is the cached base adapter, never the turn's
+rate-limit/recovery wrapper, so a background request cannot inherit a completed
+or running turn's cancellation token or runtime-notice callbacks.
+`AgentRuntimeService.defaultAdapter` is never used, because a default provider
+instance does not own another session's model and would answer with a
+model-not-found error. A session whose own route cannot be resolved (no
+persisted provider instance, a deleted instance, or a failed adapter build) is
+skipped without any provider request, and its title stays `pending`.
+
+The write is one SQLite compare-and-set requiring both the captured placeholder
+and `pending` status, so a manual rename, deletion, or newer winner prevents
+both the mutation and the `session_updated` event. Live execution permits at
+most one in-flight request per session, and a session that stays `pending`
+spends at most three attempts in that process — never one per turn forever. A
+provider that already consumed this session's full timeout budget is not asked
+again while the session stays on that same provider; a changed route is a new
+question. This accounting is in memory only: it is not durable state and a
+restart simply starts a fresh budget for a session that is still pending.
+
+Daemon startup scans pending sessions and restarts interrupted title work from
+the first persisted user message alone — text, or the attachment preview when
+that opener is attachment-only — because a first-message-triggered title no
+longer guarantees a persisted user + assistant exchange. Recovery never invents
+a title: a session without a usable opener, without its own route, or whose
+opener is a bare greeting keeps its placeholder and its `pending` status, and a
+`final` title is never regenerated. Hydration delivers recovered titles without
+requiring the pre-restart transport connection; durable compare-and-set remains
+the cross-restart winner authority.
 
 `RuntimeRecoveryService` scopes cancellation tokens and stopped reasons by
 `session_id + run_id`, while retaining the latest run identity as a tombstone.
@@ -473,9 +499,9 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
-| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, per-session in-flight title guard | 1004 |
+| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, and starting the concurrent title at admission | 988 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
-| `SessionTitleRefresher` | post-terminal intelligent title decision and publication | 88 |
+| `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication | 167 |
 | `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, and preserving an interactive user-input wait across a managed daemon stop | ~382 |
 | `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
