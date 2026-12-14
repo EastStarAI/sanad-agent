@@ -4,12 +4,18 @@ class ToolConcurrencyEvaluator {
   /// Evaluates tool call batches to safely execute compatible tools concurrently.
   /// Interactive tools (system_ask_user), terminal execution (shell_execute),
   /// and overlapping file operation paths trigger a sequential execution fallback.
+  ///
+  /// The deferred-tool lookups (`tool_search`, `tool_describe`) are parallel
+  /// safe because they only read the registry. `tool_call` is deliberately
+  /// absent: it wraps a deferred tool whose own concurrency is unknown, so it
+  /// always takes the sequential fallback.
   static bool shouldParallelizeToolBatch(List<ToolCall> toolCalls) {
     if (toolCalls.length <= 1) return false;
 
     const neverParallelTools = {'system_ask_user', 'system_request_secret'};
     const parallelSafeTools = {
       'tool_search',
+      'tool_describe',
       'web_search',
       'web_fetch',
       'search_glob',

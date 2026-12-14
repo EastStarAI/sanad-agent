@@ -55,23 +55,22 @@ void main() {
       expect(result, 'success: hello');
     });
 
-    test('should export an LLM-safe registration payload', () {
+    test('should expose the model-facing payload without runtime metadata', () {
       registry.registerTool(mockTool);
 
-      final payload = registry.toRegisterAllToolsPayload().single;
+      final payload = registry.payloadTools.single.schema.toJson();
 
-      expect(
-        payload,
-        equals({
-          'name': 'mock_tool',
-          'description': 'A mock tool for testing',
-          'input_schema': <String, dynamic>{},
-        }),
-      );
+      expect(payload, equals({
+        'name': 'mock_tool',
+        'description': 'A mock tool for testing',
+        'parameters': <String, dynamic>{},
+      }));
       expect(payload.containsKey('approval'), isFalse);
       expect(payload.containsKey('permissions'), isFalse);
       expect(payload.containsKey('source'), isFalse);
       expect(payload.containsKey('execution'), isFalse);
+      expect(registry.payloadSpecs.single.name, 'mock_tool');
+      expect(registry.deferredSpecs, isEmpty);
     });
 
     test('should keep runtime metadata out of ToolSchema', () {
@@ -99,17 +98,18 @@ void main() {
       // 2. Catalog stays single: alias does not create a second tool or spec entry
       expect(registry.allTools.length, 1);
       expect(registry.allSpecs.length, 1);
-      expect(registry.toRegisterAllToolsPayload().length, 1);
+      expect(registry.payloadTools.length, 1);
+      expect(registry.payloadTools.single.schema.name, 'schedule_task');
       expect(
-        registry.toRegisterAllToolsPayload().single['name'],
-        'schedule_task',
-      );
-      expect(
-        registry.searchableTools().map((s) => s.name),
+        registry.payloadSpecs.map((spec) => spec.name),
         contains('schedule_task'),
       );
       expect(
-        registry.searchableTools().map((s) => s.name),
+        registry.payloadSpecs.map((spec) => spec.name),
+        isNot(contains('list_scheduled_tasks')),
+      );
+      expect(
+        registry.deferredSpecs.map((spec) => spec.name),
         isNot(contains('list_scheduled_tasks')),
       );
 
