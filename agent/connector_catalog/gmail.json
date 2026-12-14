@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "gmail",
+  "name": "Gmail",
+  "description": "Read Gmail messages and send email from a Google account you sign in to.",
+  "category": "mail_calendar",
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://gmailmcp.googleapis.com/mcp/v1"
+  },
+  "authorization": {
+    "kind": "oauth_user_client",
+    "requires_client_secret": true,
+    "offline_access": true,
+    "setup_note": "Gmail's MCP server has no dynamic client registration and requires a client secret. In Google Auth Platform create a Desktop OAuth client, add exactly http://127.0.0.1:27420/callback as its authorized redirect URI, add the https://www.googleapis.com/auth/gmail.readonly and https://www.googleapis.com/auth/gmail.send scopes under Data Access, then paste the client ID and client secret.",
+    "redirect": {
+      "host": "127.0.0.1",
+      "port": 27420
+    }
+  },
+  "scopes": [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send"
+  ],
+  "post_connect": "Ask Sanad to read your latest five messages, then ask it to send a message to an external recipient.",
+  "source": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server"
+}
