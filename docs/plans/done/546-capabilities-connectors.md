@@ -26,8 +26,10 @@ acceptance list below are the ones that pass covers; the unchecked ones remain t
 assertions for a later review rather than a claim of failure.
 
 Open items: `graphify update .` was not run, because the `graphify` CLI is not installed in this
-environment; and a visual observation is unfixed, since the connector dialog and the recent window
-are translucent enough that underlying text reads through.
+environment. One visual observation also remains unverified: the connector activation dialog may
+render without an opaque surface, since page text appeared to read through it, and no pixel
+measurement has been taken. The recent-conversations panel was measured opaque, so nothing general
+is claimed about floating surfaces.
 
 ## Goal
 
