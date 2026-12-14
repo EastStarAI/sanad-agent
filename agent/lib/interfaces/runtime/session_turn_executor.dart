@@ -12,7 +12,6 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
-import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -140,7 +139,6 @@ class SessionTurnExecutor {
 
   final Map<String, ActiveRun> activeRuns = {};
   final Map<String, int> _sessionGenerations = {};
-  final Set<String> _titleGenerationSessions = {};
   final void Function(GatewayResponse) emitResponse;
   final PersistedRuntimeStateRepository? Function() getPersistedState;
 
@@ -153,8 +151,9 @@ class SessionTurnExecutor {
     captureContextUsage: _captureContextUsage,
   );
 
-  /// Owns the post-terminal intelligent title decision and publication; the
-  /// per-session in-flight guard stays here.
+  /// Owns the model title of a session: it starts right after admission, so the
+  /// request runs concurrently with the turn and never delays it. The
+  /// per-session in-flight guard and the retry ceiling live there.
   late final SessionTitleRefresher _titleRefresher = SessionTitleRefresher(
     emitResponse: emitResponse,
   );
@@ -238,9 +237,6 @@ class SessionTurnExecutor {
     required AgentRunner agentRunner,
     String? workItemId,
     bool isResume = false,
-    bool isNewSession = false,
-    SessionState? existingSession,
-    String? payloadModel,
     required void Function(
       GatewayEvent event,
       AgentTurnRequest request,
@@ -344,6 +340,22 @@ class SessionTurnExecutor {
           ...?sessionManager.getSessionMetadata(event.sessionId),
           ...sessionMetadata,
         });
+      }
+
+      // The turn is admitted and still owns the run, and its first provider call
+      // has not been made yet: this is the seam where the model title starts so
+      // it runs concurrently with the turn instead of after it. It is never
+      // awaited here — title work cannot delay the turn, terminal delivery,
+      // cleanup, or queue drain. A resumed turn is not a new user opener.
+      if (!isResume) {
+        unawaited(
+          _titleRefresher.startForAdmittedTurn(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            opener: event.message,
+            runId: runId,
+          ),
+        );
       }
 
       final stream = isResume
@@ -621,30 +633,6 @@ class SessionTurnExecutor {
         ),
       );
 
-      final titleSession = sessionManager.getSession(event.sessionId);
-      if (_titleRefresher.shouldGenerateIntelligentTitle(
-            isNewSession: isNewSession,
-            existingSession: existingSession,
-            currentSession: titleSession,
-          ) &&
-          _titleGenerationSessions.add(event.sessionId)) {
-        final expectedTitle = titleSession?.title ?? existingSession?.title;
-        unawaited(
-          _titleRefresher
-              .generateAndEmitIntelligentTitle(
-                sessionId: event.sessionId,
-                platformId: event.platformId,
-                expectedTitle: expectedTitle,
-                userMessage: content,
-                assistantResponse: fullContent.toString(),
-                route: agentRunner.lastSuccessfulLlmRoute,
-                runId: runId,
-              )
-              .whenComplete(
-                () => _titleGenerationSessions.remove(event.sessionId),
-              ),
-        );
-      }
       if (!ownsRun(activeRun)) return;
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
         getIt<RuntimeRecoveryService>().clearResumingOnProgress(
@@ -895,9 +883,9 @@ class SessionTurnExecutor {
         history,
         transaction,
       );
-      final historyRevision = SessionHistoryRevisionRepository(state)
-          .readInTransaction(transaction, owner.sessionId)
-          ?.value;
+      final historyRevision = SessionHistoryRevisionRepository(
+        state,
+      ).readInTransaction(transaction, owner.sessionId)?.value;
       if (historyRevision == null) {
         throw StateError(
           'Session history revision is missing after steer commit.',

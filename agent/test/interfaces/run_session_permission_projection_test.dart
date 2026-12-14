@@ -37,7 +37,6 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
-import 'package:sanad_agent/engine/runtime/llm_route_snapshot.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -792,13 +791,10 @@ void main() {
       final refresher = SessionTitleRefresher(emitResponse: emitted.add);
       getIt.registerSingleton<TitleService>(_FixedTitleService('Fresh title'));
 
-      await refresher.generateAndEmitIntelligentTitle(
+      await refresher.startForAdmittedTurn(
         sessionId: 'run-session',
         platformId: 'local',
-        expectedTitle: 'Run session',
-        userMessage: 'list the files',
-        assistantResponse: 'done',
-        route: null,
+        opener: Message(role: MessageRole.user, content: 'list the files'),
       );
 
       expect(emitted, hasLength(1));
@@ -818,13 +814,14 @@ class _FixedTitleService implements TitleService {
   final String title;
 
   @override
-  Future<String> generateTitle({
+  Future<TitleAttempt> generateTitle({
     required String sessionId,
-    required String userMessage,
-    required String assistantResponse,
-    String? modelOverride,
-    LLMRouteSnapshot? route,
-  }) async => title;
+    required Message openingMessage,
+  }) async => (
+    title: title,
+    outcome: TitleAttemptOutcome.generated,
+    providerInstanceId: null,
+  );
 
   @override
   Future<int> recoverPendingTitles() async => 0;

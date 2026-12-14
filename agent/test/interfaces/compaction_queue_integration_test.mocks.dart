@@ -1320,12 +1320,34 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
           as int);
 
   @override
+  bool startSearchPrewarmBeforeNeed() =>
+      (super.noSuchMethod(
+            Invocation.method(#startSearchPrewarmBeforeNeed, []),
+            returnValue: false,
+          )
+          as bool);
+
+  @override
   bool hasHistorySnapshot(String? sessionId) =>
       (super.noSuchMethod(
             Invocation.method(#hasHistorySnapshot, [sessionId]),
             returnValue: false,
           )
           as bool);
+
+  @override
+  void cacheHistoryForTesting(
+    String? sessionId,
+    int? historyRevision,
+    List<_i16.Message>? messages,
+  ) => super.noSuchMethod(
+    Invocation.method(#cacheHistoryForTesting, [
+      sessionId,
+      historyRevision,
+      messages,
+    ]),
+    returnValueForMissingStub: null,
+  );
 
   @override
   void saveInFlightSnapshot(
@@ -1785,35 +1807,42 @@ class MockTitleService extends _i1.Mock implements _i38.TitleService {
   }
 
   @override
-  _i25.Future<String> generateTitle({
+  _i25.Future<
+    ({
+      _i38.TitleAttemptOutcome outcome,
+      String? providerInstanceId,
+      String? title,
+    })
+  >
+  generateTitle({
     required String? sessionId,
-    required String? userMessage,
-    required String? assistantResponse,
-    String? modelOverride,
-    _i34.LLMRouteSnapshot? route,
+    required _i16.Message? openingMessage,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#generateTitle, [], {
               #sessionId: sessionId,
-              #userMessage: userMessage,
-              #assistantResponse: assistantResponse,
-              #modelOverride: modelOverride,
-              #route: route,
+              #openingMessage: openingMessage,
             }),
-            returnValue: _i25.Future<String>.value(
-              _i24.dummyValue<String>(
-                this,
-                Invocation.method(#generateTitle, [], {
-                  #sessionId: sessionId,
-                  #userMessage: userMessage,
-                  #assistantResponse: assistantResponse,
-                  #modelOverride: modelOverride,
-                  #route: route,
-                }),
-              ),
-            ),
+            returnValue:
+                _i25.Future<
+                  ({
+                    _i38.TitleAttemptOutcome outcome,
+                    String? providerInstanceId,
+                    String? title,
+                  })
+                >.value((
+                  outcome: _i38.TitleAttemptOutcome.generated,
+                  providerInstanceId: null,
+                  title: null,
+                )),
           )
-          as _i25.Future<String>);
+          as _i25.Future<
+            ({
+              _i38.TitleAttemptOutcome outcome,
+              String? providerInstanceId,
+              String? title,
+            })
+          >);
 
   @override
   _i25.Future<int> recoverPendingTitles() =>

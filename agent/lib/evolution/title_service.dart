@@ -1,12 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:logging/logging.dart';
 import '../core/agent_runtime_service.dart';
 import '../core/di.dart';
 import '../core/models/agent_response.dart';
 import '../core/models/message.dart';
+import '../core/models/user_attachment.dart';
 import '../engine/adapters/llm_adapter.dart';
 import '../engine/adapters/llm_http_exception.dart';
 import '../engine/adapters/llm_request_options.dart';
-import '../engine/runtime/llm_route_snapshot.dart';
 import 'models/session_state.dart';
 import 'session_manager.dart';
 
@@ -21,77 +24,216 @@ typedef TitleRoute = ({
   String? providerInstanceId,
 });
 
+/// Why one title attempt ended.
+///
+/// Only [generated] carries a title that may be written. Every other outcome
+/// means no write at all, so the persisted placeholder keeps its `pending`
+/// status and stays eligible for a later real user turn. That is deliberate:
+/// a failed call must never finalize a conversation under a guessed name.
+enum TitleAttemptOutcome {
+  /// A cleaned title was produced and may be applied through compare-and-set.
+  generated,
+
+  /// The opener is a bare greeting. No provider request was made, and the
+  /// conversation keeps its predictable provisional (placeholder) title.
+  bareGreeting,
+
+  /// The opener carries neither text nor a usable attachment preview.
+  noInput,
+
+  /// The session's own provider route could not be resolved, so no request was
+  /// sent. The title stays eligible.
+  noRoute,
+
+  /// The provider answered, but nothing usable survived extraction/cleaning.
+  emptyOutput,
+
+  /// The provider answered with answer-shaped output, an echo of the prompt's
+  /// own examples, or an unparseable structured fragment.
+  rejectedOutput,
+
+  /// The request failed.
+  unavailable,
+
+  /// The request consumed its full timeout budget.
+  timedOut,
+}
+
+/// One title attempt: the title to write (only for
+/// [TitleAttemptOutcome.generated]) plus the route identity that produced it.
+typedef TitleAttempt = ({
+  String? title,
+  TitleAttemptOutcome outcome,
+  String? providerInstanceId,
+});
+
 class TitleService {
   static final Logger _logger = Logger('TitleService');
   static const Duration _defaultRequestTimeout = Duration(seconds: 30);
   static const int _maxOutputTokens = 500;
 
+  /// Stored titles never exceed this, untouched by the new input shape.
+  static const int _maxStoredTitleLength = 80;
+
+  /// The opener is the only input, so the prompt carries at most this much of
+  /// it. It is deliberately larger than one line: a short multi-line request is
+  /// still one message.
+  static const int _maxOpenerCharacters = 500;
+
+  /// Output longer than this is an answer to the opener, not a name for it.
+  static const int _maxTitleWords = 12;
+
+  /// The examples in the prompt. A reply that repeats one of them is a model
+  /// echo, never a title for this conversation.
+  static const List<String> _promptExamples = [
+    'Fix flaky daemon restart test',
+    'Help with code',
+    'How to debug the failing macOS dictation test',
+  ];
+
+  static const String _systemPrompt =
+      'You name chat sessions. Given the user\'s opening message, write a '
+      'title that lets them find this conversation again in a list.\n'
+      '\n'
+      'Rules:\n'
+      '- 3 to 7 words, sentence case '
+      '(capitalize only the first word and proper nouns).\n'
+      '- Name what the user wants DONE, not that they asked a question.\n'
+      '- Keep technical terms, filenames, numbers, and error codes exact.\n'
+      '- Drop filler words: the, this, my, a, an.\n'
+      '- No trailing punctuation, no quotes, no tool names, '
+      'no \'Title:\' prefix.\n'
+      '- Never answer the message. Name it.\n'
+      '- Always produce something, even for a bare greeting.\n'
+      '- Write the title in the same language as the user\'s message.\n'
+      'Good: {"title": "Fix flaky daemon restart test"}\n'
+      'Too vague: {"title": "Help with code"}\n'
+      'Too long: {"title": "How to debug the failing macOS dictation test"}\n'
+      '\n'
+      'Reply with JSON only: {"title": "..."}';
+
+  /// The words a bare greeting may be built from (English and Arabic).
+  ///
+  /// A greeting opener cannot be named, so it is not worth a provider request:
+  /// the placeholder it already has is its predictable provisional title.
+  static const Set<String> _greetingWords = {
+    'hi',
+    'hii',
+    'hello',
+    'helo',
+    'hey',
+    'heya',
+    'hiya',
+    'howdy',
+    'yo',
+    'sup',
+    'greetings',
+    'morning',
+    'afternoon',
+    'evening',
+    'good',
+    'night',
+    'thanks',
+    'thank',
+    'you',
+    'thx',
+    'ok',
+    'okay',
+    'k',
+    'kk',
+    'test',
+    'testing',
+    'ping',
+    'salam',
+    'salaam',
+    'salamu',
+    'alaykum',
+    'alaikum',
+    'as',
+    'assalamu',
+    'مرحبا',
+    'مرحباً',
+    'أهلا',
+    'أهلاً',
+    'اهلا',
+    'اهلاً',
+    'هلا',
+    'السلام',
+    'عليكم',
+    'صباح',
+    'مساء',
+    'الخير',
+    'هاي',
+    'شكرا',
+    'شكراً',
+    'تمام',
+  };
+
   final LLMAdapter? _adapter;
   final Duration _requestTimeout;
   final Expando<bool> _omitsUnsupportedOutputBound = Expando<bool>();
-  final TitleRoute? Function(String sessionId, String? modelOverride)?
-  _sessionRouteResolver;
 
   TitleService({
     LLMAdapter? adapter,
     Duration requestTimeout = _defaultRequestTimeout,
-    TitleRoute? Function(String sessionId, String? modelOverride)?
-    sessionRouteResolver,
   }) : _adapter = adapter,
-       _requestTimeout = requestTimeout,
-       _sessionRouteResolver = sessionRouteResolver;
+       _requestTimeout = requestTimeout;
 
-  /// Generates a short, descriptive title for the conversation based on user and assistant message.
-  /// If the LLM call fails, falls back to the user message snippet.
+  /// Produces the model title of [sessionId] from its opening message alone.
   ///
-  /// Returns `null` when no provider-bound route can be resolved for the
-  /// session. That is a deliberate skip: no request is sent, because pairing a
-  /// session model with another provider's adapter is a guaranteed provider
-  /// error (the model does not exist there), and the pending title must stay
-  /// eligible instead of being finalized from a failed call.
-  Future<String?> generateTitle({
+  /// The request runs on the session's own provider route, is bounded by
+  /// [_requestTimeout] and [_maxOutputTokens], and never returns a title for a
+  /// greeting, an unresolved route, a rejected answer-shaped reply, or a
+  /// failure. Callers therefore write only [TitleAttemptOutcome.generated], and
+  /// every other outcome keeps the durable placeholder `pending`.
+  Future<TitleAttempt> generateTitle({
     required String sessionId,
-    required String userMessage,
-    required String assistantResponse,
-    String? modelOverride,
-    LLMRouteSnapshot? route,
+    required Message openingMessage,
   }) async {
-    final resolvedRoute = route == null
-        ? _sessionRouteResolver?.call(sessionId, modelOverride) ??
-              _resolveSessionRoute(sessionId, modelOverride)
-        : (
-            adapter: route.adapter,
-            modelOverride: route.modelOverride,
-            providerInstanceId: route.providerInstanceId,
-          );
-
+    final resolvedRoute = _resolveSessionRoute(sessionId);
     if (resolvedRoute == null) {
       _logger.info(
         'Skipping title generation for session $sessionId: '
         'no provider route is resolvable.',
       );
-      return null;
+      return (
+        title: null,
+        outcome: TitleAttemptOutcome.noRoute,
+        providerInstanceId: null,
+      );
+    }
+
+    final providerInstanceId = resolvedRoute.providerInstanceId;
+    final input = _titleInput(openingMessage);
+    if (input.isEmpty) {
+      _logger.info(
+        'Skipping title generation for session $sessionId: no input.',
+      );
+      return (
+        title: null,
+        outcome: TitleAttemptOutcome.noInput,
+        providerInstanceId: providerInstanceId,
+      );
+    }
+    if (_isBareGreeting(input)) {
+      // The greeting is not a nameable request: keep the provisional title the
+      // session already has, and stay eligible for a later substantive message.
+      _logger.info(
+        'Keeping the provisional title for session $sessionId: bare greeting.',
+      );
+      return (
+        title: null,
+        outcome: TitleAttemptOutcome.bareGreeting,
+        providerInstanceId: providerInstanceId,
+      );
     }
 
     try {
       _logger.info('🏷️ Generating intelligent title for session: $sessionId');
 
       final messages = [
-        Message(
-          role: MessageRole.system,
-          content:
-              'Generate a short, stable, and descriptive conversation title (3-7 words). '
-              'Capture the user\'s primary topic or intent from the first user message and the assistant\'s final response. '
-              'Language rule: Generate the title in the SAME LANGUAGE as the user\'s original message. '
-              'If the user writes in Arabic, respond in Arabic. If in English, respond in English. '
-              'Reply with the TITLE ONLY. No quotes, prefixes, explanations, or trailing punctuation.',
-        ),
-        Message(
-          role: MessageRole.user,
-          content:
-              'User: ${userMessage.length > 500 ? userMessage.substring(0, 500) : userMessage}\n'
-              'Assistant: ${assistantResponse.length > 500 ? assistantResponse.substring(0, 500) : assistantResponse}',
-        ),
+        Message(role: MessageRole.system, content: _systemPrompt),
+        Message(role: MessageRole.user, content: input),
       ];
 
       final response = await _generateBoundedResponse(
@@ -99,29 +241,57 @@ class TitleService {
         messages: messages,
         modelOverride: resolvedRoute.modelOverride,
         sessionId: sessionId,
-        providerInstanceId: resolvedRoute.providerInstanceId,
+        providerInstanceId: providerInstanceId,
       );
 
-      final rawContent = response.message.content ?? '';
-      final title = _cleanTitle(rawContent);
-
-      if (title.isNotEmpty) {
-        // Never log the title text: it is derived from the conversation.
-        _logger.info('🏷️ Generated session title (${title.length} chars)');
-        return title;
+      final extraction = _extractTitle(response.message.content ?? '');
+      final title = extraction.title;
+      if (title == null) {
+        // Never log the reply: it is derived from the conversation.
+        _logger.info(
+          'Discarded title output for session $sessionId: '
+          '${extraction.rejection.name}.',
+        );
+        return (
+          title: null,
+          outcome: extraction.rejection == _TitleRejection.empty
+              ? TitleAttemptOutcome.emptyOutput
+              : TitleAttemptOutcome.rejectedOutput,
+          providerInstanceId: providerInstanceId,
+        );
       }
-    } catch (e) {
-      _logger.warning('⚠️ Title generation failed: $e');
-    }
 
-    // Fallback logic: Use the first part of the user message
-    final fallbackTitle = _generateFallbackTitle(userMessage);
-    // The fallback title is a slice of the user message: log its size only.
-    _logger.info(
-      '🏷️ Falling back to user message for title '
-      '(${fallbackTitle.length} chars)',
-    );
-    return fallbackTitle;
+      // Never log the title text: it is derived from the conversation.
+      _logger.info('🏷️ Generated session title (${title.length} chars)');
+      return (
+        title: title,
+        outcome: TitleAttemptOutcome.generated,
+        providerInstanceId: providerInstanceId,
+      );
+    } on TimeoutException {
+      // A full-budget timeout is not retried on the same provider: the caller
+      // records it and refuses another attempt on that route.
+      _logger.info(
+        'Title request for session $sessionId exhausted its '
+        '${_requestTimeout.inSeconds}s budget.',
+      );
+      return (
+        title: null,
+        outcome: TitleAttemptOutcome.timedOut,
+        providerInstanceId: providerInstanceId,
+      );
+    } catch (error) {
+      // The error type only: a provider error body can echo the prompt.
+      _logger.warning(
+        '⚠️ Title generation failed for session $sessionId: '
+        '${error.runtimeType}',
+      );
+      return (
+        title: null,
+        outcome: TitleAttemptOutcome.unavailable,
+        providerInstanceId: providerInstanceId,
+      );
+    }
   }
 
   Future<AgentResponse> _generateBoundedResponse({
@@ -195,24 +365,27 @@ class TitleService {
             body.contains('max_tokens'));
   }
 
-  /// Restores title work that was interrupted after the terminal response was
-  /// committed. Existing/manual titles remain protected by the pending-state
-  /// compare-and-set, and only sessions whose own provider route is still
-  /// resolvable are attempted.
+  /// Restores title work interrupted before its request landed.
+  ///
+  /// A title now starts from the user's opening message, so recovery builds it
+  /// from the first persisted user message alone — text, or the attachment
+  /// preview when that message is attachment-only. It never invents a title: a
+  /// session without a usable opener, without its own resolvable route, or
+  /// whose opener is a bare greeting keeps its placeholder and its `pending`
+  /// status. Existing and manual titles stay protected by the compare-and-set.
   Future<int> recoverPendingTitles() async {
     if (!getIt.isRegistered<SessionManager>()) return 0;
     final sessionManager = getIt<SessionManager>();
     var updatedCount = 0;
     for (final session in sessionManager.getPendingTitleSessions()) {
-      final exchange = _firstPersistedExchange(session);
-      if (exchange == null) continue;
+      final opener = _firstPersistedOpener(session);
+      if (opener == null) continue;
       final expectedTitle = session.title;
-      final title = await generateTitle(
+      final attempt = await generateTitle(
         sessionId: session.sessionId,
-        userMessage: exchange.userMessage,
-        assistantResponse: exchange.assistantResponse,
-        modelOverride: session.model,
+        openingMessage: opener,
       );
+      final title = attempt.title;
       if (title == null) continue;
       final updated = sessionManager.updateSessionTitleIfCurrent(
         session.sessionId,
@@ -227,30 +400,212 @@ class TitleService {
     return updatedCount;
   }
 
-  ({String userMessage, String assistantResponse})? _firstPersistedExchange(
-    SessionState session,
-  ) {
-    String? userMessage;
-    String? assistantResponse;
+  /// The user's opening message as persisted, including attachments so an
+  /// attachment-only opener still has a preview to name.
+  Message? _firstPersistedOpener(SessionState session) {
     for (final message in session.messages) {
+      if (message.role != MessageRole.user) continue;
       final content = message.content?.trim();
-      if (content == null || content.isEmpty) continue;
-      if (userMessage == null && message.role == MessageRole.user) {
-        userMessage = content;
+      if ((content == null || content.isEmpty) && message.attachments.isEmpty) {
         continue;
       }
-      if (userMessage != null && message.role == MessageRole.assistant) {
-        assistantResponse = content;
-        break;
-      }
+      return message;
     }
-    if (userMessage == null || assistantResponse == null) return null;
-    return (userMessage: userMessage, assistantResponse: assistantResponse);
+    return null;
   }
 
-  /// Cleans the generated title to match the Python agent's cleaning logic.
-  String _cleanTitle(String rawContent) {
-    // 1. Remove reasoning tags <think>...</think>
+  /// Whether [input] is a bare greeting, which is never worth a provider
+  /// request: the placeholder is already the best available name for it.
+  bool _isBareGreeting(String input) {
+    final normalized = _normalizeForGreeting(input);
+    if (normalized.isEmpty) return true;
+    final words = normalized.split(' ');
+    if (words.length > 4) return false;
+    return words.every(_greetingWords.contains);
+  }
+
+  String _normalizeForGreeting(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'''[\u061F?.,!~…،؛;:"'()\[\]{}*_/\\-]+'''), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// The bounded title input for one opener: its own text, or — when the user
+  /// attached files without writing anything — a preview built from each
+  /// attachment's safe basename and kind. The attachment's Agent-local
+  /// filesystem reference is never read, so no path can become a title.
+  String _titleInput(Message openingMessage) {
+    final text = openingMessage.content?.trim();
+    if (text != null && text.isNotEmpty) {
+      return _bounded(text);
+    }
+    final preview = _attachmentPreview(openingMessage.attachments);
+    return preview;
+  }
+
+  String _attachmentPreview(List<UserAttachment> attachments) {
+    if (attachments.isEmpty) return '';
+    final described = attachments
+        .map((attachment) => '${attachment.safeName} (${attachment.kind.name})')
+        .join(', ');
+    return _bounded('Attached: $described');
+  }
+
+  String _bounded(String value) => value.length > _maxOpenerCharacters
+      ? value.substring(0, _maxOpenerCharacters).trim()
+      : value.trim();
+
+  /// Extracts one title from a provider reply.
+  ///
+  /// Tolerant by design: a fenced or prefixed JSON object is read first, then
+  /// the first line of prose. A reply that opens a structured `"title"` object
+  /// without closing it is rejected outright — a truncated fragment must never
+  /// become a name — and a reply that reads like an answer, or that repeats one
+  /// of the prompt's own examples, is rejected too.
+  _TitleExtraction _extractTitle(String rawContent) {
+    final stripped = _stripReasoningAndMarkup(rawContent);
+    if (stripped.isEmpty) {
+      return const _TitleExtraction.reject(_TitleRejection.empty);
+    }
+
+    final structured = _structuredTitle(stripped);
+    if (structured.isStructured) {
+      if (structured.title == null) {
+        return const _TitleExtraction.reject(_TitleRejection.fragment);
+      }
+      return _validate(structured.title!);
+    }
+
+    final line = _firstProseLine(stripped);
+    if (line.isEmpty) {
+      return const _TitleExtraction.reject(_TitleRejection.empty);
+    }
+    if (_looksTruncatedStructured(line)) {
+      return const _TitleExtraction.reject(_TitleRejection.fragment);
+    }
+    return _validate(line);
+  }
+
+  _TitleExtraction _validate(String candidate) {
+    final cleaned = _cleanTitle(candidate);
+    if (cleaned.isEmpty) {
+      return const _TitleExtraction.reject(_TitleRejection.empty);
+    }
+    if (_wordCount(cleaned) > _maxTitleWords) {
+      return const _TitleExtraction.reject(_TitleRejection.answerShaped);
+    }
+    final normalized = _normalizeForComparison(cleaned);
+    for (final example in _promptExamples) {
+      if (normalized == _normalizeForComparison(example)) {
+        return const _TitleExtraction.reject(_TitleRejection.exampleEcho);
+      }
+    }
+    return _TitleExtraction.title(cleaned);
+  }
+
+  String _normalizeForComparison(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\w\u0600-\u06FF]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  int _wordCount(String value) => RegExp(r'\S+').allMatches(value).length;
+
+  /// Reads a JSON object that carries `title`.
+  ///
+  /// [_StructuredTitle.isStructured] is true when the reply looks like a
+  /// JSON-style reply at all; [title] is then the extracted title, or null when
+  /// the object could not be parsed (a fragment) or carried no title.
+  _StructuredTitle _structuredTitle(String content) {
+    final unfenced = content
+        .replaceAll(RegExp(r'```[a-zA-Z]*'), '')
+        .replaceAll('```', '')
+        .trim();
+    final start = unfenced.indexOf('{');
+    if (start < 0) {
+      return unfenced.contains('"title"')
+          ? const _StructuredTitle.structured(null)
+          : const _StructuredTitle.notStructured();
+    }
+    final object = _balancedJsonObject(unfenced, start);
+    if (object == null) {
+      // An unterminated object that was introducing a title is a fragment.
+      return unfenced.substring(start).contains('"title"')
+          ? const _StructuredTitle.structured(null)
+          : const _StructuredTitle.notStructured();
+    }
+    final decoded = _tryDecode(object);
+    if (decoded == null) {
+      return const _StructuredTitle.structured(null);
+    }
+    final title = decoded['title'];
+    if (title is! String || title.trim().isEmpty) {
+      return const _StructuredTitle.structured(null);
+    }
+    return _StructuredTitle.structured(title);
+  }
+
+  /// The first balanced `{...}` object starting at [start], respecting quoted
+  /// strings so a brace inside a title cannot unbalance it.
+  String? _balancedJsonObject(String value, int start) {
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var index = start; index < value.length; index++) {
+      final char = value[index];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (char == r'\') {
+          escaped = true;
+        } else if (char == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (char == '"') {
+        inString = true;
+      } else if (char == '{') {
+        depth++;
+      } else if (char == '}') {
+        depth--;
+        if (depth == 0) return value.substring(start, index + 1);
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _tryDecode(String value) {
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  /// The first line of prose in [value], with common labels removed.
+  String _firstProseLine(String value) {
+    for (final line in value.split('\n')) {
+      var candidate = line.trim();
+      if (candidate.isEmpty) continue;
+      candidate = candidate.replaceAll(RegExp(r'^[-*•]\s*'), '').trim();
+      candidate = candidate.replaceFirst(
+        RegExp(r'^(?:title|thread title)\s*[:\-—]\s*', caseSensitive: false),
+        '',
+      );
+      if (candidate.isEmpty) continue;
+      return candidate;
+    }
+    return '';
+  }
+
+  bool _looksTruncatedStructured(String value) {
+    final trimmed = value.trimLeft();
+    return trimmed.startsWith('{') || trimmed.startsWith('"title"');
+  }
+
+  /// Removes reasoning blocks and markup, keeping the reply itself.
+  String _stripReasoningAndMarkup(String rawContent) {
     var title = rawContent.replaceAll(
       RegExp(
         r'<(?:mm:)?(think|thinking|thought|reasoning)\b[^>]*>.*?</(?:mm:)?\1>',
@@ -259,11 +614,16 @@ class TitleService {
       ),
       '',
     );
+    title = title.replaceAll(RegExp(r'<[^>]*>'), '');
+    return title.trim();
+  }
 
-    // 2. Strip standard html tags
-    title = title.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+  /// Cleans one extracted title: quotes, prefix labels, spacing, trailing
+  /// punctuation, and the 80-character storage cap.
+  String _cleanTitle(String rawContent) {
+    var title = rawContent;
 
-    // 3. Strip quotes/punctuation first so that ^ anchor matches prefix labels inside quotes
+    // 1. Strip quotes/punctuation first so that ^ anchor matches prefix labels inside quotes
     title = title
         .replaceAll(
           RegExp(r'^[\u0022\u0027“‘”“‘’]+|[\u0022\u0027”’”“‘’]+$'),
@@ -271,7 +631,7 @@ class TitleService {
         )
         .trim();
 
-    // 4. Strip prefix labels like 'Title:', 'العنوان:', 'Thread Title:'
+    // 2. Strip prefix labels like 'Title:', 'العنوان:', 'Thread Title:'
     title = title
         .replaceAll(
           RegExp(
@@ -282,7 +642,7 @@ class TitleService {
         )
         .trim();
 
-    // 5. Normalize spaces and strip quotes/punctuation again
+    // 3. Normalize spaces and strip quotes/punctuation again
     title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
     title = title
         .replaceAll(
@@ -291,43 +651,28 @@ class TitleService {
         )
         .trim();
 
-    // 6. Trim trailing punctuation
+    // 4. Trim trailing punctuation
     title = title.replaceAll(RegExp(r'[ .،,؛;:：-]+$'), '').trim();
 
-    // Limit length to 80 chars
-    if (title.length > 80) {
-      title = title.substring(0, 80).trim();
+    if (title.length > _maxStoredTitleLength) {
+      title = title.substring(0, _maxStoredTitleLength).trim();
     }
     return title;
   }
 
-  String _generateFallbackTitle(String userMessage) {
-    final clean = userMessage.trim();
-    if (clean.isEmpty) return 'Chat';
-
-    final firstLine = clean.split('\n').first;
-    if (firstLine.length > 60) {
-      return '${firstLine.substring(0, 57).trim()}...';
-    }
-    return firstLine;
-  }
-
   /// Resolves the provider-bound route a title request must use.
   ///
-  /// The live session signature is authoritative when this process ran a turn
-  /// for the session. After a daemon restart no turn has run, so the route is
-  /// rebuilt from the session's own persisted provider instance and model;
-  /// [AgentRuntimeService.defaultAdapter] is never used, because a default
-  /// provider cannot serve another instance's model. Returns `null` when the
-  /// session's own route cannot be resolved, so the caller skips the request.
-  TitleRoute? _resolveSessionRoute(String sessionId, String? modelOverride) {
+  /// The session's persisted provider instance and model are authoritative:
+  /// they are what admission just wrote, and after a restart they are the only
+  /// record of the route. The live completed-turn signature is a fallback for a
+  /// row without one. [AgentRuntimeService.defaultAdapter] is never used,
+  /// because a default provider cannot serve another instance's model. Returns
+  /// `null` when the session's own route cannot be resolved, so the caller skips
+  /// the request and the title stays eligible.
+  TitleRoute? _resolveSessionRoute(String sessionId) {
     // When an explicit adapter was injected (tests), use it directly.
     if (_adapter != null) {
-      return (
-        adapter: _adapter,
-        modelOverride: modelOverride,
-        providerInstanceId: null,
-      );
+      return (adapter: _adapter, modelOverride: null, providerInstanceId: null);
     }
     if (!getIt.isRegistered<AgentRuntimeService>()) {
       _logger.warning(
@@ -338,8 +683,8 @@ class TitleService {
 
     final runtime = getIt<AgentRuntimeService>();
     final signature =
-        runtime.sessionSignature(sessionId) ??
-        _persistedSessionSignature(runtime, sessionId, modelOverride);
+        _persistedSessionSignature(runtime, sessionId) ??
+        runtime.sessionSignature(sessionId);
     if (signature == null) return null;
 
     try {
@@ -350,38 +695,25 @@ class TitleService {
       );
     } catch (error) {
       _logger.warning(
-        'Title route for session $sessionId could not be built: $error',
+        'Title route for session $sessionId could not be built: '
+        '${error.runtimeType}',
       );
       return null;
     }
   }
 
-  /// Rebuilds the signature of a session that has not run a turn in this
-  /// process from the provider instance and model it persisted.
+  /// Rebuilds the signature from the provider instance and model the session
+  /// persisted, so a route is available before this process has run a turn.
   RouteSignature? _persistedSessionSignature(
     AgentRuntimeService runtime,
     String sessionId,
-    String? modelOverride,
   ) {
     if (!getIt.isRegistered<SessionManager>()) return null;
     final session = getIt<SessionManager>().getSessionRecord(sessionId);
     final providerInstanceId = session?.providerId?.trim();
-    if (providerInstanceId == null || providerInstanceId.isEmpty) {
-      _logger.info(
-        'Session $sessionId has no persisted provider instance; skipping title.',
-      );
-      return null;
-    }
-    final explicitModel = modelOverride?.trim();
-    final modelId = explicitModel != null && explicitModel.isNotEmpty
-        ? explicitModel
-        : session?.model.trim();
-    if (modelId == null || modelId.isEmpty) {
-      _logger.info(
-        'Session $sessionId has no persisted model; skipping title.',
-      );
-      return null;
-    }
+    if (providerInstanceId == null || providerInstanceId.isEmpty) return null;
+    final modelId = session?.model.trim();
+    if (modelId == null || modelId.isEmpty) return null;
     try {
       return runtime.resolveSignature(
         providerId: providerInstanceId,
@@ -389,9 +721,30 @@ class TitleService {
       );
     } catch (error) {
       _logger.warning(
-        'Session $sessionId provider route is unavailable: $error',
+        'Session $sessionId provider route is unavailable: '
+        '${error.runtimeType}',
       );
       return null;
     }
   }
+}
+
+enum _TitleRejection { none, empty, fragment, answerShaped, exampleEcho }
+
+class _TitleExtraction {
+  const _TitleExtraction.title(this.title) : rejection = _TitleRejection.none;
+
+  const _TitleExtraction.reject(this.rejection) : title = null;
+
+  final String? title;
+  final _TitleRejection rejection;
+}
+
+class _StructuredTitle {
+  const _StructuredTitle.structured(this.title) : isStructured = true;
+
+  const _StructuredTitle.notStructured() : title = null, isStructured = false;
+
+  final String? title;
+  final bool isStructured;
 }
