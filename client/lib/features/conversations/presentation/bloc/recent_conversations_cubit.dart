@@ -191,9 +191,7 @@ class RecentConversationsCubit extends Cubit<RecentConversationsState> {
         entries.add(
           RecentConversation(
             session: session,
-            deviceId: device.id,
-            deviceName: device.name,
-            deviceOnline: device.isOnline,
+            device: device,
             registeredWorkspaceName:
                 registeredNames[session.workspaceId?.trim()],
           ),

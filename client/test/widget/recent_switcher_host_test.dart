@@ -4,10 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/recent_conversations_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_state_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_conversation_row.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_host.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_machine.dart';
@@ -29,6 +34,10 @@ class _TestSessionCubit extends SessionCubit {
     required super.conversationRepository,
     required super.conversationCacheRepository,
   });
+
+  void emitState(SessionState state) {
+    emit(state);
+  }
 }
 
 /// Registration is all this test needs: switching the active device asks the
@@ -485,6 +494,47 @@ void main() {
     expect(location(tester), '/home');
   });
 
+  testWidgets('the window renders the sidebar conversation-state vocabulary for a waiting session', (tester) async {
+    await pumpSwitcher(tester);
+
+    await tester.tap(find.byKey(const Key('open_switcher')));
+    await tester.pump();
+    expect(find.byKey(panelKey), findsOneWidget);
+    expect(highlighted(tester), 's2');
+
+    // The same widget the sidebar rows use, driven by the same cubit slice, so
+    // a question in the window is indistinguishable from a question in the list.
+    sessionCubit.emitState(
+      sessionCubit.state.copyWith(
+        attentionStates: {
+          device.id: {
+            's2': _attention(
+              's2',
+              SessionExecutionState.running,
+              request: _request('s2', toolName: 'system_ask_user'),
+            ),
+          },
+        },
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(of: find.byKey(panelKey), matching: find.byType(ConversationStateIndicator)),
+      findsWidgets,
+      reason: 'the window must use the shared indicator, not its own glyph',
+    );
+    expect(
+      find.descendant(of: find.byKey(panelKey), matching: find.byIcon(Icons.help_outline)),
+      findsOneWidget,
+      reason: 'a session waiting for the user must read as a question in the window',
+    );
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+  });
+
   testWidgets('Esc cancels the highlighted entry while the app still believes Ctrl is held', (tester) async {
     await pumpSwitcher(tester);
 
@@ -635,3 +685,35 @@ Future<void> sendLifecycle(WidgetTester tester, AppLifecycleState state) async {
   );
   await tester.pump();
 }
+
+SessionAttentionState _attention(
+  String sessionId,
+  SessionExecutionState state, {
+  DeviceSuspendedRequest? request,
+}) => SessionAttentionState(
+  sessionId: sessionId,
+  executionSnapshot: SessionExecutionSnapshot(
+    sessionId: sessionId,
+    state: state,
+    workItemId: state == SessionExecutionState.idle ? null : 'work-$sessionId',
+    requestId: state == SessionExecutionState.idle ? null : 'request-$sessionId',
+    revision: 1,
+    updatedAt: null,
+  ),
+  runtimeNotice: null,
+  pendingSuspendedRequest: request,
+);
+
+DeviceSuspendedRequest _request(String sessionId, {String toolName = 'shell'}) =>
+    DeviceSuspendedRequest(
+      requestId: 'permission-$sessionId',
+      sessionId: sessionId,
+      toolName: toolName,
+      permissionClass: 'workspace_write',
+      scope: 'workspace',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: const {},
+      tool: const {},
+    );

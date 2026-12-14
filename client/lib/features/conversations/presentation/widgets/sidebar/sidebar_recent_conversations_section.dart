@@ -91,7 +91,7 @@ class SidebarRecentConversationsSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final entry in items)
-              RecentConversationRow(
+              RecentConversationAttentionRow(
                 key: ValueKey(
                   'sidebar_recent_row:${entry.deviceId}:${entry.conversationId}',
                 ),

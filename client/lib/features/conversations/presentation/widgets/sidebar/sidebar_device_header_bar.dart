@@ -5,7 +5,8 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../../devices/domain/models/device_config.dart';
-import '../../../../devices/presentation/utils/device_ui_mapper.dart';
+import '../../../../devices/presentation/widgets/device_identity.dart';
+import '../../utils/text_utils.dart';
 
 /// Persistent device selector + settings affordance at the top of the sidebar.
 ///
@@ -142,25 +143,34 @@ class _DeviceDropdown extends StatelessWidget {
 
     final displayWidget = Row(
       children: [
-        if (activeDevice != null) ...[
-          activeDevice!.buildIcon(context, size: 16),
-          const SizedBox(width: 8),
-        ],
-        Expanded(
-          child: Text(
-            activeDevice?.name ?? 'No devices',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
+        if (activeDevice != null)
+          Expanded(
+            // The shared identity: glyph, name and reachability dot. The dot is
+            // painted for offline devices too, so "offline" is a colour here
+            // exactly as it is in the recent-conversation window.
+            child: DeviceIdentity(
+              device: activeDevice!,
+              nameStyle: TextStyle(
+                color: theme.colorScheme.onSurface,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+              nameDirection: TextUtils.getTextDirection(activeDevice!.name),
+              dotKey: const Key('sidebar_active_device_status_dot'),
+            ),
+          )
+        else
+          Expanded(
+            child: Text(
+              'No devices',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: theme.colorScheme.onSurface,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
-        ),
-        if (activeDevice != null && activeDevice!.isOnline) ...[
-          const SizedBox(width: 6),
-          _DeviceStatusDot(device: activeDevice!),
-        ],
         if (activeDevice?.isLocalReachable == true) ...[
           const SizedBox(width: 6),
           const _LocalBadge(),
@@ -225,12 +235,10 @@ class _DeviceDropdown extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  device.buildIcon(context, size: 16),
-                  const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      device.name,
-                      style: TextStyle(
+                    child: DeviceIdentity(
+                      device: device,
+                      nameStyle: TextStyle(
                         color: isSelected
                             ? theme.colorScheme.onSurface
                             : theme.colorScheme.onSurfaceVariant,
@@ -239,12 +247,9 @@ class _DeviceDropdown extends StatelessWidget {
                             ? FontWeight.w600
                             : FontWeight.w400,
                       ),
+                      nameDirection: TextUtils.getTextDirection(device.name),
                     ),
                   ),
-                  if (device.isOnline) ...[
-                    const SizedBox(width: 6),
-                    _DeviceStatusDot(device: device),
-                  ],
                   if (device.isLocalReachable) ...[
                     const SizedBox(width: 6),
                     const _LocalBadge(),
@@ -290,23 +295,6 @@ class _DeviceDropdown extends StatelessWidget {
           ),
         ];
       },
-    );
-  }
-}
-
-class _DeviceStatusDot extends StatelessWidget {
-  final DeviceConfig device;
-  const _DeviceStatusDot({required this.device});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 7,
-      height: 7,
-      decoration: BoxDecoration(
-        color: device.isOnline ? Colors.green : Colors.grey,
-        shape: BoxShape.circle,
-      ),
     );
   }
 }

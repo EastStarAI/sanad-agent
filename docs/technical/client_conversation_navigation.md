@@ -83,6 +83,38 @@ press — without consulting the modifier, because a desktop that grabs the chor
 Both surfaces are navigation-only; rename and delete remain in the workspace
 tree.
 
+**Row anatomy.** A recent-conversation row names the owning device with the same
+identity the sidebar header uses, never with a bare string: `DeviceIdentity`
+(`client/lib/features/devices/presentation/widgets/device_identity.dart`) renders
+the operating-system glyph the device reported, the device name, and a
+reachability dot that is green while the device is online and
+`Color(0xFF9E9E9E)` while it is offline. The sidebar header, its device menu, the
+conversation context line and the window's metadata line all render that one
+widget, so a device cannot look reachable in one surface and unreachable in
+another. The window uses a dense variant that only shrinks the glyph and the dot;
+the composition and the colours are the same code.
+
+The row's leading slot is the conversation-state vocabulary, not a static chat
+glyph. `ConversationStateIndicator`
+(`client/lib/features/conversations/presentation/widgets/conversation_state_indicator.dart`)
+maps `SessionAttentionState` through `conversationVisualStateOf` to exactly one
+visual: `running` is the 8 px activity dot (pulsing where
+`ActivityAnimationPolicy` allows continuous motion, static `0xFF22C55E`
+otherwise), `question` is `help_outline` in `primary`, `permission` is
+`pending_actions_outlined` in `tertiary`, `blocked` is `error_outline` in
+`error`, `waiting` is `schedule_outlined` in `tertiary`, `stopping` is
+`stop_circle_outlined` in `error`, `queued` is `queue_outlined` in `secondary`,
+and a normal session renders nothing. Sidebar rows and both recent-conversation
+surfaces read that widget at the same `16 px` slot and `14 px` icon, so the two
+lists cannot drift; the sidebar keeps its historical keys
+(`sidebar_session_busy_indicator`, `sidebar_busy_dot_static`,
+`sidebar_busy_dot_animated`) while the window uses `conversation_state_*`.
+
+`RecentConversationAttentionRow` is the binding both surfaces use: it selects
+`SessionState.attentionStateFor(deviceId, sessionId)` and passes the snapshot to
+the row, so neither surface decides which state to show and the window and the
+sidebar list always agree for the same session.
+
 **Workspace labels.** A workspace identity is never shown to a user. A session's `workspace_name` can
 arrive carrying the opaque id of a workspace the Agent knows only by key, and a
 Client-side workspace is synthesized for sessions whose workspace is not

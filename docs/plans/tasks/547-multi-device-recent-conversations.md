@@ -203,10 +203,12 @@ Tests:
 
 - `test/unit/recent_switcher_machine_test.dart` (9 cases) — tap/hold/second-press, wrap both directions, release commit, lost release, escape, enter, single-item guard.
 - `test/unit/recent_conversations_cubit_test.dart` (5 cases) — merge/order/dedupe, offline cache fallback with no query, one failing device keeps the others, stale generation rejected, loading→ready.
-- `test/widget/sidebar_view_mode_test.dart` (5 widget cases + persistence) — tree mode, flat mode with workspace metadata and exactly-once rendering, restore, an unresolved workspace never showing its identifier, remembered preference.
-- `test/widget/recent_switcher_host_test.dart` (16 cases) — quick tap, hold, second press, chord mapping, `Enter`, `Esc` (open, pending press, and with no modifier), cross-device commit, both responsive presentations, the three lost-release guards, and the unresolved-workspace row label.
+- `test/widget/sidebar_view_mode_test.dart` (6 widget cases + persistence) — tree mode, flat mode with workspace metadata and exactly-once rendering, the flat list showing the live conversation state, restore, an unresolved workspace never showing its identifier, remembered preference.
+- `test/widget/recent_switcher_host_test.dart` (17 cases) — quick tap, hold, second press, chord mapping, `Enter`, `Esc` (open, pending press, and with no modifier), cross-device commit, both responsive presentations, the three lost-release guards, the unresolved-workspace row label, and the window rendering the sidebar's question vocabulary.
 - `test/unit/workspace_display_name_test.dart` (17 cases) — identity shapes, folder fallback, `exec_root` labels, registered-name precedence, and ingestion through `Session.fromJson` / `withOwnedSessionUpdate`.
 - `test/widget/device_workspace_sidebar_structure_test.dart` — heading assertions updated for the two `Workspaces` labels and the renamed `No workspace` group.
+- `test/unit/conversation_state_indicator_test.dart` (4 cases) — the one state mapping (question vs permission, every execution state) and the architecture guard that the state icons live only in the shared indicator and the device identity is reused, never rebuilt.
+- `test/widget/recent_conversation_row_test.dart` (8 cases) — macOS and Windows glyphs, the device name, the green online dot, the grey offline dot with an unopenable row, and every state visual (question, permission, running, blocked, waiting, stopping, queued, normal) at the sidebar size.
 
 Verification evidence:
 
@@ -233,6 +235,27 @@ Live-verification fixes (2026-12-14, second round):
   open window or a pending press without consulting the modifier. Before/after: with the old
   constant the bounded-timeout test fails on `Duration(0:00:10)` and the pending-press `Esc` test
   finds the revealed window.
+
+Presentation unification (2026-12-14, third round):
+
+- **Device identity.** The window named the owning device as a bare string. One widget,
+  `DeviceIdentity` (`client/lib/features/devices/presentation/widgets/device_identity.dart`), now
+  renders the operating-system glyph, the name and the reachability dot (green online,
+  `0xFF9E9E9E` offline), and the sidebar header, its device menu, the conversation context line and
+  the window's metadata line all use it. The dot is now painted for offline devices as well — the
+  deliberate behaviour change that makes "offline" a colour on every surface instead of only an
+  absent action. `RecentConversation` carries the owning `DeviceConfig` (its id, name and
+  reachability are projections), so the glyph follows the platform metadata instead of a guess.
+- **Conversation state.** The window's static chat glyph is gone. `ConversationStateIndicator`
+  (`client/lib/features/conversations/presentation/widgets/conversation_state_indicator.dart`)
+  holds `ConversationVisualState`, `conversationVisualStateOf` and the busy dot, and both the
+  sidebar rows and the window read it at a `16 px` slot with a `14 px` icon. The sidebar keeps
+  `sidebar_session_busy_indicator`, `sidebar_busy_dot_static` and `sidebar_busy_dot_animated`; the
+  window uses `conversation_state_*`. `RecentConversationAttentionRow` binds a row to
+  `SessionState.attentionStateFor` and is used by both surfaces, so neither decides the state.
+- Tests: mapping + architecture guard (4), row identity and every state (8), one window case, one
+  flat list case. The architecture guard fails if either consumer reintroduces a state icon or a
+  `buildIcon` call.
 
 Notes:
 

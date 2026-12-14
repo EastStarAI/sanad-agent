@@ -100,7 +100,7 @@ class RecentSwitcherOverlay extends StatelessWidget {
                                 itemCount: items.length,
                                 itemBuilder: (context, index) {
                                   final entry = items[index];
-                                  return RecentConversationRow(
+                                  return RecentConversationAttentionRow(
                                     key: ValueKey(
                                       'recent_conversation_row:${entry.deviceId}:${entry.conversationId}',
                                     ),

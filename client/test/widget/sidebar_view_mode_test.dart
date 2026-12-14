@@ -2,10 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_state_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/device_workspace_sidebar.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -26,6 +31,10 @@ class _TestSessionCubit extends SessionCubit {
     required super.conversationRepository,
     required super.conversationCacheRepository,
   });
+
+  void emitState(SessionState state) {
+    emit(state);
+  }
 }
 
 /// The two list shapes are peer groupings of one conversation set.
@@ -167,6 +176,36 @@ void main() {
     expect(find.text('No workspace'), findsNothing);
   });
 
+  testWidgets('the all-conversations list shows the live conversation state, not just a title', (tester) async {
+    await pumpSidebar(tester);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('sidebar_view_mode_all')));
+    await tester.pumpAndSettle();
+
+    sessionCubit.emitState(
+      sessionCubit.state.copyWith(
+        attentionStates: {
+          device.id: {
+            's-scoped': _attention('s-scoped', request: _request('s-scoped', toolName: 'system_ask_user')),
+          },
+        },
+      ),
+    );
+    // The list rebuilds through its own animation column, so let the frame
+    // that carries the new attention land before asserting.
+    await tester.pump();
+    await tester.pump();
+
+    // The flat list binds its rows to the same attention slice as the window,
+    // so the same question renders here without a second implementation.
+    expect(
+      find.descendant(of: find.byKey(const Key('sidebar_recent_list')), matching: find.byType(ConversationStateIndicator)),
+      findsNWidgets(2),
+    );
+    expect(find.byIcon(Icons.help_outline), findsOneWidget);
+  });
+
   testWidgets('switching back restores the workspace tree unchanged', (tester) async {
     await pumpSidebar(tester);
     await tester.pumpAndSettle();
@@ -229,3 +268,30 @@ void main() {
     expect(preferences.sidebarViewMode, SidebarViewMode.allConversations);
   });
 }
+
+SessionAttentionState _attention(String sessionId, {DeviceSuspendedRequest? request}) => SessionAttentionState(
+  sessionId: sessionId,
+  executionSnapshot: SessionExecutionSnapshot(
+    sessionId: sessionId,
+    state: SessionExecutionState.running,
+    workItemId: 'work-$sessionId',
+    requestId: 'request-$sessionId',
+    revision: 1,
+    updatedAt: null,
+  ),
+  runtimeNotice: null,
+  pendingSuspendedRequest: request,
+);
+
+DeviceSuspendedRequest _request(String sessionId, {String toolName = 'shell'}) => DeviceSuspendedRequest(
+  requestId: 'permission-$sessionId',
+  sessionId: sessionId,
+  toolName: toolName,
+  permissionClass: 'workspace_write',
+  scope: 'workspace',
+  workspaceId: null,
+  workspaceName: null,
+  workspacePath: null,
+  toolInput: const {},
+  tool: const {},
+);

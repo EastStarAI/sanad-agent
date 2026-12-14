@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+
 import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
 
 import 'session.dart';
@@ -13,15 +15,14 @@ import 'session.dart';
 class RecentConversation extends Equatable {
   final Session session;
 
-  /// The device that owns [session]. A session may carry a `deviceId` of its
-  /// own; callers must pass the device the answer actually came from.
-  final String deviceId;
-
-  final String deviceName;
-
-  /// Whether the owning device is reachable right now. An offline conversation
-  /// stays visible from cache but cannot be opened.
-  final bool deviceOnline;
+  /// The device that owns [session], with the platform metadata the identity
+  /// glyph needs. A session may carry a `deviceId` of its own; callers must
+  /// pass the device the answer actually came from.
+  ///
+  /// The device is the single source of the owning device's id, name and
+  /// reachability; [deviceId], [deviceName] and [deviceOnline] are its
+  /// projections, never separately supplied copies.
+  final DeviceConfig device;
 
   /// The inventory name of the owning workspace, when the caller has the
   /// device's workspace list. It outranks everything the session reports.
@@ -29,11 +30,17 @@ class RecentConversation extends Equatable {
 
   const RecentConversation({
     required this.session,
-    required this.deviceId,
-    required this.deviceName,
-    required this.deviceOnline,
+    required this.device,
     this.registeredWorkspaceName,
   });
+
+  String get deviceId => device.id;
+
+  String get deviceName => device.name;
+
+  /// Whether the owning device is reachable right now. An offline conversation
+  /// stays visible from cache but cannot be opened.
+  bool get deviceOnline => device.isOnline;
 
   String get conversationId => session.id;
 
@@ -52,11 +59,5 @@ class RecentConversation extends Equatable {
       '';
 
   @override
-  List<Object?> get props => [
-    session,
-    deviceId,
-    deviceName,
-    deviceOnline,
-    registeredWorkspaceName,
-  ];
+  List<Object?> get props => [session, device, registeredWorkspaceName];
 }

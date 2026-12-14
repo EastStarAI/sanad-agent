@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -19,17 +18,7 @@ import '../../../domain/models/session_attention_state.dart';
 import '../../bloc/session_cubit.dart';
 import '../../bloc/session_state.dart';
 import '../../utils/text_utils.dart';
-
-enum _RowVisualState {
-  permission,
-  question,
-  blocked,
-  waiting,
-  stopping,
-  running,
-  queued,
-  normal,
-}
+import '../conversation_state_indicator.dart';
 
 /// A single conversation row in the sidebar (Plan 32c Gate C0).
 ///
@@ -84,59 +73,17 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
         final attention = _attention(state);
         final theme = Theme.of(context);
 
-        final visualState = _getVisualState(attention);
         final displayTitle = widget.session.title.replaceAll(RegExp(r'\n'), ' ');
         final titleDirection = TextUtils.getTextDirection(displayTitle);
 
-        final leadingWidth = 16.0;
-        final leadingSize = 14.0;
-
-        final leadingWidget = switch (visualState) {
-          _RowVisualState.running => const SizedBox(
-            key: Key('sidebar_session_busy_indicator'),
-            width: 8,
-            height: 8,
-            child: _BusyDot(),
-          ),
-          _RowVisualState.question => Icon(
-            Icons.help_outline,
-            color: theme.colorScheme.primary,
-            size: leadingSize,
-          ),
-          _RowVisualState.permission => Icon(
-            Icons.pending_actions_outlined,
-            color: theme.colorScheme.tertiary,
-            size: leadingSize,
-          ),
-          _RowVisualState.blocked => Icon(
-            Icons.error_outline,
-            color: theme.colorScheme.error,
-            size: leadingSize,
-          ),
-          _RowVisualState.waiting => Icon(
-            Icons.schedule_outlined,
-            color: theme.colorScheme.tertiary,
-            size: leadingSize,
-          ),
-          _RowVisualState.stopping => Icon(
-            Icons.stop_circle_outlined,
-            color: theme.colorScheme.error,
-            size: leadingSize,
-          ),
-          _RowVisualState.queued => Icon(
-            Icons.queue_outlined,
-            color: theme.colorScheme.secondary,
-            size: leadingSize,
-          ),
-          _RowVisualState.normal => const SizedBox.shrink(),
-        };
-
-        final leadingContainer = SizedBox(
-          width: leadingWidth,
-          height: leadingWidth,
-          child: Center(
-            child: leadingWidget,
-          ),
+        // One vocabulary for both this row and the cross-device window: the
+        // indicator owns the icons, colours, sizes and the busy dot, and this
+        // row keeps its historical keys.
+        final leadingContainer = ConversationStateIndicator(
+          attention: attention,
+          runningKey: const Key('sidebar_session_busy_indicator'),
+          staticDotKey: const Key('sidebar_busy_dot_static'),
+          animatedDotKey: const Key('sidebar_busy_dot_animated'),
         );
 
         return MouseRegion(
@@ -161,7 +108,7 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
                 label: 'Conversation ${widget.session.title}',
                 child: ListTile(
                   dense: true,
-                  minLeadingWidth: leadingWidth,
+                  minLeadingWidth: ConversationStateIndicator.defaultSlotSize,
                   contentPadding: const EdgeInsets.only(
                     left: 8,
                     right: 0,
@@ -231,21 +178,6 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
   bool _isSelected(SessionState state) =>
       state.selectedSession?.id == widget.session.id && state.selectedSession?.deviceId == widget.device.id;
   SessionAttentionState? _attention(SessionState state) => state.attentionStateFor(widget.device.id, widget.session.id);
-
-  _RowVisualState _getVisualState(SessionAttentionState? attention) {
-    return switch (attention?.visualState) {
-      SessionAttentionVisualState.userQuestionOrPermission =>
-        attention?.pendingSuspendedRequest?.toolName == 'system_ask_user'
-            ? _RowVisualState.question
-            : _RowVisualState.permission,
-      SessionAttentionVisualState.blockedOrFatal => _RowVisualState.blocked,
-      SessionAttentionVisualState.waiting => _RowVisualState.waiting,
-      SessionAttentionVisualState.stopping => _RowVisualState.stopping,
-      SessionAttentionVisualState.runningOrResuming => _RowVisualState.running,
-      SessionAttentionVisualState.queued => _RowVisualState.queued,
-      SessionAttentionVisualState.normal || null => _RowVisualState.normal,
-    };
-  }
 }
 
 /// Compact relative time localized via the shared app locale snapshot.
@@ -768,65 +700,6 @@ class _AnimatedListDiffColumnState extends State<AnimatedListDiffColumn> with Ti
     for (final controller in controllersToStart) {
       unawaited(controller.forward());
     }
-  }
-}
-
-class _BusyDot extends StatefulWidget {
-  const _BusyDot();
-  @override
-  State<_BusyDot> createState() => _BusyDotState();
-}
-
-class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-  @override
-  void initState() {
-    super.initState();
-    if (ActivityAnimationPolicy.allowContinuousActivityAnimation) {
-      _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
-      unawaited(_controller!.repeat(reverse: true));
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation || _controller == null) {
-      return Container(
-        key: const Key('sidebar_busy_dot_static'),
-        width: 8,
-        height: 8,
-        decoration: const BoxDecoration(
-          color: Color(0xFF22C55E),
-          shape: BoxShape.circle,
-        ),
-      );
-    }
-
-    return FadeTransition(
-      key: const Key('sidebar_busy_dot_animated'),
-      opacity: _controller!,
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primary,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
-              blurRadius: 4,
-              spreadRadius: 1,
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
