@@ -539,7 +539,7 @@ class WorkspaceMcpCoordinator {
           .map(
             (tool) => {
               'name': tool.name,
-              'description': tool.description,
+              'description': tool.description ?? '',
               'input_schema': Map<String, dynamic>.from(tool.inputSchema),
             },
           )

@@ -112,7 +112,7 @@ class McpRuntimeManager {
             LocalToolSpec(
               name: 'mcp__${server.name}__${tool.name}',
               displayName: tool.name,
-              description: tool.description,
+              description: tool.description ?? '',
               inputSchema: Map<String, dynamic>.from(tool.inputSchema),
               source: {
                 'type': 'mcp_server',
@@ -406,10 +406,14 @@ class McpRuntimeManager {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
   }) async {
+    // The 2.x handshake is preserved on purpose: the 3.x `server/discover` era
+    // probe would send a request before `initialize` and wait for an answer
+    // (up to 5s here) on every connection, including servers that only answer
+    // after `initialize`. Adopting the probe is a separate, observable change.
     final clientConfig = McpClient.simpleConfig(
       name: 'Sanad Agent',
       version: '1.0.0',
-    );
+    ).copyWith(era: ProtocolEra.legacy);
 
     _lastConnectedTransport = null;
     if (config.transport == McpTransportType.stdio) {
@@ -417,25 +421,24 @@ class McpRuntimeManager {
         return (client: null, error: 'STDIO server missing command.');
       }
       try {
+        // Built once: a retry attempt must start a fresh process, and
+        // `connectWithRetry` closes the transport of every failed attempt
+        // before asking for the next one.
+        final environment = await buildSafeEnvironment(
+          resolvedEnvironment ?? _settingsStore.resolveEnvironment(config),
+        );
         final result = await Results.catchingAsync(() async {
-          final transport = await StrictStdioClientTransport.start(
-            command: config.command!,
-            arguments: _settingsStore.resolveArguments(config),
-            environment: await buildSafeEnvironment(
-              resolvedEnvironment ?? _settingsStore.resolveEnvironment(config),
-            ),
-          );
           final client = McpClient.createClient(clientConfig);
-          try {
-            await client.connectWithRetry(
-              transport,
-              maxRetries: clientConfig.maxRetries,
-              delay: clientConfig.retryDelay,
-            );
-          } catch (_) {
-            transport.close();
-            rethrow;
-          }
+          await client.connectWithRetry(
+            () => StrictStdioClientTransport.start(
+              command: config.command!,
+              arguments: _settingsStore.resolveArguments(config),
+              environment: environment,
+            ),
+            maxRetries: clientConfig.maxRetries,
+            delay: clientConfig.retryDelay,
+            era: clientConfig.era,
+          );
           return client;
         }).timeout(const Duration(seconds: 20));
         final connection = result.fold<({dynamic client, String? error})>((

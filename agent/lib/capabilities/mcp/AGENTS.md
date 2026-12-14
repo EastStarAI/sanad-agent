@@ -16,6 +16,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 ## Runtime Manager
 - Own discovery and execution for enabled stdio, SSE, and streamable-HTTP servers.
 - Start STDIO servers only through `StrictStdioClientTransport` (`includeParentEnvironment: false`) with the allowlisted environment; never use `StdioClientTransport.create`, which merges the daemon environment.
+- Every managed connection speaks the `initialize` handshake: clients are built with `mcp_client`'s `ProtocolEra.legacy`, so no `server/discover` probe precedes it and connect latency stays what it was. A transport is created per attempt (`connectWithRetry` takes a factory and closes the transport of a failed attempt); never hand a retry loop one pre-built transport.
 - Maintain persistent managed sessions rather than spawning and closing a server for each turn.
 - Cache tool specifications by a fast fingerprint of merged effective configuration.
 - Invalidate cache and rebuild connections when effective configuration changes.
@@ -25,7 +26,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 
 ## Tool Catalog
 - Namespace MCP tools to avoid collision with built-ins and other servers.
-- Preserve MCP source/owner metadata in `LocalToolSpec`.
+- Preserve MCP source/owner metadata in `LocalToolSpec`. A tool a server leaves undescribed reaches the catalog and inspection payloads with an empty description, never a missing one.
 - Rebuild workspace-sensitive MCP tools per turn through `LocalRuntimeCatalog`.
 - Inspection/testing queries must not mutate saved configuration unless an explicit mutation succeeds.
 - OAuth discovery, PKCE, registration, callback listeners, token exchange, cancellation, expiry, and refresh credentials are daemon-owned; client-visible flow snapshots contain no token material.
