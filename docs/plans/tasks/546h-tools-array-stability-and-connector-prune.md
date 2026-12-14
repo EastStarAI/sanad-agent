@@ -106,10 +106,12 @@ moved. No name, description, or JSON schema changed; only the recorded order did
 ### 4. Verification
 
 - `cd agent && fvm dart analyze` — clean, no issues.
-- `fvm dart test test/capabilities` — 556 passed, 3 skipped (the pre-existing skips).
-- New: `agent/test/capabilities/tool_payload_order_test.dart` (6 tests: shuffled registration is
-  byte-identical, a late tool lands in sorted position, bridges stay last when registered first,
-  specs repeat the tool order, a deferred connector never enters the array, non-bridge names sorted
+- `fvm dart test test/capabilities` — 557 passed, 3 skipped (the pre-existing skips; 556 at
+  delivery, plus one ordering test from the review repair below).
+- New: `agent/test/capabilities/tool_payload_order_test.dart` (7 tests: shuffled registration is
+  byte-identical, a deferred connector registers before or after the bridges with byte-identical
+  output, a late tool lands in sorted position, bridges stay last when registered first, specs
+  repeat the tool order, a deferred connector never enters the array, non-bridge names sorted
   with reserved names following) and `agent/test/capabilities/connector_tool_prune_test.dart` (7
   tests: withdrawn connector leaves the listing, search, describe, and call while staying
   registered; a live connector keeps its tools; a plugin is never withdrawn; an unscoped registry
@@ -141,7 +143,19 @@ moved. No name, description, or JSON schema changed; only the recorded order did
   set under any assembly order — and the payload-size tests confirm no tool joined or left the
   array.
 
-### 6. Open item
+### 6. Review repair — 2026-12-14
+
+The independent review found one gap in the ordering guarantee: `ToolSearchTool` cached its spec at
+registration, so a turn whose bridges registered before its connectors froze an empty deferred
+listing into `tool_search` and was not byte-identical to the same tool set registered connectors
+first. The repair removes that snapshot: `ToolSearchTool.toolSpec` projects the listing from the
+current deferred set, and `ToolsRegistry.payloadSpecs` / `getSpec` resolve the spec from the live
+tool rather than a registration snapshot. A deferred connector still never enters the payload as a
+schema; only the listing in `tool_search` names it. The added ordering test pins byte-identical
+output for both assembly orders, the snapshot and payload suites stay unchanged, and the owning
+docs now state the listing is projected on read. No payload-size measurement moved.
+
+### 7. Open item
 
 `graphify update .` was not run: the `graphify` CLI is not installed in this environment and this
 worktree has no `graphify-out/` graph. Same open item Task 546b recorded.

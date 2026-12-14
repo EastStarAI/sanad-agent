@@ -124,9 +124,9 @@ catalog is name sorted, so identical input always produces byte-identical output
 The model is told what exists before it searches. `tool_search`'s description
 carries a listing of the deferred tools — name sorted, bounded at forty entries
 and 1,200 characters with one `+N more` marker — so a deferred tool is never
-undiscoverable while the payload stays bounded. The listing is read when the
-bridge registers, after the turn's connector specs, so it names exactly what
-that turn withheld.
+undiscoverable while the payload stays bounded. The listing is projected from
+the registry's current deferred set whenever the bridge spec is read, so it names
+exactly what that turn withheld regardless of when its bridge registered.
 
 A connector that is removed or disabled stops naming its tools on the next turn.
 The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
@@ -139,9 +139,11 @@ never withdrawn because no runtime manager owns it.
 
 The payload array has one order, and the projection owns it rather than
 registration: `payloadTools` returns names ascending with the three bridges
-closing the array, so the same tool set transmits the same bytes after a restart,
-after a shuffled assembly order, and after a connector joins the session. That is
-what keeps a provider's cached request prefix valid across those events.
+closing the array, and the deferred listing in `tool_search` is derived from the
+current deferred set rather than a registration snapshot. The same tool set
+therefore transmits the same bytes after a restart, after a shuffled assembly
+order, and after a connector joins the session. That is what keeps a provider's
+cached request prefix valid across those events.
 
 A model that emits a deferred tool's own name is routed through `tool_call`
 instead of failing lookup: the executor resolves every call through the registry

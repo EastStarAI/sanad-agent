@@ -217,11 +217,16 @@ class ToolsRegistry {
 
   /// The model-facing specifications, one per [payloadTools] entry, in the same
   /// order [payloadTools] returns.
+  ///
+  /// Each spec is resolved from its tool at projection time rather than read
+  /// from a registration snapshot, so a tool whose spec derives from registry
+  /// state — the deferred listing in `tool_search` — stays byte-consistent with
+  /// the tool projection no matter when its bridges registered.
   List<LocalToolSpec> get payloadSpecs {
-    final entries = _payloadEntries(_specs)
+    final entries = _payloadEntries(_tools)
       ..sort((left, right) => _comparePayloadOrder(left.key, right.key));
     return List<LocalToolSpec>.unmodifiable([
-      for (final entry in entries) entry.value,
+      for (final entry in entries) _resolveSpec(entry.value),
     ]);
   }
 
@@ -280,12 +285,16 @@ class ToolsRegistry {
   ///
   /// A group-blocked name and a connector tool its runtime no longer offers
   /// are both absent, so `tool_describe`, `tool_call`, and every other reader
-  /// answer from one truth instead of from raw registration.
+  /// answer from one truth instead of from raw registration. The spec is
+  /// resolved from the current tool so a state-derived spec (the `tool_search`
+  /// deferred listing) always names the set the registry currently withholds.
   LocalToolSpec? getSpec(String name) {
     final canonicalName = _aliases[name] ?? name;
     if (isToolBlocked(canonicalName)) return null;
     if (!_isOfferedThisTurn(canonicalName)) return null;
-    return _specs[canonicalName];
+    final tool = _tools[canonicalName];
+    if (tool == null) return null;
+    return _resolveSpec(tool);
   }
 
   /// Resolves one model-emitted tool call to the tool that executes it.

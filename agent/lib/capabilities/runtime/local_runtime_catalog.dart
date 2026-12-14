@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -111,7 +112,17 @@ class LocalRuntimeCatalog {
     // decision so a name that reaches the executor anyway is rejected there.
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
+<<<<<<< HEAD
     bool allowed(BaseTool tool) => toolGroupPolicy.allows(registry.specFor(tool));
+=======
+    // The discovery bridges are exempt from the group filter because they carry
+    // no core group; their `tool_search` spec projects the deferred set on read,
+    // so evaluating it here would simply rebuild the listing for a filter that
+    // always admits them.
+    bool allowed(BaseTool tool) =>
+        tool is DiscoveryBridge ||
+        toolGroupPolicy.allows(registry.specFor(tool));
+>>>>>>> ae5802b8 (546h: project deferred listing on read for order stability)
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&

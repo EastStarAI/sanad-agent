@@ -80,7 +80,9 @@ earlier turn is still reachable through the registry:
 1. **Catalog.** `LocalRuntimeCatalog.buildTools` reads the workspace policy once per
    turn, applies it to the registry, and returns only the allowed tools. Host
    discovery is decided from the filtered set, so a switched-off shell never grants a
-   host-`PATH` tool.
+   host-`PATH` tool. The three deferred-tool discovery bridges are exempt from that
+   filter: they carry the ungrouped `tool_discovery` category, so no group switch
+   narrows them.
 2. **Registry and executor.** `ToolsRegistry` filters `allTools`, `allSpecs`, `getTool`,
    `getSpec`, and the searchable catalog, which is what the model-facing payload is
    built from. `ToolExecutionCoordinator` rejects a call to a blocked name with a
