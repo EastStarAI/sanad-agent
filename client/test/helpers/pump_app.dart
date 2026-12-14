@@ -8,7 +8,9 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/recent_conversations_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/sidebar_view_mode_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
@@ -27,6 +29,8 @@ Future<void> pumpTestApp(
   DeviceCubit? agentCubit,
   SessionCubit? sessionCubit,
   SessionSidebarCubit? sessionSidebarCubit,
+  SidebarViewModeCubit? sidebarViewModeCubit,
+  RecentConversationsCubit? recentConversationsCubit,
   SessionMessagesCubit? sessionMessagesCubit,
   ConversationInputCubit? conversationInputCubit,
   DeviceCapabilitiesStore? capabilities,
@@ -70,6 +74,17 @@ Future<void> pumpTestApp(
       ),
     if (sessionCubit != null) BlocProvider<SessionCubit>.value(value: sessionCubit),
     if (sessionSidebarCubit != null) BlocProvider<SessionSidebarCubit>.value(value: sessionSidebarCubit),
+    BlocProvider<SidebarViewModeCubit>.value(value: sidebarViewModeCubit ?? SidebarViewModeCubit()),
+    if (recentConversationsCubit != null)
+      BlocProvider<RecentConversationsCubit>.value(value: recentConversationsCubit)
+    else if (agentCubit != null && conversationRepository != null && conversationCacheRepository != null)
+      BlocProvider<RecentConversationsCubit>(
+        create: (_) => RecentConversationsCubit(
+          repository: conversationRepository,
+          cacheRepository: conversationCacheRepository,
+          deviceCubit: agentCubit,
+        ),
+      ),
     if (sessionMessagesCubit != null) BlocProvider<SessionMessagesCubit>.value(value: sessionMessagesCubit),
     if (conversationInputCubit != null)
       BlocProvider<ConversationInputCubit>.value(value: conversationInputCubit)

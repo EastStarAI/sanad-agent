@@ -1,11 +1,12 @@
 ---
 title: "Task 547 — Recent Conversations Across Devices and Sidebar View Modes"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/547"
-status: planned
-current_gate: G0
-remaining_estimate: 100%
+status: in_progress
+current_gate: G4 (live verification pending)
+remaining_estimate: 15%
 reference_grounding: "required"
 evidence_id: "E547"
+packet_fingerprint: "sha256:8f1034e285dd2fbb0591c999afdd9ea87c8f74aba2b2252ef369438d0fbb62fe"
 ---
 
 # Task 547 — Recent Conversations Across Devices and Sidebar View Modes
@@ -62,66 +63,66 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
 
 ### G0 — Discovery and evidence
 
-- [ ] Confirm the client-side aggregation point (`SessionSectionCache.sessionsForDevice`), the
+- [x] Confirm the client-side aggregation point (`SessionSectionCache.sessionsForDevice`), the
       six-item per-section page size that makes the sidebar cache insufficient for a 20-item list,
       and the exact `Session` fields available for the row (title, device, workspace, last message).
-- [ ] Confirm no existing `Tab`/`Ctrl+Tab` binding, and that `workspace_shortcut_handler.dart` is the
+- [x] Confirm no existing `Tab`/`Ctrl+Tab` binding, and that `workspace_shortcut_handler.dart` is the
       single owner for the new chords.
-- [ ] Confirm the sidebar section order (`Schedules` → new mode switch → `Workspaces`) and that the
+- [x] Confirm the sidebar section order (`Schedules` → new mode switch → `Workspaces`) and that the
       list body is a `CustomScrollView` whose scroll offsets must be kept per mode.
-- [ ] Author the `E547` reference-grounding packet and record its fingerprint in the task frontmatter.
-- [ ] Record that the refresh bugs #542 and #510 are not made worse by the new mode.
+- [x] Author the `E547` reference-grounding packet and record its fingerprint in the task frontmatter.
+- [x] Record that the refresh bugs #542 and #510 are not made worse by the new mode.
 
 ### G1 — Aggregate list and cubit
 
-- [ ] Add the per-device recent-conversations fetch (limit 10) with a monotonic request token so an
+- [x] Add the per-device recent-conversations fetch (limit 10) with a monotonic request token so an
       older answer can never overwrite a newer one.
-- [ ] Merge and deduplicate by session id, sorted by the shared recency comparator; offline devices
+- [x] Merge and deduplicate by session id, sorted by the shared recency comparator; offline devices
       fall back to cached sessions.
-- [ ] Add a dedicated cubit and state (initial, loading, partial, error, retry) in a new file; do not
+- [x] Add a dedicated cubit and state (initial, loading, partial, error, retry) in a new file; do not
       grow `session_cubit.dart`, which is ratcheted at 1216 lines.
-- [ ] Unit coverage: merge/dedupe/order, offline contribution, one failing device leaving the others
+- [x] Unit coverage: merge/dedupe/order, offline contribution, one failing device leaving the others
       intact, stale response rejection.
 
 ### G2 — All-devices switcher window
 
-- [ ] Overlay presentation: dialog on desktop, full-height bottom sheet on compact layouts, reusing
+- [x] Overlay presentation: dialog on desktop, full-height bottom sheet on compact layouts, reusing
       the conversation-search pattern.
-- [ ] Row: title, device name, workspace name under it, running/attention marker, and a disabled
+- [x] Row: title, device name, workspace name under it, running/attention marker, and a disabled
       state with a reason for devices that are offline.
-- [ ] Keyboard: `Ctrl+Tab` / `Ctrl+Shift+Tab` with tap-jump, hold-to-reveal at 220 ms, commit on
+- [x] Keyboard: `Ctrl+Tab` / `Ctrl+Shift+Tab` with tap-jump, hold-to-reveal at 220 ms, commit on
       Ctrl release, `Enter` commit, `Esc` cancel; `includeRepeats: false`; `Tab` intercepted before
       focus traversal while the overlay is open.
-- [ ] Cross-device open: switch active device, select the session, route to it; never leave the
+- [x] Cross-device open: switch active device, select the session, route to it; never leave the
       route and the presented conversation describing different devices.
-- [ ] Widget coverage: overlay open/cycle/commit, chord mapping, missing key-up recovery.
+- [x] Widget coverage: overlay open/cycle/commit, chord mapping, missing key-up recovery.
 
 ### G3 — Sidebar view modes
 
-- [ ] `Recent` control beside the device selector; mode switch `Workspaces` ⟷ `All conversations`
+- [x] `Recent` control beside the device selector; mode switch `Workspaces` ⟷ `All conversations`
       pinned outside the scrolling list.
-- [ ] Rename the unscoped section to `No workspace` and keep the string key ownership in
+- [x] Rename the unscoped section to `No workspace` and keep the string key ownership in
       `app_en.arb` / `app_ar.arb`.
-- [ ] Persist the selected mode as an app-level sidebar preference and restore it at startup; keep a
+- [x] Persist the selected mode as an app-level sidebar preference and restore it at startup; keep a
       separate scroll offset per mode.
-- [ ] Flat mode rows carry the workspace name under the title and keep the existing row keys used by
+- [x] Flat mode rows carry the workspace name under the title and keep the existing row keys used by
       tests and automation.
-- [ ] Coverage: mode switch, persistence, row composition, and no conversation rendered twice inside
+- [x] Coverage: mode switch, persistence, row composition, and no conversation rendered twice inside
       either mode.
 
 ### G4 — Verification
 
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] Focused unit/widget tests for G1–G3, and the full client fast suite if the sidebar or shortcut
+- [x] `fvm flutter analyze` clean in `client/`.
+- [x] Focused unit/widget tests for G1–G3, and the full client fast suite if the sidebar or shortcut
       surface proves broad.
 - [ ] Live UI gate per `sanad-client-tester`: launch the driver-enabled runtime for this worktree,
       require `sanad-dev status` to prove the worktree badge, then snapshot → tap the `Recent`
       control by key → verify both modes render and rows show workspace and device names →
       `Ctrl+Tab` cycle with auto-repeat suppressed → release commits and routes → confirm an offline
       device row is visible and not openable; capture screenshots as evidence.
-- [ ] Update `docs/product/client_interface.md`, `docs/technical/client_conversation_navigation.md`,
+- [x] Update `docs/product/client_interface.md`, `docs/technical/client_conversation_navigation.md`,
       `docs/llms.txt`, and `docs/technical/client_multilanguage.md` when the string inventory changes.
-- [ ] Run `graphify update .`.
+- [ ] Run `graphify update .` — the `graphify` CLI is not installed on this host; deferred to the delivery environment.
 
 ## Acceptance criteria
 
@@ -148,3 +149,51 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
 - [ ] Owning docs, `docs/llms.txt`, and localization strings updated in the same session.
 - [ ] Graph updated.
 - [ ] No protocol, persistence-schema, or file-size-ratchet regression.
+
+## Execution Record
+
+Date: 2026-12-14
+Gate: G0 → G1 → G2 → G3 → G4 (static) complete; live gate open.
+
+Files added (client):
+
+- `lib/features/conversations/domain/models/recent_conversation.dart`
+- `lib/features/conversations/domain/utils/session_recency.dart`
+- `lib/features/conversations/presentation/bloc/recent_conversations_cubit.dart`
+- `lib/features/conversations/presentation/bloc/recent_conversations_state.dart`
+- `lib/features/conversations/presentation/bloc/sidebar_view_mode_cubit.dart`
+- `lib/features/conversations/presentation/widgets/recent/recent_conversation_row.dart`
+- `lib/features/conversations/presentation/widgets/recent/recent_switcher_machine.dart`
+- `lib/features/conversations/presentation/widgets/recent/recent_switcher_overlay.dart`
+- `lib/features/conversations/presentation/widgets/recent/recent_switcher_host.dart`
+- `lib/features/conversations/presentation/widgets/sidebar/sidebar_recent_conversations_section.dart`
+- `lib/features/conversations/presentation/widgets/sidebar/sidebar_view_mode_switch.dart`
+
+Files changed (client):
+
+- `presentation/widgets/sidebar/device_workspace_sidebar.dart` — pinned view-mode switch, flat body, new-conversation/selection wiring.
+- `presentation/widgets/sidebar/sidebar_device_header_bar.dart` — `recent_conversations_btn` beside the device selector.
+- `presentation/widgets/sidebar/conversation_sidebar_scope.dart` — provides `SidebarViewModeCubit` and `RecentConversationsCubit`.
+- `features/home/data/sidebar_preferences.dart` — persisted `SidebarViewMode`.
+- `features/home/presentation/screens/home_screen.dart` — wraps the shell in `RecentSwitcherHost`.
+- `lib/l10n/app_en.arb`, `lib/l10n/app_ar.arb` — new keys; `conversationsSection` now reads `No workspace` / `بلا مساحة عمل`.
+
+Tests:
+
+- `test/unit/recent_switcher_machine_test.dart` (9 cases) — tap/hold/second-press, wrap both directions, release commit, lost release, escape, enter, single-item guard.
+- `test/unit/recent_conversations_cubit_test.dart` (5 cases) — merge/order/dedupe, offline cache fallback with no query, one failing device keeps the others, stale generation rejected, loading→ready.
+- `test/widget/sidebar_view_mode_test.dart` (3 widget cases + persistence) — tree mode, flat mode with workspace metadata and exactly-once rendering, restore, remembered preference.
+- `test/widget/device_workspace_sidebar_structure_test.dart` — heading assertions updated for the two `Workspaces` labels and the renamed `No workspace` group.
+
+Verification evidence:
+
+- `flutter analyze` → `No issues found!`
+- `flutter test` (full client suite) → `+3010 ~3 -0`, all passed; 3 skips are the browser-only web guard.
+- `flutter test test/guards/file_size_ratchet_guard_test.dart` → passed; `home_screen.dart` stays at 951 lines after reverting an accidental formatter pass.
+- `resolve_packet.sh 547` → `status=ready`, fingerprint `sha256:8f1034e2…62fe`.
+
+Notes:
+
+- The daemon needed no change: `get_sessions` without `workspace_id` already returns a device-wide recency list.
+- `flutter pub get` and `flutter gen-l10n` ran in this worktree; generated localization files are git-ignored.
+- Open finding: the live UI gate (G4) is intentionally not executed yet; delivery stays `in_progress` until it produces evidence.

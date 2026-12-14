@@ -24,6 +24,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_host.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -582,7 +583,8 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
-                  child: HomeShellScaffold(
+                  child: RecentSwitcherHost(
+                    child: HomeShellScaffold(
                     scaffoldKey: _scaffoldKey,
                     drawer: isDesktop ? null : const SidebarDrawer(),
                     body: Stack(
@@ -598,6 +600,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                           ),
                       ],
                     ),
+                  ),
                   ),
                 );
               },

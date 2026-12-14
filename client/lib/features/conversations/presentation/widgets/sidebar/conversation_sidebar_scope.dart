@@ -4,12 +4,16 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/recent_conversations_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_search_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/sidebar_view_mode_cubit.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/home/data/sidebar_preferences.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The conversation scope the device side menu reads.
 ///
@@ -35,13 +39,25 @@ class ConversationSidebarScope extends StatelessWidget {
     return MultiBlocProvider(
       providers: [
         BlocProvider(
-          create: (context) => SessionSidebarCubit(
-            cacheRepository: conversationCacheRepository,
+          create: (context) =>
+              SessionSidebarCubit(cacheRepository: conversationCacheRepository),
+        ),
+        BlocProvider(
+          create: (context) =>
+              SessionSearchCubit(repository: conversationRepository),
+        ),
+        BlocProvider(
+          create: (context) => SidebarViewModeCubit(
+            preferences: getIt.isRegistered<SharedPreferences>()
+                ? SidebarPreferences(getIt<SharedPreferences>())
+                : null,
           ),
         ),
         BlocProvider(
-          create: (context) => SessionSearchCubit(
+          create: (context) => RecentConversationsCubit(
             repository: conversationRepository,
+            cacheRepository: conversationCacheRepository,
+            deviceCubit: context.read<DeviceCubit>(),
           ),
         ),
         BlocProvider(

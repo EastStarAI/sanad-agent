@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../../devices/presentation/utils/device_ui_mapper.dart';
@@ -17,6 +19,11 @@ class SidebarDeviceHeaderBar extends StatelessWidget {
   final DeviceConfig? activeDevice;
   final ValueChanged<DeviceConfig> onDeviceSelected;
   final VoidCallback onSettingsTapped;
+
+  /// Opens the cross-device recent-conversation window. Null only in surfaces
+  /// that render the header without a switcher host above them.
+  final VoidCallback? onRecentTapped;
+
   final bool isDrawerMode;
   final bool isLoadingFromBackend;
 
@@ -26,12 +33,14 @@ class SidebarDeviceHeaderBar extends StatelessWidget {
     required this.activeDevice,
     required this.onDeviceSelected,
     required this.onSettingsTapped,
+    this.onRecentTapped,
     this.isDrawerMode = false,
     this.isLoadingFromBackend = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
@@ -48,6 +57,29 @@ class SidebarDeviceHeaderBar extends StatelessWidget {
               ),
             ),
           ),
+          if (onRecentTapped != null)
+            Semantics(
+              button: true,
+              label: AppLocalizations.of(context)!.recentConversations,
+              child: IconButton(
+                key: const Key('recent_conversations_btn'),
+                tooltip: AppLocalizations.of(context)!.recentConversations,
+                onPressed: onRecentTapped,
+                icon: Icon(
+                  Symbols.history,
+                  size: 16,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                ),
+                constraints: const BoxConstraints(
+                  minWidth: 30,
+                  minHeight: 30,
+                  maxWidth: 30,
+                  maxHeight: 30,
+                ),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
         ],
       ),
     );
@@ -81,7 +113,9 @@ class _DeviceDropdown extends StatelessWidget {
             dimension: 16,
             child: AppProgressIndicator(
               strokeWidth: 2,
-              valueColor: AlwaysStoppedAnimation(theme.colorScheme.onSurfaceVariant),
+              valueColor: AlwaysStoppedAnimation(
+                theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -147,7 +181,9 @@ class _DeviceDropdown extends StatelessWidget {
       color: theme.colorScheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outline.withValues(alpha: 0.1)),
+        side: BorderSide(
+          color: theme.colorScheme.outline.withValues(alpha: 0.1),
+        ),
       ),
       onSelected: (value) {
         if (value == 'manage_devices') {
@@ -159,9 +195,13 @@ class _DeviceDropdown extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.5,
+          ),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.4)),
+          border: Border.all(
+            color: theme.colorScheme.outline.withValues(alpha: 0.4),
+          ),
         ),
         child: displayWidget,
       ),
@@ -169,7 +209,10 @@ class _DeviceDropdown extends StatelessWidget {
         navTrace(
           'ui.deviceMenu',
           devices
-              .map((device) => '${device.name}[online=${device.isOnline} local=${device.isLocalReachable}]')
+              .map(
+                (device) =>
+                    '${device.name}[online=${device.isOnline} local=${device.isLocalReachable}]',
+              )
               .join(' '),
         );
         return [
@@ -188,9 +231,13 @@ class _DeviceDropdown extends StatelessWidget {
                     child: Text(
                       device.name,
                       style: TextStyle(
-                        color: isSelected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
+                        color: isSelected
+                            ? theme.colorScheme.onSurface
+                            : theme.colorScheme.onSurfaceVariant,
                         fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                        fontWeight: isSelected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
                       ),
                     ),
                   ),
@@ -204,13 +251,20 @@ class _DeviceDropdown extends StatelessWidget {
                   ],
                   if (isSelected) ...[
                     const SizedBox(width: 8),
-                    Icon(Icons.check, size: 12, color: theme.colorScheme.primary),
+                    Icon(
+                      Icons.check,
+                      size: 12,
+                      color: theme.colorScheme.primary,
+                    ),
                   ],
                 ],
               ),
             );
           }),
-          PopupMenuDivider(height: 1, color: theme.colorScheme.outline.withValues(alpha: 0.1)),
+          PopupMenuDivider(
+            height: 1,
+            color: theme.colorScheme.outline.withValues(alpha: 0.1),
+          ),
           PopupMenuItem<Object?>(
             key: const Key('sidebar_device_management_btn'),
             value: 'manage_devices',
