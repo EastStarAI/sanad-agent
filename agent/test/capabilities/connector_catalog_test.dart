@@ -87,6 +87,16 @@ void main() {
       );
     });
 
+    test('accepts every declared category the directory groups by', () {
+      for (final category in ConnectorCategory.values) {
+        final entry = ConnectorCatalogEntry.parse(
+          _entry()..['category'] = category.wireName,
+        );
+        expect(entry.category, category);
+        expect(entry.toCatalogJson()['category'], category.wireName);
+      }
+    });
+
     test('rejects an unknown category, transport, or authorization value', () {
       expect(_rejectionCode(_entry()..['category'] = 'crypto'), 'unknown_category');
       expect(

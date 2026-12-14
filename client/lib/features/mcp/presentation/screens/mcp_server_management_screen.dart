@@ -31,12 +31,20 @@ class McpServerManagementScreen extends StatefulWidget {
     this.workspaceId,
     this.workspaceName,
     this.embedded = false,
+    this.hiddenServerNames = const <String>{},
   });
 
   final DeviceConfig? device;
   final String? workspaceId;
   final String? workspaceName;
   final bool embedded;
+
+  /// Server names another surface already owns.
+  ///
+  /// The Connectors tab passes its catalog entry ids so a catalog connector has
+  /// exactly one writable card: the directory card. The default is empty, so
+  /// every other host renders the unchanged list.
+  final Set<String> hiddenServerNames;
 
   @override
   State<McpServerManagementScreen> createState() => _McpServerManagementScreenState();
@@ -141,7 +149,13 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       _McpConfigSource.effective => _effectiveServers,
     };
 
-    return base.where(_matchesTransportFilter).toList(growable: false);
+    final hidden = {
+      for (final name in widget.hiddenServerNames) name.trim().toLowerCase(),
+    };
+    return base
+        .where((server) => !hidden.contains(server.name.trim().toLowerCase()))
+        .where(_matchesTransportFilter)
+        .toList(growable: false);
   }
 
   bool _matchesTransportFilter(McpServerConfig server) {

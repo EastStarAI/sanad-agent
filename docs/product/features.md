@@ -107,6 +107,17 @@ and the guarantees behind it. MCP servers can be configured for the user or for
 one workspace, and compatible third-party marketing, video, data, or development
 tools connect through MCP instead of being hard-coded into Sanad.
 
+Open **Settings → Capabilities → Connectors** and the services Sanad can connect
+are listed by what you would use them for — mail and calendar, files and docs,
+chat, work tracking, code, and data — with a search box and the current state of
+each one. Choosing **Connect** sends you to the provider's own sign-in page, and
+your browser returns to the running app when you approve, so the connector shows
+as connected without a reload. A connected connector lists the tools it really
+offers, warns whether each one only reads or can change data, and lets you switch
+any single tool off; a tool you switch off is removed from what the model can use
+and refused by the executor. A server you want to configure by hand, import, or
+edit as JSON lives in the **Custom servers** section of the same tab.
+
 Product skills ship inside the Agent executable and are reconciled into your
 Sanad Home on each start without overwriting skills you changed or deleted.
 Skills can be installed for the user or for one workspace, and a third-party

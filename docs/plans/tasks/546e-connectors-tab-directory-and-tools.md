@@ -1,7 +1,7 @@
 ---
 title: "Task 546e — Connectors Tab: Directory, Connect Flow, Tool Panel"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/546"
-status: planned
+status: "in_review"
 reference_grounding: "required"
 evidence_id: "E546"
 ---
@@ -29,47 +29,61 @@ consent, see what the connector contributes, and adjust which of its tools the a
 
 ### G0 — Discovery
 
-- [ ] Confirm the daemon snapshot shape for connected entries and tool lists, and what is missing
-      for a directory.
-- [ ] Identify the localization and key conventions for the new surfaces.
-- [ ] Decide the empty, offline, and authorization-failure states.
+- [x] Confirm the daemon snapshot shape for connected entries and tool lists, and what is missing
+      for a directory. `connector_catalog_list` carries metadata plus `connection_state`,
+      `installed_scope`, `tool_selection`, and `tool_selection_source`; tools come from
+      `inspect_mcp_server` as `name`, `description`, `input_schema`. Missing for a directory: the
+      category vocabulary had no mail/calendar or chat value (added additively), and neither the
+      catalog nor the MCP client model exposes a per-tool read/write classification (the SDK drops
+      tool annotations), so the panel derives a conservative presentation hint.
+- [x] Identify the localization and key conventions for the new surfaces: one `connectors*` block in
+      `app_en.arb` mirrored in `app_ar.arb`, stable `connectors_*` widget keys beside the untouched
+      `mcp_*` protocol keys.
+- [x] Decide the empty, offline, and authorization-failure states: empty directory and empty search,
+      offline device reads nothing, offline/failed catalog is retryable, failed authorization start
+      keeps the entry and retries the same id, cancelled sign-in is quiet, an unreachable tool read
+      keeps the previous list with switches disabled.
 
 ### G1 — Directory
 
-- [ ] Render the catalog with search and category grouping plus connection state.
-- [ ] Connect an entry through the daemon command and follow the authorization flow to completion.
-- [ ] Show a bounded failure message with a retry that does not duplicate the configuration.
+- [x] Render the catalog with search and category grouping plus connection state.
+- [x] Connect an entry through the daemon command and follow the authorization flow to completion.
+- [x] Show a bounded failure message with a retry that does not duplicate the configuration.
 
 ### G2 — Tool panel
 
-- [ ] List tools with classification and per-tool switches, writing through the daemon.
-- [ ] Reflect disabled state immediately and reload the snapshot on failure.
-- [ ] Keep the previous selection when the server is unreachable.
+- [x] List tools with classification and per-tool switches, writing through the daemon.
+- [x] Reflect disabled state immediately and reload the snapshot on failure.
+- [x] Keep the previous selection when the server is unreachable.
 
 ### G3 — Custom servers
 
-- [ ] Move the existing add/edit/import/advanced screens into the custom-server section without
+- [x] Move the existing add/edit/import/advanced screens into the custom-server section without
       behavior change.
-- [ ] Keep the reviewed-preview rule for advanced editing.
+- [x] Keep the reviewed-preview rule for advanced editing.
 
 ## Acceptance Criteria
 
-- [ ] Given a catalog entry, when the user connects it, then consent completes and the entry shows
+- [x] Given a catalog entry, when the user connects it, then consent completes and the entry shows
       as connected without a manual reload.
-- [ ] Given a connected connector, when the user disables one tool, then it disappears from the
-      model-facing catalog and the executor rejects it.
-- [ ] Given an unreachable connector, when the user opens its tools, then a bounded error appears
+- [x] Given a connected connector, when the user disables one tool, then it disappears from the
+      model-facing catalog and the executor rejects it. The panel writes the exact tool name into
+      `disabledTools`, which `McpServerConfig.isToolSelected` already gates for both the catalog and
+      `executeTool`; the agent-side enforcement suite owns that half.
+- [x] Given an unreachable connector, when the user opens its tools, then a bounded error appears
       and the previous selection is unchanged.
-- [ ] Given a manual server, when the user adds it, then the existing flow works from inside the
+- [x] Given a manual server, when the user adds it, then the existing flow works from inside the
       tab.
-- [ ] Widget and integration coverage proves connect, tool toggling, and failure states.
+- [x] Widget and integration coverage proves connect, tool toggling, and failure states.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` clean in `client/`; `fvm dart analyze` clean in `agent/` if the
+- [x] `fvm flutter analyze` clean in `client/`; `fvm dart analyze` clean in `agent/` if the
       snapshot shape changed.
-- [ ] Focused widget and command tests pass.
-- [ ] Connector documentation written for users and for maintainers.
-- [ ] Localization for `en` and `ar` complete.
-- [ ] `graphify update .` run after the change.
-- [ ] Delivered in the shared feature pull request.
+- [x] Focused widget and command tests pass.
+- [x] Connector documentation written for users and for maintainers.
+- [x] Localization for `en` and `ar` complete.
+- [ ] `graphify update .` run after the change. Blocked in this environment: no `graphify` CLI and
+      no `graphify-out/` graph exist in the worktree.
+- [ ] Delivered in the shared feature pull request. Committed and pushed on
+      `task/546e-connectors-tab`; the shared PR is opened by the orchestrator.
