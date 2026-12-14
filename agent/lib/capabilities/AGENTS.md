@@ -26,6 +26,14 @@ This contract applies to `agent/lib/capabilities/`.
 - Product-managed skills share `.agents/skills/` with developer skills, enter the executable only through the selective bundled-skills manifest, and reconcile into the active `SANAD_HOME/skills` through one daemon-owned lifecycle manager. Matching bundle revisions take a no-enumeration fast path; updates/removals never overwrite user-modified or user-deleted skills.
 - Runtime prompts omit tool inventory prose and receive workspace context through the runtime context owner.
 
+## Tool Group Boundary
+- `capabilities/registry/tool_groups.dart` is the sole owner of the group taxonomy and of the workspace policy value: core membership is derived from the category a tool declares on its `LocalToolSpec`, connector membership from the server namespace, and a category outside both lists is unproven and does not run while any group is off.
+- `capabilities/registry/tool_group_store.dart` is the sole reader and writer of the disabled set. It lives in the workspace settings document the Agent Home already owns (`<SANAD_HOME>/workspaces/<workspace-id>/settings.json`, block `tool_groups`); there is no second document, nothing is written into the user's project folder, and mutations are serialized because each one is a read-modify-write.
+- The block is versioned so a downgrade never widens access: an unversioned, newer, or unparseable block is treated as every core group switched off and is never overwritten, and a group id this build cannot name is kept verbatim as unresolved.
+- Enforcement has two owners and both are required: `LocalRuntimeCatalog.buildTools` applies the policy to the registry and returns only allowed tools (host discovery decides from the filtered set), and `ToolsRegistry` filters its lookup, spec list, payload, and searchable catalog while `ToolExecutionCoordinator` rejects a blocked name through `engine/runtime/tool_rejection.dart` as `permission_denied`.
+- Connector groups are never stored in this document. Their state stays with the connector's own `enabled` flag and `disabledTools` list, which `McpRuntimeManager` already enforces on reconnect and on execution.
+- A group id a build does not classify is refused by the write path (`unsupported_group`) instead of being stored as a switch that names no members.
+
 ## Replay and Identity
 - Tool restart replay defaults to unsafe and requires explicit opt-in by the tool contract.
 - Carry tool-call identity through execution context, permission checkpoints, resumed results, persistence, and canonical history.

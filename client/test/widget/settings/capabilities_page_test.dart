@@ -8,7 +8,9 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/device_skills_client.dart';
+import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_navigation.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart';
@@ -18,13 +20,16 @@ import 'package:toastification/toastification.dart';
 
 import '../../mocks/mock_socket_service.dart';
 
-/// Task 546d — one capabilities page with Skills, Connectors, and Tools.
+/// Task 546d/546f — one capabilities page with Skills, Connectors, and Tools,
+/// and daemon-derived tool groups with their switches.
 void main() {
   late FakeSanadSocketService cloudSocket;
   late FakeSanadSocketService localSocket;
   late DeviceConnectionCoordinator coordinator;
   late _StubMcpClient mcpClient;
   late _StubSkillsClient skillsClient;
+  late _StubToolGroupsClient groupsClient;
+  late _StubDeviceSettingsClient settingsClient;
   late DeviceConfig device;
 
   setUp(() async {
@@ -57,6 +62,10 @@ void main() {
       ],
     );
     getIt.registerSingleton<DeviceSkillsClient>(skillsClient);
+    groupsClient = _StubToolGroupsClient(coordinator);
+    getIt.registerSingleton<ToolGroupsClient>(groupsClient);
+    settingsClient = _StubDeviceSettingsClient(coordinator);
+    getIt.registerSingleton<DeviceSettingsClient>(settingsClient);
   });
 
   tearDown(() async {
@@ -163,19 +172,6 @@ void main() {
       expect(find.text('release-notes'), findsNothing);
     });
 
-    testWidgets('renders view-only core groups and the connector enable state', (tester) async {
-      await _pumpPage(tester, initialTab: CapabilityTab.tools);
-
-      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.text(l10n.capabilitiesToolGroupsConnectors), findsOneWidget);
-      expect(find.text(l10n.capabilitiesToolGroupsCore), findsOneWidget);
-      // The connector mirrors the enable state its connector owns; the single
-      // writable control stays in the Connectors tab.
-      expect(find.text(l10n.capabilitiesToolGroupEnabled), findsWidgets);
-      expect(find.text(l10n.capabilitiesToolGroupViewOnly), findsWidgets);
-      expect(find.byType(Switch), findsNothing);
-    });
-
     testWidgets('compact strip scrolls and pushes the group detail', (tester) async {
       await _pumpPage(
         tester,
@@ -223,7 +219,6 @@ void main() {
       // pushed page.
       expect(find.byKey(const Key('capabilities_tool_groups')), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
-      expect(find.byKey(const Key('capabilities_tool_group_view_only')), findsOneWidget);
       expect(find.byKey(const Key('capabilities_open_connectors_btn')), findsNothing);
     });
 
@@ -245,6 +240,126 @@ void main() {
     });
   });
 
+  group('core tool groups', () {
+    testWidgets('render the daemon groups with their counts and no row switch', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.capabilitiesToolGroupsCore), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tool_group_core:files')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tool_group_core:shell')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tool_group_core:web_search')), findsOneWidget);
+      expect(find.byKey(const Key('capabilities_tool_group_core:computer_use')), findsOneWidget);
+      // Counts are the daemon's, not a client-side inventory.
+      expect(find.text(l10n.capabilitiesToolGroupToolCount(6)), findsWidgets);
+      // The list states the scope its stored set belongs to.
+      expect(find.byKey(const Key('capabilities_tool_groups_scope')), findsOneWidget);
+      expect(find.text(l10n.capabilitiesToolGroupsWorkspace('Demo workspace')), findsOneWidget);
+      // A row states the value; the writable control lives in the detail, so the
+      // list itself never offers a second one.
+      expect(find.byType(Switch), findsNothing);
+    });
+
+    testWidgets('read the workspace they are opened for', (tester) async {
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-1');
+      expect(groupsClient.lastWorkspaceId, 'ws-1');
+
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-2');
+      expect(groupsClient.lastWorkspaceId, 'ws-2');
+      // Each workspace reads its own set: the second read is not served from the
+      // first workspace's projection.
+      expect(groupsClient.listCalls, greaterThanOrEqualTo(2));
+    });
+
+    testWidgets('a switch writes, moves first, and reverts when the Agent rejects it', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_core:shell')));
+      await _pumpFrames(tester);
+
+      final switchFinder = find.byKey(const Key('capabilities_tool_group_switch_core:shell'));
+      expect(switchFinder, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+
+      groupsClient.failWrites = true;
+      groupsClient.writeDelay = const Duration(milliseconds: 100);
+      await tester.tap(switchFinder);
+      await tester.pump(const Duration(milliseconds: 10));
+      // Optimistic: the row moves before the Agent answers.
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+
+      await _pumpFrames(tester);
+      // Reverted: the stored set is the only authority.
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+      expect(groupsClient.writeCalls, 1);
+      expect(groupsClient.lastWrittenGroupId, 'shell');
+      // Let the failure toast drain so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('bulk actions reuse the single toggle path', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_groups_disable_all')));
+      await _pumpFrames(tester);
+
+      // One write per group, all through the same single-toggle path.
+      expect(groupsClient.writeCalls, 4);
+      expect(groupsClient.writtenGroupIds, ['files', 'shell', 'web_search', 'computer_use']);
+      expect(groupsClient.writtenValues.every((value) => value == false), isTrue);
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_groups_enable_all')));
+      await _pumpFrames(tester);
+      expect(groupsClient.writeCalls, 8);
+      expect(groupsClient.writtenValues.skip(4).every((value) => value == true), isTrue);
+    });
+  });
+
+  group('computer use', () {
+    testWidgets('has one writable control beside its permission state and grant action', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_core:computer_use')));
+      await _pumpFrames(tester);
+
+      // The group detail owns the only switch, and it is the computer-use one.
+      expect(find.byType(Switch), findsOneWidget);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_switch_core:computer_use')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('capabilities_computer_use_access')), findsOneWidget);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.capabilitiesComputerUseAccessRequired), findsOneWidget);
+
+      // The grant action reports OS permission state; it is not a second switch.
+      await tester.tap(find.byKey(const Key('capabilities_computer_use_grant')));
+      await _pumpFrames(tester);
+
+      expect(settingsClient.permissionRequests, 1);
+      expect(settingsClient.lastUpdate, {'computer_use_enabled': true});
+      expect(find.byType(Switch), findsOneWidget);
+    });
+  });
+
   group('tools tab device scope', () {
     testWidgets('an offline device reads nothing and a reconnected one refreshes', (tester) async {
       final offline = DeviceConfig(
@@ -259,10 +374,12 @@ void main() {
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(find.text(l10n.capabilitiesToolsOffline), findsOneWidget);
       expect(mcpClient.listServersCalls, 0);
+      expect(groupsClient.listCalls, 0);
 
       await _pumpToolsTab(tester, offline.copyWith(isOnline: true));
 
       expect(mcpClient.listServersCalls, 1);
+      expect(groupsClient.listCalls, 1);
       expect(
         find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
         findsOneWidget,
@@ -301,7 +418,12 @@ Future<void> _pumpPage(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: const [Locale('en'), Locale('ar')],
           home: Scaffold(
-            body: CapabilitiesPage(device: device, initialTab: initialTab),
+            body: CapabilitiesPage(
+              device: device,
+              initialTab: initialTab,
+              workspaceId: 'ws-1',
+              workspaceName: 'Demo workspace',
+            ),
           ),
         ),
       ),
@@ -316,7 +438,11 @@ Future<void> _pumpFrames(WidgetTester tester) async {
   }
 }
 
-Future<void> _pumpToolsTab(WidgetTester tester, DeviceConfig device) async {
+Future<void> _pumpToolsTab(
+  WidgetTester tester,
+  DeviceConfig device, {
+  String? workspaceId = 'ws-1',
+}) async {
   tester.view.physicalSize = const Size(1200, 1200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -324,11 +450,18 @@ Future<void> _pumpToolsTab(WidgetTester tester, DeviceConfig device) async {
   await tester.pumpWidget(
     Provider<McpRuntimeClient>.value(
       value: getIt<McpRuntimeClient>(),
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: const [Locale('en'), Locale('ar')],
-        home: Scaffold(
-          body: CapabilityToolsTab(device: device, compact: false),
+      child: ToastificationWrapper(
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          home: Scaffold(
+            body: CapabilityToolsTab(
+              device: device,
+              compact: false,
+              workspaceId: workspaceId,
+              workspaceName: 'Demo workspace',
+            ),
+          ),
         ),
       ),
     ),
@@ -390,8 +523,8 @@ class _StubMcpClient extends McpRuntimeClient {
 
   @override
   Future<McpServerInspection> inspectServer({
-    DeviceConfig? device,
     required String serverName,
+    DeviceConfig? device,
     McpConfigScope scope = McpConfigScope.effective,
     String? workspaceId,
     McpServerConfig? draft,
@@ -413,4 +546,129 @@ class _StubSkillsClient extends DeviceSkillsClient {
 
   @override
   Future<List<DeviceSkillEntry>> list(DeviceConfig device, {String? workspaceId}) async => entries;
+}
+
+/// The Agent's tool-group projection, held in memory so a write can be rejected.
+class _StubToolGroupsClient extends ToolGroupsClient {
+  _StubToolGroupsClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  int listCalls = 0;
+  int writeCalls = 0;
+  String? lastWorkspaceId;
+  String? lastWrittenGroupId;
+  final List<String> writtenGroupIds = [];
+  final List<bool> writtenValues = [];
+  bool failWrites = false;
+
+  /// Delay applied before a write settles, so a test can observe the value the
+  /// surface shows while the Agent has not answered yet.
+  Duration writeDelay = Duration.zero;
+
+  final Map<String, bool> _enabled = {
+    'files': true,
+    'shell': true,
+    'web_search': true,
+    'computer_use': true,
+  };
+
+  static const Map<String, int> _counts = {
+    'files': 6,
+    'shell': 1,
+    'web_search': 2,
+    'computer_use': 3,
+  };
+
+  ToolGroupSnapshot _projection() => ToolGroupSnapshot(
+    groups: [
+      for (final entry in _enabled.entries)
+        ToolGroupEntry(
+          id: entry.key,
+          toolCount: _counts[entry.key] ?? 0,
+          enabled: entry.value,
+        ),
+    ],
+    workspaceId: lastWorkspaceId,
+    canWrite: true,
+    failClosed: false,
+    unresolvedGroupIds: const {},
+  );
+
+  @override
+  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) async {
+    listCalls++;
+    lastWorkspaceId = workspaceId;
+    return _projection();
+  }
+
+  @override
+  Future<ToolGroupSnapshot> setGroup(
+    DeviceConfig device, {
+    required String groupId,
+    required bool enabled,
+    String? workspaceId,
+  }) async {
+    writeCalls++;
+    lastWrittenGroupId = groupId;
+    lastWorkspaceId = workspaceId;
+    writtenGroupIds.add(groupId);
+    writtenValues.add(enabled);
+    if (writeDelay > Duration.zero) {
+      await Future<void>.delayed(writeDelay);
+    }
+    if (failWrites) {
+      throw DeviceCommandException(
+        'The tool group setting could not be saved.',
+        code: 'write_failed',
+        command: 'tools.set_group',
+      );
+    }
+    _enabled[groupId] = enabled;
+    return _projection();
+  }
+}
+
+class _StubDeviceSettingsClient extends DeviceSettingsClient {
+  _StubDeviceSettingsClient(DeviceConnectionCoordinator coordinator)
+    : super(DeviceCommandClient(connectionCoordinator: coordinator));
+
+  int permissionRequests = 0;
+  Map<String, dynamic>? lastUpdate;
+
+  ManagedToggleSetting get _off => const ManagedToggleSetting(
+    enabled: false,
+    managedExternally: false,
+  );
+
+  DeviceSettingsSnapshot _settings() => DeviceSettingsSnapshot(
+    cloudConnection: _off,
+    computerUse: const ManagedToggleSetting(
+      enabled: false,
+      managedExternally: false,
+    ),
+    computerUsePermissionsGranted: false,
+    webSearchProvider: 'ddg',
+    serperConfigured: false,
+    webSearchProviderManagedExternally: false,
+    serperKeyManagedExternally: false,
+    providerAutoFailover: _off,
+  );
+
+  @override
+  Future<DeviceSettingsSnapshot> load(DeviceConfig device) async => _settings();
+
+  @override
+  Future<DeviceSettingsSnapshot> update(
+    DeviceConfig device,
+    Map<String, dynamic> changes,
+  ) async {
+    lastUpdate = changes;
+    return _settings();
+  }
+
+  @override
+  Future<bool> requestComputerUsePermissions(DeviceConfig device) async {
+    permissionRequests++;
+    return true;
+  }
 }

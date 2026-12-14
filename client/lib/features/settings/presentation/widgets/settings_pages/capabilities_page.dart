@@ -56,10 +56,18 @@ class CapabilitiesPage extends StatefulWidget {
     super.key,
     required this.device,
     this.initialTab = CapabilityTab.skills,
+    this.workspaceId,
+    this.workspaceName,
     this.onTabChanged,
   });
 
   final DeviceConfig device;
+
+  /// The workspace whose tool groups the Tools tab reads and writes.
+  final String? workspaceId;
+
+  /// Display name of [workspaceId], so the Tools tab names its scope.
+  final String? workspaceName;
 
   /// The tab the page opens on. The selection is not persisted across launches.
   final CapabilityTab initialTab;
@@ -160,6 +168,8 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
                   CapabilityToolsTab(
                     device: widget.device,
                     compact: compact,
+                    workspaceId: widget.workspaceId,
+                    workspaceName: widget.workspaceName,
                     onOpenConnectors: () => _selectTab(CapabilityTab.connectors),
                   ),
                 ],

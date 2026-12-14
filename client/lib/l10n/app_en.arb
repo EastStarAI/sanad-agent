@@ -153,9 +153,8 @@
   "capabilitiesToolGroupCore": "Core",
   "capabilitiesToolGroupEnabled": "Enabled",
   "capabilitiesToolGroupDisabled": "Disabled",
-  "capabilitiesToolGroupViewOnly": "View only",
   "capabilitiesToolGroupConnectorNote": "This group follows its connector. Connector enablement is managed in the Connectors tab.",
-  "capabilitiesToolGroupCoreNote": "Core group switches arrive in a later release, so this group is view-only for now.",
+  "capabilitiesToolGroupCoreNote": "Switching this group off removes its tools from the model and blocks calls to them in this workspace.",
   "capabilitiesOpenConnectors": "Open Connectors",
   "capabilitiesToolGroupSelectHint": "Select a group to see its details.",
   "capabilitiesToolGroupDetails": "Tool group",
@@ -166,6 +165,40 @@
   "capabilitiesCoreGroupShell": "Shell",
   "capabilitiesCoreGroupWebSearch": "Web search",
   "capabilitiesCoreGroupComputerUse": "Computer use",
+  "capabilitiesToolGroupToolCount": "{count, plural, one{1 tool} other{{count} tools}}",
+  "@capabilitiesToolGroupToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "capabilitiesToolGroupSwitchTitle": "Allow this group",
+  "capabilitiesToolGroupsWorkspace": "Applies to {workspace}.",
+  "@capabilitiesToolGroupsWorkspace": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsNoWorkspace": "Open a workspace to switch its tool groups. Each workspace keeps its own set.",
+  "capabilitiesToolGroupsEmptyCore": "This Agent reports no core tool groups.",
+  "capabilitiesToolGroupsEnableAll": "Enable all",
+  "capabilitiesToolGroupsDisableAll": "Disable all",
+  "capabilitiesToolGroupWriteFailed": "The tool group setting could not be saved.",
+  "capabilitiesToolGroupNewerAgent": "These settings were written by a newer Agent. Update this Agent to change them.",
+  "capabilitiesToolGroupOwnerRequired": "Changing tool groups requires the device owner.",
+  "capabilitiesToolGroupUnsupported": "This Agent does not classify that tool group.",
+  "capabilitiesComputerUseAccessGranted": "Accessibility and screen-recording access is granted on this device.",
+  "capabilitiesComputerUseAccessRequired": "Accessibility and screen-recording access is required before this device can be controlled.",
+  "capabilitiesComputerUseAccessDenied": "Accessibility or screen-recording access was not granted.",
+  "capabilitiesComputerUseCapabilityOff": "Computer use is off for this device, so the group adds no tools until access is granted.",
+  "capabilitiesComputerUseGrantAccess": "Grant access",
+  "capabilitiesComputerUseManagedExternally": "Computer use is managed by the device environment and cannot be changed here.",
+  "capabilitiesComputerUseStatusEnabled": "Computer use is on. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseStatusDisabled": "Computer use is off. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseOpenTools": "Open Tools",
   "skills": "Skills",
   "workspaces": "Workspaces",
   "showLess": "Show less",

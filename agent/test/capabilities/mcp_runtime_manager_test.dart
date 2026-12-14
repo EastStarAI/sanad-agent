@@ -232,5 +232,44 @@ void main() {
         expect(environment, {'PATH': r'C:\server\bin'});
       },
     );
+
+    test(
+      'a disabled connector tool stays disabled across a reconnect',
+      () async {
+        // The per-server disable is the connector group state: it is written in
+        // the connector document, so a reconnecting server reads its own disable
+        // back instead of offering the tool again.
+        await settingsStore.saveUserMcpConfigDocument({
+          'mcpServers': {
+            'demo-server': {
+              'name': 'demo-server',
+              'command': 'node',
+              'transport': 'stdio',
+              'enabled': true,
+              'disabledTools': ['hello'],
+            },
+          },
+        });
+
+        // A restarted manager reads the document, not a session-scoped cache.
+        final restarted = TestableMcpRuntimeManager(
+          settingsStore: settingsStore,
+        );
+        restarted.mockServers = await settingsStore.readUserMcpServers();
+
+        final specs = await restarted.listToolSpecs(workspacePath: null);
+        expect(specs, isEmpty);
+        await expectLater(
+          restarted.executeTool('mcp__demo-server__hello', const {}),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('disabled'),
+            ),
+          ),
+        );
+      },
+    );
   });
 }

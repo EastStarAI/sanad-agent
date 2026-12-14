@@ -283,6 +283,12 @@ class CanonicalEventTypes {
       'workspace.set_permission_mode';
   static const String workspacePolicyChanged = 'workspace.policy_changed';
 
+  // ── Plan 546f: workspace tool groups ──────────────────────────────────
+  static const String toolsGroups = 'tools.groups';
+  static const String toolsSetGroup = 'tools.set_group';
+  static const String toolsGroupsResult = 'tools_groups_result';
+  static const String toolsSetGroupResult = 'tools_set_group_result';
+
   // ── Folder Operations ─────────────────────────────────────────────────
   static const String createFolder = 'workspace.create_folder';
   static const String folderCreated = 'workspace.folder_created';
