@@ -13,6 +13,7 @@ This contract applies to `client/lib/features/mcp/`.
 - Device MCP views show device scope only.
 - Workspace detail views may show effective device and workspace entries but must label origins and communicate same-name workspace precedence.
 - Pending suspension and recovery state must come from daemon-owned conversation/history metadata, not MCP-local dialogs or caches.
+- A connector's own `enabled` flag and `disabledTools` list are the connector group state the Tools tab mirrors. That tab never writes them; its only action is the handoff to this tab, so a connector group has one writable control.
 
 ## Presentation Layout
 - `AddMcpServerScreen` and `McpServerManagementScreen` remain the screen hosts: they own draft, connection, expansion, and mutation state, and they are the only owners that call `McpRuntimeClient` for those flows.

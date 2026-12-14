@@ -23,9 +23,13 @@ class DeviceOverviewPage extends StatefulWidget {
     super.key,
     required this.device,
     required this.isActive,
+    this.onOpenToolGroups,
   });
   final DeviceConfig device;
   final bool isActive;
+
+  /// Opens the Tools tab, which owns the single computer-use control.
+  final VoidCallback? onOpenToolGroups;
 
   @override
   State<DeviceOverviewPage> createState() => _DeviceOverviewPageState();
@@ -238,23 +242,6 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     }
   }
 
-  Future<void> _toggleComputerUse(bool enabled) async {
-    if (enabled && !(_settings?.computerUsePermissionsGranted ?? false)) {
-      final granted = await _client.requestComputerUsePermissions(
-        widget.device,
-      );
-      if (!granted) {
-        if (mounted) {
-          setState(
-            () => _error = 'Accessibility or screen-recording permission was not granted.',
-          );
-        }
-        return;
-      }
-    }
-    await _update({'computer_use_enabled': enabled});
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
@@ -377,16 +364,21 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                           ? null
                           : (value) => _update({'cloud_connection_enabled': value}),
                     ),
-                  SwitchListTile(
+                  // Computer use has exactly one writable control: the Tools tab
+                  // group row. This page states the state and hands off.
+                  ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Computer Use'),
+                    title: Text(AppLocalizations.of(context)!.capabilitiesCoreGroupComputerUse),
                     subtitle: Text(
-                      settings.computerUsePermissionsGranted
-                          ? 'OS permissions are granted.'
-                          : 'Accessibility and screen-recording permissions are required.',
+                      settings.computerUse.enabled
+                          ? AppLocalizations.of(context)!.capabilitiesComputerUseStatusEnabled
+                          : AppLocalizations.of(context)!.capabilitiesComputerUseStatusDisabled,
                     ),
-                    value: settings.computerUse.enabled,
-                    onChanged: _saving || settings.computerUse.managedExternally ? null : _toggleComputerUse,
+                    trailing: TextButton(
+                      key: const Key('device_overview_open_tool_groups'),
+                      onPressed: widget.onOpenToolGroups,
+                      child: Text(AppLocalizations.of(context)!.capabilitiesComputerUseOpenTools),
+                    ),
                   ),
                 ],
               ),

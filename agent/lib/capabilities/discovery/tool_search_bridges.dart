@@ -25,6 +25,22 @@ const Map<String, dynamic> _discoverySource = {
   'id': 'sanad-agent.discovery',
 };
 
+/// The refusal for a tool this workspace's tool group policy removed, or
+/// `null` when the tool is allowed.
+///
+/// Describe and call answer with the same named rejection the executor uses, so
+/// switching a group off is never bypassed by going through the discovery
+/// bridges instead of calling the tool directly.
+ToolExecutionResult? _groupRejection(ToolsRegistry registry, String name) {
+  final reason = registry.blockedReason(name);
+  if (reason == null) return null;
+  return ToolExecutionResult.text(
+    'Error: $reason',
+    isError: true,
+    errorCode: ToolResultErrorCode.permissionDenied,
+  );
+}
+
 /// Finds deferred tools by keyword.
 final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   ToolSearchTool({required this.registry});
@@ -160,6 +176,8 @@ final class ToolDescribeTool extends SpecBackedTool
       );
     }
     final name = rawName.trim();
+    final rejection = _groupRejection(registry, name);
+    if (rejection != null) return rejection;
     final spec = registry.getSpec(name);
     if (spec == null) {
       return ToolExecutionResult.text(
@@ -272,6 +290,8 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
         errorCode: ToolResultErrorCode.invalidInput,
       );
     }
+    final rejection = _groupRejection(registry, name);
+    if (rejection != null) return rejection;
     final spec = registry.getSpec(name);
     final target = registry.getTool(name);
     if (spec == null || target == null) {

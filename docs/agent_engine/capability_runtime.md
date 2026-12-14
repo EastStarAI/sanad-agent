@@ -92,6 +92,22 @@ checkpoint path of `system_ask_user` through `InteractiveUserInput`),
 names after an explicit approval. The model receives names and an outcome,
 never a value, and uses a stored name only through `shell_execute` `secrets`.
 
+## Tool Groups
+
+A workspace can switch a whole tool family off. Core groups are derived from the
+category each tool declares (`files`, `shell`, `web_search`, `computer_use`) and
+connector groups from the MCP server namespace; the disabled set is stored per
+workspace in the settings document the Agent Home owns, under the versioned
+`tool_groups` block. `LocalRuntimeCatalog` returns only allowed tools, and
+`ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
+that is off reaches neither the model-facing payload nor execution. A tool whose
+declared category names no group is unproven: it runs while nothing is switched
+off, and does not run once any group is, so a family the build cannot classify is
+never enabled by omission. Connector groups keep their own per-server `enabled`
+and `disabledTools` state instead of appearing in that document.
+[Workspace Tool Groups](../technical/tool_groups.md) owns the design, protocol,
+and surface rules.
+
 ## Deferred Tool Discovery
 
 The per-turn tool payload is bounded by deferring the tools a turn does not need
@@ -99,7 +115,17 @@ up front. Deferral is decided by tool source: `mcp_server` (connector) and
 `plugin` tools are deferred, and every other tool — workspace file operations,
 shell, web, image, secrets, schedules, memory, skills, platform tools, and the
 discovery bridges themselves — stays in the payload. A turn therefore transmits
-the core set plus three bridges, however many connectors are configured.
+the core set that survived its tool groups plus three bridges, however many
+connectors are configured.
+
+The two rules compose rather than compete, and only in one direction. A tool
+whose group is switched off is withheld from the payload *and* absent from the
+deferred set, so the deferred path can narrow what the model sees but never
+resurrect what the workspace disabled: `tool_search` does not list it,
+`tool_describe` and `tool_call` refuse it with the same named permission denial
+the executor reports, and a call by its own name is refused by policy instead of
+being wrapped for the bridge. Switching a group off therefore stays effective
+whether the model reaches the tool directly or through discovery.
 
 The three cooperating bridges are model-visible tools:
 

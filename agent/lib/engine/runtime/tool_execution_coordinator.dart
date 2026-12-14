@@ -16,6 +16,7 @@ import 'continuation_checkpoint_coordinator.dart';
 import 'deferred_tool_result.dart';
 import 'run_cancellation_scope.dart';
 import 'tool_output_guard.dart';
+import 'tool_rejection.dart';
 import 'tool_terminal_record.dart';
 
 typedef ToolEventCallback =
@@ -625,12 +626,11 @@ class ToolExecutionCoordinator {
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
         final resolution = registry.resolveCall(toolCall);
         if (resolution == null) {
-          final result = 'Error: Tool ${toolCall.name} not found';
-          typedResults[toolCall.id] = ToolExecutionResult.text(
-            result,
-            isError: true,
-            errorCode: ToolResultErrorCode.notFound,
-          );
+          // A call that resolves to nothing is either unknown or withheld by
+          // the workspace's tool group policy; the rejection names which.
+          final typedRejection = ToolRejection.forCall(registry, toolCall.name);
+          final result = typedRejection.displayText;
+          typedResults[toolCall.id] = typedRejection;
           final terminalAt = DateTime.now().toUtc();
           final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
           toolTiming?[toolCall.id] = (
@@ -657,6 +657,8 @@ class ToolExecutionCoordinator {
           return;
         }
         try {
+          // Deferred targets cross the call bridge here, rewritten by
+          // [ToolResolution], so routing and policy both apply per call.
           final rawResult = await resolution.tool.executeResult(
             resolution.arguments,
             context: _toolContextFor(
@@ -864,11 +866,7 @@ class ToolExecutionCoordinator {
     } else {
       final resolution = registry.resolveCall(toolCall);
       if (resolution == null) {
-        typedResult = ToolExecutionResult.text(
-          'Error: Tool ${toolCall.name} not found',
-          isError: true,
-          errorCode: ToolResultErrorCode.notFound,
-        );
+        typedResult = ToolRejection.forCall(registry, toolCall.name);
       } else {
         try {
           typedResult = _applyLateResultIsolation(

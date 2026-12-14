@@ -109,7 +109,9 @@ the catalog may declare the same shape as its default. Precedence is fixed:
 Inside one selection an exclude pattern always wins over an include pattern, and matching is
 case-insensitive with `*` and `?` globs (never a regular expression). A tool is exposed only when the
 exact-name `disabledTools` list and the selection both allow it, so a disabled tool cannot re-enter
-through a broader include pattern; the model-facing catalog drops it and the executor rejects it.
+through a broader include pattern; the model-facing catalog drops it and the executor rejects it with
+a message that names which owner removed it — `disabled` for an exact-name disable, `not selected`
+for a selection the tool did not match.
 
 An **absent** selection means every tool. An **explicit empty** selection means no tool and is stored
 as `exclude: ["*"]`, because two empty lists are the absent value and a stored empty choice could

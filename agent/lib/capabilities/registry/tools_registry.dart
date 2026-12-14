@@ -4,6 +4,8 @@ import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 
+import 'tool_groups.dart';
+
 /// One model-emitted tool call resolved to the tool instance that runs it.
 ///
 /// The runtime resolves every call here before execution so a deferred tool
@@ -46,6 +48,7 @@ class ToolsRegistry {
 
   final Map<String, BaseTool> _tools = {};
   final Map<String, LocalToolSpec> _specs = {};
+  ToolGroupPolicy _toolGroupPolicy = ToolGroupPolicy.empty;
 
   /// Lookup-only aliases mapping legacy or alternative tool names to their canonical registered names.
   ///
@@ -87,8 +90,40 @@ class ToolsRegistry {
     return candidate is DiscoveryBridge && candidate.reservedName == name;
   }
 
+  /// The workspace tool-group decision this registry enforces.
+  ///
+  /// Applied by the catalog at the start of every turn, so a group switched off
+  /// in one workspace is absent from the model-facing payload of the next turn
+  /// and cannot be executed even if a name reaches the executor anyway.
+  ToolGroupPolicy get toolGroupPolicy => _toolGroupPolicy;
+
+  void applyToolGroupPolicy(ToolGroupPolicy policy) {
+    if (identical(policy, _toolGroupPolicy)) return;
+    _toolGroupPolicy = policy;
+  }
+
+  /// True when the registered tool [name] belongs to a group that is off.
+  bool isToolBlocked(String name) => blockedReason(name) != null;
+
+  /// Why [name] may not run, or `null` when it may.
+  ///
+  /// This is the executor's fail-closed gate: a tool the registry no longer
+  /// offers is rejected by name with the group that removed it, instead of
+  /// running because its handler was still reachable.
+  String? blockedReason(String name) {
+    final canonicalName = _aliases[name] ?? name;
+    final spec = _specs[canonicalName];
+    if (spec == null) return null;
+    if (_toolGroupPolicy.allows(spec)) return null;
+    final group =
+        ToolGroups.coreGroupForCategory(spec.category) ?? 'unknown';
+    return 'Tool $canonicalName belongs to the $group tool group, which is '
+        'turned off for this workspace.';
+  }
+
   BaseTool? getTool(String name) {
     final canonicalName = _aliases[name] ?? name;
+    if (isToolBlocked(canonicalName)) return null;
     return _tools[canonicalName];
   }
 
@@ -97,39 +132,69 @@ class ToolsRegistry {
     return _tools[canonicalName]?.restartReplaySafe == true;
   }
 
-  List<BaseTool> get allTools => _tools.values.toList();
+  List<BaseTool> get allTools => _tools.entries
+      .where((entry) => !isToolBlocked(entry.key))
+      .map((entry) => entry.value)
+      .toList();
 
-  List<LocalToolSpec> get allSpecs => _specs.values.toList(growable: false);
+  List<LocalToolSpec> get allSpecs => _specs.entries
+      .where((entry) => !isToolBlocked(entry.key))
+      .map((entry) => entry.value)
+      .toList(growable: false);
 
   /// The tools this turn transmits to the model.
   ///
-  /// This is the only model-facing tool payload: deferrable connector and
-  /// plugin tools stay out of it and are reachable through the discovery
+  /// This is the only model-facing tool payload. A deferrable connector or
+  /// plugin tool stays out of it and is reachable through the discovery
   /// bridges, which is what keeps the per-turn payload bounded as connectors
-  /// are added.
-  List<BaseTool> get payloadTools => _tools.values
-      .where((tool) => !_isDeferrable(tool.schema.name))
+  /// are added; a tool whose group is switched off is absent from it whether it
+  /// is deferred or not, so the two rules compose instead of cancelling.
+  List<BaseTool> get payloadTools => _tools.entries
+      .where((entry) => _isPayloadEntry(entry.key))
+      .map((entry) => entry.value)
       .toList(growable: false);
 
   /// The model-facing specifications, one per [payloadTools] entry.
   List<LocalToolSpec> get payloadSpecs => _specs.entries
-      .where((entry) => !isDeferrableSpec(entry.value))
+      .where((entry) => _isPayloadEntry(entry.key))
       .map((entry) => entry.value)
       .toList(growable: false);
 
   /// The specifications withheld from the payload and served by the bridges.
-  List<LocalToolSpec> get deferredSpecs => _specs.values
-      .where(isDeferrableSpec)
+  ///
+  /// A tool a switched-off group removed is not in this set: the deferred path
+  /// searches what the workspace may run, so `tool_search` can never offer, and
+  /// `tool_call` can never reach, a tool group policy already refused.
+  List<LocalToolSpec> get deferredSpecs => _specs.entries
+      .where(
+        (entry) =>
+            !isToolBlocked(entry.key) && isDeferrableSpec(entry.value),
+      )
+      .map((entry) => entry.value)
       .toList(growable: false);
 
-  bool _isDeferrable(String name) {
-    final spec = getSpec(name);
-    return spec != null && isDeferrableSpec(spec);
+  /// Whether the registered entry [name] belongs in the payload: present in the
+  /// workspace's enabled set and not deferred to the discovery bridges.
+  bool _isPayloadEntry(String name) {
+    if (isToolBlocked(name)) return false;
+    final spec = _specs[name];
+    return spec != null && !isDeferrableSpec(spec);
   }
 
   LocalToolSpec? getSpec(String name) {
     final canonicalName = _aliases[name] ?? name;
+    if (isToolBlocked(canonicalName)) return null;
     return _specs[canonicalName];
+  }
+
+  /// The spec a registered [tool] carries, resolved the same way registration
+  /// resolves it, so a caller can classify a tool before it is registered.
+  LocalToolSpec specFor(BaseTool tool) => _resolveSpec(tool);
+
+  List<Map<String, dynamic>> toRegisterAllToolsPayload() {
+    return allSpecs
+        .map((tool) => tool.toRegisterPayload())
+        .toList(growable: false);
   }
 
   /// Resolves one model-emitted tool call to the tool that executes it.
@@ -144,12 +209,15 @@ class ToolsRegistry {
   ///
   /// A deferrable name is routed through the call bridge with the target
   /// rewritten into the bridge arguments. Returns `null` when nothing is
-  /// registered under [name].
+  /// registered under [name], and also when the tool's group is switched off:
+  /// a blocked name is refused by policy at the executor and is not wrapped for
+  /// the bridge, so the deferred path cannot resurrect a tool the group removed.
   ToolResolution? resolveExecution(
     String name,
     Map<String, dynamic> arguments,
   ) {
     final canonicalName = _aliases[name] ?? name;
+    if (isToolBlocked(canonicalName)) return null;
     final tool = _tools[canonicalName];
     if (tool == null) return null;
     final spec = _specs[canonicalName];
@@ -172,6 +240,7 @@ class ToolsRegistry {
     for (final entry in _aliases.entries) {
       clone.registerAlias(entry.key, entry.value);
     }
+    clone.applyToolGroupPolicy(_toolGroupPolicy);
     return clone;
   }
 

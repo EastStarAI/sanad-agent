@@ -138,8 +138,13 @@ class McpRuntimeManager {
       throw StateError("MCP server '$serverName' is disabled.");
     }
     if (!server.isToolSelected(toolName)) {
+      // The two owners are named separately: an exact-name disable is a user
+      // decision about this tool, while a selection miss means the connector's
+      // include/exclude patterns do not cover it.
       throw StateError(
-        "Tool '$toolName' is not selected for server '$serverName'.",
+        server.isToolDisabled(toolName)
+            ? "Tool '$toolName' is disabled for MCP server '$serverName'."
+            : "Tool '$toolName' is not selected for server '$serverName'.",
       );
     }
 
