@@ -316,7 +316,7 @@ class _OAuthGatedRuntimeManager extends McpRuntimeManager {
 
 class _FakeMcpClient {
   Future<List<Tool>> listTools() async => [
-    const Tool(
+    Tool(
       name: 'wit_query',
       description: 'Query work items.',
       inputSchema: {'type': 'object'},
