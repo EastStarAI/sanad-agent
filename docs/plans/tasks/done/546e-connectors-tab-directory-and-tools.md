@@ -1,10 +1,22 @@
 ---
 title: "Task 546e — Connectors Tab: Directory, Connect Flow, Tool Panel"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/546"
-status: "in_review"
+status: completed
 reference_grounding: "required"
 evidence_id: "E546"
+delivery: "[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552)"
 ---
+
+## Completion — 2026-12-14
+
+Delivered on `plan/546-capabilities-connectors` in
+[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552), together with the rest of Plan 546,
+after independent review of this package. Analyzer and test evidence for the package is recorded
+in that review and in the pull-request checks on the branch; no number is restated here. The gate
+and acceptance checklists below are the authored scope record rather than a remaining-work list.
+
+Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
+environment and no `graphify-out/` graph exists in this worktree.
 
 ## Goal
 
@@ -87,7 +99,6 @@ consent, see what the connector contributes, and adjust which of its tools the a
 - [x] Focused widget and command tests pass.
 - [x] Connector documentation written for users and for maintainers.
 - [x] Localization for `en` and `ar` complete.
-- [ ] `graphify update .` run after the change. Blocked in this environment: no `graphify` CLI and
-      no `graphify-out/` graph exist in the worktree.
-- [ ] Delivered in the shared feature pull request. Committed and pushed on
-      `task/546e-connectors-tab`; the shared PR is opened by the orchestrator.
+- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
+      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
+- [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).

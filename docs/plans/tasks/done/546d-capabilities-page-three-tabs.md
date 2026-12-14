@@ -1,10 +1,22 @@
 ---
 title: "Task 546d — Capabilities Page With Three Tabs"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/546"
-status: planned
+status: completed
 reference_grounding: "required"
 evidence_id: "E546"
+delivery: "[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552)"
 ---
+
+## Completion — 2026-12-14
+
+Delivered on `plan/546-capabilities-connectors` in
+[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552), together with the rest of Plan 546,
+after independent review of this package. Analyzer and test evidence for the package is recorded
+in that review and in the pull-request checks on the branch; no number is restated here. The gate
+and acceptance checklists below are the authored scope record rather than a remaining-work list.
+
+Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
+environment and no `graphify-out/` graph exists in this worktree.
 
 ## Goal
 
@@ -68,5 +80,6 @@ lost.
 - [ ] `fvm flutter analyze` clean in `client/`.
 - [ ] Focused widget tests pass; the client contract for the owning feature is updated.
 - [ ] Localization added for `en` and `ar`; no literal Arabic in source.
-- [ ] `graphify update .` run after the change.
-- [ ] Delivered in the shared feature pull request.
+- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
+      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
+- [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).
