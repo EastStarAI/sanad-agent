@@ -68,7 +68,10 @@ signature. The entry fields are exactly:
 user must also supply the secret the provider issued beside the client ID, because the provider has no
 dynamic registration and no public-client mode. Only an `oauth_user_client` entry may declare it, a
 non-boolean is rejected as `invalid_authorization`, and the row projects `requires_client_secret: true`
-so the surface can ask. `authorization.resource_indicator` is the matching opt-in for RFC 8707 resource
+so the surface can ask. The projection also carries `client_secret_configured`: a presence fact, never a
+value or a reference, because revoking a connector deletes its client secret while keeping its client
+ID, and the surface must know to ask again rather than send a connect the daemon will refuse.
+`authorization.resource_indicator` is the matching opt-in for RFC 8707 resource
 indicators: a reviewed entry that needs the indicator may declare it when its authorization server
 publishes no advertisement of its own. `authorization.offline_access` is the third flag: a reviewed
 entry whose provider issues a refresh token only for an offline grant declares it, the daemon adds
@@ -142,13 +145,15 @@ endpoint first (`https://drivemcp.googleapis.com/.well-known/oauth-protected-res
 Google Drive, whose hosted endpoint publishes nothing at the root), then the root location of the
 same host as a fallback for a server that serves one document for every resource, and only when
 neither answers does it send one bounded unauthenticated `initialize` to the endpoint and follow the
-`resource_metadata` URL a 401 `WWW-Authenticate` challenge advertises (Linear publishes its document
-only through that challenge). The authorization-server document is then requested from the first
-`authorization_servers` entry with the RFC 8414 well-known suffix inserted at the host, and from the
-resource host root when the protected-resource document names no server. A protected-resource
-document whose `resource` names another identifier is refused rather than used, so an impersonating
-document cannot redirect a sign-in. Nothing in that order is keyed on a hostname; a provider is
-reachable when it publishes a document, not because it was named in code.
+`resource_metadata` URL a 401 `WWW-Authenticate` challenge advertises. That fallback is the only path a
+provider that publishes nothing at either well-known location can use; Linear, the seeded example,
+publishes its path-suffixed document and also advertises that same document in its challenge, so both
+routes read one document there while the challenge route stays the general case. The authorization-server
+document is then requested from the first `authorization_servers` entry with the RFC 8414 well-known
+suffix inserted at the host, and from the resource host root when the protected-resource document names
+no server. A protected-resource document whose `resource` names another identifier is refused rather than
+used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
+hostname; a provider is reachable when it publishes a document, not because it was named in code.
 
 **Offline access.** A provider that issues a refresh token only for an offline grant declares the
 `authorization.offline_access` capability in its catalog entry, and the daemon adds
@@ -158,6 +163,16 @@ before, and RFC 6749 requires an authorization server to ignore a request parame
 recognize. The refresh token that comes back is stored in the Agent vault behind
 `oauth.refreshTokenRef`, and the runtime manager renews with it when the recorded expiry has passed,
 writing the rotated pair back so the next connection presents the new access token.
+
+A reconnect is a new authorization request, not a refresh, and a provider that already has the app's
+consent may answer it without a refresh token. That case keeps the token already stored: the completion
+mutation writes only the credentials the provider returned, so an absent `refresh_token` never clears
+the reference the connector already had. A reconnect that has no stored refresh token to fall back on
+(sign-in after a revocation, or a connector that never received one) ends with an access token and no
+renewal, which is exactly the repeated-sign-in case Google documents, and Google's own remedy for it is
+`prompt=consent` on that one request; the daemon does not send `prompt=consent` today, so a first
+consent that returns no refresh token is reported to the user as a connected connector with no renewal
+rather than silently repaired.
 
 **Resource indicators.** The daemon sends the RFC 8707 `resource` parameter only when the authorization
 server advertises the resource model — its metadata publishes a `resource` identifier, or it declares
@@ -195,7 +210,10 @@ every OAuth credential the connector held from the Agent vault, detaches the ref
 configuration, clears the recorded scopes and token expiry, and drops the connector's live session and
 cached tools so they leave the model-facing catalog on the same change. The connector configuration
 stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry
-reads `authorization_required` and the user signs in again instead of recreating it. The command
+reads `authorization_required` and the user signs in again instead of recreating it. The client secret
+is deleted with the other credentials while the client ID stays, so an entry that declares
+`requires_client_secret` reports `client_secret_configured: false` and its next connect asks for the
+secret again; a connect that supplies none is refused as `connector_client_secret_required`. The command
 accepts `global` or `workspace` scope like `connect_connector`, passes the same reviewed cloud
 admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
 
@@ -248,7 +266,10 @@ directory first and a configuration screen second, and it owns no connector trut
   entry id, so a retry updates one configuration instead of creating a second one. A
   `oauth_user_client` entry asks for the public application ID; an entry that also declares
   `requires_client_secret` asks for the secret after the ID, in a masked field, and cancelling either
-  prompt sends no command, so no partial connector state and no half-collected identity exist.
+  prompt sends no command, so no partial connector state and no half-collected identity exist. The
+  secret prompt is driven by the entry requirement and by `client_secret_configured`, never by the
+  connection state: a revocation deletes the secret and keeps the client ID, so the next connect asks
+  for the secret again and the daemon reuses the stored client ID it retained.
 - **No browser handler.** Opening the address can fail: no installed handler answers it, the platform
   launcher returns false, or it throws. The Client never aborts in that case, because a host without
   an `https` handler would otherwise be unable to connect anything. It keeps the pending daemon flow

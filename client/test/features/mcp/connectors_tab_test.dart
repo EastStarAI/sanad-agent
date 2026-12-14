@@ -582,6 +582,96 @@ void main() {
       },
     );
 
+    testWidgets(
+      'a reconnect after revocation asks for the secret again',
+      (tester) async {
+        // Revocation deletes the client secret and keeps the client ID, so the
+        // entry still reads as installed while the requirement is unsatisfied.
+        // Asking again is the only way back; without it the daemon refuses the
+        // connect and this surface has no field left to offer.
+        const secret = 'gocspx-REVOKED-SECRET-5678';
+        client.catalog = _catalog(
+          entries: [
+            _entry(
+              id: 'googledrive',
+              category: 'documentation',
+              state: 'authorization_required',
+              authorization: {
+                'kind': 'oauth_user_client',
+                'requires_client_secret': true,
+              },
+            ),
+          ],
+        );
+        client.onConnect = (entryId) => ConnectorConnectResult(
+          entryId: entryId,
+          connectionState: ConnectorConnectionState.connected,
+          authorization: ConnectorAuthorizationKind.userSuppliedClient,
+          config: const <String, dynamic>{},
+        );
+        await pumpTab(tester);
+
+        await tester.tap(
+          find.byKey(const Key('connectors_connect_googledrive')),
+        );
+        await _pumpFrames(tester);
+
+        // No application-ID dialog: the daemon kept that identity.
+        expect(
+          find.byKey(const Key('connectors_client_id_field')),
+          findsNothing,
+        );
+        final secretField = find.byKey(
+          const Key('connectors_client_secret_field'),
+        );
+        expect(secretField, findsOneWidget);
+        expect(client.connectCalls, isEmpty);
+
+        await tester.enterText(secretField, secret);
+        await tester.tap(
+          find.byKey(const Key('connectors_client_secret_confirm')),
+        );
+        await _pumpFrames(tester);
+
+        expect(client.connectCalls.single.entryId, 'googledrive');
+        expect(client.connectCalls.single.clientId, isNull);
+        expect(client.connectCalls.single.clientSecret, secret);
+      },
+    );
+
+    testWidgets('a stored secret is never asked for again on reconnect', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          Map<String, dynamic>.from(
+            _entry(
+              id: 'googledrive',
+              category: 'documentation',
+              state: 'authorization_required',
+              authorization: {
+                'kind': 'oauth_user_client',
+                'requires_client_secret': true,
+              },
+            ),
+          )..['client_secret_configured'] = true,
+        ],
+      );
+      client.onConnect = (entryId) => ConnectorConnectResult(
+        entryId: entryId,
+        connectionState: ConnectorConnectionState.connected,
+        authorization: ConnectorAuthorizationKind.userSuppliedClient,
+        config: const <String, dynamic>{},
+      );
+      await pumpTab(tester);
+
+      await tester.tap(find.byKey(const Key('connectors_connect_googledrive')));
+      await _pumpFrames(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(client.connectCalls.single.clientSecret, isNull);
+    });
+
     testWidgets('cancelling the secret prompt sends no command', (tester) async {
       client.catalog = _catalog(
         entries: [

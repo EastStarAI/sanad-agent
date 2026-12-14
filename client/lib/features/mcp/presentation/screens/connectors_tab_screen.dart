@@ -226,7 +226,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   ///
   /// An entry that declares a client secret asks for it after the ID, masked.
   /// Both prompts are collected before any command is sent, so cancelling
-  /// either one aborts with no partial connector state and no network call.
+  /// either one aborts with no partial connector state and no network call. The
+  /// secret prompt is driven by the requirement and by whether the Agent already
+  /// holds one, never by the connection state: a revocation deletes the secret
+  /// while keeping the client ID, so an installed entry can need it again.
   Future<void> _connect(ConnectorCatalogEntrySummary entry) async {
     if (_state(entry.id).connecting || _state(entry.id).authorizing) return;
     String? clientId;
@@ -234,10 +237,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     if (entry.needsClientId && !entry.connectionState.isInstalled) {
       clientId = await _promptClientId(entry);
       if (clientId == null || clientId.isEmpty) return;
-      if (entry.needsClientSecret) {
-        clientSecret = await _promptClientSecret(entry);
-        if (clientSecret == null || clientSecret.isEmpty) return;
-      }
+    }
+    if (entry.needsClientSecret) {
+      clientSecret = await _promptClientSecret(entry);
+      if (clientSecret == null || clientSecret.isEmpty) return;
     }
     if (!mounted) return;
     _cancelledAuthorizations.remove(entry.id);
