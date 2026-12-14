@@ -290,6 +290,15 @@ class SanadCommandRunner extends CommandRunner<int> {
         cmd.printUsage();
         return 0;
       }
+      // A branch command is invoked directly here, so the `args` package never
+      // gets to reject a trailing token it does not recognize as a subcommand.
+      // The family decides whether that token is a usage error.
+      if (cmd is SanadCommand && commandResults.rest.isNotEmpty) {
+        final message = cmd.unknownSubcommandMessage(commandResults.rest.first);
+        if (message != null) {
+          throw UsageException(message, cmd.usage);
+        }
+      }
       return await cmd.run();
     }
 

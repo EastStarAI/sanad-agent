@@ -328,7 +328,7 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/model` | | View active model, list options (`/model list`), or switch (`/model <name>`) |
 | `/session` | | Inspect session details, create new (`/session new`), list, or history |
 | `/skills` | | List installed and bundled agent skills with status |
-| `/mcp` | | List configured Model Context Protocol (MCP) servers and connection status |
+| `/mcp` | | Removed; directs the operator to `sanad mcp list`, the one owner of the MCP listing |
 | `/compact` | | Trigger session context compaction (`session.compact`, Plan 53). One correlated dispatch, never resent; a timeout renders a neutral still-running notice (Task 119) |
 | `/steer <text>` | | Direct execution mid-flight; applies instructions at next step boundary |
 | `/queue <text>` | | Enqueue prompt to execute after active turn completes (`delivery_intent: queue`) |
@@ -337,6 +337,12 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/history` | | List recent command history from `SANAD_HOME/cli_history` |
 | `/thinking` | | Toggle deep reasoning stream visibility on/off |
 | `/exit`, `/quit` | `exit`, `quit` | Exit interactive REPL session cleanly (`Ctrl+D` on empty prompt) |
+
+`/mcp` no longer renders a listing. Its answer came from the gateway connection, so an absent or
+disconnected gateway produced "none configured" whatever the Home document held, while a connected one
+produced a second listing with its own status column. The REPL now prints the removal and names
+`sanad mcp list` (§14), which reads the Home document itself; the REPL never reports MCP connection
+status.
 
 ### 7.2. Live Steering & Interruption Contract
 1. **Live Steering (`/steer <text>`):**
@@ -811,3 +817,31 @@ content is joined as `"<prompt>\n\n<piped>"`, and piped content alone becomes th
   and an explicit message instead of competing for SQLite. `session …` commands have no standalone
   path, so they surface the same discovery failures directly with exit `78` (see §3).
 - Coverage: `agent/test/cli/run_command_test.dart`.
+
+---
+
+## 14. MCP Inspection (`sanad mcp list`)
+
+`sanad mcp list` is the CLI's only MCP surface, and the only owner of the MCP listing. It reads the
+selected Home's `mcp_config.json` itself, without the daemon, and prints the document path it read
+before any server row. MCP persistence, secret storage, OAuth state, transport detection, connection
+inspection, and tool discovery remain daemon-owned (see
+[MCP Server Configuration, Secrets, and Inspection](mcp_server_configuration.md)); the CLI adds no
+write path and renders no live status.
+
+- **Home selection:** `--home <path>` names the Home root that holds `mcp_config.json`; without it the
+  Home the process selected (`SANAD_HOME`, then `~/.sanad`) is used. The `Document:` line is the exact
+  file the listing came from. A missing document is reported as `(not present)` in that Home; it is
+  never described as an empty listing in some other directory.
+- **Read-only:** the command reads the document's bytes and parses them. It runs no secret migration,
+  resolves no secret reference, repairs no file mode, and writes nothing, so inspection never rewrites
+  a Home.
+- **Text output:** `Configured MCP Servers:`, the `Document:` line, then `NAME`, `TRANSPORT` (as
+  configured: `stdio`, `sse`, `streamableHttp`, or `auto` before detection) and `TARGET` (the executable
+  of a local command, or the endpoint of a remote server). Arguments, environment, and headers are never
+  printed, so no stored value reaches a terminal or a log.
+- **Malformed documents:** invalid JSON exits `1` and names the document; it is never reported as
+  "no servers".
+- **Unknown verbs:** `sanad mcp <unknown>` exits `64`, naming the offending verb and the real listing
+  command, instead of printing usage and exiting `0`.
+- Coverage: `agent/test/cli/mcp_command_test.dart`.

@@ -9,6 +9,8 @@ description: "Daemon-owned MCP configuration, secret handling, inspection, OAuth
 
 The local daemon is the only authority for MCP configuration persistence, secret storage, connection inspection, transport detection, OAuth state, and tool discovery. The client sends typed user intent and renders redacted daemon results. Cloud and local MCP management share the daemon protocol relay under [Remote Device Control Threat Model](remote_device_control_threat_model.md). Hosted REST `/api/mcp` is forbidden. Root-document `replace_mcp_config` stays rejected on cloud.
 
+`sanad mcp list` is the second and only other surface that reports MCP configuration, and it is read-only: it prints the selected Home's `mcp_config.json` path with each configured server's name, transport, and target, as specified in [Sanad CLI Architecture](sanad_cli_architecture.md). It merges no Workspace definition, resolves no secret, detects no transport, probes no connection, discovers no tool, and writes nothing. Every mutation and every live answer described below remains daemon-owned.
+
 Device and Workspace definitions remain independent. A Workspace definition with the same normalized name overrides the Device definition in the effective catalog.
 
 Discovered MCP tools join the per-turn catalog with sensitive approval metadata. `LocalRuntimeCatalog` must call `PermissionManager` before `McpRuntimeManager.executeTool`; rejection never reaches the MCP server, while once, session, workspace, and full-access behavior remain owned by the canonical permission policy.
