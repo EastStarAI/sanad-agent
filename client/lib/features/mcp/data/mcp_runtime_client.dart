@@ -1,6 +1,7 @@
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 
@@ -37,6 +38,7 @@ class McpRuntimeClient {
     required McpServerConfig config,
     String? workspaceId,
     Map<String, dynamic> secrets = const {},
+    ConnectorToolSelection? toolSelection,
   }) async {
     final payload = await _request(
       device: _resolveDevice(device),
@@ -46,6 +48,9 @@ class McpRuntimeClient {
         'config': {
           'name': config.name,
           ...config.toConfigJson(),
+          // A selection the caller supplies replaces the stored one; sending
+          // nothing keeps the daemon's stored selection untouched.
+          if (toolSelection != null) 'toolSelection': toolSelection.toJson(),
         },
         if (secrets.isNotEmpty) 'secrets': secrets,
         if (workspaceId != null && workspaceId.trim().isNotEmpty) 'workspace_id': workspaceId.trim(),
@@ -53,6 +58,53 @@ class McpRuntimeClient {
       expectedEvent: 'mcp_server_saved',
     );
     return McpRuntimeSnapshot.fromJson(payload);
+  }
+
+  /// The daemon-owned connector catalog with this Agent's connection state.
+  ///
+  /// Read-only, and a row never carries a configuration, a token, or a secret
+  /// reference, so the directory needs no redaction step.
+  Future<ConnectorCatalogSnapshot> listConnectorCatalog({
+    DeviceConfig? device,
+    String? workspaceId,
+  }) async {
+    final payload = await _request(
+      device: _resolveDevice(device),
+      command: 'list_connector_catalog',
+      payload: {
+        if (workspaceId != null && workspaceId.trim().isNotEmpty) 'workspace_id': workspaceId.trim(),
+      },
+      expectedEvent: 'connector_catalog_list',
+    );
+    return ConnectorCatalogSnapshot.fromJson(payload);
+  }
+
+  /// Connects one catalog entry through the daemon's single connect authority.
+  ///
+  /// A user-supplied OAuth client sends only its public client ID; a secret the
+  /// provider issues stays a daemon mutation argument and never renders here.
+  Future<ConnectorConnectResult> connectConnector({
+    DeviceConfig? device,
+    required String entryId,
+    McpConfigScope scope = McpConfigScope.global,
+    String? workspaceId,
+    String? clientId,
+    String? clientSecret,
+  }) async {
+    final payload = await _request(
+      device: _resolveDevice(device),
+      command: 'connect_connector',
+      payload: {
+        'entry_id': entryId,
+        'scope': scope.wireValue,
+        if (workspaceId != null && workspaceId.trim().isNotEmpty) 'workspace_id': workspaceId.trim(),
+        if (clientId != null && clientId.trim().isNotEmpty) 'client_id': clientId.trim(),
+        if (clientSecret != null && clientSecret.isNotEmpty) 'client_secret': clientSecret,
+      },
+      expectedEvent: 'connector_connected',
+      timeout: const Duration(seconds: 30),
+    );
+    return ConnectorConnectResult.fromJson(payload);
   }
 
   Future<McpRuntimeSnapshot> deleteServer({
@@ -234,13 +286,21 @@ class McpRuntimeClient {
     required McpServerConfig config,
     required McpConfigScope scope,
     String? workspaceId,
+    ConnectorToolSelection? toolSelection,
   }) async => McpRuntimeSnapshot.fromJson(
     await _request(
       device: _resolveDevice(device),
       command: 'complete_mcp_oauth',
       payload: {
         'flow_id': flowId,
-        'config': {'name': config.name, ...config.toConfigJson()},
+        'config': {
+          'name': config.name,
+          ...config.toConfigJson(),
+          // The completed configuration is the document the daemon saves, so a
+          // selection resolved for this connector has to travel with it; the
+          // ordinary configuration model carries no selection of its own.
+          if (toolSelection != null) 'toolSelection': toolSelection.toJson(),
+        },
         'scope': scope.wireValue,
         if (workspaceId?.trim().isNotEmpty == true) 'workspace_id': workspaceId!.trim(),
       },
@@ -305,6 +365,7 @@ class McpRuntimeClient {
   String? _previewEventFor(String command) {
     return switch (command) {
       'save_mcp_server' || 'save_advanced_mcp_server' => 'mcp.server.save.preview',
+      'connect_connector' => 'mcp.server.save.preview',
       'delete_mcp_server' => 'mcp.server.delete.preview',
       'inspect_mcp_server' => 'mcp.server.inspect.preview',
       'complete_mcp_oauth' => 'mcp.oauth.complete.preview',

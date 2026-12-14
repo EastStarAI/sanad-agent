@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
@@ -49,8 +49,9 @@ CapabilityTab? resolveCapabilityTab({String? section, String? tab}) {
 /// One capabilities page hosting Skills, Connectors, and Tools.
 ///
 /// Each tab keeps the state ownership of the surface it renders: the Skills
-/// page and the embedded MCP screen own their reads, drafts, and polling, and
-/// the Tools tab owns only its own group projection.
+/// page, the connectors tab, and the Tools tab own their reads, drafts, and
+/// polling, and the page passes each one the device plus, for the
+/// workspace-scoped Tools tab, the inspected workspace.
 class CapabilitiesPage extends StatefulWidget {
   const CapabilitiesPage({
     super.key,
@@ -164,7 +165,7 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
                 controller: _controller,
                 children: [
                   SkillsPage(device: widget.device),
-                  McpServerManagementScreen(device: widget.device, embedded: true),
+                  ConnectorsTabScreen(device: widget.device),
                   CapabilityToolsTab(
                     device: widget.device,
                     compact: compact,

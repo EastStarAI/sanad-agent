@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
+import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -183,6 +186,130 @@ void main() {
 
     final snapshot = await future;
     expect(snapshot.workspace.servers.single.name, 'filesystem');
+  });
+
+
+  test('lists the connector catalog as catalog metadata only', () async {
+    final future = client.listConnectorCatalog();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(socket.capturedCommands.single['command'], 'list_connector_catalog');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'connector_catalog_list',
+      'payload': {
+        'request_id': payload['request_id'],
+        'catalog_size': 1,
+        'skipped_entries': 0,
+        'entries': [
+          {
+            'id': 'linear',
+            'name': 'Linear',
+            'description': 'Search and update issues.',
+            'category': 'project_management',
+            'transport': {'kind': 'streamable_http', 'url': 'https://mcp.linear.app/mcp'},
+            'authorization': {'kind': 'oauth_dynamic_registration'},
+            'connection_state': 'connected',
+            'tool_selection': {'include': ['read_*']},
+            'tool_selection_source': 'catalog',
+          },
+        ],
+      },
+    });
+
+    final catalog = await future;
+    final entry = catalog.entries.single;
+    expect(catalog.catalogSize, 1);
+    expect(entry.outcomeGroup, ConnectorOutcomeGroup.workTracking);
+    expect(entry.connectionState, ConnectorConnectionState.connected);
+    expect(entry.authorization, ConnectorAuthorizationKind.dynamicRegistration);
+    expect(entry.toolSelection.includes('read_issues'), isTrue);
+    expect(entry.toolSelection.includes('create_issue'), isFalse);
+  });
+
+  test('connectConnector sends the entry and the public client id only', () async {
+    final future = client.connectConnector(
+      entryId: 'azure-devops',
+      clientId: ' app-123 ',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'connect_connector');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['entry_id'], 'azure-devops');
+    expect(payload['scope'], 'global');
+    expect(payload['client_id'], 'app-123');
+    expect(payload.containsKey('client_secret'), isFalse);
+
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'connector_connected',
+      'payload': {
+        'request_id': payload['request_id'],
+        'entry_id': 'azure-devops',
+        'connection_state': 'authorization_required',
+        'authorization': 'oauth_user_client',
+        'oauth': {
+          'flow_id': 'flow-1',
+          'status': 'authorization_required',
+          'authorization_url': 'https://login.example/authorize',
+        },
+        'config': {'name': 'azure-devops', 'url': 'https://mcp.dev.azure.com/'},
+      },
+    });
+
+    final result = await future;
+    expect(result.connectionState, ConnectorConnectionState.authorizationRequired);
+    expect(result.oauth?['flow_id'], 'flow-1');
+    expect(result.config['name'], 'azure-devops');
+  });
+
+  test('saveServer carries an explicit tool selection when one is given', () async {
+    unawaited(
+      client.saveServer(
+        scope: McpConfigScope.global,
+        config: McpServerConfig(
+          name: 'linear',
+          serverUrl: 'https://mcp.linear.app/mcp',
+          disabledTools: const ['create_issue'],
+        ),
+        toolSelection: const ConnectorToolSelection(include: ['read_issues']),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'save_mcp_server');
+    final payload = command['payload'] as Map<String, dynamic>;
+    final config = payload['config'] as Map<String, dynamic>;
+    expect(config['disabledTools'], ['create_issue']);
+    expect(config['toolSelection'], {'include': ['read_issues']});
+  });
+
+  test('completeOAuth returns the resolved selection with the configuration', () async {
+    unawaited(
+      client.completeOAuth(
+        flowId: 'flow-1',
+        config: McpServerConfig(
+          name: 'linear',
+          serverUrl: 'https://mcp.linear.app/mcp',
+        ),
+        scope: McpConfigScope.global,
+        toolSelection: const ConnectorToolSelection(include: ['read_issues']),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'complete_mcp_oauth');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['flow_id'], 'flow-1');
+    expect(payload['scope'], 'global');
+    final config = payload['config'] as Map<String, dynamic>;
+    expect(config['name'], 'linear');
+    expect(config['toolSelection'], {'include': ['read_issues']});
   });
 
   test('previewImport maps daemon response to typed draft models', () async {

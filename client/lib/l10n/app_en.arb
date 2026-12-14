@@ -360,6 +360,96 @@
       }
     }
   },
+  "connectorsSectionDirectory": "Directory",
+  "connectorsSectionCustom": "Custom servers",
+  "connectorsSearchHint": "Search connectors",
+  "connectorsClearSearch": "Clear search",
+  "connectorsDirectoryEmpty": "No connectors are available on this device.",
+  "connectorsSearchEmpty": "No connector matches “{query}”.",
+  "@connectorsSearchEmpty": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsDirectoryFailed": "Connectors could not be loaded.",
+  "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
+  "connectorsGroupMailCalendar": "Mail and calendar",
+  "connectorsGroupFilesDocs": "Files and docs",
+  "connectorsGroupChat": "Chat",
+  "connectorsGroupWorkTracking": "Work tracking",
+  "connectorsGroupCode": "Code",
+  "connectorsGroupData": "Data",
+  "connectorsStateNotConnected": "Not connected",
+  "connectorsStateConnected": "Connected",
+  "connectorsStateDisabled": "Disabled",
+  "connectorsStateAuthorizationRequired": "Sign-in incomplete",
+  "connectorsConnect": "Connect",
+  "connectorsConnecting": "Connecting…",
+  "connectorsShowTools": "Show tools",
+  "connectorsHideTools": "Hide tools",
+  "connectorsAuthorizing": "Finish signing in in your browser. Sanad returns here automatically.",
+  "connectorsCancelAuthorization": "Cancel sign-in",
+  "connectorsConnectFailed": "The connector could not be connected. Try again.",
+  "connectorsErrorNotFound": "This connector is not in this version of Sanad. Update the Agent and try again.",
+  "connectorsErrorClientRequired": "This connector needs an application ID you create with the provider.",
+  "connectorsErrorAuthorizationUnavailable": "The provider could not be reached to start signing in. Try again.",
+  "connectorsErrorScopeRequired": "Select a workspace before connecting this connector.",
+  "connectorsClientIdTitle": "Connect {name}",
+  "@connectorsClientIdTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientIdLabel": "Application ID",
+  "connectorsClientIdHint": "Paste the application ID of the registration you created for this connector.",
+  "connectorsClientIdRequired": "Enter the application ID.",
+  "connectorsSetupNote": "Before you connect",
+  "connectorsPostConnect": "What to try first",
+  "connectorsToolsTitle": "Tools from {name}",
+  "@connectorsToolsTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsLoading": "Reading tools…",
+  "connectorsToolsFailed": "This connector could not be reached, so its tools are unchanged.",
+  "connectorsToolsEmpty": "This connector reports no tools.",
+  "connectorsToolRead": "Read-only",
+  "connectorsToolWrite": "Can change data",
+  "connectorsToolEnable": "Enable tool {tool}",
+  "@connectorsToolEnable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolDisable": "Disable tool {tool}",
+  "@connectorsToolDisable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolSaveFailed": "The tool setting was not saved, so the previous setting is kept.",
+  "connectorsConnectorSaveFailed": "The connector setting was not saved, so the previous setting is kept.",
+  "connectorsRemoveFailed": "The connector was not removed. Try again.",
+  "connectorsRemoved": "Removed {name}.",
+  "@connectorsRemoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCustomSectionHint": "Catalog connectors are managed in the directory. Servers you add yourself are managed here.",
   "timeNow": "now",
   "secondsShort": "{n}s",
   "@secondsShort": {
