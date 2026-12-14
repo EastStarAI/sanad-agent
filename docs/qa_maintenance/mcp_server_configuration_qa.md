@@ -33,6 +33,8 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
 ## OAuth lifecycle
 
 - Discovery accepts explicit metadata or standards-based protected-resource/authorization-server metadata; missing endpoints and registration failures end with redacted actionable errors.
+- Discovery reads the path-suffixed protected-resource document of the exact endpoint before the root one, follows a `resource_metadata` URL advertised by a 401 challenge when neither well-known location answers, and refuses a document whose `resource` names another identifier. Requesting a root-only provider and a path-suffixed provider (Google Drive publishes only the path-suffixed document, Linear only via its 401 challenge) both reach an authorization URL.
+- An entry that declares `authorization.offline_access` sends `access_type=offline` on its authorization request; an entry that declares nothing gains no new parameter. When the provider returns a refresh token, that stored token is what renews the connection after the recorded expiry.
 - Authorization uses an opaque flow ID, loopback callback, random state, and S256 PKCE. Client snapshots expose only status, authorization URL, expiry, and redacted error.
 - Approval validates state and exchanges the code; access/refresh/client-secret values move directly into daemon secret storage before normal runtime inspection.
 - Cancellation and expiry close callback resources. Wrong state, denied authorization, failed exchange, and late callbacks are terminal and cannot persist partial configuration.

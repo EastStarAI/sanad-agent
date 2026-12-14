@@ -388,6 +388,14 @@ void main() {
       Uri.parse(oauth['authorization_url'] as String).host,
       'auth.example',
     );
+    // Linear's entry declares no offline capability, so its authorization
+    // request gains no parameter it did not have before.
+    expect(
+      Uri.parse(
+        oauth['authorization_url'] as String,
+      ).queryParameters.containsKey('access_type'),
+      isFalse,
+    );
     expect(jsonEncode(oauth), isNot(contains('access_token')));
     // The authorization start carries the ordinary configuration that
     // `complete_mcp_oauth` expects, so no second model exists.

@@ -11,6 +11,7 @@
   "authorization": {
     "kind": "oauth_user_client",
     "requires_client_secret": true,
+    "offline_access": true,
     "setup_note": "Google's Drive MCP server has no dynamic client registration and requires a client secret. In Google Auth Platform create an OAuth client for an AI-powered agent, add exactly http://127.0.0.1:27419/callback as its authorized redirect URI, then paste its client ID and client secret.",
     "redirect": {
       "host": "127.0.0.1",

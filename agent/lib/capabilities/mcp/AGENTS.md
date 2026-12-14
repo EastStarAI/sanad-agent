@@ -30,6 +30,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - Rebuild workspace-sensitive MCP tools per turn through `LocalRuntimeCatalog`.
 - Inspection/testing queries must not mutate saved configuration unless an explicit mutation succeeds.
 - OAuth discovery, PKCE, registration, callback listeners, token exchange, cancellation, expiry, and refresh credentials are daemon-owned; client-visible flow snapshots contain no token material.
+- Discovery order is fixed and provider-neutral: the RFC 9728 path-suffixed protected-resource document of the exact MCP endpoint, then the root document of the same host, then the `resource_metadata` URL the endpoint advertises in a 401 `WWW-Authenticate` challenge, then the RFC 8414 authorization-server document named by `authorization_servers` (or the resource host root when none is named). A protected-resource document whose `resource` names another identifier is refused, never trusted. No step may special-case a hostname.
 
 ## Connector Catalog
 - `agent/connector_catalog/*.json` is the only source of catalog entries; presence there is the approval signal, and `tool/generate_connector_catalog.dart` embeds the documents so a compiled daemon carries them. The generator runs the load parser, and `--check` keeps the embedded copy in step.
@@ -37,6 +38,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - An entry may never declare install/setup/bootstrap steps, a repository clone, an executable, `command`, `args`, `env`, or `headers`, secret material, an unknown key or enum value, or a non-`https` endpoint. A local transport names a `command_id` the daemon pre-declares; no local command is pre-declared today, so adding one is a reviewed code change, never a catalog edit.
 - One invalid entry is skipped with one bounded diagnostic that names the rule and no content; an entry whose `schema_version` is newer than the build is skipped the same way, and a duplicate `id` is skipped. No single entry may fail the catalog.
 - An entry whose provider matches its redirect exactly declares `authorization.redirect: {host, port}`. Only the loopback literal of the daemon's machine is valid there, and the declared port is the one the daemon binds, so a catalog entry can never point a sign-in at another host.
+- An entry whose provider issues a refresh token only for an offline grant declares `authorization.offline_access: true`; the daemon then adds `access_type=offline` to that entry's authorization request and to nothing else. The capability is an entry declaration, never a provider list checked in code, and an entry that omits it sends exactly the request it sent before.
 - Connecting an entry produces one ordinary `McpServerConfig` named by the entry id, saved through `SanadSettingsStore` in the requested scope, and authorized through the existing OAuth flow. There is no second configuration model, and no catalog code path writes inside a workspace folder.
 
 ## Authorization identity and revocation

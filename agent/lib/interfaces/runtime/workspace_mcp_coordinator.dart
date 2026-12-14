@@ -402,6 +402,7 @@ class WorkspaceMcpCoordinator {
     List<String> scopes = const <String>[],
     McpOAuthRedirect? redirect,
     bool resourceIndicator = false,
+    bool offlineAccess = false,
   }) async {
     final config = McpServerConfig.fromJson({
       'name': serverName,
@@ -415,6 +416,7 @@ class WorkspaceMcpCoordinator {
       scopes: scopes,
       redirect: redirect,
       resourceIndicator: resourceIndicator,
+      offlineAccess: offlineAccess,
     );
   }
 
