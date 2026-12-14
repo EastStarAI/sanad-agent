@@ -63,9 +63,11 @@ keeps contributing its rows through that memory even when the registry reports n
 agents at all — the startup, reconnect, and inventory-loading frames. A
 remembered device is dropped once neither the registry nor the store knows it,
 and a device the registry no longer names renders with its last known name and
-reachability. A registry gap therefore can never empty a projection the store
-still fills, which is the state that reads as "no conversations" while the daemon
-holds several.
+reachability. A registry gap therefore cannot empty the rows of a device the
+registry has already reported, which is the state that reads as "no
+conversations" while the daemon holds several; a device the client has never
+seen has no name or reachability to render, so the projection waits for the
+registry instead of inventing an identity.
 
 An empty or failed projection is never answered by the cheap read. `refreshAll`
 (what opening the window does) uses `refreshSessions` — the authoritative read
@@ -97,10 +99,12 @@ permission card, a dialog, or a shell where the widget that held focus was just
 removed (an answered permission card leaves exactly that state). A
 focus-scoped `Shortcuts` binding would only work while a focused widget inside
 the host subtree had this widget as an ancestor; that gap is what made `Ctrl+Tab`
-dead until the user clicked something focusable. Only the modifier chords and
-`Esc` are claimed, and only while the shell's own route is current, so typing in
+dead until the user clicked something focusable. The chord is claimed only while
+the shell's own route is current, `Enter` only while the window is open, and
+`Esc` while the switcher holds an open window or a pending press, so typing in
 the composer, plain `Tab` traversal, and any surface pushed above the shell keep
-their keys. Auto-repeat arrives as `KeyRepeatEvent` and is not a second press.
+their keys. Auto-repeat arrives as `KeyRepeatEvent`, is not a `KeyDownEvent`, and
+is therefore not a second press.
 The host watches the modifier key-up and renders an in-app `Stack` overlay: a
 top-anchored panel at `96 px` (at most `560 × 420`) on desktop, and a
 bottom-anchored sheet capped at 70 % of the window on compact layouts. The quick

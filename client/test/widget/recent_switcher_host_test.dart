@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -189,6 +191,20 @@ void main() {
         GoRoute(
           path: '/conversations/:deviceId/:sessionId',
           pageBuilder: (context, state) => _buildPage(state, pageExtras),
+        ),
+        // A page that is not the shell, the way Settings, search, or a dialog
+        // sits above it: the host keeps running underneath while it is not the
+        // current route.
+        GoRoute(
+          path: '/settings',
+          pageBuilder: (context, state) => NoTransitionPage<void>(
+            key: const ValueKey('settings-router-page'),
+            child: Material(
+              child: Center(
+                child: Text('settings', key: const Key('settings_location')),
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -805,6 +821,61 @@ void main() {
     expect(location(tester), '/home');
 
     // And the chord still reaches the shell from that same focused field.
+    await holdUntilRevealed(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
+  });
+
+  testWidgets('an auto-repeated Tab is a held key, not a second press', (tester) async {
+    await pumpSwitcher(tester);
+    await holdUntilRevealed(tester);
+    expect(highlighted(tester), 's1', reason: 'the hold opens the window on the entry it jumped to');
+
+    // A fresh press is one press and steps the ring once.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(highlighted(tester), 's4');
+
+    // The platform now repeats that same held key. A repeat is not another
+    // press, so the highlight must not move again.
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(highlighted(tester), 's4', reason: 'auto-repeat is not a second press');
+
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(find.byKey(panelKey), findsOneWidget, reason: 'the window stays open for the release');
+
+    await releaseCtrl(tester);
+    await waitFor(tester, () => location(tester) == route('s4'), reason: 'the release to commit the highlight');
+  });
+
+  testWidgets('a route pushed above the shell keeps the chord', (tester) async {
+    await pumpSwitcher(tester);
+
+    unawaited(router.push('/settings'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('settings_location')), findsOneWidget);
+
+    // The shell is no longer the current route, so the chord belongs to the
+    // surface the user is looking at: it must not reveal a window behind it.
+    await pressCtrlTab(tester);
+    await tester.pump(RecentSwitcherMachine.revealDelay + const Duration(milliseconds: 40));
+    expect(find.byKey(panelKey), findsNothing, reason: 'a pushed route keeps its keys');
+    await releaseCtrl(tester);
+    expect(find.byKey(panelKey), findsNothing);
+
+    // Back on the shell the chord answers again: the gate is the current route,
+    // not a one-way switch.
+    router.pop();
+    await tester.pump();
+    await tester.pump();
     await holdUntilRevealed(tester);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);

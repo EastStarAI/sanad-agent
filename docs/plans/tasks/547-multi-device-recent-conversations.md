@@ -335,3 +335,26 @@ Live-verification fixes (2026-12-14, fourth round — two defects found by live 
 Not proven here: the multi-device live path (a second real device) stays a declared blocker, and the
 exact live focus state that killed the chord was reproduced as the state an answered permission card
 leaves behind (focus on the route scope), not from a recorded session trace.
+
+Independent review (2026-12-14):
+
+- Reverting the four source files to `05fdac9e` reproduces every claimed failure: the cubit cases read
+  `Expected: ['sidebar-1'] / Actual: []`, `Expected: an object with length of <1> / Actual: []`
+  (`has length of <0>`), `Expected: <0> / Actual: <1>` on the cheap read, and
+  `Expected: ['flaky-1', 'cached-1'] / Actual: ['cached-1']`; the two widget cases read
+  `Found 0 widgets with type "RecentConversationRow"` instead of four and
+  `Found 0 widgets with key [<'recent_switcher_panel'>]`.
+- Two laws the fix states had no coverage, so the review added them:
+  "a route pushed above the shell keeps the chord" (fails with `Found 1 widget with key
+  [<'recent_switcher_panel'>]` when the route gate is removed) and "an auto-repeated Tab is a held
+  key, not a second press" (fails with the highlight reading `s2` instead of `s4` when a repeat is
+  treated as a press).
+- The `Shell Keyboard` bullet in `client/lib/features/conversations/AGENTS.md` claimed route
+  currency for `Esc` and listed `Enter` nowhere, and named a dialog as a case the global handler
+  fixes while the same sentence keeps it out of the chord's reach. It now states the gates the code
+  implements: the chord is route-gated, `Enter` holds only while the window is open, and `Esc` while
+  the switcher holds an open window or a pending press. `docs/technical/client_conversation_navigation.md` carries the same correction, and its
+  "a registry gap can never empty a projection" now names the precondition that makes it true — the
+  registry has reported the device at least once, because a never-seen device has no identity to
+  render.
+
