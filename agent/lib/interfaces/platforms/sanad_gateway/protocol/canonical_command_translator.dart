@@ -44,6 +44,9 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.listConnectorCatalog,
     CanonicalEventTypes.connectConnector,
     CanonicalEventTypes.revokeConnectorAuthorization,
+    // Task 546f: the workspace tool-group surface.
+    CanonicalEventTypes.toolsGroups,
+    CanonicalEventTypes.toolsSetGroup,
     CanonicalEventTypes.searchSlashCommands,
     CanonicalEventTypes.listSkills,
     CanonicalEventTypes.deviceSettingsGet,

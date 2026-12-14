@@ -101,6 +101,12 @@ this build cannot read, and `workspace_required` when no workspace is named. The
 hosting gateway command handler never returns a stored path or any other workspace
 internals.
 
+A command reaches that handler only if the one canonical admission table
+(`CanonicalCommandTranslator`, the same table the bridge dispatches from) accepts it.
+Both commands are declared there as payload commands, so the local and cloud
+transports translate them identically; a command missing from that table is dropped
+by the transport with no envelope at all, which is not a handler refusal.
+
 ## Surface ownership
 
 - `client/lib/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart`
@@ -145,6 +151,12 @@ writer of `computer_use_enabled` or a second computer-use switch appears in the 
   stays disabled after the server reconnects.
 - `agent/test/interfaces/tool_groups_command_handler_test.dart` — the protocol
   projection and its refusals.
+- `agent/test/interfaces/platforms/sanad_gateway/protocol/canonical_command_translator_test.dart` —
+  both commands are admitted by the canonical translator, so neither transport drops
+  them.
+- `agent/test/interfaces/platforms/sanad_gateway/tool_groups_local_daemon_dispatch_test.dart` —
+  `tools.groups` and `tools.set_group` sent over the local daemon's own WebSocket
+  answer with their result envelopes, end to end.
 - `client/test/widget/settings/capabilities_page_test.dart` — counts, switches,
   optimistic revert, bulk path, computer-use permission state and grant action.
 - `client/test/guards/computer_use_single_control_guard_test.dart` — single-control
