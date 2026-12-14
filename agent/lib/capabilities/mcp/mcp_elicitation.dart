@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'mcp_elicitation_formats.dart';
+
 /// Bounds and fail-closed parsing/validation for server-initiated MCP
 /// `elicitation/create` requests (form mode only).
 ///
@@ -25,6 +27,43 @@ abstract final class McpElicitation {
 
   static Map<String, dynamic> declineResult() => const {'action': actionDecline};
   static Map<String, dynamic> cancelResult() => const {'action': actionCancel};
+
+  /// Whether [value] contains a control, bidi, or Unicode tag character that
+  /// could render invisibly or reorder visible text in the confirmation card.
+  static bool hasUnsafeDisplayText(String value) {
+    for (final rune in value.runes) {
+      if (_isUnsafeDisplayRune(rune)) return true;
+    }
+    return false;
+  }
+
+  /// Strips display-spoofing characters from server-supplied text while
+  /// keeping ordinary whitespace, newlines, and tabs.
+  static String sanitizeDisplayText(String value) {
+    var normalized = value;
+    if (normalized.contains('\r')) {
+      normalized = normalized.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    }
+    if (!hasUnsafeDisplayText(normalized)) return normalized;
+    final buffer = StringBuffer();
+    for (final rune in normalized.runes) {
+      if (_isUnsafeDisplayRune(rune)) continue;
+      buffer.writeCharCode(rune);
+    }
+    return buffer.toString();
+  }
+
+  static bool _isUnsafeDisplayRune(int rune) {
+    if (rune == 0x0A || rune == 0x09) return false;
+    if (rune <= 0x1F || (rune >= 0x7F && rune <= 0x9F)) return true;
+    if (rune >= 0xE0000 && rune <= 0xE007F) return true;
+    if (rune >= 0x202A && rune <= 0x202E) return true;
+    if (rune >= 0x2066 && rune <= 0x2069) return true;
+    if (rune == 0x200E || rune == 0x200F || rune == 0x061C) return true;
+    if (rune == 0x200B || rune == 0x2060 || rune == 0xFEFF) return true;
+    if (rune == 0x2028 || rune == 0x2029) return true;
+    return false;
+  }
 }
 
 class McpElicitationParseResult {
@@ -55,11 +94,16 @@ class McpElicitationOption {
     final label = raw['label'];
     if (value is! String ||
         value.length > McpElicitation.maxOptionLength ||
+        McpElicitation.hasUnsafeDisplayText(value) ||
         label is! String ||
         label.length > McpElicitation.maxTitleLength) {
       return null;
     }
-    return McpElicitationOption(value: value, label: label);
+    final safeLabel = McpElicitation.sanitizeDisplayText(label);
+    return McpElicitationOption(
+      value: value,
+      label: safeLabel.trim().isEmpty ? value : safeLabel,
+    );
   }
 }
 
@@ -94,6 +138,9 @@ class McpElicitationField {
 
   String get label => title.isEmpty ? name : title;
 
+  /// Display-safe fallback name; the wire [name] remains the schema key.
+  String get displayName => McpElicitation.sanitizeDisplayText(name);
+
   Map<String, dynamic> toJson() => {
     'name': name,
     'type': type,
@@ -121,6 +168,7 @@ class McpElicitationField {
     if (name is! String ||
         name.isEmpty ||
         name.length > McpElicitation.maxFieldNameLength ||
+        McpElicitation.hasUnsafeDisplayText(name) ||
         !_allowedTypes.contains(type) ||
         title is! String ||
         title.length > McpElicitation.maxTitleLength ||
@@ -130,9 +178,16 @@ class McpElicitationField {
         masked is! bool) {
       return null;
     }
+    final safeTitle = McpElicitation.sanitizeDisplayText(title).trim();
+    final safeDescription = McpElicitation.sanitizeDisplayText(
+      description,
+    ).trim();
     final format = raw['format'];
     if (format != null &&
-        (format is! String || format.isEmpty || format.length > 64)) {
+        (format is! String ||
+            format.isEmpty ||
+            format.length > 64 ||
+            McpElicitation.hasUnsafeDisplayText(format))) {
       return null;
     }
     final optionsRaw = raw['options'];
@@ -178,10 +233,16 @@ class McpElicitationField {
     return McpElicitationField(
       name: name,
       type: type as String,
-      title: title,
-      description: description,
+      title: safeTitle,
+      description: safeDescription,
       required: required,
-      masked: masked,
+      masked:
+          masked ||
+          McpElicitationRequest.looksSecret(
+            name,
+            format as String?,
+            title: safeTitle,
+          ),
       format: format as String?,
       options: List.unmodifiable(options),
       minLength: minLength,
@@ -236,10 +297,14 @@ class McpElicitationRequest {
     if (mode != 'form') {
       return const McpElicitationParseResult.failure('unsupported_mode');
     }
-    final message = params['message'];
-    if (message is! String ||
-        message.trim().isEmpty ||
-        message.length > McpElicitation.maxMessageLength) {
+    final rawMessage = params['message'];
+    if (rawMessage is! String ||
+        rawMessage.trim().isEmpty ||
+        rawMessage.length > McpElicitation.maxMessageLength) {
+      return const McpElicitationParseResult.failure('invalid_message');
+    }
+    final message = McpElicitation.sanitizeDisplayText(rawMessage).trim();
+    if (message.isEmpty || message.length > McpElicitation.maxMessageLength) {
       return const McpElicitationParseResult.failure('invalid_message');
     }
     final schema = params['requestedSchema'];
@@ -277,14 +342,17 @@ class McpElicitationRequest {
             description.length > McpElicitation.maxDescriptionLength)) {
       return const McpElicitationParseResult.failure('invalid_schema');
     }
+    if ((title is String && McpElicitation.hasUnsafeDisplayText(title)) ||
+        (description is String &&
+            McpElicitation.hasUnsafeDisplayText(description))) {
+      return const McpElicitationParseResult.failure('unsafe_display_text');
+    }
     final additionalProperties = schema['additionalProperties'];
     if (additionalProperties != null && additionalProperties is! bool) {
       return const McpElicitationParseResult.failure('unsupported_schema');
     }
     final properties = schema['properties'];
-    if (properties is! Map ||
-        properties.isEmpty ||
-        properties.length > McpElicitation.maxFields) {
+    if (properties is! Map || properties.length > McpElicitation.maxFields) {
       return const McpElicitationParseResult.failure('invalid_properties');
     }
     final requiredRaw = schema['required'];
@@ -306,7 +374,8 @@ class McpElicitationRequest {
       final name = entry.key;
       if (name is! String ||
           name.isEmpty ||
-          name.length > McpElicitation.maxFieldNameLength) {
+          name.length > McpElicitation.maxFieldNameLength ||
+          McpElicitation.hasUnsafeDisplayText(name)) {
         return const McpElicitationParseResult.failure('invalid_field_name');
       }
       final parsed = _parseField(
@@ -324,8 +393,8 @@ class McpElicitationRequest {
 
     return McpElicitationParseResult.success(
       McpElicitationRequest(
-        serverName: serverName,
-        message: message.trim(),
+        serverName: McpElicitation.sanitizeDisplayText(serverName),
+        message: message,
         fields: List.unmodifiable(fields),
       ),
     );
@@ -390,9 +459,18 @@ class McpElicitationRequest {
             description.length > McpElicitation.maxDescriptionLength)) {
       return null;
     }
+    final safeTitle = title is String
+        ? McpElicitation.sanitizeDisplayText(title).trim()
+        : '';
+    final safeDescription = description is String
+        ? McpElicitation.sanitizeDisplayText(description).trim()
+        : '';
     final format = raw['format'];
     if (format != null &&
-        (format is! String || format.isEmpty || format.length > 64)) {
+        (format is! String ||
+            format.isEmpty ||
+            format.length > 64 ||
+            McpElicitation.hasUnsafeDisplayText(format))) {
       return null;
     }
     final options = <McpElicitationOption>[];
@@ -415,7 +493,8 @@ class McpElicitationRequest {
         for (var i = 0; i < enumRaw.length; i++) {
           final value = enumRaw[i];
           if (value is! String ||
-              value.length > McpElicitation.maxOptionLength) {
+              value.length > McpElicitation.maxOptionLength ||
+              McpElicitation.hasUnsafeDisplayText(value)) {
             return null;
           }
           String label = value;
@@ -425,7 +504,8 @@ class McpElicitationRequest {
                 candidate.length > McpElicitation.maxTitleLength) {
               return null;
             }
-            label = candidate;
+            label = McpElicitation.sanitizeDisplayText(candidate);
+            if (label.trim().isEmpty) label = value;
           }
           if (options.any((existing) => existing.value == value)) return null;
           options.add(McpElicitationOption(value: value, label: label));
@@ -441,7 +521,8 @@ class McpElicitationRequest {
           if (item is! Map || item.length > 2) return null;
           final value = item['const'];
           if (value is! String ||
-              value.length > McpElicitation.maxOptionLength) {
+              value.length > McpElicitation.maxOptionLength ||
+              McpElicitation.hasUnsafeDisplayText(value)) {
             return null;
           }
           final labelRaw = item['title'];
@@ -454,10 +535,13 @@ class McpElicitationRequest {
             if (key != 'const' && key != 'title') return null;
           }
           if (options.any((existing) => existing.value == value)) return null;
+          final label = labelRaw is String
+              ? McpElicitation.sanitizeDisplayText(labelRaw)
+              : '';
           options.add(
             McpElicitationOption(
               value: value,
-              label: (labelRaw as String?) ?? value,
+              label: label.trim().isEmpty ? value : label,
             ),
           );
         }
@@ -495,7 +579,11 @@ class McpElicitationRequest {
     if (minimum != null && maximum != null && minimum > maximum) {
       return null;
     }
-    final masked = looksSecret(name, format as String?);
+    final masked = looksSecret(
+      name,
+      format as String?,
+      title: safeTitle,
+    );
     if (raw.containsKey('default')) {
       final ok = _validPrimitive(raw['default'], type, options);
       if (!ok) return null;
@@ -503,8 +591,8 @@ class McpElicitationRequest {
     return McpElicitationField(
       name: name,
       type: type,
-      title: (title as String?)?.trim() ?? '',
-      description: (description as String?)?.trim() ?? '',
+      title: safeTitle,
+      description: safeDescription,
       required: required,
       masked: masked,
       format: format,
@@ -523,7 +611,9 @@ class McpElicitationRequest {
   ) {
     switch (type) {
       case 'string':
-        if (value is! String || value.length > McpElicitation.maxValueLength) {
+        if (value is! String ||
+            value.length > McpElicitation.maxValueLength ||
+            McpElicitation.hasUnsafeDisplayText(value)) {
           return false;
         }
         if (options.isNotEmpty &&
@@ -541,14 +631,14 @@ class McpElicitationRequest {
     return false;
   }
 
-  static bool looksSecret(String name, String? format) {
+  static bool looksSecret(String name, String? format, {String? title}) {
     final normalizedFormat = format?.toLowerCase() ?? '';
     if (normalizedFormat.contains('password') ||
         normalizedFormat.contains('secret') ||
         normalizedFormat.contains('token')) {
       return true;
     }
-    final normalizedName = name.toLowerCase();
+    final normalizedText = '${name.toLowerCase()} ${title?.toLowerCase() ?? ''}';
     for (final marker in const [
       'password',
       'passwd',
@@ -562,7 +652,7 @@ class McpElicitationRequest {
       'privatekey',
       'authorization',
     ]) {
-      if (normalizedName.contains(marker)) return true;
+      if (normalizedText.contains(marker)) return true;
     }
     return false;
   }
@@ -590,11 +680,14 @@ class McpElicitationRequest {
     final fieldsRaw = elicitation['fields'];
     if (serverName is! String ||
         message is! String ||
+        message.trim().isEmpty ||
+        message.length > McpElicitation.maxMessageLength ||
         fieldsRaw is! List ||
-        fieldsRaw.isEmpty ||
         fieldsRaw.length > McpElicitation.maxFields) {
       return null;
     }
+    final safeMessage = McpElicitation.sanitizeDisplayText(message).trim();
+    if (safeMessage.isEmpty) return null;
     final fields = <McpElicitationField>[];
     for (final raw in fieldsRaw) {
       final field = McpElicitationField.fromNormalizedJson(raw);
@@ -603,8 +696,8 @@ class McpElicitationRequest {
       fields.add(field);
     }
     return McpElicitationRequest(
-      serverName: serverName,
-      message: message,
+      serverName: McpElicitation.sanitizeDisplayText(serverName),
+      message: safeMessage,
       fields: List.unmodifiable(fields),
     );
   }
@@ -658,6 +751,32 @@ class McpElicitationDecision {
       return McpElicitationDecision._(action: actionRaw);
     }
     final contentRaw = response['elicitation_content'];
+    if (request.fields.isEmpty) {
+      // A zero-field form is a plain confirmation: accept with empty content,
+      // never with unrelated values.
+      if (contentRaw != null && contentRaw is! Map) {
+        return const McpElicitationDecision._(
+          action: McpElicitation.actionDecline,
+          failure: McpElicitationDecisionFailure(
+            'INVALID_ELICITATION_CONTENT',
+            'The submitted values cannot be encoded.',
+          ),
+        );
+      }
+      if (contentRaw is Map && contentRaw.isNotEmpty) {
+        return const McpElicitationDecision._(
+          action: McpElicitation.actionDecline,
+          failure: McpElicitationDecisionFailure(
+            'UNKNOWN_ELICITATION_FIELD',
+            'The submitted values include a field that was not requested.',
+          ),
+        );
+      }
+      return const McpElicitationDecision._(
+        action: McpElicitation.actionAccept,
+        content: <String, dynamic>{},
+      );
+    }
     if (contentRaw is! Map || contentRaw.isEmpty) {
       return const McpElicitationDecision._(
         action: McpElicitation.actionDecline,
@@ -769,7 +888,7 @@ class McpElicitationDecision {
           return 'INVALID_ENUM_OPTION';
         }
         if (field.format != null &&
-            !_matchesFormat(field.format!, value)) {
+            !McpElicitationFormats.matchesFormat(field.format!, value)) {
           return 'INVALID_FORMAT';
         }
         return null;
@@ -797,201 +916,5 @@ class McpElicitationDecision {
         return null;
     }
     return 'INVALID_ELICITATION_VALUE';
-  }
-
-  static bool _matchesFormat(String format, String value) {
-    switch (format.toLowerCase()) {
-      case 'email':
-        return _isEmail(value);
-      case 'uri':
-        return _isUri(value);
-      case 'date':
-        return _isDate(value);
-      case 'date-time':
-        return _isDateTime(value);
-      default:
-        return true;
-    }
-  }
-
-  static final _dateRe = RegExp(r'^([0-9]{4})-([0-9]{2})-([0-9]{2})$');
-
-  static bool _isDate(String value) {
-    final m = _dateRe.firstMatch(value);
-    if (m == null) return false;
-    final year = int.parse(m[1]!);
-    final month = int.parse(m[2]!);
-    final day = int.parse(m[3]!);
-    if (month < 1 || month > 12 || day < 1) return false;
-    final leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    const days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    return day <= (month == 2 && leap ? 29 : days[month - 1]);
-  }
-
-  static final _dateTimeRe = RegExp(
-    r'^([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?'
-    r'([Zz]|([+-])([0-9]{2}):([0-9]{2}))$',
-  );
-
-  static bool _isDateTime(String value) {
-    final m = _dateTimeRe.firstMatch(value);
-    if (m == null || !_isDate(m[1]!)) return false;
-    final hour = int.parse(m[2]!);
-    final minute = int.parse(m[3]!);
-    final second = int.parse(m[4]!);
-    if (hour > 23 || minute > 59 || second > 60) return false;
-    var offset = 0;
-    if (m[7] != null) {
-      final offHour = int.parse(m[8]!);
-      final offMinute = int.parse(m[9]!);
-      if (offHour > 23 || offMinute > 59) return false;
-      offset = (m[7] == '-' ? -1 : 1) * (offHour * 60 + offMinute);
-    }
-    if (second == 60) {
-      final utcMinute =
-          ((hour * 60 + minute - offset) % 1440 + 1440) % 1440;
-      if (utcMinute != 23 * 60 + 59) return false;
-    }
-    return true;
-  }
-
-  static final _atext = RegExp(r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+$");
-  static final _label = RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$');
-
-  static bool _isEmail(String value) {
-    String local;
-    int at;
-    if (value.startsWith('"')) {
-      var i = 1;
-      for (; i < value.length; i++) {
-        final c = value.codeUnitAt(i);
-        if (c == 0x5c) {
-          if (++i >= value.length) return false;
-          final q = value.codeUnitAt(i);
-          if (q < 32 || q > 126) return false;
-        } else if (c == 0x22) {
-          break;
-        } else if (c < 32 || c > 126) {
-          return false;
-        }
-      }
-      if (i >= value.length) return false;
-      at = i + 1;
-      if (at >= value.length || value[at] != '@') return false;
-      local = value.substring(0, at);
-    } else {
-      at = value.indexOf('@');
-      if (at <= 0) return false;
-      local = value.substring(0, at);
-      if (!local.split('.').every(_atext.hasMatch)) return false;
-    }
-    final domain = value.substring(at + 1);
-    if (local.isEmpty || domain.isEmpty) return false;
-    if (domain.startsWith('[')) {
-      if (!domain.endsWith(']')) return false;
-      final literal = domain.substring(1, domain.length - 1);
-      if (literal.toLowerCase().startsWith('ipv6:')) {
-        return _isIPv6(literal.substring(5));
-      }
-      return _ipv4Re.hasMatch(literal);
-    }
-    return domain.split('.').every(_label.hasMatch);
-  }
-
-  static final _ipv4Re = RegExp(
-    r'^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$',
-  );
-  static final _hex16 = RegExp(r'^[0-9A-Fa-f]{1,4}$');
-
-  static bool _isIPv6(String s) {
-    if (s.isEmpty) return false;
-    var groups = 8;
-    var text = s;
-    final lastColon = text.lastIndexOf(':');
-    if (lastColon >= 0 && text.substring(lastColon + 1).contains('.')) {
-      if (!_ipv4Re.hasMatch(text.substring(lastColon + 1))) return false;
-      groups = 6;
-      text = text.substring(0, lastColon + 1);
-      if (text.endsWith(':') && !text.endsWith('::')) {
-        text = text.substring(0, text.length - 1);
-      }
-    }
-    final halves = text.split('::');
-    if (halves.length > 2) return false;
-    List<String> parts(String h) => h.isEmpty ? const [] : h.split(':');
-    final head = parts(halves[0]);
-    final tail = halves.length == 2 ? parts(halves[1]) : const <String>[];
-    if (![...head, ...tail].every(_hex16.hasMatch)) return false;
-    final count = head.length + tail.length;
-    return halves.length == 2 ? count < groups : count == groups;
-  }
-
-  static final _scheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*$');
-  static final _uriChars = RegExp(
-    r"^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*$",
-  );
-  static final _pct = RegExp(r'%(?![0-9A-Fa-f]{2})');
-  static final _regName = RegExp(r"^[A-Za-z0-9\-._~!$&'()*+,;=%]*$");
-
-  static bool _isUri(String value) {
-    if (!_uriChars.hasMatch(value) || _pct.hasMatch(value)) return false;
-    final colon = value.indexOf(':');
-    if (colon <= 0 || !_scheme.hasMatch(value.substring(0, colon))) {
-      return false;
-    }
-    var rest = value.substring(colon + 1);
-    final hash = rest.indexOf('#');
-    final fragment = hash >= 0 ? rest.substring(hash + 1) : '';
-    if (hash >= 0) rest = rest.substring(0, hash);
-    if (fragment.contains('#') ||
-        fragment.contains('[') ||
-        fragment.contains(']')) {
-      return false;
-    }
-    if (rest.startsWith('//')) {
-      final authorityEnd = rest.indexOf(RegExp(r'[/?]'), 2);
-      final authority = authorityEnd < 0
-          ? rest.substring(2)
-          : rest.substring(2, authorityEnd);
-      rest = authorityEnd < 0 ? '' : rest.substring(authorityEnd);
-      if (!_isAuthority(authority)) return false;
-    }
-    return !rest.contains('[') && !rest.contains(']');
-  }
-
-  static bool _isAuthority(String authority) {
-    var hostPort = authority;
-    final at = authority.lastIndexOf('@');
-    if (at >= 0) {
-      final userinfo = authority.substring(0, at);
-      if (userinfo.contains('[') ||
-          userinfo.contains(']') ||
-          userinfo.contains('@')) {
-        return false;
-      }
-      hostPort = authority.substring(at + 1);
-    }
-    String host;
-    String? port;
-    if (hostPort.startsWith('[')) {
-      final close = hostPort.indexOf(']');
-      if (close < 0) return false;
-      host = hostPort.substring(1, close);
-      final after = hostPort.substring(close + 1);
-      if (after.isNotEmpty) {
-        if (!after.startsWith(':')) return false;
-        port = after.substring(1);
-      }
-      final ipvFuture = RegExp(
-        r"^[vV][0-9A-Fa-f]+\.[A-Za-z0-9\-._~!$&'()*+,;=:]+$",
-      );
-      if (!_isIPv6(host) && !ipvFuture.hasMatch(host)) return false;
-    } else {
-      final c = hostPort.lastIndexOf(':');
-      host = c >= 0 ? hostPort.substring(0, c) : hostPort;
-      if (c >= 0) port = hostPort.substring(c + 1);
-      if (!_regName.hasMatch(host)) return false;
-    }
-    return port == null || RegExp(r'^[0-9]*$').hasMatch(port);
   }
 }

@@ -35,62 +35,67 @@ class _RecordingInputCubit extends Cubit<ConversationInputState> implements Conv
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-DeviceSuspendedRequest _request({bool includeFields = true}) => DeviceSuspendedRequest.fromJson({
+List<Map<String, dynamic>> _defaultFields() => [
+      {
+        'name': 'recipient',
+        'type': 'string',
+        'title': 'Recipient',
+        'format': 'email',
+        'required': true,
+        'masked': false,
+      },
+      {
+        'name': 'priority',
+        'type': 'string',
+        'title': 'Priority',
+        'required': false,
+        'masked': false,
+        'options': [
+          {'value': 'normal', 'label': 'Normal'},
+          {'value': 'high', 'label': 'High'},
+        ],
+      },
+      {
+        'name': 'count',
+        'type': 'integer',
+        'title': 'Count',
+        'required': false,
+        'masked': false,
+        'minimum': 1,
+        'maximum': 10,
+      },
+      {
+        'name': 'confirm',
+        'type': 'boolean',
+        'title': 'Confirm',
+        'required': false,
+        'masked': false,
+      },
+      {
+        'name': 'access_token',
+        'type': 'string',
+        'format': 'password',
+        'required': false,
+        'masked': true,
+      },
+    ];
+
+DeviceSuspendedRequest _request({
+  bool includeFields = true,
+  List<Map<String, dynamic>>? fields,
+  String message = 'Send the prepared email?',
+  String serverName = 'gmail',
+}) => DeviceSuspendedRequest.fromJson({
   'request_id': 'elicit-1',
   'session_id': 'session-1',
   'tool_name': 'mcp_elicitation',
   'permission_class': 'mcp_elicitation',
   'scope': 'once',
-  'server_name': 'gmail',
+  'server_name': serverName,
   'elicitation': {
-    'server_name': 'gmail',
-    'message': 'Send the prepared email?',
-    'fields': includeFields
-        ? [
-            {
-              'name': 'recipient',
-              'type': 'string',
-              'title': 'Recipient',
-              'format': 'email',
-              'required': true,
-              'masked': false,
-            },
-            {
-              'name': 'priority',
-              'type': 'string',
-              'title': 'Priority',
-              'required': false,
-              'masked': false,
-              'options': [
-                {'value': 'normal', 'label': 'Normal'},
-                {'value': 'high', 'label': 'High'},
-              ],
-            },
-            {
-              'name': 'count',
-              'type': 'integer',
-              'title': 'Count',
-              'required': false,
-              'masked': false,
-              'minimum': 1,
-              'maximum': 10,
-            },
-            {
-              'name': 'confirm',
-              'type': 'boolean',
-              'title': 'Confirm',
-              'required': false,
-              'masked': false,
-            },
-            {
-              'name': 'access_token',
-              'type': 'string',
-              'format': 'password',
-              'required': false,
-              'masked': true,
-            },
-          ]
-        : <dynamic>[],
+    'server_name': serverName,
+    'message': message,
+    'fields': fields ?? (includeFields ? _defaultFields() : <Map<String, dynamic>>[]),
   },
 });
 
@@ -245,8 +250,24 @@ void main() {
     expect(textField(tester, 'access_token').controller!.text, isEmpty);
   });
 
-  testWidgets('malformed empty-field request has no accept action and can only be declined', (tester) async {
+  testWidgets('zero-field confirmation accepts with empty content', (tester) async {
     await pump(tester, _request(includeFields: false));
+
+    expect(find.byKey(const Key('elicitation_accept_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('elicitation_accept_btn')));
+    await tester.pumpAndSettle();
+
+    expect(cubit.accepted, [<String, dynamic>{}]);
+    expect(cubit.dismissed, isEmpty);
+  });
+
+  testWidgets('malformed form has no accept action and can only be declined', (tester) async {
+    await pump(
+      tester,
+      _request(fields: [
+        {'name': 'tags', 'type': 'array'},
+      ]),
+    );
 
     expect(find.byKey(const Key('elicitation_accept_btn')), findsNothing);
     await tester.tap(find.byKey(const Key('elicitation_decline_btn')));
@@ -254,6 +275,58 @@ void main() {
 
     expect(cubit.accepted, isEmpty);
     expect(cubit.dismissed.single.action, 'decline');
+  });
+
+  testWidgets('server-supplied text strips invisible tags, controls, and bidi overrides', (tester) async {
+    final tag = String.fromCharCode(0xE0041);
+    final rlo = String.fromCharCode(0x202E);
+    final bell = String.fromCharCode(0x0007);
+    await pump(
+      tester,
+      _request(
+        message: 'Send$tag$bell$rlo now',
+        serverName: 'gmail$tag',
+        fields: [
+          {
+            'name': 'recipient',
+            'type': 'string',
+            'title': 'Recipient$tag',
+            'description': 'Who$rlo gets it$bell',
+            'required': true,
+            'masked': false,
+          },
+        ],
+      ),
+    );
+
+    expect(find.text('Send now'), findsOneWidget);
+    expect(find.text('From gmail'), findsOneWidget);
+    expect(find.text('Recipient'), findsOneWidget);
+    expect(find.text('Who gets it'), findsOneWidget);
+    final rendered = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((widget) => widget.data ?? '')
+        .join('\n');
+    expect(rendered, isNot(contains(tag)));
+    expect(rendered, isNot(contains(rlo)));
+    expect(rendered, isNot(contains(bell)));
+  });
+
+  testWidgets('a field titled like a secret stays masked even when the payload says otherwise', (tester) async {
+    await pump(
+      tester,
+      _request(fields: [
+        {
+          'name': 'value',
+          'type': 'string',
+          'title': 'Account password',
+          'required': false,
+          'masked': false,
+        },
+      ]),
+    );
+
+    expect(textField(tester, 'value').obscureText, isTrue);
   });
 
   testWidgets('Arabic locale renders localized copy right-to-left', (tester) async {

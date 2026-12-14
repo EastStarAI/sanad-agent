@@ -251,6 +251,66 @@ void main() {
       expect(jsonEncode([for (final r in responses) r.message.metadata?['canonical_payload']]), isNot(contains(secretValue)));
     });
 
+    test('decline discards any submitted content instead of forwarding it', () async {
+      final pending = bridge.requestElicitationPermission(
+        sessionId: 'session-1',
+        payload: _payload(requestId: 'elicit-decline-content'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final outcome = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: 'session-1',
+          payload: {
+            'session_id': 'session-1',
+            'request_id': 'elicit-decline-content',
+            'elicitation_action': 'decline',
+            'elicitation_content': {'access_token': secretValue},
+          },
+        ),
+      );
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      final decision = await pending;
+      expect(decision, {'elicitation_action': 'decline'});
+      expect(jsonEncode([for (final r in responses) r.message.metadata?['canonical_payload']]), isNot(contains(secretValue)));
+    });
+
+    test('manager timeout reaches bridge and clears with timed_out before declining', () async {
+      final manager = McpRuntimeManager(
+        elicitationTimeout: const Duration(milliseconds: 25),
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) => bridge.requestElicitationPermission(
+          sessionId: sessionId,
+          payload: payload,
+          timeout: timeout,
+        ),
+      );
+      addTearDown(manager.dispose);
+
+      final result = await manager.debugHandleElicitationRequest(
+        serverName: 'gmail',
+        params: _rawParams(),
+        context: ToolContext(
+          sessionId: 'session-1',
+          metadata: const {
+            'workspace': {'id': 'workspace-1'},
+          },
+        ),
+      );
+      expect(result, McpElicitation.declineResult());
+      expect(responses, hasLength(2));
+      final resolution = responsePayloadFrom(responses.last);
+      expect(
+        responses.last.message.metadata!['canonical_event_type'],
+        CanonicalEventTypes.toolPermissionResolved,
+      );
+      expect(resolution['outcome'], 'timed_out');
+      expect(jsonEncode([for (final r in responses) r.message.metadata?['canonical_payload']]), isNot(contains(secretValue)));
+    });
+
     test('invalid elicitation payload is rejected before any event is emitted', () async {
       final pending = bridge.requestElicitationPermission(
         sessionId: 'session-1',
@@ -260,12 +320,50 @@ void main() {
           'elicitation': {
             'server_name': 'gmail',
             'message': 'Bad form',
-            'fields': <dynamic>[],
+            'fields': 'not-a-list',
           },
         },
       );
       await expectLater(pending, throwsA(isA<StateError>()));
       expect(responses, isEmpty);
+    });
+
+    test('zero-field confirmation accepts empty content and resolves without values', () async {
+      final pending = bridge.requestElicitationPermission(
+        sessionId: 'session-1',
+        payload: {
+          'tool_name': McpElicitation.toolName,
+          'request_id': 'elicit-zero',
+          'elicitation': {
+            'server_name': 'gmail',
+            'message': 'Send the prepared email?',
+            'fields': <dynamic>[],
+          },
+        },
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(responses, hasLength(1));
+
+      final outcome = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: 'session-1',
+          payload: const {
+            'session_id': 'session-1',
+            'request_id': 'elicit-zero',
+            'elicitation_action': 'accept',
+          },
+        ),
+      );
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      final decision = await pending;
+      expect(decision['elicitation_action'], 'accept');
+      expect(decision['elicitation_content'], <String, dynamic>{});
+      expect(responses, hasLength(2));
+      expect(
+        responses.last.message.metadata!['canonical_event_type'],
+        CanonicalEventTypes.toolPermissionResolved,
+      );
     });
 
     test('answer reaches the owning tool flow and is not sent to another session', () async {

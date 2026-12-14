@@ -47,7 +47,7 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 
 ## MCP Elicitation Decisions
 - `PlatformRuntimeBridge.requestElicitationPermission` forwards a validated form to the session that owns the active MCP call over the canonical `tool.permission_request` event, honors any caller-configured elicitation timeout (unset by default, matching existing approval waits), and emits a value-free `tool.permission_resolved` with outcome `resolved` or `timed_out` so a timed-out card clears while the caller declines the server request.
-- A response resolves only the pending request of the same session and kind. Cross-session, unknown, wrong-kind, malformed, empty, or schema-invalid answers are refused without consuming the pending request. Accepted values complete the waiter; only the action is retained in the in-memory resolution record, and no answer value enters logs, events, or resolution records.
+- A response resolves only the pending request of the same session and kind. Cross-session, unknown, wrong-kind, malformed, schema-invalid, or empty answers for a form with fields are refused without consuming the pending request; a zero-field confirmation accepts empty content. Accepted values complete the waiter; only the action is retained in the in-memory resolution record, and no answer value enters logs, events, or resolution records.
 - The in-process CLI declines `mcp_elicitation` explicitly; terminals never render the form.
 
 ## Terminal Commit

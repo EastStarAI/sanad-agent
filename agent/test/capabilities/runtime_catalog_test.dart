@@ -60,6 +60,8 @@ class FakeMcpRuntimeManager extends McpRuntimeManager {
     ];
   }
 
+  ToolContext? lastContext;
+
   @override
   Future<String> executeTool(
     String namespacedToolName,
@@ -69,6 +71,7 @@ class FakeMcpRuntimeManager extends McpRuntimeManager {
   }) async {
     lastToolName = namespacedToolName;
     lastArguments = arguments;
+    lastContext = context;
     return jsonEncode({
       'tool': namespacedToolName,
       'workspace_path': workspacePath,
@@ -930,6 +933,8 @@ Use the review skill.''');
         });
         expect(fakeMcpManager.lastToolName, 'mcp__filesystem__read_file');
         expect(fakeMcpManager.lastArguments, {'path': '/tmp/report.md'});
+        expect(fakeMcpManager.lastContext?.sessionId, 'thread-3');
+        expect(fakeMcpManager.lastContext?.metadata['workspace'], isA<Map>());
         expect(called, contains('mcp__filesystem__read_file'));
         expect(fakePlatformBridge.permissionRequestCount, 1);
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:test/test.dart';
 
@@ -58,6 +60,21 @@ void main() {
       final token = request.fields.singleWhere((f) => f.name == 'access_token');
       expect(token.masked, isTrue);
       expect(token.type, 'string');
+
+      final titled = McpElicitationRequest.parseParams(
+        {
+          'mode': 'form',
+          'message': 'Confirm',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': {
+              'value': {'type': 'string', 'title': 'Account password'},
+            },
+          },
+        },
+        serverName: 'gmail',
+      ).request!;
+      expect(titled.fields.single.masked, isTrue);
     });
 
     test('round-trips through the internal bridge payload', () {
@@ -114,7 +131,7 @@ void main() {
         (
           {
             ..._validParams(),
-            'requestedSchema': {'type': 'object', 'properties': <String, dynamic>{}},
+            'requestedSchema': {'type': 'object'},
           },
           'invalid_properties',
         ),
@@ -221,6 +238,134 @@ void main() {
         expect(parsed.isSuccess, isFalse);
         expect(parsed.failureCode, expectedCode, reason: params.toString());
       }
+    });
+  });
+
+  group('zero-field confirmations and display safety', () {
+    Map<String, dynamic> zeroFieldParams() => {
+      'mode': 'form',
+      'message': 'Send the prepared email?',
+      'requestedSchema': {'type': 'object', 'properties': <String, dynamic>{}},
+    };
+
+    test('parses a zero-field confirmation form and round-trips through the payload', () {
+      final parsed = McpElicitationRequest.parseParams(
+        zeroFieldParams(),
+        serverName: 'gmail',
+      );
+      expect(parsed.isSuccess, isTrue, reason: parsed.failureCode);
+      final request = parsed.request!;
+      expect(request.fields, isEmpty);
+
+      final rebuilt = McpElicitationRequest.fromPayload(request.toPayload());
+      expect(rebuilt, isNotNull);
+      expect(rebuilt!.fields, isEmpty);
+    });
+
+    test('accepts a zero-field confirmation with absent or empty content only', () {
+      final request = McpElicitationRequest.parseParams(
+        zeroFieldParams(),
+        serverName: 'gmail',
+      ).request!;
+      for (final response in <Map<String, dynamic>>[
+        {'elicitation_action': 'accept'},
+        {'elicitation_action': 'accept', 'elicitation_content': <String, dynamic>{}},
+      ]) {
+        final decision = McpElicitationDecision.validate(request, response);
+        expect(decision.isAccepted, isTrue, reason: response.toString());
+        expect(decision.toWireResult(), {
+          'action': 'accept',
+          'content': <String, dynamic>{},
+        });
+      }
+      final extra = McpElicitationDecision.validate(request, {
+        'elicitation_action': 'accept',
+        'elicitation_content': {'unexpected': 'value'},
+      });
+      expect(extra.failure?.code, 'UNKNOWN_ELICITATION_FIELD');
+      expect(extra.toWireResult(), {'action': 'decline'});
+    });
+
+    test('strips invisible tag, control, and bidi characters from display text', () {
+      final tag = String.fromCharCode(0xE0041);
+      final rlo = String.fromCharCode(0x202E);
+      final bell = String.fromCharCode(0x0007);
+      final params = {
+        'mode': 'form',
+        'message': 'Confirm$tag$bell$rlo the email\nSecond line',
+        'requestedSchema': {
+          'type': 'object',
+          'properties': {
+            'choice': {
+              'type': 'string',
+              'title': 'Priority$tag',
+              'description': 'Pick $rlo one$bell',
+              'enum': ['normal'],
+              'enumNames': ['Normal$tag'],
+            },
+          },
+        },
+      };
+      final parsed = McpElicitationRequest.parseParams(
+        params,
+        serverName: 'gmail$tag',
+      );
+      expect(parsed.isSuccess, isTrue, reason: parsed.failureCode);
+      final request = parsed.request!;
+      expect(request.message, 'Confirm the email\nSecond line');
+      expect(request.serverName, 'gmail');
+      final field = request.fields.single;
+      expect(field.title, 'Priority');
+      expect(field.description, 'Pick  one');
+      expect(field.options.single.label, 'Normal');
+      expect(jsonEncode(request.toPayload()), isNot(contains(tag)));
+    });
+
+    test('rejects field names and enum values containing display-spoofing characters', () {
+      final tag = String.fromCharCode(0xE0041);
+      final badName = {
+        'mode': 'form',
+        'message': 'Confirm',
+        'requestedSchema': {
+          'type': 'object',
+          'properties': {
+            'na${tag}me': {'type': 'string'},
+          },
+        },
+      };
+      expect(
+        McpElicitationRequest.parseParams(badName, serverName: 'gmail').failureCode,
+        'invalid_field_name',
+      );
+      final badOption = {
+        'mode': 'form',
+        'message': 'Confirm',
+        'requestedSchema': {
+          'type': 'object',
+          'properties': {
+            'choice': {
+              'type': 'string',
+              'enum': ['ok$tag'],
+            },
+          },
+        },
+      };
+      expect(
+        McpElicitationRequest.parseParams(badOption, serverName: 'gmail').failureCode,
+        'unsupported_field_schema',
+      );
+      final badSchemaTitle = {
+        ...zeroFieldParams(),
+        'requestedSchema': {
+          'type': 'object',
+          'title': 'Title$tag',
+          'properties': <String, dynamic>{},
+        },
+      };
+      expect(
+        McpElicitationRequest.parseParams(badSchemaTitle, serverName: 'gmail').failureCode,
+        'unsafe_display_text',
+      );
     });
   });
 

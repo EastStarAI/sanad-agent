@@ -55,6 +55,7 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
     _missingField = null;
     _invalidField = null;
     _submitting = false;
+    if (!widget.request.hasValidElicitationForm) return;
     for (final field in widget.request.elicitationFields) {
       if (field.isBoolean) {
         _boolValues[field.name] = false;
@@ -102,9 +103,10 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
   }
 
   Future<void> _accept() async {
-    if (_submitting || widget.request.elicitationFields.isEmpty) return;
+    if (_submitting || !widget.request.hasValidElicitationForm) return;
+    final fields = widget.request.elicitationFields;
     final values = <String, dynamic>{};
-    for (final field in widget.request.elicitationFields) {
+    for (final field in fields) {
       if (field.isBoolean) {
         values[field.name] = _boolValues[field.name] ?? false;
         continue;
@@ -176,9 +178,9 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
         values[field.name] = raw;
       }
     }
-    if (values.isEmpty) {
+    if (fields.isNotEmpty && values.isEmpty) {
       String? missing;
-      for (final field in widget.request.elicitationFields) {
+      for (final field in fields) {
         if (field.required) {
           missing = field.label;
           break;
@@ -230,7 +232,10 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
-    final fields = widget.request.elicitationFields;
+    final validForm = widget.request.hasValidElicitationForm;
+    final fields = validForm
+        ? widget.request.elicitationFields
+        : const <ElicitationRequestFieldSpec>[];
     final connector = widget.request.elicitationServerName;
     final message = widget.request.elicitationMessage;
 
@@ -350,7 +355,7 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
               onPressed: _submitting ? null : () => _respond('decline'),
               child: Text(l10n.elicitationRequestDecline),
             ),
-            if (fields.isNotEmpty)
+            if (validForm)
               FilledButton.icon(
                 key: const Key('elicitation_accept_btn'),
                 onPressed: _submitting ? null : _accept,
@@ -402,10 +407,10 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
                       ),
                     ),
                   ],
-                  if (field.name != field.label) ...[
+                  if (field.displayName != field.label) ...[
                     const SizedBox(height: 2),
                     Text(
-                      field.name,
+                      field.displayName,
                       style: AppTypography.mono(
                         fontSize: 10,
                         color: colorScheme.onSurfaceVariant.withValues(alpha: 0.65),

@@ -252,6 +252,7 @@ class PlatformRuntimeBridge {
 
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
+    final clock = Stopwatch()..start();
     await _emitRuntimeEvent(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.toolPermissionRequest,
@@ -262,8 +263,13 @@ class PlatformRuntimeBridge {
 
     try {
       final future = completer.future;
-      final decision = enforceTimeout && timeout != null
-          ? await future.timeout(timeout)
+      final remaining = timeout == null
+          ? null
+          : timeout - clock.elapsed;
+      final decision = enforceTimeout && remaining != null
+          ? await future.timeout(
+              remaining.isNegative ? Duration.zero : remaining,
+            )
           : await future;
       await _emitPermissionResolution(
         sessionId: sessionId,
@@ -571,7 +577,6 @@ class PlatformRuntimeBridge {
           sessionId: sessionId,
         );
         pending.completer.complete({
-          ...event.payload,
           'elicitation_action': decision.action,
           if (decision.content != null) 'elicitation_content': decision.content,
         });
