@@ -195,6 +195,25 @@ void main() {
       expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
     });
 
+    testWidgets('the narrowest supported window renders the card without overflow', (
+      tester,
+    ) async {
+      // `WindowManagerService.minimumWindowSize` is 450 logical pixels, so this
+      // is the narrowest window the product can present.
+      await pumpTab(tester, size: const Size(450, 900));
+      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await _pumpFrames(tester);
+
+      // A narrow window renders the same card and tool rows instead of
+      // overflowing: compact is a layout, not a different directory.
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(
+        find.byKey(const Key('connectors_tool_toggle_linearcreate_issue')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('an offline device reads nothing and explains why', (tester) async {
       await pumpTab(
         tester,
@@ -327,6 +346,9 @@ void main() {
       expect(client.statusFlowIds, ['flow-1']);
       expect(client.completeCalls.single.flowId, 'flow-1');
       expect(client.completeCalls.single.configName, 'linear');
+      // The daemon resolved no narrowing for this entry, so the completion
+      // sends none and leaves the stored selection as the daemon has it.
+      expect(client.completeCalls.single.toolSelection, isNull);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(
         tester
@@ -338,6 +360,62 @@ void main() {
         l10n.connectorsStateConnected,
       );
       expect(find.byKey(const Key('connectors_authorizing_linear')), findsNothing);
+    });
+
+    testWidgets('a completed OAuth entry keeps the selection the daemon resolved', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'linear',
+            category: 'project_management',
+            state: 'not_connected',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+        ],
+      );
+      client.onConnect = (entryId) => ConnectorConnectResult.fromJson({
+        'entry_id': entryId,
+        'connection_state': 'authorization_required',
+        'authorization': 'oauth_dynamic_registration',
+        'tool_selection': const {
+          'include': ['read_*'],
+        },
+        'config': {
+          'name': 'linear',
+          'url': 'https://mcp.linear.app/mcp',
+          'transport': 'streamableHttp',
+          'authType': 'oauth',
+        },
+        'oauth': {
+          'flow_id': 'flow-1',
+          'status': 'authorization_required',
+          'authorization_url': 'https://linear.app/oauth/authorize?client_id=abc',
+        },
+      });
+      client.onStatus = () => McpOAuthFlow.fromJson({
+        'flow_id': 'flow-1',
+        'status': 'approved',
+      });
+      client.onComplete = () {
+        client.catalog = _catalog(
+          entries: [_entry(id: 'linear', category: 'project_management')],
+        );
+        client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      };
+
+      await pumpTab(tester);
+      await tester.tap(find.byKey(const Key('connectors_connect_linear')));
+      await _pumpFrames(tester);
+      await tester.pump(const Duration(seconds: 2));
+      await _pumpFrames(tester);
+
+      // The completion writes the stored configuration, so the selection the
+      // daemon resolved travels with it instead of widening to every tool.
+      expect(client.completeCalls.single.toolSelection?.toJson(), {
+        'include': ['read_*'],
+      });
     });
 
     testWidgets('a refused authorization start keeps the entry and retries without duplicating', (
@@ -689,7 +767,14 @@ class _StubMcpClient extends McpRuntimeClient {
   int listServersCalls = 0;
   int statusCalls = 0;
   final List<({String entryId, String? clientId})> connectCalls = [];
-  final List<({String flowId, String configName})> completeCalls = [];
+  final List<
+    ({
+      String flowId,
+      String configName,
+      ConnectorToolSelection? toolSelection,
+    })
+  >
+  completeCalls = [];
   final List<Map<String, dynamic>> savedConfigs = [];
   final List<ConnectorToolSelection?> savedSelections = [];
   final List<String> statusFlowIds = [];
@@ -772,8 +857,13 @@ class _StubMcpClient extends McpRuntimeClient {
     required McpServerConfig config,
     required McpConfigScope scope,
     String? workspaceId,
+    ConnectorToolSelection? toolSelection,
   }) async {
-    completeCalls.add((flowId: flowId, configName: config.name));
+    completeCalls.add((
+      flowId: flowId,
+      configName: config.name,
+      toolSelection: toolSelection,
+    ));
     onComplete?.call();
     return serverSnapshot;
   }

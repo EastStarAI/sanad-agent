@@ -333,6 +333,7 @@ class ConnectorConnectResult {
     required this.connectionState,
     required this.authorization,
     required this.config,
+    this.toolSelection = ConnectorToolSelection.all,
     this.oauth,
     this.snapshot,
   });
@@ -340,6 +341,13 @@ class ConnectorConnectResult {
   final String entryId;
   final ConnectorConnectionState connectionState;
   final ConnectorAuthorizationKind authorization;
+
+  /// The tool selection the daemon resolved for this entry.
+  ///
+  /// It is the selection a client returns through `complete_mcp_oauth`, because
+  /// the ordinary configuration model carries no selection and a completion
+  /// that dropped it would widen the connector to every tool the server offers.
+  final ConnectorToolSelection toolSelection;
 
   /// The redacted configuration the daemon resolved for this entry.
   final Map<String, dynamic> config;
@@ -353,6 +361,9 @@ class ConnectorConnectResult {
   factory ConnectorConnectResult.fromJson(Map<String, dynamic> json) {
     final oauth = json['oauth'];
     final snapshot = json['snapshot'];
+    final config = json['config'] is Map
+        ? Map<String, dynamic>.from(json['config'] as Map)
+        : const <String, dynamic>{};
     return ConnectorConnectResult(
       entryId: json['entry_id']?.toString() ?? '',
       connectionState: ConnectorConnectionState.fromWire(
@@ -361,9 +372,13 @@ class ConnectorConnectResult {
       authorization: ConnectorAuthorizationKind.fromWire(
         json['authorization'],
       ),
-      config: json['config'] is Map
-          ? Map<String, dynamic>.from(json['config'] as Map)
-          : const <String, dynamic>{},
+      // The daemon reports the resolved selection beside the configuration; a
+      // daemon that only carries it inside the configuration is read the same
+      // way, so an older Agent and a newer Client still agree.
+      toolSelection: ConnectorToolSelection.fromJson(
+        json['tool_selection'] ?? config['toolSelection'],
+      ),
+      config: config,
       oauth: oauth is Map ? Map<String, dynamic>.from(oauth) : null,
       snapshot: snapshot is Map ? Map<String, dynamic>.from(snapshot) : null,
     );

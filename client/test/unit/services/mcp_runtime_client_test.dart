@@ -288,6 +288,30 @@ void main() {
     expect(config['toolSelection'], {'include': ['read_issues']});
   });
 
+  test('completeOAuth returns the resolved selection with the configuration', () async {
+    unawaited(
+      client.completeOAuth(
+        flowId: 'flow-1',
+        config: McpServerConfig(
+          name: 'linear',
+          serverUrl: 'https://mcp.linear.app/mcp',
+        ),
+        scope: McpConfigScope.global,
+        toolSelection: const ConnectorToolSelection(include: ['read_issues']),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'complete_mcp_oauth');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['flow_id'], 'flow-1');
+    expect(payload['scope'], 'global');
+    final config = payload['config'] as Map<String, dynamic>;
+    expect(config['name'], 'linear');
+    expect(config['toolSelection'], {'include': ['read_issues']});
+  });
+
   test('previewImport maps daemon response to typed draft models', () async {
     final future = client.previewImport(
       input: '{"mcpServers":{"demo":{"url":"https://example.test/mcp"}}}',

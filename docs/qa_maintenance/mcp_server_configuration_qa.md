@@ -59,6 +59,9 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
 - Tool switches write through the daemon: disabling sends the exact name, and enabling a tool the
   selection excluded sends an explicit include list. A failed write shows the bounded message and
   reloads daemon truth instead of retrying automatically.
+- An OAuth completion returns the tool selection the daemon resolved with the configuration, so
+  approving an entry never widens it to every tool the server offers. Verify the completion payload,
+  not only the resulting card.
 - Icons never come from the network: a bundled mark, a declared allowlist name, then the first
   letter. Verify no connector triggers an icon or favicon request.
 - The Custom servers section still provides add, edit, import with preview, and one-server Advanced

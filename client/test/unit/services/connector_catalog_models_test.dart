@@ -130,6 +130,54 @@ void main() {
     });
   });
 
+  group('connect outcome', () {
+    test('carries the resolved tool selection beside the configuration', () {
+      final result = ConnectorConnectResult.fromJson({
+        'entry_id': 'linear',
+        'connection_state': 'authorization_required',
+        'authorization': 'oauth_dynamic_registration',
+        'tool_selection': {'include': ['read_*']},
+        'config': {'name': 'linear', 'url': 'https://mcp.linear.app/mcp'},
+        'oauth': {'flow_id': 'flow-1', 'status': 'authorization_required'},
+      });
+
+      expect(result.entryId, 'linear');
+      expect(result.toolSelection.toJson(), {
+        'include': ['read_*'],
+      });
+      expect(result.oauth?['flow_id'], 'flow-1');
+    });
+
+    test('reads a selection a daemon only reports inside the configuration', () {
+      final result = ConnectorConnectResult.fromJson({
+        'entry_id': 'slack',
+        'connection_state': 'connected',
+        'authorization': 'none',
+        'config': {
+          'name': 'slack',
+          'toolSelection': {'exclude': ['*']},
+        },
+      });
+
+      expect(result.toolSelection.toJson(), {
+        'exclude': ['*'],
+      });
+      expect(result.toolSelection.isNone, isTrue);
+    });
+
+    test('a connector without a selection reports every tool', () {
+      final result = ConnectorConnectResult.fromJson({
+        'entry_id': 'deepwiki',
+        'connection_state': 'connected',
+        'authorization': 'none',
+        'config': {'name': 'deepwiki'},
+      });
+
+      expect(result.toolSelection.isAll, isTrue);
+      expect(result.toolSelection.includes('anything'), isTrue);
+    });
+  });
+
   group('tool presentation hints', () {
     test('labels a tool name in plain language', () {
       expect(connectorToolLabel('read_wiki_structure'), 'Read wiki structure');

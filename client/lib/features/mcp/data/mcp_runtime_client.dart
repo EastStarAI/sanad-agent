@@ -286,13 +286,21 @@ class McpRuntimeClient {
     required McpServerConfig config,
     required McpConfigScope scope,
     String? workspaceId,
+    ConnectorToolSelection? toolSelection,
   }) async => McpRuntimeSnapshot.fromJson(
     await _request(
       device: _resolveDevice(device),
       command: 'complete_mcp_oauth',
       payload: {
         'flow_id': flowId,
-        'config': {'name': config.name, ...config.toConfigJson()},
+        'config': {
+          'name': config.name,
+          ...config.toConfigJson(),
+          // The completed configuration is the document the daemon saves, so a
+          // selection resolved for this connector has to travel with it; the
+          // ordinary configuration model carries no selection of its own.
+          if (toolSelection != null) 'toolSelection': toolSelection.toJson(),
+        },
         'scope': scope.wireValue,
         if (workspaceId?.trim().isNotEmpty == true) 'workspace_id': workspaceId!.trim(),
       },
