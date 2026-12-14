@@ -363,6 +363,70 @@ const Map<String, Map<String, Object?>> _ownerTurnAdditions = {
   },
 };
 
+/// Schemas of the deferred-tool discovery bridges, which every turn carries
+/// because they are how a withheld connector or plugin tool is reached.
+const Map<String, Map<String, Object?>> _bridgeSchemas = {
+  'tool_search': {
+    'description':
+        'Search the deferred connector and plugin tools that are not in your tool payload. Returns matching names with their owner and purpose; call tool_describe for a JSON schema and tool_call to execute one.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'query': {
+          'type': 'string',
+          'minLength': 2,
+          'description':
+              'Keywords, or a full tool name, describing the capability you need.',
+        },
+        'limit': {
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 25,
+          'description': 'Optional maximum number of results.',
+        },
+      },
+      'required': ['query'],
+      'additionalProperties': false,
+    },
+  },
+  'tool_describe': {
+    'description':
+        'Return the JSON schema and purpose of one tool by exact name, including a deferred tool that is not in your tool payload. Call tool_call with the returned schema-shaped arguments to execute it.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'name': {
+          'type': 'string',
+          'description': 'Exact registered tool name.',
+        },
+      },
+      'required': ['name'],
+      'additionalProperties': false,
+    },
+  },
+  'tool_call': {
+    'description':
+        'Execute one deferred connector or plugin tool that is not in your tool payload. Pass the exact tool name and an arguments object that matches the schema returned by tool_describe. The call passes the same permission, approval, and validation path as a direct call.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'name': {
+          'type': 'string',
+          'description': 'Exact registered tool name.',
+        },
+        'arguments': {
+          'type': 'object',
+          'additionalProperties': true,
+          'description':
+              'Arguments object for the target tool, shaped by its JSON schema.',
+        },
+      },
+      'required': ['name'],
+      'additionalProperties': false,
+    },
+  },
+};
+
 void main() {
   useIsolatedSanadStateRoot();
 
@@ -406,8 +470,11 @@ void main() {
       'search_glob',
       'search_grep',
       'view_image',
+      'tool_search',
+      'tool_describe',
+      'tool_call',
     ]);
-    _expectSchemas(tools, _workspaceTurnSchemas);
+    _expectSchemas(tools, {..._workspaceTurnSchemas, ..._bridgeSchemas});
   });
 
   test(
@@ -433,8 +500,11 @@ void main() {
         'system_list_secrets',
         'system_delete_secret',
         'client_screenshot',
+        'tool_search',
+        'tool_describe',
+        'tool_call',
       ]);
-      _expectSchemas(tools, _ownerTurnAdditions);
+      _expectSchemas(tools, {..._ownerTurnAdditions, ..._bridgeSchemas});
     },
   );
 
@@ -464,8 +534,14 @@ void main() {
       'skill_load',
       'system_ask_user',
       'view_image',
+      'tool_search',
+      'tool_describe',
+      'tool_call',
     ]);
-    _expectSchemas(tools, {'view_image': _workspaceTurnSchemas['view_image']!});
+    _expectSchemas(tools, {
+      'view_image': _workspaceTurnSchemas['view_image']!,
+      ..._bridgeSchemas,
+    });
   });
 }
 

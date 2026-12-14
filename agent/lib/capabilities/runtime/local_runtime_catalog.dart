@@ -1,5 +1,4 @@
-import 'dart:convert';
-
+import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
@@ -114,8 +113,6 @@ class LocalRuntimeCatalog {
       ...pendingAttachmentPaths,
     }.toList(growable: false);
     final tools = <BaseTool>[
-      // TEMPORARILY DISABLED: tool_search — paused for review.
-      // _buildSearchTool(registry),
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath),
@@ -220,6 +217,10 @@ class LocalRuntimeCatalog {
       );
     }
 
+    // The discovery bridges register last so `tool_search` describes the
+    // deferrable set this turn actually contributes, connectors included.
+    tools.addAll(buildToolSearchBridges(registry: registry));
+
     return tools;
   }
 
@@ -266,42 +267,6 @@ class LocalRuntimeCatalog {
       workspaceId,
     );
     return workspace?['path'] as String?;
-  }
-
-  // ignore: unused_element
-  BaseTool _buildSearchTool(ToolsRegistry registry) {
-    return CallbackTool(
-      toolSpec: const LocalToolSpec(
-        name: 'tool_search',
-        displayName: 'Tool Search',
-        description:
-            'Search for specialized or non-core tools by exact name or keywords.',
-        inputSchema: {
-          'type': 'object',
-          'properties': {
-            'query': {'type': 'string'},
-            'max_results': {'type': 'integer', 'minimum': 1, 'maximum': 20},
-          },
-          'required': ['query'],
-          'additionalProperties': false,
-        },
-        source: {'type': 'builtin_local', 'id': 'sanad-agent.discovery'},
-        category: 'tool_discovery',
-        workspaceRequired: false,
-        approval: {'mode': 'default', 'sensitive': false},
-        execution: {'target': 'local_runtime', 'timeout_ms': 10000},
-        serverName: 'discovery',
-      ),
-      onExecute: (args, {context}) async {
-        final query = args['query']?.toString() ?? '';
-        final maxResults = args['max_results'] is int
-            ? args['max_results'] as int
-            : int.tryParse(args['max_results']?.toString() ?? '');
-        return const JsonEncoder.withIndent(
-          '  ',
-        ).convert(registry.search(query, maxResults: maxResults ?? 5));
-      },
-    );
   }
 
   BaseTool _buildSkillLoadTool(String? workspacePath) {
