@@ -200,11 +200,13 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   Widget _buildContextLine(BuildContext context, ThemeData theme) {
     final device = this.device;
     final workspace = this.workspace;
+    final workspaceLabel = workspace?.displayName ?? '';
 
     if (device == null) {
+      if (workspaceLabel.isEmpty) return const SizedBox.shrink();
       return Text(
-        workspace!.name,
-        textDirection: TextUtils.getTextDirection(workspace.name),
+        workspaceLabel,
+        textDirection: TextUtils.getTextDirection(workspaceLabel),
         textAlign: TextAlign.start,
         style: _contextTextStyle(theme, muted: true),
         maxLines: 1,
@@ -229,7 +231,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (workspace != null) ...[
+        if (workspace != null && workspaceLabel.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             // `chevron_right` mirrors with the reading direction, so it points
@@ -243,8 +245,8 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
           ),
           Flexible(
             child: Text(
-              workspace.name,
-              textDirection: TextUtils.getTextDirection(workspace.name),
+              workspaceLabel,
+              textDirection: TextUtils.getTextDirection(workspaceLabel),
               textAlign: TextAlign.start,
               style: _contextTextStyle(theme, muted: true),
               maxLines: 1,

@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_resource_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/recent_conversation.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
@@ -174,6 +175,14 @@ class RecentConversationsCubit extends Cubit<RecentConversationsState> {
     if (_closed) return;
     final entries = <RecentConversation>[];
     for (final device in _devices.values) {
+      // The registered workspace list is the only authoritative source of a
+      // workspace label: a session's own `workspace_name` can be an id.
+      final registeredNames = <String, String>{
+        for (final workspace
+            in _cacheRepository.sidebarSnapshotFor(device.id)?.workspaces ??
+                const <DeviceWorkspace>[])
+          workspace.id: workspace.name,
+      };
       final sessions = mergeSessionsByRecency([
         ..._cacheRepository.sessionsForDevice(device.id),
         ...?_freshByDevice[device.id],
@@ -185,6 +194,8 @@ class RecentConversationsCubit extends Cubit<RecentConversationsState> {
             deviceId: device.id,
             deviceName: device.name,
             deviceOnline: device.isOnline,
+            registeredWorkspaceName:
+                registeredNames[session.workspaceId?.trim()],
           ),
         );
       }

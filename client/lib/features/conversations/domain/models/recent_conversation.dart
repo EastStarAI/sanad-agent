@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
+
 import 'session.dart';
 
 /// One conversation resolved to the device that owns it.
@@ -21,11 +23,16 @@ class RecentConversation extends Equatable {
   /// stays visible from cache but cannot be opened.
   final bool deviceOnline;
 
+  /// The inventory name of the owning workspace, when the caller has the
+  /// device's workspace list. It outranks everything the session reports.
+  final String? registeredWorkspaceName;
+
   const RecentConversation({
     required this.session,
     required this.deviceId,
     required this.deviceName,
     required this.deviceOnline,
+    this.registeredWorkspaceName,
   });
 
   String get conversationId => session.id;
@@ -33,12 +40,23 @@ class RecentConversation extends Equatable {
   /// Sort key: the newest user message, else the last update.
   DateTime get recency => session.lastMessageAt ?? session.updatedAt;
 
-  /// Registered workspace name, or empty when the conversation has none.
-  String get workspaceName {
-    final name = session.workspaceName?.trim();
-    return name == null || name.isEmpty ? '' : name;
-  }
+  /// Registered workspace name, the reported name, or the folder name; empty
+  /// when none of them is human readable. Never an identifier.
+  String get workspaceName =>
+      resolveWorkspaceDisplayName(
+        registeredName: registeredWorkspaceName,
+        name: session.workspaceName,
+        path: session.workspacePath,
+        workspaceId: session.workspaceId,
+      ) ??
+      '';
 
   @override
-  List<Object?> get props => [session, deviceId, deviceName, deviceOnline];
+  List<Object?> get props => [
+    session,
+    deviceId,
+    deviceName,
+    deviceOnline,
+    registeredWorkspaceName,
+  ];
 }

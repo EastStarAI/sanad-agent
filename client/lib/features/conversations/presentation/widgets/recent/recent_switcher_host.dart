@@ -43,7 +43,14 @@ class RecentPreviousIntent extends Intent {
 /// of which dismiss the window without committing: the app leaving the
 /// foreground (window blur, minimize, or a backgrounded app), the host subtree
 /// losing keyboard focus, and a bounded [lostReleaseTimeout] while `Ctrl` is
-/// still held. None of them is part of the happy path.
+/// still held. The two confirmed-focus-loss guards close on the same frame; the
+/// timeout is the last resort for a platform that reports neither, so it is
+/// short enough that a stale overlay never survives a glance away.
+///
+/// `Esc` cancels whatever the switcher is holding, open window or pending press,
+/// and never depends on the modifier still being down: when a desktop grabs the
+/// chord the Client may never see the key-up, so the user needs an escape that
+/// works in that state.
 class RecentSwitcherHost extends StatefulWidget {
   final Widget child;
 
@@ -58,9 +65,10 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
   ///
   /// The window is driven by a held modifier, so once the user has stopped
   /// pressing keys the only sane outcome for a missing key-up is to dismiss
-  /// without navigating. The deadline restarts on every press while the window
-  /// is open.
-  static const Duration lostReleaseTimeout = Duration(seconds: 10);
+  /// without navigating. This is the fallback for a platform that reports no
+  /// focus loss at all; every press restarts it. It stays at or below one second
+  /// on purpose: a grabbed chord must not leave a stale overlay on screen.
+  static const Duration lostReleaseTimeout = Duration(milliseconds: 900);
 
   final RecentSwitcherMachine _machine = RecentSwitcherMachine();
   bool _tabHeld = false;
@@ -168,12 +176,18 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
       return true;
     }
 
-    if (event is! KeyDownEvent || !_machine.isOpen) return false;
+    if (event is! KeyDownEvent) return false;
 
+    // Esc is the escape hatch for a chord the desktop grabbed: it cancels an
+    // open window and a press that never got its release, and it never asks
+    // whether the modifier is still down.
     if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (!_machine.isOpen && !_machine.isPending) return false;
       _close();
       return true;
     }
+
+    if (!_machine.isOpen) return false;
     if (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       final target = _machine.confirm();
       setState(() {});

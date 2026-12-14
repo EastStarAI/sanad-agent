@@ -66,7 +66,10 @@ class ComposerWorkspaceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = selectedWorkspace?.name ?? (requiresWorkspace ? 'Choose Workspace' : 'Workspace');
+    final selectedLabel = selectedWorkspace?.displayName ?? '';
+    final label = selectedLabel.isNotEmpty
+        ? selectedLabel
+        : (requiresWorkspace ? 'Choose Workspace' : 'Workspace');
     final color = selectedWorkspace == null && requiresWorkspace
         ? Theme.of(context).colorScheme.error.withValues(alpha: 0.8)
         : dimTextColor;

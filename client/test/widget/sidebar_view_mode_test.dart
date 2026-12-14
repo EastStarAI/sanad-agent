@@ -181,6 +181,44 @@ void main() {
     expect(find.text('No workspace'), findsOneWidget);
   });
 
+  testWidgets('an unresolved workspace shows its folder, never its identifier', (tester) async {
+    const opaqueId = 'c4963f85-df10-4897-90f-8c5addec8cf2';
+    final opaqueSession = Session(
+      id: 's-opaque',
+      title: 'Probe 440 run',
+      deviceId: device.id,
+      workspaceId: opaqueId,
+      workspaceName: opaqueId,
+      createdAt: DateTime(2026, 1, 3),
+      updatedAt: DateTime(2026, 1, 3),
+      lastMessageAt: DateTime(2026, 1, 3),
+    );
+    final folderOnly = Session(
+      id: 's-folder',
+      title: 'Probe 440 rerun',
+      deviceId: device.id,
+      workspaceId: opaqueId,
+      workspaceName: opaqueId,
+      workspacePath: '/home/sanad/projects/prompt-test',
+      createdAt: DateTime(2026, 1, 4),
+      updatedAt: DateTime(2026, 1, 4),
+      lastMessageAt: DateTime(2026, 1, 4),
+    );
+    conversationRepository.seedSessions(device, [opaqueSession, folderOnly]);
+    cacheStore.applySessionCreated(device.id, opaqueSession);
+    cacheStore.applySessionCreated(device.id, folderOnly);
+
+    await pumpSidebar(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sidebar_view_mode_all')));
+    await tester.pumpAndSettle();
+
+    // The live report showed `1w · c4963f85-…` here.
+    expect(find.textContaining(opaqueId), findsNothing);
+    expect(find.textContaining('prompt-test'), findsOneWidget);
+    expect(find.text('Probe 440 run'), findsOneWidget);
+  });
+
   test('the selected mode is remembered across launches', () async {
     final preferences = SidebarPreferences(await SharedPreferences.getInstance());
 

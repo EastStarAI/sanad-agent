@@ -41,14 +41,27 @@ class _StubDeviceClient implements DeviceClient, ConversationClient {
 /// Mirrors `app_router._buildHomePage`: every conversation route renders the
 /// same keyed page, so navigating between conversations updates the page in
 /// place and the host keeps its state instead of being disposed mid-hold.
+///
+/// The small control is the sidebar's `Recent` affordance: the only way to open
+/// the window without touching the keyboard.
 Page<void> _buildPage(GoRouterState state) {
   return NoTransitionPage<void>(
     key: const ValueKey('home-router-page'),
     child: RecentSwitcherHost(
       child: Focus(
         autofocus: true,
-        child: Center(
-          child: Text('at:${state.uri.path}', key: const Key('route_location')),
+        child: Builder(
+          builder: (context) => Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('at:${state.uri.path}', key: const Key('route_location')),
+              TextButton(
+                key: const Key('open_switcher'),
+                onPressed: () => RecentSwitcherScope.maybeOf(context)?.openFromButton(),
+                child: const Text('recent'),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -404,21 +417,149 @@ void main() {
   testWidgets('a lost key-up closes the window at the bounded timeout', (tester) async {
     await pumpSwitcher(tester);
 
+    // The fallback exists for platforms that report no focus loss at all, so it
+    // must never be a multi-second wait.
+    expect(
+      RecentSwitcherHostState.lostReleaseTimeout,
+      lessThanOrEqualTo(const Duration(seconds: 1)),
+      reason: 'a lost release must not leave a stale overlay on screen',
+    );
+
     await holdUntilRevealed(tester);
     await pressTab(tester);
     expect(highlighted(tester), 's4');
 
     // Every press restarts the deadline, so a press near the end keeps it open.
-    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(seconds: 2));
+    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(milliseconds: 100));
     await pressTab(tester);
     expect(find.byKey(panelKey), findsOneWidget);
-    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(seconds: 2));
+    await tester.pump(RecentSwitcherHostState.lostReleaseTimeout - const Duration(milliseconds: 100));
     expect(find.byKey(panelKey), findsOneWidget, reason: 'a fresh press must restart the deadline');
 
     // Nothing else arrives: the guard dismisses without committing.
-    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(panelKey), findsNothing, reason: 'the bounded timeout must dismiss the overlay');
     expect(location(tester), route('s1'), reason: 'a lost release must never commit the highlight');
+  });
+
+  testWidgets('focus loss closes the window on the next frame, not after the timeout', (tester) async {
+    await pumpSwitcher(tester);
+
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    // One lifecycle notification is enough: the overlay must not wait for the
+    // bounded fallback while the user is looking at a window they left.
+    await sendLifecycle(tester, AppLifecycleState.inactive);
+    expect(find.byKey(panelKey), findsNothing, reason: 'focus loss must dismiss the overlay immediately');
+    expect(location(tester), route('s1'), reason: 'a lost release must never commit the highlight');
+
+    // And nothing brings it back while the app is away or when it returns.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(panelKey), findsNothing);
+    await sendLifecycle(tester, AppLifecycleState.resumed);
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('the pointer affordance opens the window and Esc cancels without a modifier', (tester) async {
+    await pumpSwitcher(tester);
+
+    await tester.tap(find.byKey(const Key('open_switcher')));
+    await tester.pump();
+    expect(find.byKey(panelKey), findsOneWidget);
+    expect(highlighted(tester), 's2');
+
+    // A pointer-opened window is not driven by a held key, so the keyboard
+    // fallback must not take it away.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(panelKey), findsOneWidget);
+
+    // Esc cancels with no modifier down at all.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), '/home');
+  });
+
+  testWidgets('Esc cancels the highlighted entry while the app still believes Ctrl is held', (tester) async {
+    await pumpSwitcher(tester);
+
+    // The desktop grabbed the chord: no key-up ever reaches this window, so the
+    // machine still holds a pending modifier and the window stays open.
+    await holdUntilRevealed(tester);
+    await pressTab(tester);
+    expect(highlighted(tester), 's4');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsNothing);
+    expect(location(tester), route('s1'));
+
+    // The release that finally arrives late must not resurrect the highlight.
+    await releaseCtrl(tester);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('Esc clears a pending press before the window opens', (tester) async {
+    await pumpSwitcher(tester);
+
+    // A quick tap navigates and leaves the press pending, waiting for either a
+    // release or a longer hold.
+    await pressCtrlTab(tester);
+    await waitFor(tester, () => location(tester) == route('s1'), reason: 'the quick tap to jump');
+    expect(find.byKey(panelKey), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    // The pending press is gone, so holding longer cannot open the window.
+    await tester.pump(RecentSwitcherMachine.revealDelay + const Duration(milliseconds: 40));
+    expect(find.byKey(panelKey), findsNothing);
+
+    await releaseCtrl(tester);
+    expect(location(tester), route('s1'));
+  });
+
+  testWidgets('an unresolved workspace never renders its identifier in a row', (tester) async {
+    const opaqueId = 'c4963f85-df10-4897-90f-8c5addec8cf2';
+    final unresolved = Session(
+      id: 's-opaque',
+      title: 'Probe 440 run',
+      deviceId: device.id,
+      workspaceId: opaqueId,
+      workspaceName: opaqueId,
+      createdAt: DateTime(2026, 1, 6),
+      updatedAt: DateTime(2026, 1, 6),
+      lastMessageAt: DateTime(2026, 1, 6),
+    );
+    final folderOnly = Session(
+      id: 's-folder',
+      title: 'Probe 440 rerun',
+      deviceId: device.id,
+      workspaceId: opaqueId,
+      workspaceName: opaqueId,
+      workspacePath: '/home/sanad/projects/prompt-test',
+      createdAt: DateTime(2026, 1, 7),
+      updatedAt: DateTime(2026, 1, 7),
+      lastMessageAt: DateTime(2026, 1, 7),
+    );
+    conversationRepository.seedSessions(device, [unresolved, folderOnly]);
+    cacheStore.applySessionCreated(device.id, unresolved);
+    cacheStore.applySessionCreated(device.id, folderOnly);
+
+    await pumpSwitcher(tester);
+    await holdUntilRevealed(tester);
+
+    // Neither surface may print the id; the resolved folder is the label.
+    expect(find.textContaining(opaqueId), findsNothing);
+    expect(find.textContaining('prompt-test'), findsOneWidget);
   });
 
   testWidgets('releasing Ctrl opens a conversation owned by another device', (tester) async {

@@ -64,18 +64,38 @@ devices' rows intact.
 `SidebarPreferences` (application-level, like the sidebar width). The switcher's
 keyboard contract lives in `RecentSwitcherMachine`: the first `Ctrl+Tab`
 highlights the neighbour for an immediate jump, a second press or a hold past
-`220 ms` reveals the window, releasing `Ctrl` commits, `Enter` confirms, and
-`Esc` cancels. `RecentSwitcherHost` installs the `Ctrl+Tab` /
-`Ctrl+Shift+Tab` shortcuts, watches the modifier key-up, and renders an in-app
-`Stack` overlay: a top-anchored panel at `96 px` (at most `560 × 420`) on
-desktop, and a bottom-anchored sheet capped at 70 % of the window on compact
-layouts. The quick tap navigates without clearing the pending press, so the hold
-that started it can still reveal the window and a second press cycles instead of
-navigating again. A release that never arrives cannot strand the overlay: any
-non-`resumed` app lifecycle state (window blur or minimize), focus leaving the
-host subtree, and a `10 s` deadline while `Ctrl` is still held each dismiss it
-without committing. Both surfaces are navigation-only; rename and delete remain
-in the workspace tree.
+`220 ms` reveals the window, releasing `Ctrl` commits, and `Enter` confirms.
+`RecentSwitcherHost` installs the `Ctrl+Tab` / `Ctrl+Shift+Tab` shortcuts,
+watches the modifier key-up, and renders an in-app `Stack` overlay: a
+top-anchored panel at `96 px` (at most `560 × 420`) on desktop, and a
+bottom-anchored sheet capped at 70 % of the window on compact layouts. The quick
+tap navigates without clearing the pending press, so the hold that started it can
+still reveal the window and a second press cycles instead of navigating again.
+
+A release that never arrives cannot strand the overlay. Any non-`resumed` app
+lifecycle state (window blur or minimize) and focus leaving the host subtree
+dismiss it on the same frame, and a `900 ms` deadline while `Ctrl` is still held
+is the fallback for a platform that reports neither; none of them commits the
+highlight. `Esc` cancels whatever the switcher is holding — open window or pending
+press — without consulting the modifier, because a desktop that grabs the chord
+(such as `Ctrl+Esc` on XFCE or Windows) can swallow the key-up entirely.
+
+Both surfaces are navigation-only; rename and delete remain in the workspace
+tree.
+
+**Workspace labels.** A workspace identity is never shown to a user. A session's `workspace_name` can
+arrive carrying the opaque id of a workspace the Agent knows only by key, and a
+Client-side workspace is synthesized for sessions whose workspace is not
+registered. Every label is resolved through
+`lib/features/conversations/domain/utils/workspace_display_name.dart` in one fixed
+order: the registered workspace's inventory name, then the reported name when it
+is human, then the workspace folder's name (including the folder an
+`exec_root:<path>` identity names). When none of the three exists the label is
+empty and the surface omits the segment. `Session.fromJson` and
+`Session.withOwnedSessionUpdate` apply the same resolution at ingestion, so a
+cached session, a search hit, the switcher row, the sidebar list row, the
+workspace group header, the conversation context line, the composer workspace
+chip and the New Task title all agree.
 
 Grouping follows `Session.groupWorkspaceId`: a session belongs to a registered
 workspace group only when its `workspace_id` is a registered workspace. An

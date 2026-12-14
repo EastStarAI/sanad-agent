@@ -92,14 +92,23 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
 - [x] Row: title, device name, workspace name under it, and a disabled state with a visible reason
       for devices that are offline.
 - [ ] Row running/attention marker — not implemented; the row carries no execution state.
+- [x] Workspace label: registered workspace name, then the reported name when it is human, then the
+      workspace folder name, and the segment is omitted when none exists. A raw identifier can never
+      reach a label. Evidence: `test/unit/workspace_display_name_test.dart`,
+      `test/widget/recent_switcher_host_test.dart` ("an unresolved workspace never renders its
+      identifier in a row"), `test/widget/sidebar_view_mode_test.dart` ("an unresolved workspace
+      shows its folder, never its identifier").
 - [x] Keyboard: `Ctrl+Tab` / `Ctrl+Shift+Tab` with tap-jump, hold-to-reveal at 220 ms, commit on
       Ctrl release, `Enter` commit, `Esc` cancel; `includeRepeats: false`; `Ctrl+Tab` resolves to
       the switcher instead of focus traversal.
 - [x] Cross-device open: switch active device, select the session, route to it; never leave the
       route and the presented conversation describing different devices.
+- [x] Lost-release recovery is bounded at `900 ms` and never waits while the user is looking at a
+      stale overlay: window blur and focus loss close on the same frame, and `Esc` cancels with or
+      without the modifier, including a press the Client never saw released.
 - [x] Widget coverage in `test/widget/recent_switcher_host_test.dart`: overlay open/cycle/commit,
-      chord mapping, cross-device commit, both responsive presentations, and missing key-up
-      recovery through all three guards.
+      chord mapping, cross-device commit, both responsive presentations, missing key-up recovery
+      through all three guards, and `Esc` without a modifier.
 
 ### G3 — Sidebar view modes
 
@@ -194,18 +203,40 @@ Tests:
 
 - `test/unit/recent_switcher_machine_test.dart` (9 cases) — tap/hold/second-press, wrap both directions, release commit, lost release, escape, enter, single-item guard.
 - `test/unit/recent_conversations_cubit_test.dart` (5 cases) — merge/order/dedupe, offline cache fallback with no query, one failing device keeps the others, stale generation rejected, loading→ready.
-- `test/widget/sidebar_view_mode_test.dart` (3 widget cases + persistence) — tree mode, flat mode with workspace metadata and exactly-once rendering, restore, remembered preference.
+- `test/widget/sidebar_view_mode_test.dart` (5 widget cases + persistence) — tree mode, flat mode with workspace metadata and exactly-once rendering, restore, an unresolved workspace never showing its identifier, remembered preference.
+- `test/widget/recent_switcher_host_test.dart` (16 cases) — quick tap, hold, second press, chord mapping, `Enter`, `Esc` (open, pending press, and with no modifier), cross-device commit, both responsive presentations, the three lost-release guards, and the unresolved-workspace row label.
+- `test/unit/workspace_display_name_test.dart` (17 cases) — identity shapes, folder fallback, `exec_root` labels, registered-name precedence, and ingestion through `Session.fromJson` / `withOwnedSessionUpdate`.
 - `test/widget/device_workspace_sidebar_structure_test.dart` — heading assertions updated for the two `Workspaces` labels and the renamed `No workspace` group.
 
 Verification evidence:
 
 - `flutter analyze` → `No issues found!`
-- `flutter test` (full client suite) → `+3010 ~3 -0`, all passed; 3 skips are the browser-only web guard.
+- `flutter test` (full client suite) → `+3044 ~3 -0`, all passed; 3 skips are the browser-only web guard.
 - `flutter test test/guards/file_size_ratchet_guard_test.dart` → passed; `home_screen.dart` stays at 951 lines after reverting an accidental formatter pass.
 - `resolve_packet.sh 547` → `status=ready`, fingerprint `sha256:8f1034e2…62fe`.
+
+Live-verification fixes (2026-12-14, second round):
+
+- **Opaque workspace id in the row subtitle.** A live run rendered `1w · c4963f85-…` where a
+  workspace name belongs. Root cause: `workspace_name` from the Agent can be the workspace's opaque
+  id, and the Client's synthesized workspace for an unregistered workspace used the id as its name.
+  Fix: one resolver (`domain/utils/workspace_display_name.dart`) in a fixed order — registered
+  workspace name, reported name when human, workspace folder name, then omit — applied at ingestion
+  (`Session.fromJson`, `Session.withOwnedSessionUpdate`), in the recent projection (with the cache's
+  registered names), and in every label surface (row, sidebar group header, search results,
+  conversation context line, composer chip, New Task title, workspace inventory parsing).
+  Before/after: with the fix reverted, both the sidebar and switcher row tests find the raw id
+  (`Found 2 widgets with text containing c4963f85-…`) and the `Session` tests read the id back.
+- **Slow lost-release fallback.** The fallback was `10 s`, so a desktop that grabbed the chord
+  (XFCE/Windows `Ctrl+Esc`) could leave a stale overlay on screen. Fix: the fallback is
+  `900 ms`, window blur and focus loss already close on the same frame, and `Esc` now cancels an
+  open window or a pending press without consulting the modifier. Before/after: with the old
+  constant the bounded-timeout test fails on `Duration(0:00:10)` and the pending-press `Esc` test
+  finds the revealed window.
 
 Notes:
 
 - The daemon needed no change: `get_sessions` without `workspace_id` already returns a device-wide recency list.
 - `flutter pub get` and `flutter gen-l10n` ran in this worktree; generated localization files are git-ignored.
 - Open finding: the live UI gate (G4) is intentionally not executed yet; delivery stays `in_progress` until it produces evidence.
+- Consequence of the short fallback: a user who opens the window with the chord and then holds `Ctrl` without pressing any key for `900 ms` is dismissed without navigating. That is the intended bound for a grabbed chord; a pointer-opened window is not armed at all.

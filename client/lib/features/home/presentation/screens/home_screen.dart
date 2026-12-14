@@ -16,6 +16,7 @@ import 'package:sanad_client/core/navigation/navigation_history_controller.dart'
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -796,11 +797,15 @@ class _MainContent extends StatelessWidget {
       return null;
     }
 
-    final folderName = session.workspaceName?.trim().isNotEmpty == true
-        ? session.workspaceName!.trim()
-        : (execRoot != null && execRoot.isNotEmpty
-              ? execRoot.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ?? 'Workspace'
-              : workspaceId);
+    final folderName =
+        resolveWorkspaceDisplayName(
+          name: session.workspaceName,
+          path: session.workspacePath?.trim().isNotEmpty == true
+              ? session.workspacePath
+              : execRoot,
+          workspaceId: workspaceId,
+        ) ??
+        '';
 
     return DeviceWorkspace(
       id: workspaceId,

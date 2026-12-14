@@ -85,9 +85,9 @@ class _NewChatViewState extends State<NewChatView> {
               const SizedBox(height: 28),
               BlocBuilder<ConversationInputCubit, ConversationInputState>(
                 builder: (context, inputState) {
-                  final workspaceName = inputState.selectedWorkspace?.name;
+                  final workspaceName = inputState.selectedWorkspace?.displayName;
                   final l10n = AppLocalizations.of(context)!;
-                  final titleText = workspaceName != null
+                  final titleText = workspaceName != null && workspaceName.isNotEmpty
                       ? l10n.newTaskInWorkspace(workspaceName)
                       : l10n.newTask;
                   return Text(

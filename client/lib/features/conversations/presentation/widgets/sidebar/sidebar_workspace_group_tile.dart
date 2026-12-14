@@ -5,6 +5,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../domain/models/conversation_resource_state.dart';
 import '../../../domain/models/sidebar_conversation_group.dart';
+import '../../../domain/utils/workspace_display_name.dart';
 import 'sidebar_conversation_row.dart';
 
 /// One workspace and its conversation rows in the sidebar (Plan 32c Gate C0).
@@ -79,7 +80,12 @@ class SidebarWorkspaceGroupTile extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        group.workspaceName ?? 'Workspace',
+                        resolveWorkspaceDisplayName(
+                              registeredName: group.workspaceName,
+                              path: group.workspacePath,
+                              workspaceId: group.workspaceId,
+                            ) ??
+                            'Workspace',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
