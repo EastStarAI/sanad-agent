@@ -76,28 +76,24 @@ void main() {
       expect(limiter.tryAcquire('inst-a', 1).granted, isTrue);
     });
 
-    test(
-      'waitForSlot blocks then grants after the window',
-      () async {
-        // Use a fake clock so the test is deterministic.
-        var fakeNow = DateTime(2026, 7, 9, 12, 0, 0);
-        final limiter = ProviderRateLimiter(now: () => fakeNow);
-        // Fill the window of 1 req/min.
-        expect(limiter.tryAcquire('inst', 1).granted, isTrue);
-        // Second request must wait ~1 minute.
-        final future = limiter.waitForSlot('inst', 1);
-        // Advance fake time past the window.
-        fakeNow = fakeNow.add(const Duration(seconds: 65));
-        // Pump the event loop so the timer fires.
-        final permit = await future.timeout(
-          const Duration(seconds: 5),
-          onTimeout: () => throw StateError('waitForSlot did not resolve'),
-        );
-        // The wait used real timers, so we just assert eventual grant.
-        expect(permit.granted, isTrue);
-      },
-      skip: 'time-based; covered by cancellation test instead',
-    );
+    test('waitForSlot blocks then grants after the window', () async {
+      // Use a fake clock so the test is deterministic.
+      var fakeNow = DateTime(2026, 7, 9, 12, 0, 0);
+      final limiter = ProviderRateLimiter(now: () => fakeNow);
+      // Fill the window of 1 req/min.
+      expect(limiter.tryAcquire('inst', 1).granted, isTrue);
+      // Second request must wait ~1 minute.
+      final future = limiter.waitForSlot('inst', 1);
+      // Advance fake time past the window.
+      fakeNow = fakeNow.add(const Duration(seconds: 65));
+      // Pump the event loop so the timer fires.
+      final permit = await future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => throw StateError('waitForSlot did not resolve'),
+      );
+      // The wait used real timers, so we just assert eventual grant.
+      expect(permit.granted, isTrue);
+    }, skip: 'time-based; covered by cancellation test instead');
 
     test('waitForSlot with cancellation returns a cancelled permit', () async {
       final limiter = ProviderRateLimiter();
@@ -112,6 +108,26 @@ void main() {
       expect(permit.cancelled, isTrue);
       expect(permit.granted, isFalse);
     });
+
+    test(
+      'waitForSlot with synchronous cancellation records no request',
+      () async {
+        var current = DateTime.utc(2026, 12, 14, 12);
+        final limiter = ProviderRateLimiter(now: () => current);
+        expect(limiter.tryAcquire('inst', 1).granted, isTrue);
+
+        final permit = await limiter
+            .waitForSlot('inst', 1, isCancelled: () => true)
+            .timeout(const Duration(seconds: 1));
+
+        expect(permit.cancelled, isTrue);
+        expect(permit.granted, isFalse);
+        // The cancelled waiter recorded nothing: once the original window ages
+        // out, a real caller still gets the freed slot.
+        current = current.add(const Duration(minutes: 1, seconds: 1));
+        expect(limiter.tryAcquire('inst', 1).granted, isTrue);
+      },
+    );
 
     test('waitForSlot for unlimited returns granted immediately', () async {
       final limiter = ProviderRateLimiter();

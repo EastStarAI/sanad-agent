@@ -105,8 +105,12 @@ class ProviderRateLimiter {
 
   /// Waits until a slot opens for [providerInstanceId], then records a request
   /// and returns a granted permit. The wait is cancellable: if [cancelToken]
-  /// completes first, a [Permit.cancelled] is returned and no request is
-  /// recorded.
+  /// completes or [isCancelled] becomes true first, a [Permit.cancelled] is
+  /// returned, no request is recorded, and no permit is granted.
+  ///
+  /// [isCancelled] is checked before every acquisition attempt so a caller
+  /// whose cancellation completed synchronously (a closed publication scope)
+  /// cannot slip through the first or a later slot check.
   ///
   /// A small jitter (0–500 ms) is added to the wait to desynchronize multiple
   /// sessions hitting the same provider at the same instant (Plan 30 §7.2).
@@ -114,12 +118,16 @@ class ProviderRateLimiter {
     String providerInstanceId,
     int requestsPerMinute, {
     Future<void>? cancelToken,
+    bool Function()? isCancelled,
   }) async {
     final limit = effectiveLimit(providerInstanceId, requestsPerMinute);
     if (limit <= 0) {
       return Permit.granted(providerInstanceId);
     }
     while (true) {
+      if (isCancelled?.call() ?? false) {
+        return Permit.cancelled(providerInstanceId);
+      }
       final permit = tryAcquire(providerInstanceId, requestsPerMinute);
       if (permit.granted) return permit;
 

@@ -138,12 +138,18 @@ class RateLimitedLLMAdapter
       providerInstanceId,
       requestsPerMinute,
       cancelToken: mergedCancel,
+      isCancelled: scope == null ? null : () => !scope.isPublicationOpen,
     );
     if (permit.cancelled) {
       if (scope != null && !scope.isPublicationOpen) {
         throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
       }
       throw RateLimitCancelled(providerInstanceId);
+    }
+    // A granted slot still must not send once the owner cancelled (for example
+    // a title request whose budget expired while the window opened).
+    if (scope != null && !scope.isPublicationOpen) {
+      throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
   }
 

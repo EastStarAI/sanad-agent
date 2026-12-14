@@ -305,7 +305,7 @@ Future<void> _recoverPendingTitlesSafely(TitleService titleService) async {
     await titleService.recoverPendingTitles();
   } catch (error, stack) {
     logger.warning(
-      'Failed to recover pending session titles; sessions remain eligible for a later terminal turn.',
+      'Failed to recover pending session titles; sessions remain pending and eligible for a later real user turn.',
       error,
       stack,
     );

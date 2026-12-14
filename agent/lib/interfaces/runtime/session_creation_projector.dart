@@ -28,8 +28,9 @@ class SessionCreationProjector {
 
   /// Persists a new session for [turnRequest] and publishes its projection.
   ///
-  /// Returns the created row so the caller can keep it as the title owner of
-  /// the turn that created it.
+  /// The created row is the session's durable truth from this moment: the
+  /// admission that follows starts its model title from the same persisted
+  /// placeholder this projection published.
   Future<SessionState> createAndPublish({
     required GatewayEvent event,
     required AgentTurnRequest turnRequest,
