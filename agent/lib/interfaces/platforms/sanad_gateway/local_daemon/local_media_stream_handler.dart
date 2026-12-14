@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 /// Owns the local daemon's authenticated media streaming routes:
@@ -16,10 +17,14 @@ class LocalMediaStreamHandler {
   final String Function() _localDeviceId;
   final AttachmentStore Function() _attachmentStore;
 
+  /// Durable conversation media for tool images whose inline payload was pruned.
+  final ToolResultMediaStore? toolResultMediaStore;
+
   LocalMediaStreamHandler({
     required String Function() localDeviceId,
     required AttachmentStore Function() attachmentStore,
     this.viewImageMediaHistoryLoader,
+    this.toolResultMediaStore,
   }) : _localDeviceId = localDeviceId,
        _attachmentStore = attachmentStore;
 
@@ -162,10 +167,11 @@ class LocalMediaStreamHandler {
     try {
       final loader = viewImageMediaHistoryLoader;
       if (loader != null) {
-        media = ViewImageMediaProjection.resolve(
+        media = await ViewImageMediaProjection.resolve(
           sessionId: sessionId,
           mediaId: mediaId,
           messages: loader(sessionId),
+          mediaStore: toolResultMediaStore,
         );
       }
     } on Object {

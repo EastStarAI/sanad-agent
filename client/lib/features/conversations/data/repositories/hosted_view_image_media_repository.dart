@@ -70,6 +70,10 @@ final class HostedViewImageMediaRepository implements ViewImageMediaLoader, User
     );
     final cached = _cache.get(key);
     if (cached != null) return ViewImageMediaLoad.cached(cached);
+    // Bytes belong to the account that asked for them. A fetch that lands after
+    // a sign-out or account change is delivered to its caller but never cached,
+    // so it cannot resurrect an entry the previous owner held.
+    final generation = _cache.accountGeneration;
     void Function() cancel = () {};
     final bytes = _socketService
         .fetchHostedConversationMedia(
@@ -81,7 +85,9 @@ final class HostedViewImageMediaRepository implements ViewImageMediaLoader, User
         )
         .then((result) {
           validate(result);
-          _cache.put(key, result.bytes);
+          if (_cache.accountGeneration == generation) {
+            _cache.put(key, result.bytes);
+          }
           return result.bytes;
         });
     return ViewImageMediaLoad(bytes: bytes, cancel: () => cancel());

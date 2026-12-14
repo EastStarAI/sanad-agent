@@ -9,7 +9,7 @@ description: "The stable release pipeline, protected signing boundaries, artifac
 
 The public `EastStarAI/sanad-agent` repository owns CI, artifact construction,
 signing orchestration, the release manifest, update-feed generation, and the
-canonical installer sources. The current patch release uses marketing version `1.0.27` and build number `27` for both Sanad Agent and Sanad Client. RC tags use `v1.0.27-rc.N`; Stable uses `v1.0.27`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
+canonical installer sources. The current patch release uses marketing version `1.0.28` and build number `28` for both Sanad Agent and Sanad Client. RC tags use `v1.0.28-rc.N`; Stable uses `v1.0.28`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
 
 Pull-request CI is read-only and never receives signing or deployment credentials. A protected validation-only dispatch from `main` can build the complete signed Agent/Client matrix, including a private IPA, as retained private artifacts without a tag, Draft, Release, TestFlight upload, or deployment. Signing jobs use protected GitHub Environments. Assembly remains contents-read; only the separate Draft and publication jobs receive contents-write.
 
@@ -667,8 +667,13 @@ invocation, and the certificate comparison carries that provenance onto the
 bundle; Play proves the `versionCode` once more from the upload response. Both
 `client/release/android/build_signed_aab.sh` and the lane's reuse step call this
 script, and the build script runs it twice: `--preflight` before Gradle so a
-wrong package never costs a build, and the full proof afterwards. The build
-script itself keeps the keystore, `--build-name`/`--build-number`, and
+wrong package never costs a build, and the full proof afterwards. The proof reads
+the newest stable Android `build-tools` and never a preview directory, and it
+accepts either certificate digest shape `apksigner` emits for one key
+(`Signer #1 certificate SHA-256 digest:` and `V2 Signer: certificate SHA-256
+digest:`). A tool that refuses, or prints a shape the parser does not recognize,
+is reported verbatim so a failure names the tool instead of an empty fingerprint.
+The build script itself keeps the keystore, `--build-name`/`--build-number`, and
 environment-config guards.
 
 For a published Stable release, `.github/workflows/release-stores.yml` calls this

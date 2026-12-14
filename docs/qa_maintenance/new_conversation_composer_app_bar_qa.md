@@ -58,6 +58,13 @@ This matrix validates the Plan 32d client surface without changing daemon author
 | Open an existing session with empty history | The App Bar still renders the session title while the empty content is ready. |
 | Open a Workspace session on desktop/tablet | Workspace and session titles render in hierarchy and truncate without overflow. |
 | Open an unscoped session on mobile | Menu and session title render with no empty Workspace subtitle. |
+| Open an active scoped session on phone/narrow width | The second line reads the device operating-system icon, the device name, a chevron, then the workspace name, matching the sidebar device dropdown row. |
+| The active device is connected | The operating-system icon renders in the app primary color, exactly like the sidebar device dropdown icon. |
+| The active device disconnects | The same icon turns muted grey while the rest of the context line stays readable. |
+| Read the context line in Arabic versus English | The device leads on the reading-start side and the chevron mirrors (`›` in English, `‹` in Arabic). |
+| Switch the interface to Arabic and open an active session on phone/narrow width | The menu affordance mirrors to the right, titles align to the start edge, and the header reads right-to-left instead of staying pinned left-to-right. |
+| Open the same session in Arabic on a narrow macOS window | The App Bar keeps its physical window-edge inset on the right instead of hugging the window border, and nothing runs under the traffic lights on the physical left. |
+| Switch back to English on the same narrow surface | The menu returns to the left and titles align left, with no residual RTL padding. |
 | Selected-session metadata temporarily differs from active content | The App Bar waits for metadata matching the active session id; it never shows the other session title. |
 | Update title or Workspace metadata for the same session id | The App Bar refreshes without requiring a session-id change. |
 
@@ -67,6 +74,7 @@ This matrix validates the Plan 32d client surface without changing daemon author
 |---|---|
 | Render permission/model/thinking controls at a narrow mobile width | Controls remain bounded and horizontally reachable without a RenderFlex overflow. |
 | Expand the editor beyond eight visible lines | The editor stops growing and scrolls internally. |
+| Tap a message while the composer holds focus, then scroll that message out of the viewport | The tap drops focus instead of handing it to the message body, so the recycling message cannot restore it: the keyboard stays hidden while scrolling and only an explicit composer tap brings it back. Permission and clarifying-question cards keep requesting focus on desktop only. |
 | Navigate send, stop, and voice actions by keyboard or screen reader | Each action is focusable, labeled, and has a 48-by-48 logical target. |
 | Use a device without voice-call capability | The voice action remains hidden; the disabled capability is not presented as available. |
 | Send with hardware Enter or the send button on desktop while execution is `running` or `resuming` | Both dispatch `auto`; the daemon may classify the message as pending steer and the UI shows the running-only `Press Enter to steer` tooltip. |
@@ -93,6 +101,7 @@ This matrix validates the Plan 32d client surface without changing daemon author
 - `conversation_input_cubit_test.dart` covers authoritative empty-route initialization, preservation of an existing route, route preference persistence, and defense-in-depth dispatch rejection.
 - `provider_setup_flow_test.dart` covers propagation of the authoritative readiness snapshot through the ready callback.
 - `conversation_input_composer_toggle_test.dart` covers responsive bottom controls, auto/queue keyboard intents, running-only tooltip behavior, runtime stop behavior, and accessible action targets.
+- `composer_tap_outside_focus_test.dart` covers the tap-outside focus drop: an outside tap clears the composer's focus (so no text input stays attached), a message recycled by scrolling cannot restore it, and an explicit composer tap raises it again.
 - `conversation_app_bar_test.dart` covers empty active sessions, long desktop labels, and the unscoped mobile layout.
 - `brain_activity_view_scroll_test.dart` protects last-user fallback, persisted idle-session anchors, active-work latest-event precedence, manual-scroll recording, shared composition, and long-history behavior.
 - `conversation_cache_store_test.dart` and `conversation_cache_codec_test.dart` protect anchor scoping, invalidation, cleanup, and restart persistence.

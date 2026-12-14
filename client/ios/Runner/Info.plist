@@ -32,6 +32,8 @@
 	<string>Sanad uses your camera</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Sanad uses your microphone</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sanad uses your photo library so you can attach photos to a conversation</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<!-- app_links is the sole OAuth Universal Link owner. Letting Flutter's

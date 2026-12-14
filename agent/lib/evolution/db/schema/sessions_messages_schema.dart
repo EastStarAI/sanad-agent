@@ -54,6 +54,12 @@ class SessionsMessagesSchema {
       db,
       'ALTER TABLE sessions ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0',
     );
+    // Rewrite-only generation for Client-retained history windows. It moves on a
+    // non-append mutation of displayed rows only; never on an append.
+    safeAddColumn(
+      db,
+      'ALTER TABLE sessions ADD COLUMN displayed_history_generation INTEGER NOT NULL DEFAULT 0',
+    );
     safeAddColumn(db, 'ALTER TABLE sessions ADD COLUMN lineage_id TEXT');
     safeAddColumn(
       db,

@@ -389,7 +389,7 @@ void main() {
   });
 
   group('ViewImageMediaProjection.resolve and HostedBinaryRelay for system_screenshot', () {
-    test('ViewImageMediaProjection.resolve finds system_screenshot media by mediaId', () {
+    test('ViewImageMediaProjection.resolve finds system_screenshot media by mediaId', () async {
       final pngBytes = _createImageBytes('png', width: 64, height: 64);
       final toolResult = ToolExecutionResult(
         blocks: [
@@ -427,7 +427,7 @@ void main() {
         ),
       ];
 
-      final resolved = ViewImageMediaProjection.resolve(
+      final resolved = await ViewImageMediaProjection.resolve(
         sessionId: 'session-test',
         mediaId: expectedMediaId,
         messages: history,

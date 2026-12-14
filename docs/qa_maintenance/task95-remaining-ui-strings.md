@@ -8,7 +8,7 @@ description: "Living inventory of remaining hard-coded English UI literals in Cl
 Scan of string literals inside `presentation/` and `screens/` files only.
 Bloc/data/daemon/auth-infrastructure literals are protocol, logging, or debug text and are excluded deliberately.
 
-Total affected UI files: 83
+Total affected UI files: 82
 
 Task 123 localized `workspace_browser_dialog.dart` (the remote workspace picker) and removed its entry.
 
@@ -16,6 +16,9 @@ Task 143 removed `Change Path` and `Could not change workspace path.` from
 `settings_screen.dart` by localizing the native picker label and the Change Path
 failure, and localized the picker helper's obsolete remote refusal. The file's
 count above reflects that pass.
+
+Issue #419 localized `ask_user_tool_tile.dart` (the question and answer labels,
+the empty-answer line, and the failure line) and removed its entry.
 
 ## Files
 
@@ -778,12 +781,6 @@ count above reflects that pass.
   - `Device selector`
   - `Loading devices…`
   - `No devices`
-
-- `lib/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart` (4 strings)
-  - `Clarifying question failed.`
-  - `No answer provided.`
-  - `Question:`
-  - `User Answer:`
 
 - `lib/features/conversations/presentation/widgets/tools/generic_tool_tile.dart` (4 strings)
   - `Executing tool...`

@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsAction;
 
+import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -104,6 +105,7 @@ void main() {
     required ConversationInputAgentSlice agentSlice,
     void Function({MessageDeliveryIntent intent})? onSendAttempt,
     Future<List<XFile>> Function()? pickAttachmentFiles,
+    MobileAttachmentPicker? mobileAttachmentPicker,
     SessionCubit? sessionCubit,
     ConversationInputCubit? inputCubit,
     DictationCubit? dictationCubit,
@@ -149,6 +151,7 @@ void main() {
               agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
               onPickAndCreateWorkspace: (_) async {},
               pickAttachmentFiles: pickAttachmentFiles,
+              mobileAttachmentPicker: mobileAttachmentPicker,
             ),
           ),
         ),
@@ -309,6 +312,143 @@ void main() {
     expect(pickerCalls, 1);
     expect(chatController.text, 'keep this draft');
     expect(focusNode.hasFocus, isTrue);
+  });
+
+  testWidgets('mobile attach button offers camera, photo library, and files', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    var cameraCalls = 0;
+    var galleryCalls = 0;
+    const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(selectedWorkspace: workspace),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return XFile.fromData(Uint8List(0), name: 'camera.jpg');
+        },
+        pickGallery: () async {
+          galleryCalls += 1;
+          return const <XFile>[];
+        },
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('attachment_source_camera')), findsOneWidget);
+    expect(find.byKey(const Key('attachment_source_gallery')), findsOneWidget);
+    expect(find.byKey(const Key('attachment_source_files')), findsOneWidget);
+    expect(filePickerCalls, 0);
+
+    await tester.tap(find.byKey(const Key('attachment_source_camera')));
+    await tester.pumpAndSettle();
+
+    expect(cameraCalls, 1);
+    expect(galleryCalls, 0);
+    expect(filePickerCalls, 0);
+  });
+
+  testWidgets('mobile photo library choice picks from the gallery only', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var cameraCalls = 0;
+    var galleryCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return null;
+        },
+        pickGallery: () async {
+          galleryCalls += 1;
+          return const <XFile>[];
+        },
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_gallery')));
+    await tester.pumpAndSettle();
+
+    expect(galleryCalls, 1);
+    expect(cameraCalls, 0);
+  });
+
+  testWidgets('mobile files choice keeps the document picker unchanged', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async => null,
+        pickGallery: () async => const <XFile>[],
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+
+    expect(filePickerCalls, 1);
+  });
+
+  testWidgets('desktop attach button opens the document picker with no sheet', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    var cameraCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return null;
+        },
+        pickGallery: () async => const <XFile>[],
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('attachment_source_camera')), findsNothing);
+    expect(filePickerCalls, 1);
+    expect(cameraCalls, 0);
   });
 
   testWidgets('shows voice button when input is empty and supportsVoiceCall is true', (tester) async {

@@ -3,23 +3,36 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../../../core/di.dart';
 import '../../../core/models/message.dart';
 import '../../../core/models/user_attachment.dart';
 import '../../../evolution/attachments/attachment_store.dart';
+import '../../../evolution/media/tool_result_media_store.dart';
 import 'protocol/canonical_events.dart';
 
 final class HostedBinaryRelay {
   HostedBinaryRelay({
     required AttachmentStore store,
     required List<Message> Function(String sessionId) historyLoader,
+    ToolResultMediaStore? toolResultMediaStore,
   }) : _store = store,
-       _historyLoader = historyLoader;
+       _historyLoader = historyLoader,
+       _injectedToolResultMediaStore = toolResultMediaStore;
 
   static const _version = 'v1';
   static const _chunkBytes = 256 * 1024;
 
   final AttachmentStore _store;
   final List<Message> Function(String sessionId) _historyLoader;
+  final ToolResultMediaStore? _injectedToolResultMediaStore;
+
+  /// Durable conversation media, resolved lazily so the held cloud socket keeps
+  /// the same resolver the local route uses.
+  ToolResultMediaStore? get _toolResultMediaStore =>
+      _injectedToolResultMediaStore ??
+      (getIt.isRegistered<ToolResultMediaStore>()
+          ? getIt<ToolResultMediaStore>()
+          : null);
   final Map<String, _HostedUpload> _uploads = {};
 
   /// Uploads whose staged file is still being created. Socket.IO does not
@@ -292,10 +305,11 @@ final class HostedBinaryRelay {
         return _HostedMedia(bytes, attachment.mimeType);
       }
     }
-    final projected = ViewImageMediaProjection.resolve(
+    final projected = await ViewImageMediaProjection.resolve(
       sessionId: sessionId,
       mediaId: mediaId,
       messages: history,
+      mediaStore: _toolResultMediaStore,
     );
     final bytes = projected?.bytes;
     if (projected == null || bytes == null) return null;

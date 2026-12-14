@@ -720,6 +720,7 @@ class _MainContent extends StatelessWidget {
             return BlocBuilder<SessionCubit, SessionState>(
               builder: (context, sessionState) {
                 final visualState = messagesState.visualState;
+                final activeDevice = deviceState is DeviceActive ? deviceState.activeAgent : null;
                 final presentedSession = _resolvePresentedSession(
                   activeSessionId: messagesState.activeSessionId,
                   requestedSessionId: messagesState.requestedSessionId,
@@ -745,6 +746,7 @@ class _MainContent extends StatelessWidget {
                           key: ValueKey('app_bar_${presentedSession?.id ?? 'pending'}'),
                           sessionTitle: presentedSession?.title,
                           workspace: _workspaceFromSession(presentedSession),
+                          device: activeDevice,
                           isMobile: isMobile,
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
                         ),

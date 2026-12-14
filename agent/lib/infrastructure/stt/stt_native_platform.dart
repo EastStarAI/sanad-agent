@@ -288,6 +288,48 @@ const String sttPreparationLogFileName = '.stt-prepare.log';
 const String sttPreparationLogResetHeader =
     '# native dictation preparation log reset: the previous attempt exceeded ';
 
+/// Readiness reason for an attempt that ran and failed.
+///
+/// It is deliberately distinct from the two neighbouring facts: a runtime that
+/// was never installed needs an acquisition, a packaged install that failed needs
+/// a verified re-download, and this one needs the attempt's own diagnosis. The
+/// precise cause stays in the durable log; the code is what the Client
+/// localizes.
+const String sttPreparationFailedReason = 'native_runtime_prepare_failed';
+
+/// Terminal keys the acquisition tool prints as its verdict.
+///
+/// `tool/ensure_native_stt.dart` is the only writer of these keys and
+/// `scripts/sanad-dev` already reads them; the daemon reads the same three from
+/// the durable log so a preparation a user started can never end unobserved.
+const String sttPreparationStageKey = 'native_stt_stage';
+const String sttPreparationResultKey = 'native_stt_result';
+const String sttPreparationFailureKey = 'native_stt_failure';
+
+/// Result value of an attempt that ended without a usable runtime.
+const String sttPreparationFailedResult = 'failed';
+
+/// How much of the durable log one projection reads.
+///
+/// The verdict is the last thing an attempt writes, so its tail is enough. The
+/// whole file is bounded at [sttPreparationLogLimitBytes]; reading a fixed tail
+/// keeps a `status` request independent of that bound.
+const int sttPreparationOutcomeTailBytes = 4096;
+
+/// The libraries of [target]'s set that are absent beside [shimPath].
+///
+/// [SttNativeTarget.requiredLibraries] includes the shim itself, so an empty
+/// result means the whole runtime is installed in one directory — which is the
+/// only layout the loader can resolve, since every member carries its own
+/// `$ORIGIN` search path.
+List<String> missingLibrariesBeside(String shimPath, SttNativeTarget target) {
+  final directory = File(shimPath).parent.path;
+  return [
+    for (final name in target.requiredLibraries)
+      if (!File('$directory${Platform.pathSeparator}$name').existsSync()) name,
+  ];
+}
+
 /// True when [nativeRoot] holds a preparing marker young enough to mean that
 /// an acquisition attempt is still running.
 ///

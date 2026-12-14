@@ -61,6 +61,19 @@ ends `skipped` (or a missing output) fails the aggregate instead of passing. A n
 lane that is not added to its `needs`, its result list, and the matching `REQUIRED`
 position is a coverage hole, so all three edits belong to the same change.
 
+### Workflow fork-safety lint
+
+A `schedule:` trigger fires in every fork, where the repository-bound release
+verification cannot succeed and the timer fails forever. Every job of a workflow
+that declares a schedule must therefore carry
+`github.repository == 'EastStarAI/sanad-agent'` in its own `if:`. The `Validate
+release and security boundaries` lane runs
+`scripts/ci/check_workflow_fork_guards.rb`, which parses each workflow document
+instead of grepping it: a guard written in a comment, or on a job the timer does
+not start, does not protect a fork, and a flow-style `on: {schedule: ...}` is
+still a schedule. `scripts/ci/test_workflow_fork_guards.sh` proves each of those
+rejections, so a new timer cannot merge and then fail in every fork.
+
 ### Supervisor Skill Tests
 
 `.agents/skills/delegate-task-supervisor/` is Node code, so no Dart lane can

@@ -51,6 +51,11 @@ String dictationReasonLabel(AppLocalizations l10n, String reason) {
     'native_runtime_preparing' => l10n.dictationRuntimePreparing,
     'native_runtime_missing' => l10n.dictationRuntimeMissing,
     'native_runtime_install_failed' => l10n.dictationRuntimeInstallFailed,
+    // An attempt the user started ran and failed. It is not "not installed yet":
+    // the press did something, and the sentence has to say so or the next press
+    // looks like the same dead end.
+    'native_runtime_prepare_failed' => l10n.dictationRuntimePrepareFailed,
+    'engine_load_failed' => l10n.dictationEngineLoadFailed,
     'unsupported_platform' => l10n.dictationUnsupportedPlatform,
     'dictation_disabled' => l10n.dictationDisabled,
     'model_not_installed' => l10n.dictationModelNotInstalled,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'persisted_tool_media.dart';
 import 'tool_execution_result.dart';
 
 enum CanonicalMediaAvailability { available, unavailable }
@@ -47,7 +48,7 @@ class ViewImageMediaMetadata {
         mime is! String ||
         !ToolImageBlock.supportedMimeTypes.contains(mime) ||
         name is! String ||
-        name != _safeName(mime) ||
+        name != safeNameFor(mime) ||
         width is! int ||
         width <= 0 ||
         height is! int ||
@@ -75,7 +76,7 @@ class ViewImageMediaMetadata {
     'height',
     'availability',
   };
-  static String _safeName(String mime) => switch (mime) {
+  static String safeNameFor(String mime) => switch (mime) {
     'image/jpeg' => 'view-image.jpg',
     'image/webp' => 'view-image.webp',
     _ => 'view-image.png',
@@ -95,6 +96,7 @@ class ViewImageMediaMetadata {
     required String? toolName,
     required String? toolCallId,
     required ToolExecutionResult? result,
+    List<PersistedToolImageMedia> persisted = const [],
   }) {
     if (!isMediaTool(toolName) ||
         toolCallId == null ||
@@ -105,6 +107,22 @@ class ViewImageMediaMetadata {
     }
     final index = result.blocks.indexWhere((block) => block is ToolImageBlock);
     final image = index < 0 ? null : result.blocks[index] as ToolImageBlock;
+    if (image == null) {
+      // The inline payload was pruned from the model-facing history. The
+      // durable reference carries the identity the Client already knows, so the
+      // conversation keeps its media instead of falling back to a block index.
+      final durable = _firstPersisted(persisted);
+      if (durable != null) {
+        return ViewImageMediaMetadata(
+          mediaId: durable.mediaId,
+          safeName: safeNameFor(durable.mimeType),
+          mimeType: durable.mimeType,
+          width: durable.width,
+          height: durable.height,
+          availability: CanonicalMediaAvailability.available,
+        );
+      }
+    }
     RegExpMatch? summary;
     for (final block in result.blocks.whereType<ToolTextBlock>()) {
       summary = _summaryPattern.firstMatch(block.text);
@@ -113,14 +131,12 @@ class ViewImageMediaMetadata {
     if (image == null && summary == null) return null;
     final mime = image?.mimeType ?? summary!.group(3)!;
     return ViewImageMediaMetadata(
-      mediaId: sha256
-          .convert(
-            utf8.encode(
-              '$sessionId\u0000$toolCallId\u0000${index < 0 ? 1 : index}',
-            ),
-          )
-          .toString(),
-      safeName: _safeName(mime),
+      mediaId: mediaIdFor(
+        sessionId: sessionId,
+        toolCallId: toolCallId,
+        blockIndex: index < 0 ? _legacyMissingImageBlockIndex : index,
+      ),
+      safeName: safeNameFor(mime),
       mimeType: mime,
       width: image?.width ?? int.parse(summary!.group(1)!),
       height: image?.height ?? int.parse(summary!.group(2)!),
@@ -128,6 +144,31 @@ class ViewImageMediaMetadata {
           ? CanonicalMediaAvailability.unavailable
           : CanonicalMediaAvailability.available,
     );
+  }
+
+  /// Stable media identity for the image block at [blockIndex] of one tool call.
+  ///
+  /// This is the identity published while the image is live, and the identity a
+  /// durable reference preserves after history pruning.
+  static String mediaIdFor({
+    required String sessionId,
+    required String toolCallId,
+    required int blockIndex,
+  }) => sha256
+      .convert(utf8.encode('$sessionId\u0000$toolCallId\u0000$blockIndex'))
+      .toString();
+
+  /// Block position a legacy text-only result historically projected.
+  static const int _legacyMissingImageBlockIndex = 1;
+
+  static PersistedToolImageMedia? _firstPersisted(
+    List<PersistedToolImageMedia> persisted,
+  ) {
+    PersistedToolImageMedia? first;
+    for (final media in persisted) {
+      if (first == null || media.blockIndex < first.blockIndex) first = media;
+    }
+    return first;
   }
 
   static final _summaryPattern = RegExp(

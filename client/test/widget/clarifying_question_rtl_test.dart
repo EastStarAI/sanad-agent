@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/text_util
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/clarifying_question_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/ask_user_tool_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   test('detects Arabic extended Unicode blocks as RTL', () {
@@ -204,6 +205,96 @@ void main() {
     expect(rows.first.textDirection, TextDirection.rtl);
     expect(rows.last.textDirection, TextDirection.rtl);
   });
+
+  testWidgets('renders a CLI-origin plain-text answer as question and answer', (
+    tester,
+  ) async {
+    // The production pipeline always ships the tool input JSON-encoded, while a
+    // CLI producer recorded this answer as plain text. The tile must resolve the
+    // question from the encoded arguments instead of printing them.
+    await _pumpCompletedTile(
+      tester,
+      input: jsonEncode({
+        'questions': [
+          {
+            'question': 'Which database dialect should we target?',
+            'options': ['PostgreSQL', 'SQLite'],
+          },
+        ],
+      }),
+      output: 'PostgreSQL',
+    );
+
+    expect(find.textContaining('{"questions"'), findsNothing);
+    expect(find.textContaining('"options"'), findsNothing);
+    expect(find.text('Which database dialect should we target?'), findsOneWidget);
+    expect(find.text('PostgreSQL'), findsOneWidget);
+    expect(find.text('Question:'), findsOneWidget);
+    expect(find.text('User Answer:'), findsOneWidget);
+  });
+
+  testWidgets('renders a JSON-object answer as question and answer', (
+    tester,
+  ) async {
+    await _pumpCompletedTile(
+      tester,
+      input: jsonEncode({
+        'questions': [
+          {'question': 'Which database dialect should we target?'},
+        ],
+      }),
+      output: jsonEncode({'answer': 'MySQL 8.0'}),
+    );
+
+    expect(find.textContaining('{"answer"'), findsNothing);
+    expect(find.text('Which database dialect should we target?'), findsOneWidget);
+    expect(find.text('MySQL 8.0'), findsOneWidget);
+    expect(find.text('Question:'), findsOneWidget);
+    expect(find.text('User Answer:'), findsOneWidget);
+  });
+
+  testWidgets('reports a completed clarification without an answer', (
+    tester,
+  ) async {
+    await _pumpCompletedTile(
+      tester,
+      input: jsonEncode({
+        'questions': [
+          {'question': 'Which database dialect should we target?'},
+        ],
+      }),
+    );
+
+    expect(find.text('Which database dialect should we target?'), findsOneWidget);
+    expect(find.text('No answer provided.'), findsOneWidget);
+  });
+}
+
+Future<void> _pumpCompletedTile(
+  WidgetTester tester, {
+  required String input,
+  String? output,
+}) async {
+  final event = CanonicalEvent(
+    id: 'event-completed-ask-user',
+    kind: EventKind.toolCall,
+    timestamp: DateTime(2026),
+    tool: {
+      'name': 'system_ask_user',
+      'input': input,
+      if (output != null) 'output': output,
+    },
+  );
+
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: const [Locale('en'), Locale('ar')],
+      home: Scaffold(
+        body: AskUserToolTile(event: event),
+      ),
+    ),
+  );
 }
 
 Future<void> _pumpClarifyingCard(

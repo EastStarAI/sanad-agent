@@ -71,7 +71,7 @@ class SidebarWorkspacesSection extends StatelessWidget {
               IconButton(
                 key: const Key('sidebar_create_workspace_btn'),
                 icon: Icon(
-                  Icons.add,
+                  Icons.create_new_folder_outlined,
                   size: 16,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

@@ -281,6 +281,124 @@ final class AttachmentStore {
     }
   }
 
+  /// Copies one attached payload into this store as an independent attachment
+  /// owned by [sessionId] and [messageId].
+  ///
+  /// A forked conversation copies message content, not ownership: the source
+  /// payload stays with the source conversation, so deleting that conversation
+  /// must not destroy bytes a surviving message still shows. Returns null on any
+  /// verification or write failure, and the caller then never claims the bytes.
+  UserAttachment? adoptForForkSync({
+    required String sessionId,
+    required String messageId,
+    required UserAttachment attachment,
+  }) {
+    if (sessionId.trim().isEmpty || messageId.trim().isEmpty) return null;
+    final rows = _state.db.select(
+      '''SELECT * FROM user_attachments
+         WHERE attachment_id = ? AND status = 'attached' ''',
+      [attachment.id],
+    );
+    if (rows.length != 1) return null;
+    final source = _attachmentFromRow(rows.single);
+    if (source.sha256 != attachment.sha256 ||
+        source.sizeBytes != attachment.sizeBytes ||
+        source.mimeType != attachment.mimeType) {
+      return null;
+    }
+    final sourcePath = p.normalize(
+      p.join(_root.path, rows.single['relative_path'] as String),
+    );
+    if (!p.isWithin(_root.path, sourcePath)) return null;
+    final attachmentId = const Uuid().v4();
+    final mediaId = const Uuid().v4();
+    final relativePath = p.join(attachmentId, payloadFileName);
+    final targetDirectory = Directory(p.join(_root.path, attachmentId));
+    try {
+      final bytes = File(sourcePath).readAsBytesSync();
+      if (bytes.length != source.sizeBytes ||
+          sha256.convert(bytes).toString() != source.sha256) {
+        return null;
+      }
+      _secureDirectorySync(targetDirectory);
+      final target = File(p.join(_root.path, relativePath));
+      target.writeAsBytesSync(bytes, flush: true);
+      _secureFileSync(target);
+      // The caller owns the surrounding write transaction (fork commit), so the
+      // ownership row joins that same atomic boundary instead of opening a
+      // nested one.
+      _state.db.execute(
+        '''
+        INSERT INTO user_attachments (
+          attachment_id, media_id, session_id, admission_id, message_id,
+          status, safe_name, mime_type, byte_size, sha256, kind,
+          relative_path, created_at
+        ) VALUES (?, ?, ?, 'fork', ?, 'attached', ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          attachmentId,
+          mediaId,
+          sessionId,
+          messageId,
+          source.safeName,
+          source.mimeType,
+          source.sizeBytes,
+          source.sha256,
+          source.kind == UserAttachmentKind.image ? 'image' : 'file',
+          relativePath,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+      return UserAttachment(
+        id: attachmentId,
+        safeName: source.safeName,
+        mimeType: source.mimeType,
+        sizeBytes: source.sizeBytes,
+        sha256: source.sha256,
+        kind: source.kind,
+        agentLocalReference: p.join(storageDirectoryName, relativePath),
+        mediaId: mediaId,
+      );
+    } on Object {
+      if (targetDirectory.existsSync()) {
+        try {
+          targetDirectory.deleteSync(recursive: true);
+        } on Object {
+          // A refused cleanup is removed by the next orphan sweep.
+        }
+      }
+      return null;
+    }
+  }
+
+  /// Removes one payload directory promoted by an aborted fork attempt.
+  ///
+  /// The ownership row never committed, so this deletes only files this process
+  /// just created under the store root and touches no metadata.
+  void discardPromotedForForkSync(String attachmentId) {
+    if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(attachmentId)) return;
+    final directory = Directory(p.join(_root.path, attachmentId));
+    if (!p.isWithin(_root.path, directory.path)) return;
+    if (directory.existsSync()) directory.deleteSync(recursive: true);
+  }
+
+  void _secureDirectorySync(Directory directory) {
+    directory.createSync(recursive: true);
+    if (!_enforcePermissions || Platform.isWindows) return;
+    final result = Process.runSync('chmod', ['700', directory.path]);
+    if (result.exitCode != 0) {
+      throw const FileSystemException('Could not secure attachment directory.');
+    }
+  }
+
+  void _secureFileSync(File file) {
+    if (!_enforcePermissions || Platform.isWindows) return;
+    final result = Process.runSync('chmod', ['600', file.path]);
+    if (result.exitCode != 0) {
+      throw const FileSystemException('Could not secure attachment file.');
+    }
+  }
+
   Future<void> cancel(AttachmentUpload upload) async {
     final pending = _pending.remove(upload.id);
     if (pending != null) await _deleteIfPresent(pending.file);

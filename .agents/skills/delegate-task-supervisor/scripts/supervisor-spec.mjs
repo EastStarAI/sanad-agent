@@ -15,7 +15,7 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
 
-const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad']);
+const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
@@ -291,6 +291,56 @@ function validateTask(item, existingIds = new Set()) {
       resultPath = expectedResultPath;
       timelinePath = expectedTimelinePath;
       timelineFormat = 'jsonl';
+    }
+  }
+
+  // Claude Code is delegated through the upstream `claude-delegate` relay, which
+  // owns the brief, permissions, result semantics, and resumption. The
+  // supervisor therefore validates only the isolation boundary it already
+  // models for every implementer — the brief the relay reads, the tree it edits,
+  // and the artifact root the run is observed from — and forwards every other
+  // relay flag unchanged. Claude is not a Sanad task: `home`, `sourceRoot`, the
+  // session pin, and the daemon-turn follow remain Sanad-only.
+  if (item.implementer === 'claude') {
+    const briefFile = getArgValue(item.args, item.id, '--brief', '-b');
+    if (!briefFile) fail(`task ${item.id} claude task requires --brief`);
+    if (!isAbsolute(briefFile) || !existsSync(briefFile) || !statSync(briefFile).isFile()) {
+      fail(`task ${item.id} --brief must be an existing absolute file path`);
+    }
+
+    // `--cd` is the tree the separate Claude session edits. Allowing it to
+    // diverge from the declared workspace would let one task mutate a checkout
+    // the run does not own, so it is compared canonically.
+    const claudeCwd = getArgValue(item.args, item.id, '--cd');
+    if (!claudeCwd) fail(`task ${item.id} claude task requires --cd`);
+    if (!isAbsolute(claudeCwd)) fail(`task ${item.id} --cd must be an absolute path`);
+    if (canonicalWorkspace(claudeCwd) !== workspace) {
+      fail(`task ${item.id} --cd must match task workspace`);
+    }
+
+    // The relay falls back to a temporary directory when no artifact root is
+    // declared, which would leave the run observing nothing. Requiring
+    // `--out-dir` keeps `result.json` and `events.jsonl` inside the run.
+    const outDir = getArgValue(item.args, item.id, '--out-dir');
+    if (!outDir) fail(`task ${item.id} claude task requires --out-dir`);
+    if (!isAbsolute(outDir)) fail(`task ${item.id} --out-dir must be an absolute path`);
+
+    const expectedResultPath = resolve(outDir, 'result.json');
+    const expectedTimelinePath = resolve(outDir, 'events.jsonl');
+    if (resultPath && resolve(resultPath) !== expectedResultPath) {
+      fail(`task ${item.id} resultPath must match --out-dir result.json`);
+    }
+    if (timelinePath && resolve(timelinePath) !== expectedTimelinePath) {
+      fail(`task ${item.id} timelinePath must match --out-dir events.jsonl`);
+    }
+    resultPath = expectedResultPath;
+    timelinePath = expectedTimelinePath;
+    timelineFormat = 'jsonl';
+
+    // The relay authenticates through the CLI's own credential store, so a key
+    // in argv is either a leak or a mistake; both fail closed.
+    if (item.args.some((a) => /^--(api-key|secret|token|password)/i.test(a))) {
+      fail(`task ${item.id} must not pass credentials via command args`);
     }
   }
 
