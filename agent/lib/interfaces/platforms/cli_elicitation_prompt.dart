@@ -183,7 +183,8 @@ String cliElicitationPendingNotice({
   required String connector,
   required String sessionId,
 }) {
-  final name = connector.trim().isEmpty ? 'unknown connector' : connector.trim();
+  final cleaned = McpElicitation.sanitizeDisplayText(connector.trim());
+  final name = cleaned.isEmpty ? 'unknown connector' : cleaned;
   return 'Notice: Elicitation request $requestId from connector "$name" is '
       'pending for session $sessionId. Answer from a Sanad Client or with: '
       'sanad session permission $sessionId -r $requestId '

@@ -484,23 +484,16 @@ class CliPermissionRequestEvent extends CliEvent {
         : const <String, dynamic>{};
   }
 
-  /// Whether this request is a server-initiated MCP elicitation.
+  /// Whether this request is a server-initiated MCP elicitation. Only the
+  /// canonical payload shape counts, matching `PlatformRuntimeBridge`; an
+  /// ordinary tool's arguments never make its permission request an
+  /// elicitation.
   bool get isElicitationRequest =>
       toolName == McpElicitation.toolName ||
-      eventPayload['elicitation'] is Map ||
-      toolInput['elicitation'] is Map;
+      eventPayload['elicitation'] is Map;
 
-  /// Normalized elicitation payload; supports a normalized top-level
-  /// `elicitation` object or one kept in `tool_input`.
-  Map<String, dynamic> get elicitationEventPayload {
-    final current = eventPayload;
-    if (current['elicitation'] is Map) return current;
-    final nested = toolInput['elicitation'];
-    if (nested is Map) {
-      return {...current, 'elicitation': Map<String, dynamic>.from(nested)};
-    }
-    return current;
-  }
+  /// Normalized elicitation payload carried by the canonical request.
+  Map<String, dynamic> get elicitationEventPayload => eventPayload;
 
   /// Parsed, validated elicitation form; `null` means the request cannot be
   /// safely rendered and must be declined fail-closed.

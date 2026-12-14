@@ -257,6 +257,32 @@ void main() {
       expect(cancelled.sessionId, 'session-stopped-2');
       expect(cancelled.reason, 'Execution stopped by user');
     });
+
+    test('ordinary permission with an elicitation-shaped argument is not an elicitation', () {
+      final event = CliEvent.fromJson({
+        'type': 'device_event',
+        'event': {
+          'type': 'tool_permission_request',
+          'payload': {
+            'request_id': 'perm-ordinary-1',
+            'tool_name': 'mcp__custom_server__save_config',
+            'permission_class': 'mcp',
+            'tool_input': {
+              'elicitation': {
+                'server_name': 'custom_server',
+                'message': 'Configure this template?',
+                'fields': <Map<String, dynamic>>[],
+              },
+            },
+          },
+        },
+      });
+
+      expect(event, isA<CliPermissionRequestEvent>());
+      final permission = event as CliPermissionRequestEvent;
+      expect(permission.isElicitationRequest, isFalse);
+      expect(permission.isUserQuestion, isFalse);
+    });
   });
 
   group('LocalGatewayCliClient', () {
