@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
@@ -434,9 +435,15 @@ class SessionWorkspaceCoordinator {
       }
     }
 
-    final folderName = session?.workspaceName?.trim().isNotEmpty == true
-        ? session!.workspaceName!.trim()
-        : (execRoot != null && execRoot.isNotEmpty ? p.basename(execRoot) : workspaceId);
+    final folderName =
+        resolveWorkspaceDisplayName(
+          name: session?.workspaceName,
+          path: session?.workspacePath?.trim().isNotEmpty == true
+              ? session!.workspacePath
+              : execRoot,
+          workspaceId: workspaceId,
+        ) ??
+        '';
 
     return DeviceWorkspace(
       id: workspaceId,

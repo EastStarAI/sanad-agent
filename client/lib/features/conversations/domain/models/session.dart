@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
+import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
 
 class Session {
   final String id; // Session ID or Session Key
@@ -67,6 +68,8 @@ class Session {
   }
 
   factory Session.fromJson(Map<String, dynamic> json) {
+    final workspaceId = json['workspace_id']?.toString();
+    final workspacePath = json['workspace_path']?.toString();
     return Session(
       id: (json['id'] ?? json['session_id'])?.toString() ?? '',
       title: json['title'] ?? 'New Chat',
@@ -97,9 +100,13 @@ class Session {
       contextTokens: json['context_tokens'] is num
           ? (json['context_tokens'] as num).toInt()
           : null,
-      workspaceId: json['workspace_id']?.toString(),
-      workspaceName: json['workspace_name']?.toString(),
-      workspacePath: json['workspace_path']?.toString(),
+      workspaceId: workspaceId,
+      workspaceName: resolveWorkspaceDisplayName(
+        name: json['workspace_name']?.toString(),
+        path: workspacePath,
+        workspaceId: workspaceId,
+      ),
+      workspacePath: workspacePath,
       workspaceTrustState: json['workspace_trust_state']?.toString(),
       metadata: (json['metadata'] as Map?)?.cast<String, dynamic>(),
     );
@@ -187,10 +194,21 @@ class Session {
       }
     }
 
+    final ownedWorkspaceId = ownedText('workspace_id');
+    final ownedWorkspacePath = ownedText('workspace_path');
+    final ownedWorkspaceName = resolveWorkspaceDisplayName(
+      name: ownedText('workspace_name'),
+      path: ownedWorkspacePath ?? workspacePath,
+      workspaceId: ownedWorkspaceId ?? workspaceId,
+    );
+
     return copyWith(
-      workspaceId: ownedText('workspace_id'),
-      workspaceName: ownedText('workspace_name'),
-      workspacePath: ownedText('workspace_path'),
+      workspaceId: ownedWorkspaceId,
+      // A reported identity is never promoted to a label: when the update
+      // carries only an opaque id, the previously resolved label (or none)
+      // stays.
+      workspaceName: ownedWorkspaceName ?? workspaceName,
+      workspacePath: ownedWorkspacePath,
       workspaceTrustState: ownedText('workspace_trust_state'),
       metadata: ownedMetadata.isEmpty
           ? null

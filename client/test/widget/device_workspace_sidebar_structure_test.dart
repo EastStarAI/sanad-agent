@@ -235,7 +235,9 @@ void main() {
 
   testWidgets('Workspaces heading and workspace-scoped session render', (tester) async {
     await pumpSidebar(tester);
-    expect(find.text('Workspaces'), findsOneWidget);
+    // The mode switch also names Workspaces, so the heading is one of two.
+    expect(find.text('Workspaces'), findsWidgets);
+    expect(find.byKey(const Key('sidebar_view_mode_switch')), findsOneWidget);
     expect(find.text('Project A'), findsOneWidget);
     expect(find.text('Scoped chat'), findsOneWidget);
   });
@@ -279,7 +281,7 @@ void main() {
 
   testWidgets('Conversations section heading and unscoped session render', (tester) async {
     await pumpSidebar(tester);
-    expect(find.text('Conversations'), findsOneWidget);
+    expect(find.text('No workspace'), findsOneWidget);
     expect(find.text('Free chat'), findsOneWidget);
   });
 
@@ -608,8 +610,8 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('sidebar')), findsOneWidget);
-      expect(find.text('Workspaces'), findsOneWidget);
-      expect(find.text('Conversations'), findsOneWidget);
+      expect(find.text('Workspaces'), findsWidgets);
+      expect(find.text('No workspace'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });

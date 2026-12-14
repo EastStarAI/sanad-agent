@@ -16,6 +16,7 @@ import 'package:sanad_client/core/navigation/navigation_history_controller.dart'
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
+import 'package:sanad_client/features/conversations/domain/utils/workspace_display_name.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -24,6 +25,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_app_bar.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/recent/recent_switcher_host.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -582,21 +584,23 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
-                  child: HomeShellScaffold(
-                    scaffoldKey: _scaffoldKey,
-                    drawer: isDesktop ? null : const SidebarDrawer(),
-                    body: Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        if (_providerSetupDevice != null && deviceContent == null)
-                          _ProviderSetupGate(
-                            device: _providerSetupDevice!,
-                            onReady: (readiness) => _dismissProviderSetupGate(
-                              readiness: readiness,
+                  child: RecentSwitcherHost(
+                    child: HomeShellScaffold(
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            _ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                             ),
-                            onSkip: () => _dismissProviderSetupGate(skipped: true),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -793,11 +797,15 @@ class _MainContent extends StatelessWidget {
       return null;
     }
 
-    final folderName = session.workspaceName?.trim().isNotEmpty == true
-        ? session.workspaceName!.trim()
-        : (execRoot != null && execRoot.isNotEmpty
-              ? execRoot.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ?? 'Workspace'
-              : workspaceId);
+    final folderName =
+        resolveWorkspaceDisplayName(
+          name: session.workspaceName,
+          path: session.workspacePath?.trim().isNotEmpty == true
+              ? session.workspacePath
+              : execRoot,
+          workspaceId: workspaceId,
+        ) ??
+        '';
 
     return DeviceWorkspace(
       id: workspaceId,

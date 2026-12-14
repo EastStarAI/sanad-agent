@@ -77,6 +77,23 @@ remains navigable while a refresh is running or while the remote device is
 temporarily unavailable. Recent user activity moves a conversation to the top
 of its section without losing the current selection or scroll position.
 
+The conversation list has two peer shapes, switched above the scrolling list and
+remembered between launches: **Workspaces**, which groups conversations under
+their workspace, and **All conversations**, which lists every conversation of the
+active device newest first with the workspace name under each title. The two
+shapes never coexist, so a conversation appears exactly once in either one. The
+group for conversations without a registered workspace is labeled **No
+workspace**.
+
+A small recent-conversations control beside the device selector opens the
+cross-device switcher: a floating list of the newest conversations from every
+known device, each row naming its device and workspace. The list paints from the
+cache first and refreshes with one query per online device; conversations on an
+offline device stay visible and cannot be opened. `Ctrl+Tab` moves forward and
+`Ctrl+Shift+Tab` moves backward: a quick tap switches immediately, holding either
+chord briefly opens the switcher, releasing `Ctrl` opens the highlighted
+conversation, `Enter` confirms, and `Esc` cancels.
+
 On wide desktop and tablet layouts, navigation appears as a persistent,
 resizable sidebar. The resize target follows the sidebar's visible edge,
 including the macOS shell margin, and the selected desktop width is restored

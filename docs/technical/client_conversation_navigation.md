@@ -43,6 +43,142 @@ rebuild workspace groups, and processing or suspension changes rebuild only the
 affected row. The legacy `SessionSidebar` remains a forwarding compatibility
 surface rather than a second implementation.
 
+## Recent-Conversation Surfaces
+
+Two surfaces read one merged projection, owned by `RecentConversationsCubit`:
+the sidebar's `All conversations` mode for the active device, and the
+cross-device switcher. The projection seeds from `ConversationCacheRepository`
+(`sessionsForDevice`) and is enriched by one `get_sessions` query per online
+device — `limit: 20` for the sidebar mode, `limit: 10` per device for the
+switcher. It paints from cache before any request resolves, merges by session id
+with `compareSessionsByRecency`/`mergeSessionsByRecency`, and never queries an
+offline device, whose cached conversations remain visible and unopenable.
+
+The store, not a device answer, is what the projection cannot do without. The
+cubit subscribes to the cache snapshot stream and re-projects on every change
+(skipping an identical projection), so a conversation the sidebar loaded while
+the window was closed is a row in the window too. Each device the registry has
+ever reported is remembered, and a device the store still holds sessions for
+keeps contributing its rows through that memory even when the registry reports no
+agents at all — the startup, reconnect, and inventory-loading frames. A
+remembered device is dropped once neither the registry nor the store knows it,
+and a device the registry no longer names renders with its last known name and
+reachability. A registry gap therefore cannot empty the rows of a device the
+registry has already reported, which is the state that reads as "no
+conversations" while the daemon holds several; a device the client has never
+seen has no name or reachability to render, so the projection waits for the
+registry instead of inventing an identity.
+
+An empty or failed projection is never answered by the cheap read. `refreshAll`
+(what opening the window does) uses `refreshSessions` — the authoritative read
+that bypasses the transport's session-query cache — whenever the projection is
+empty or any device's last refresh failed; with rows on screen and no failure it
+keeps using `getSessions`. This is the difference between a window that heals on
+the next open and one that replays the empty answer that produced it, with no
+request in the device log. A press of the chord while fewer than two rows are
+known asks the devices again instead of returning silently. An empty projection
+the device failed to refresh renders `conversationsUnavailable`
+(`recent_switcher_unavailable`) rather than `noRecentConversations`
+(`recent_switcher_empty`), so a stale answer is never dressed as an empty list.
+
+Each refresh carries a monotonic generation and its in-flight key includes that
+generation, so a newer open supersedes an older request instead of joining it,
+and a late answer from an older open is discarded. A per-device failure marks
+only that device (`ConversationResourceState.staleError`) and leaves the other
+devices' rows intact.
+
+`SidebarViewModeCubit` owns the list shape and persists it through
+`SidebarPreferences` (application-level, like the sidebar width). The switcher's
+keyboard contract lives in `RecentSwitcherMachine`: the first `Ctrl+Tab`
+highlights the neighbour for an immediate jump, a second press or a hold past
+`220 ms` reveals the window, releasing `Ctrl` commits, and `Enter` confirms.
+`RecentSwitcherHost` claims every one of those keys in its global
+`HardwareKeyboard` handler, which runs before the focus system dispatches the
+event, so the window opens whatever holds focus — a composer field, a focused
+permission card, a dialog, or a shell where the widget that held focus was just
+removed (an answered permission card leaves exactly that state). A
+focus-scoped `Shortcuts` binding would only work while a focused widget inside
+the host subtree had this widget as an ancestor; that gap is what made `Ctrl+Tab`
+dead until the user clicked something focusable. The chord is claimed only while
+the shell's own route is current, `Enter` only while the window is open, and
+`Esc` while the switcher holds an open window or a pending press, so typing in
+the composer, plain `Tab` traversal, and any surface pushed above the shell keep
+their keys. Auto-repeat arrives as `KeyRepeatEvent`, is not a `KeyDownEvent`, and
+is therefore not a second press.
+The host watches the modifier key-up and renders an in-app `Stack` overlay: a
+top-anchored panel at `96 px` (at most `560 × 420`) on desktop, and a
+bottom-anchored sheet capped at 70 % of the window on compact layouts. The quick
+tap navigates without clearing the pending press, so the hold that started it can
+still reveal the window and a second press cycles instead of navigating again.
+
+A release that never arrives cannot strand the overlay. Any non-`resumed` app
+lifecycle state (window blur or minimize) and focus leaving the host subtree
+dismiss it on the same frame, and a `900 ms` deadline while `Ctrl` is still held
+is the fallback for a platform that reports neither; none of them commits the
+highlight. `Esc` cancels whatever the switcher is holding — open window or pending
+press — without consulting the modifier, because a desktop that grabs the chord
+(such as `Ctrl+Esc` on XFCE or Windows) can swallow the key-up entirely. Only a
+window a chord press opened answers to the modifier: the pointer control arms no
+deadline, and a stray `Ctrl` press and release leaves that window open, so `Esc`,
+a row, or the barrier is its whole dismissal set.
+
+Both surfaces are navigation-only; rename and delete remain in the workspace
+tree.
+
+**Row anatomy.** A recent-conversation row names the owning device with the same
+identity the sidebar header uses, never with a bare string: `DeviceIdentity`
+(`client/lib/features/devices/presentation/widgets/device_identity.dart`) renders
+the operating-system glyph the device reported, the device name, and a
+reachability dot that is green while the device is online and
+`Color(0xFF9E9E9E)` while it is offline. The sidebar header, its device menu, the
+conversation context line and the window's metadata line all render that one
+widget, so a device cannot look reachable in one surface and unreachable in
+another. The window uses a dense variant that only shrinks the glyph and the dot;
+the composition and the colours are the same code.
+
+The row's leading slot is the conversation-state vocabulary, not a static chat
+glyph. `ConversationStateIndicator`
+(`client/lib/features/conversations/presentation/widgets/conversation_state_indicator.dart`)
+maps `SessionAttentionState` through `conversationVisualStateOf` to exactly one
+visual: `running` is the 8 px activity dot (pulsing where
+`ActivityAnimationPolicy` allows continuous motion, static `0xFF22C55E`
+otherwise), `question` is `help_outline` in `primary`, `permission` is
+`pending_actions_outlined` in `tertiary`, `blocked` is `error_outline` in
+`error`, `waiting` is `schedule_outlined` in `tertiary`, `stopping` is
+`stop_circle_outlined` in `error`, `queued` is `queue_outlined` in `secondary`,
+and a normal session renders nothing. Sidebar rows and both recent-conversation
+surfaces read that widget at the same `16 px` slot and `14 px` icon, so the two
+lists cannot drift; the sidebar keeps its historical keys
+(`sidebar_session_busy_indicator`, `sidebar_busy_dot_static`,
+`sidebar_busy_dot_animated`) while the window uses `conversation_state_*`.
+
+`RecentConversationAttentionRow` is the binding both surfaces use: it selects
+`SessionState.attentionStateFor(deviceId, sessionId)` and passes the snapshot to
+the row, so neither surface decides which state to show and the window and the
+sidebar list always agree for the same session.
+
+Two absences are deliberate. A conversation whose device is offline may still
+carry the Client's last attention snapshot — nothing newer can arrive — so the
+row states reachability instead: the grey dot, the `Offline` label and an inert
+tap target make the staleness unambiguous, and the cached rows are exactly what
+the window exists to reach. A session with no attention snapshot and one whose
+snapshot reports `normal` both render nothing, because the slot claims attention
+only when the Agent reports some and never invents an unknown state.
+
+**Workspace labels.** A workspace identity is never shown to a user. A session's `workspace_name` can
+arrive carrying the opaque id of a workspace the Agent knows only by key, and a
+Client-side workspace is synthesized for sessions whose workspace is not
+registered. Every label is resolved through
+`lib/features/conversations/domain/utils/workspace_display_name.dart` in one fixed
+order: the registered workspace's inventory name, then the reported name when it
+is human, then the workspace folder's name (including the folder an
+`exec_root:<path>` identity names). When none of the three exists the label is
+empty and the surface omits the segment. `Session.fromJson` and
+`Session.withOwnedSessionUpdate` apply the same resolution at ingestion, so a
+cached session, a search hit, the switcher row, the sidebar list row, the
+workspace group header, the conversation context line, the composer workspace
+chip and the New Task title all agree.
+
 Grouping follows `Session.groupWorkspaceId`: a session belongs to a registered
 workspace group only when its `workspace_id` is a registered workspace. An
 `exec_root:<root>` identity names the folder a run session executes in, not a

@@ -5,7 +5,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
+import 'package:sanad_client/features/devices/presentation/widgets/device_identity.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -200,11 +200,13 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
   Widget _buildContextLine(BuildContext context, ThemeData theme) {
     final device = this.device;
     final workspace = this.workspace;
+    final workspaceLabel = workspace?.displayName ?? '';
 
     if (device == null) {
+      if (workspaceLabel.isEmpty) return const SizedBox.shrink();
       return Text(
-        workspace!.name,
-        textDirection: TextUtils.getTextDirection(workspace.name),
+        workspaceLabel,
+        textDirection: TextUtils.getTextDirection(workspaceLabel),
         textAlign: TextAlign.start,
         style: _contextTextStyle(theme, muted: true),
         maxLines: 1,
@@ -215,21 +217,18 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Same status coloring as the sidebar device dropdown: the primary
-        // accent while the device is online, muted grey when it is disconnected.
-        device.buildIcon(context, size: 16),
-        const SizedBox(width: 6),
+        // The shared device identity: glyph, name and reachability dot. The
+        // narrow header therefore names a device exactly as the sidebar header
+        // and the cross-device window do.
         Flexible(
-          child: Text(
-            device.name,
-            textDirection: TextUtils.getTextDirection(device.name),
-            textAlign: TextAlign.start,
-            style: _contextTextStyle(theme),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: DeviceIdentity(
+            device: device,
+            nameStyle: _contextTextStyle(theme),
+            nameDirection: TextUtils.getTextDirection(device.name),
+            dotKey: const Key('conversation_context_device_status_dot'),
           ),
         ),
-        if (workspace != null) ...[
+        if (workspace != null && workspaceLabel.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             // `chevron_right` mirrors with the reading direction, so it points
@@ -243,8 +242,8 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
           ),
           Flexible(
             child: Text(
-              workspace.name,
-              textDirection: TextUtils.getTextDirection(workspace.name),
+              workspaceLabel,
+              textDirection: TextUtils.getTextDirection(workspaceLabel),
               textAlign: TextAlign.start,
               style: _contextTextStyle(theme, muted: true),
               maxLines: 1,

@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../../../../l10n/app_localizations.dart';
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../domain/models/session_search.dart';
+import '../../../domain/utils/workspace_display_name.dart';
 import '../../bloc/session_search_cubit.dart';
 import '../../bloc/session_search_state.dart';
 
@@ -310,7 +311,11 @@ class _SearchResults extends StatelessWidget {
           );
         }
         final hit = state.hits[index];
-        final workspace = hit.session.workspaceName;
+        final workspace = resolveWorkspaceDisplayName(
+          name: hit.session.workspaceName,
+          path: hit.session.workspacePath,
+          workspaceId: hit.session.workspaceId,
+        );
         final kind = switch (hit.matchKind) {
           SessionSearchMatchKind.title => l10n.titleMatch,
           SessionSearchMatchKind.content => l10n.messageMatch,
