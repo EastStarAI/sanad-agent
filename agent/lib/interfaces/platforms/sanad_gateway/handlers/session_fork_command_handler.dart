@@ -110,6 +110,9 @@ class SessionForkCommandHandler {
     SessionForkOutcome.sessionNotFound => 'session_not_found',
     SessionForkOutcome.targetNotForkable => 'target_not_forkable',
     SessionForkOutcome.invalidRequest => 'invalid_request',
+    // A media failure is an internal reason; the public fork vocabulary stays
+    // closed and reports the existing generic failure.
+    SessionForkOutcome.mediaUnavailable => 'failed',
     SessionForkOutcome.failed => 'failed',
   };
 }

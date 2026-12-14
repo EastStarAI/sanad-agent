@@ -666,13 +666,21 @@ Recognition failures keep their daemon codes (`unavailable`, `model_unknown`,
 `install_in_progress`, `storage_full`, `prepare_unavailable`, `internal`,
 `audio_gap`, plus the readiness reasons `dictation_disabled`, `unsupported_platform`,
 `native_runtime_missing`, `native_runtime_preparing`,
-`native_runtime_install_failed`).
+`native_runtime_install_failed`, `native_runtime_prepare_failed`, and
+`engine_load_failed` with its own sentence).
 
 `native_runtime_install_failed` means a packaged `agent-runtime` download,
 verification, or extraction failed for this Agent. It never fails the Agent
 install or update: it disables dictation only, and `prepareRuntime` re-attempts
 the verified download (a source checkout starts the developer tool instead). See
 [native_stt_runtime_platforms.md](native_stt_runtime_platforms.md#failure-policy-dictation-only).
+
+`native_runtime_prepare_failed` means an attempt the user started **ran and
+failed**: the daemon projects the last verdict the acquisition tool wrote to the
+durable preparation log, so a retry can never look like it did nothing. The
+typed cause (`prerequisite_missing`, `build_failed`, `download_failed`, …) stays
+in that log and in the Agent log; the wire carries the code only, and
+`prepareRuntime` remains the action.
 
 ## 9. Compatibility and fail-closed policy
 

@@ -77,6 +77,11 @@ This contract applies to `client/lib/features/schedules/`.
   costs no extra command. The scope drops the snapshot when the device goes offline and re-reads when it
   returns. A page pumped without the scope creates its own cubit, so a focused test never needs the
   chrome.
+- Each Schedules surface owns its compact way back, because the content slot they render in carries no
+  app bar: the list header leads with `schedules_back_btn` (a pop when the route has a parent, otherwise
+  the device's conversations) and the detail header keeps `schedule_detail_back_btn` (the list). A wide
+  layout adds no control to the list header, since the persistent sidebar already navigates; giving the
+  content slot a shell app bar remains a separate architectural decision, not a local fix.
 - One cubit for the feature: helpers are coordinators with typed callbacks, never a second cubit. A
   surface calls `load()` from its own lifecycle and from Retry, never from `build`.
 - Screens own presentation state only: the editor's draft, the open tab, and the hover state. They never

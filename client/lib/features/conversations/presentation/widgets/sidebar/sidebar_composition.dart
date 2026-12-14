@@ -52,6 +52,10 @@ class SidebarBreakpoints {
   /// Leading title-bar space reserved for the native macOS traffic lights.
   static const double macOSTrafficLightsLeadingInset = 88;
 
+  /// Trailing breathing room between full-width chrome and the physical window
+  /// edge on macOS.
+  static const double macOSWindowEdgeInset = 12;
+
   /// Optical vertical alignment with the native macOS traffic lights.
   static const double macOSHeaderActionsVerticalOffset = 2;
 

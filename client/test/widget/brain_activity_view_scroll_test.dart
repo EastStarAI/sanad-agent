@@ -1565,6 +1565,49 @@ void main() {
     expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
     expect(find.text('Listing directory content'), findsOneWidget);
   });
+
+  testWidgets('a short-circuited older-history request releases the prefetch latch', (tester) async {
+    final notifier = ValueNotifier<List<CanonicalEvent>>([
+      for (var i = 0; i < 30; i += 1) _event('row-$i', EventKind.finalAnswer, _lines(4)),
+    ]);
+    var calls = 0;
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: notifier.value,
+      messagesNotifier: notifier,
+      followLatestOnOpen: true,
+      hasOlderHistory: true,
+      // The cubit short-circuits (navigation or a history load is pending) and
+      // therefore never enters its older-history loading state.
+      onLoadOlderHistory: () async {
+        calls += 1;
+      },
+    );
+    await tester.pump();
+    await tester.pump();
+
+    for (var attempt = 0; attempt < 10 && calls == 0; attempt += 1) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+      await tester.pump();
+    }
+    expect(calls, 1);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+    await tester.pump();
+
+    expect(
+      calls,
+      greaterThan(1),
+      reason: 'a request that never reports loading must still release its latch',
+    );
+    notifier.dispose();
+  });
 }
 
 Future<void> _pumpBrainActivityView(

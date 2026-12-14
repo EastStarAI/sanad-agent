@@ -30,6 +30,7 @@ This contract applies to `agent/lib/interfaces/`.
 - The daemon owns workspace browsing/creation, MCP management, skill inventory/load, slash commands, device settings, provider runtime, and conversation history/list queries.
 - Slash catalog entries use closed semantic types: `runtime_action` identifies a no-argument runtime operation and `skill` identifies model-directed skill insertion. Clients must not infer these semantics from command names or source labels.
 - Query responses must remain transport-neutral and usable over both local and cloud Sanad transports.
+- Conversation media retrieval is one resolver for both transports: the authenticated local media route and the hosted relay resolve a `view_image`/`system_screenshot` identity against the exact owning session, using the inline block while it exists and the message's binary-free durable reference after pruning. Both return the same bytes for the same identity; a foreign device, session, or identity returns no bytes.
 - Cloud `device_id` that does not match the registered device fails closed as
   `wrong_device` before session registration. Remote update, restart, managed
   workspace, and MCP management commands are admitted without new capability

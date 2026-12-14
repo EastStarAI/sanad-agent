@@ -86,7 +86,7 @@ This contract applies to `client/lib/features/conversations/presentation/`.
 - Block normal sending only in the session with the pending suspension.
 - Preserve pending UI until authoritative resolution.
 - Permission cards use action-specific titles and readable labeled fields for known command, file, search, and MCP actions; unknown tools fall back to action-neutral language. Render only daemon-provided display input and never reconstruct redacted arguments. Visually separate the darker request content from the prompt and choices.
-- A running tool row whose matching suspension awaits permission shows the permission shield instead of progress. Running `system_ask_user` timeline rows remain hidden because the composer owns the active question; completed question/answer content renders without generic tool-header chrome. Unblocked running tools retain progress.
+- A running tool row whose matching suspension awaits permission shows the permission shield instead of progress. Running `system_ask_user` timeline rows remain hidden because the composer owns the active question; completed question/answer content renders without generic tool-header chrome. A completed tile renders every recorded answer shape (a JSON array of `{question, answer}` pairs, a JSON object, or plain text) as question and answer text, resolves the question from the decoded tool arguments rather than their encoded form, and takes its labels from `AppLocalizations`. Unblocked running tools retain progress.
 - A `system_request_secret` suspension renders `SecretRequestCard`: masked inputs without suggestions or autocorrect, localized copy, and Save/Skip. Typed values go only into `ConversationInputCubit.submitSecretRequest` (the `secret_values` field of the response) and are cleared from the controllers on submit or skip; they never enter cubit state, caches, the timeline, or logs.
 - Keep background suspension and recovery state out of the active composer while surfacing its session-row attention state.
 
@@ -98,6 +98,7 @@ This contract applies to `client/lib/features/conversations/presentation/`.
 - Fresh locally created sessions may swap immediately without history round-trip.
 - Show delayed loading only after the centralized threshold and cancel its timer on success, failure, supersession, or disposal.
 - Failed loads retain the prior presentation, keep stream gating, expose retry, and retry with a new generation.
+- Pagination guards follow the store, not the navigation that created them: recompute `hasOlderHistory` and `hasNewerHistory` from the repository on every message publication, and release an older/newer prefetch latch from the request's returned future, because a cubit that short-circuits never reports a loading transition. A resume/reconnect tail reconcile never bumps `historyOpenRevision`, so the same timeline view, controller, and reading position survive it.
 - During a transition, timeline ownership follows the presented active session while draft ownership follows the requested session immediately.
 - Render App Bar session metadata only when its session id equals the presented active session id.
 - Choose a session's opening timeline anchor once: authoritative active work opens at the latest event; otherwise restore the persisted manual-scroll event when valid, then fall back to the latest user message.

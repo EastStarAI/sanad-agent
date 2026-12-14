@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:meta/meta.dart';
 
 import 'stt_native_platform.dart';
 import 'stt_types.dart';
@@ -127,21 +128,43 @@ class WhisperCppLibrary {
     );
   }
 
-  /// True when the shim (and therefore its ggml/whisper siblings) is on disk
-  /// for the architecture this process runs as.
+  /// True when the shim **and every library it loads** are on disk for the
+  /// architecture this process runs as.
   ///
   /// Readiness uses this instead of opening the library: a missing runtime must
   /// be reportable without loading anything into the daemon. Existence alone is
   /// not enough, because a leftover build for the other architecture would make
-  /// readiness promise a runtime that cannot load.
+  /// readiness promise a runtime that cannot load — and neither is the shim
+  /// alone, because whisper.cpp and ggml ship beside it and the loader resolves
+  /// them from that directory. A directory holding one file of the set reported
+  /// `ready: true` and then failed on the first press, which is the one answer
+  /// readiness must never give.
   static bool get isAvailable {
     final resolved = target;
     if (resolved == null) return false;
     for (final candidate in _candidates) {
       if (!File(candidate).existsSync()) continue;
-      if (nativeLibraryMatchesTarget(candidate, resolved)) return true;
+      if (!nativeLibraryMatchesTarget(candidate, resolved)) continue;
+      if (missingLibrariesBeside(candidate, resolved).isEmpty) return true;
     }
     return false;
+  }
+
+  /// Libraries missing beside the shim this process would load, in set order.
+  ///
+  /// Empty when no shim exists at all for this ABI (that is plainly "missing",
+  /// and naming four siblings would hide the real fact) and when the runtime is
+  /// complete. The list exists for the local log: it names the file the loader
+  /// would have failed on.
+  static List<String> get missingRuntimeLibraries {
+    final resolved = target;
+    if (resolved == null) return const [];
+    for (final candidate in _candidates) {
+      if (!File(candidate).existsSync()) continue;
+      if (!nativeLibraryMatchesTarget(candidate, resolved)) continue;
+      return missingLibrariesBeside(candidate, resolved);
+    }
+    return const [];
   }
 
   /// True when the shim is being built or downloaded right now.
@@ -190,19 +213,48 @@ class WhisperCppLibrary {
           : 'sibling load failures: ${failures.join('; ')}';
       throw SttException('engine_load_failed', '$error ($detail)');
     }
-    final instance = WhisperCppLibrary._(
-      lib,
-      lib.lookupFunction<_LoadNative, _LoadDart>('sanad_whisper_load'),
-      lib.lookupFunction<_FreeNative, _FreeDart>('sanad_whisper_free'),
-      lib.lookupFunction<_AudioCtxNative, _AudioCtxDart>(
-        'sanad_whisper_audio_ctx',
-      ),
-      lib.lookupFunction<_RunNative, _RunDart>('sanad_whisper_run'),
-    );
+    final instance = _bind(lib);
     _instance = instance;
     _loadedFrom = targetPath;
     return instance;
   }
+
+  /// Binds the four shim exports, mapping a missing export to the typed load
+  /// failure the dictation status contract already carries.
+  ///
+  /// A shim that loads but does not export one of the four calls is a build
+  /// mismatch, not a decode failure: the shim on disk predates the source the
+  /// daemon binds (the `sanad_whisper_audio_ctx` gap). Leaving that lookup
+  /// unguarded reported it as `decode_failed`, which reached the Client as a
+  /// generic start failure — so the one actionable fact, that the installed
+  /// runtime is older than the Agent, was lost on every press.
+  static WhisperCppLibrary _bind(DynamicLibrary lib) {
+    try {
+      return WhisperCppLibrary._(
+        lib,
+        lib.lookupFunction<_LoadNative, _LoadDart>('sanad_whisper_load'),
+        lib.lookupFunction<_FreeNative, _FreeDart>('sanad_whisper_free'),
+        lib.lookupFunction<_AudioCtxNative, _AudioCtxDart>(
+          'sanad_whisper_audio_ctx',
+        ),
+        lib.lookupFunction<_RunNative, _RunDart>('sanad_whisper_run'),
+      );
+    } on ArgumentError catch (error) {
+      throw SttException(
+        'engine_load_failed',
+        'a required shim export is missing ($error)',
+      );
+    }
+  }
+
+  /// Test seam for [_bind].
+  ///
+  /// It is the only way to prove the missing-export mapping without shipping a
+  /// deliberately broken shim: `DynamicLibrary.process()` resolves no whisper
+  /// symbol on any platform, so every lookup here fails exactly like a stale
+  /// shim's does.
+  @visibleForTesting
+  static WhisperCppLibrary bindLibrary(DynamicLibrary lib) => _bind(lib);
 
   /// The DLLs that ship beside the shim on Windows, **dependencies first**.
   ///

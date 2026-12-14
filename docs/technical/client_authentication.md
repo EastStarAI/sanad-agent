@@ -217,7 +217,39 @@ Authorization never accepts a pairing token.
 
 Only Flutter User sessions refresh through `/auth/refresh`. Refresh outcomes
 remain typed: a trusted `401` is terminal, while network and `5xx/503` failures
-retain credentials and cached state. Native desktop auth mutations retain the
+retain credentials and cached state.
+
+Socket authentication follows the refresh family, never a heuristic. The Gateway
+reports an expired access token and a revoked family as the same `auth_error`, so
+a rejected handshake is recoverable: the Client renews once through the typed
+refresh (a single in-flight refresh is shared by every caller) and reconnects.
+Only a trusted `401` from the refresh, or the Gateway's explicit `auth_revoked`,
+ends the session. A foreground resume renews an access credential that is within
+`AuthService.accessTokenRefreshLead` of expiry before opening the socket, so a
+resume does not start with a handshake that is already guaranteed to fail; a
+still-fresh credential is not rotated.
+
+The connection controller owns exactly one attempt at a time and stamps each
+attempt with the access-credential revision it was built from. An attempt whose
+credential was replaced while it was authenticating can never become the live
+connection: its rejection is reported as `stale` and ignored by recovery, its
+`auth_success` is not published, and the caller that changed the credential owns
+the replacement. This keeps a rotated handshake from being mistaken for a
+revocation and keeps the Client from holding two authenticated sockets.
+
+The rotated pair is owned by `AuthSessionStore`. On iOS and Android that store is
+an atomic file (`<app-support>/sanad_auth/auth_session.json`) written to a
+temporary file with an explicit flush and then renamed, so a process death cannot
+leave the previous refresh token behind; SharedPreferences stays the desktop and
+web store and a legacy mirror everywhere. Every write advances a monotonic
+generation, and the pair is persisted before a refresh result reaches any caller.
+If `/auth/refresh` answers `401`, the Client re-reads the store once: a newer
+persisted generation is adopted and the refresh is retried exactly once, while a
+`401` that matches the newest persisted credential stays terminal. Without that
+step a single lost write would present an already-rotated token, and the Portal's
+replay protection would revoke the whole family (#524).
+
+Native desktop auth mutations retain the
 shared `auth.refresh.lock` and credential-free local exchange notification.
 Desktop logout snapshots User credentials for Portal revocation, persists
 credential-free pending Agent logout while preserving `hardware_id`, and then

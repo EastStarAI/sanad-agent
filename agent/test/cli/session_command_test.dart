@@ -1359,6 +1359,73 @@ void main() {
         expect(client.lastAnswer, equals('MySQL 8.0'));
       });
 
+      test('pairs a plain answer with the pending clarification question', () async {
+        client.historyToReturn = {
+          'payload': {
+            'session_id': 'sess-1',
+            'pending_permission_request': {
+              'request_id': 'req-1',
+              'tool_name': 'system_ask_user',
+              'questions': [
+                {'question': 'Which database dialect should we target?'},
+              ],
+            },
+            'messages': [],
+          },
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'answer',
+          'sess-1',
+          '-r',
+          'req-1',
+          '--answer',
+          'PostgreSQL',
+        ]);
+
+        expect(exitCode, equals(0));
+        expect(
+          jsonDecode(client.lastAnswer!),
+          [
+            {
+              'question': 'Which database dialect should we target?',
+              'answer': 'PostgreSQL',
+            },
+          ],
+        );
+      });
+
+      test('forwards a multi-question answer file payload intact', () async {
+        final payload = jsonEncode([
+          {
+            'question': 'Which database dialect should we target?',
+            'answer': 'PostgreSQL',
+          },
+          {'question': 'Which region should it run in?', 'answer': 'EU'},
+        ]);
+        final file = File('${tempDir.path}/multi_answer.json');
+        file.writeAsStringSync(payload);
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'answer',
+          'sess-1',
+          '-r',
+          'req-4',
+          '--file',
+          file.path,
+        ]);
+
+        expect(exitCode, equals(0));
+        expect(jsonDecode(client.lastAnswer!), equals(jsonDecode(payload)));
+        // The old path returned `decoded.toString()`, a Dart map literal that is
+        // not JSON and lost every answer's association.
+        expect(client.lastAnswer, isNot(contains('{question:')));
+      });
+
       test('rejects empty answer', () async {
         final runner = buildRunner();
         final exitCode = await runner.run([

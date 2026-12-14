@@ -9,6 +9,12 @@ name: Verify Production release surfaces
 # Read-only: no secret, no deployment, no Environment, contents: read only.
 # While the newest release is still a Draft, Production legitimately serves the
 # previous Stable release, so the run reports an open release window and skips.
+#
+# The schedule is canonical-repository only. A fork inherits this workflow but
+# publishes no Stable release, so its every tick would fail at `resolve` before
+# the contributor changed anything. Only the timer is repository-bound: a fork
+# keeps `workflow_run` and `workflow_dispatch`, so its owner can still debug the
+# verifier against this repository by hand.
 
 on:
   workflow_run:
@@ -32,6 +38,10 @@ env:
 jobs:
   verify:
     name: Verify Production surfaces
+    # The timer is the only trigger a fork inherits without acting: a fork has no
+    # published Stable release, so its scheduled run would fail at `resolve`
+    # forever. `workflow_run` and a manual dispatch stay available everywhere.
+    if: github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

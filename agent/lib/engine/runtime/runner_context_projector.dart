@@ -13,6 +13,7 @@ import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
 import '../agent_context_assembler.dart';
+import '../history_image_pruner.dart';
 import 'turn_route_state.dart';
 
 /// Host interface providing state to [RunnerContextProjector].
@@ -206,6 +207,10 @@ class RunnerContextProjector {
   /// when available, otherwise canonical history. Records the projection's
   /// active compaction boundary, or clears it on fallback, so post-boundary
   /// usage is attributed to the request that was actually built.
+  ///
+  /// Out-of-window image payloads are omitted from the returned copy only. The
+  /// canonical rows are never rewritten here, so an image whose durable copy is
+  /// missing stays intact in history and is merely bounded for the request.
   List<Message> providerConversationMessages() {
     if (getIt.isRegistered<ModelProjectionBuilder>()) {
       try {
@@ -213,7 +218,9 @@ class RunnerContextProjector {
           host.sessionId,
         );
         activeProjectionBoundary = projection.activeBoundary;
-        return projection.conversationMessages;
+        return HistoryImagePruner.projectForModel(
+          projection.conversationMessages,
+        );
       } catch (error) {
         _logger.warning(
           'Compaction projection unavailable for ${host.sessionId}: $error',
@@ -221,7 +228,7 @@ class RunnerContextProjector {
       }
     }
     activeProjectionBoundary = null;
-    return host.history;
+    return HistoryImagePruner.projectForModel(host.history);
   }
 
   String? contextProviderTemplate() {

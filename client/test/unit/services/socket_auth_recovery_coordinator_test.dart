@@ -97,14 +97,17 @@ void main() {
     late FakeAuthService authService;
     late TrackingSocketService socketService;
     late SocketAuthRecoveryCoordinator coordinator;
+    late List<SessionRecoveryState> states;
 
     setUp(() {
       authService = FakeAuthService();
       socketService = TrackingSocketService();
+      states = <SessionRecoveryState>[];
       coordinator = SocketAuthRecoveryCoordinator(
         authService: authService,
         socketService: socketService,
       )..start();
+      coordinator.states.listen(states.add);
     });
 
     tearDown(() {
@@ -217,16 +220,60 @@ void main() {
       expect(socketService.isConnected, isTrue);
     });
 
-    test('treats rejection of a freshly refreshed access token as terminal', () async {
-      socketService.authFailuresRemaining = 1;
+    test('does not end the session when a fresh access token is rejected', () async {
+      socketService.authFailuresRemaining = 2;
 
       await coordinator.recover();
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
 
-      expect(authService.refreshCalls, 1);
-      expect(authService.logoutCalls, 1);
-      expect(socketService.isConnected, isFalse);
+      expect(authService.logoutCalls, 0);
+      expect(authService.isAuthenticated, isTrue);
+      expect(socketService.seenTokens, isNot(contains(null)));
+      expect(states, contains(SessionRecoveryState.stale));
+    });
+
+    test('ignores a rejection from a superseded handshake', () async {
+      socketService.debugEmitAuthFailure({
+        'stale': true,
+        'message': 'Invalid token',
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(authService.refreshCalls, 0);
+      expect(authService.logoutCalls, 0);
+      expect(socketService.connectCalls, 0);
+      expect(authService.isAuthenticated, isTrue);
+    });
+
+    test('stops retrying after the recoverable bound without signing out', () async {
+      final localAuth = FakeAuthService();
+      final localSocket = TrackingSocketService()
+        ..authFailuresRemaining = 10;
+      final boundedCoordinator = SocketAuthRecoveryCoordinator(
+        authService: localAuth,
+        socketService: localSocket,
+        recoveryCooldown: Duration.zero,
+        recoverableRejectionLimit: 1,
+      )..start();
+      addTearDown(() {
+        boundedCoordinator.dispose();
+        localAuth.dispose();
+        localSocket.dispose();
+      });
+
+      for (var i = 0; i < 3; i += 1) {
+        localSocket.debugEmitAuthFailure({'message': 'Invalid token'});
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(localAuth.refreshCalls, 1);
+      expect(localAuth.logoutCalls, 0);
+      expect(localAuth.isAuthenticated, isTrue);
     });
 
     test(

@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
@@ -686,7 +687,12 @@ class ConversationCommands {
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
     String? anchorEventId,
-  }) => _history.loadSessionHistory(sessionId, anchorEventId: anchorEventId);
+    HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+  }) => _history.loadSessionHistory(
+    sessionId,
+    anchorEventId: anchorEventId,
+    intent: intent,
+  );
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,

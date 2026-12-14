@@ -26,6 +26,8 @@ This matrix covers text direction in the active `system_ask_user` suspension car
 | Custom answer desktop `Shift+Enter` | The editor remains open and accepts a multiline line break without submission. |
 | Custom answer Android/iOS software-keyboard `Enter` | A line break is inserted and the answer remains open until the visible submit action is used. |
 | Completed Arabic question and answer | Question and answer each render RTL and right-aligned. |
+| Completed answer recorded as plain text (CLI-origin) | The question sentence and the answer text render as text; no tool-argument JSON is shown. |
+| Completed answer recorded as a JSON object | The question sentence and the answer text render as text; no JSON is shown. |
 | Arabic extended Unicode characters | Direction detection classifies the text as RTL. |
 | Arabic ask-user event header | The complete header row follows RTL direction, including status, title, expansion, and error indicators. |
 | English event header | The header row retains LTR ordering and alignment. |

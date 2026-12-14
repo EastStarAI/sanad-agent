@@ -131,9 +131,9 @@ class _NewChatViewState extends State<NewChatView> {
       return Stack(
         children: [
           mainContent,
-          Positioned(
+          PositionedDirectional(
             top: AppPlatform.isMacOS ? 12 : MediaQuery.paddingOf(context).top + 8,
-            left: 0,
+            start: ConversationHeaderActions.floatingLeadingInset(context),
             child: ConversationHeaderActions(
               onMenuPressed: () => Scaffold.of(context).openDrawer(),
             ),

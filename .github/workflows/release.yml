@@ -1462,6 +1462,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # `gh workflow run` resolves the repository from the working tree, and
+          # this job intentionally has no checkout: without this, the dispatch
+          # fails with "not a git repository" and no store run is ever created.
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           PLAY_SWITCH: ${{ vars.RELEASE_PLAY_PUBLICATION }}
           APPSTORE_SWITCH: ${{ vars.RELEASE_APPSTORE_PUBLICATION }}

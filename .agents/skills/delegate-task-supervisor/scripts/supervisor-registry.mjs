@@ -52,15 +52,23 @@ function loadRegistry() {
   return value;
 }
 
-export function identityFor(workspace) {
-  const canonical = canonicalWorkspace(workspace);
-  const registry = loadRegistry();
-  return registry.workspaces[workspaceKey(canonical)] || {
-    path: canonical,
+// One shape for a remembered workspace, so an entry written before a new
+// implementer existed still answers `null` for it instead of `undefined`.
+function emptyIdentity(path) {
+  return {
+    path,
     antigravity: null,
     opencode: null,
     sanad: null,
+    claude: null,
   };
+}
+
+export function identityFor(workspace) {
+  const canonical = canonicalWorkspace(workspace);
+  const registry = loadRegistry();
+  const entry = registry.workspaces[workspaceKey(canonical)];
+  return entry ? { ...emptyIdentity(canonical), ...entry } : emptyIdentity(canonical);
 }
 
 export function recordIdentity(task, result) {
@@ -71,12 +79,7 @@ export function recordIdentity(task, result) {
 
   const registry = loadRegistry();
   const key = workspaceKey(task.workspace);
-  const entry = registry.workspaces[key] || {
-    path: task.workspace,
-    antigravity: null,
-    opencode: null,
-    sanad: null,
-  };
+  const entry = registry.workspaces[key] || emptyIdentity(task.workspace);
   const now = new Date().toISOString();
   if (task.implementer === 'antigravity' || task.implementer === 'agy') {
     entry.antigravity = { projectId, conversationId, updatedAt: now };
@@ -84,6 +87,10 @@ export function recordIdentity(task, result) {
     entry.opencode = { sessionId, updatedAt: now };
   } else if (task.implementer === 'sanad') {
     entry.sanad = { sessionId, updatedAt: now };
+  } else if (task.implementer === 'claude') {
+    // The claude-delegate relay reports the Claude Code session id, which is
+    // what a later `--session <id>` continuation needs.
+    entry.claude = { sessionId, updatedAt: now };
   }
   registry.workspaces[key] = entry;
   writeJsonAtomic(registryPath(), registry);

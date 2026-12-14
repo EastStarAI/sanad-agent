@@ -31,7 +31,7 @@ import '../core/provider_thinking/thinking_selection_resolver.dart';
 import 'agent_context_assembler.dart';
 import 'llm_request_dumper.dart';
 import 'history_healer.dart';
-import 'history_image_pruner.dart';
+import 'runtime/tool_media_retention.dart';
 import 'metrics_tracker.dart';
 import 'tool_concurrency_evaluator.dart';
 import 'runtime/continuation_checkpoint_coordinator.dart';
@@ -554,7 +554,7 @@ class AgentRunner
   }
 
   void _pruneProcessedHistoryImages() {
-    final result = HistoryImagePruner.prune(history);
+    final result = pruneHistoryWithDurableMedia(history, sessionId: sessionId);
     if (!result.changed) return;
     history = List<Message>.of(result.messages);
     _saveHistory();
