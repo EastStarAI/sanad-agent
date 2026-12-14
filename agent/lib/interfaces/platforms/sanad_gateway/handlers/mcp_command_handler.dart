@@ -141,6 +141,15 @@ class McpCommandHandler {
         'input_length': (event.payload['input'] as String).length,
       if (event.payload['flow_id'] != null)
         'flow_id': event.payload['flow_id']?.toString(),
+      if (event.payload['entry_id'] != null)
+        'entry_id': event.payload['entry_id']?.toString(),
+      if (event.payload['client_id'] != null)
+        'client_id': event.payload['client_id']?.toString(),
+      if (event.payload['client_secret'] case final String secret
+          when secret.isNotEmpty)
+        'client_secret_digest': sha256
+            .convert(utf8.encode('$_mcpFingerprintSalt:$secret'))
+            .toString(),
     };
   }
 
@@ -197,6 +206,76 @@ class McpCommandHandler {
         },
       ),
     );
+  }
+
+  /// The connector catalog with this Agent's connection state.
+  ///
+  /// Read-only: it answers catalog metadata and a state per entry, and it
+  /// carries no configuration, token, or secret reference.
+  Future<Map<String, dynamic>> buildConnectorCatalogEnvelope(
+    CanonicalEvent event,
+  ) async {
+    final requestId = event.payload['request_id'] as String?;
+    final admitted = await _admitCloudMcp(event: event, requestId: requestId);
+    if (admitted != null) return admitted;
+    final workspaceId = event.payload['workspace_id'] as String?;
+    try {
+      final catalog = await _runtimeService.listConnectorCatalog(
+        workspaceId: workspaceId,
+      );
+      return buildAgentEventEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.connectorCatalogList,
+          payload: {
+            'request_id': requestId,
+            'workspace_id': workspaceId,
+            ...catalog,
+          },
+        ),
+      );
+    } catch (error) {
+      return buildCommandMutationErrorEnvelope(
+        requestId: requestId,
+        action: 'read the connector catalog',
+        error: error,
+      );
+    }
+  }
+
+  /// Connects one catalog entry through the existing authorization path.
+  Future<Map<String, dynamic>> buildConnectConnectorEnvelope(
+    CanonicalEvent event,
+  ) async {
+    final requestId = event.payload['request_id'] as String?;
+    final admitted = await _admitCloudMcp(
+      event: event,
+      requestId: requestId,
+      requireConfirmation: true,
+      previewType: CanonicalEventTypes.mcpServerSavePreview,
+      operation: CanonicalEventTypes.connectConnector,
+    );
+    if (admitted != null) return admitted;
+    try {
+      final outcome = await _runtimeService.connectConnector(
+        entryId: requiredCommandString(event, 'entry_id'),
+        scope: event.payload['scope'] as String? ?? 'global',
+        workspaceId: event.payload['workspace_id'] as String?,
+        clientId: event.payload['client_id'] as String?,
+        clientSecret: event.payload['client_secret'] as String?,
+      );
+      return buildAgentEventEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.connectorConnected,
+          payload: {'request_id': requestId, ...outcome.toJson()},
+        ),
+      );
+    } catch (error) {
+      return buildCommandMutationErrorEnvelope(
+        requestId: requestId,
+        action: 'connect the connector',
+        error: error,
+      );
+    }
   }
 
   Future<Map<String, dynamic>> buildSaveMcpServerEnvelope(

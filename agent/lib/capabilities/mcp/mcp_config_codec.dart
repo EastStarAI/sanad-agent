@@ -63,6 +63,7 @@ class McpConfigCodec {
     'authType',
     'disabled',
     'disabledTools',
+    'toolSelection',
     'oauth',
     'bearerConfigured',
   };

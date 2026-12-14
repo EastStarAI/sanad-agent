@@ -25,6 +25,7 @@ This contract applies to `agent/`.
 - `agent/tool/` owns release preparation and contract tooling. It is the single writer of tracked release-identity literals, including the `sanad-client` CLI version constant, so release identity is never advanced by hand. It is also the publisher-side gate for release trust: contract validation, manifest generation, and manifest verification refuse a `component:platform` target the building release cannot verify.
 - Generated-source tooling stays platform-neutral: manifest paths are validated in the POSIX context and joined with the platform separator, and every generated file or embedded asset is compared and hashed as canonical LF text, so Windows `core.autocrlf` checkout behavior can never report a clean tree as stale or embed different bytes per platform. `.gitattributes` pins `eol=lf` for those byte-sensitive paths.
 - `agent/lib/plugins/` owns generic lifecycle hooks only.
+- `agent/connector_catalog/` owns the reviewed connector catalog entries. Presence of a `.json` file there is the catalog approval signal: the daemon embeds the documents at build time (`agent/tool/generate_connector_catalog.dart`) and revalidates every one at load time, so an entry is a data change and never a code change. No other file, table, or remote service may declare a catalog entry, and an entry carries no executable authority and no secret.
 
 ## Critical Cross-Domain Invariants
 

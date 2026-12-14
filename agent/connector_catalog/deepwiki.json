@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "deepwiki",
+  "name": "DeepWiki",
+  "description": "Read and ask questions about the public documentation of any GitHub repository.",
+  "category": "documentation",
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.deepwiki.com/mcp"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "tools": {
+    "include": ["read_wiki_*", "ask_wiki_*"]
+  },
+  "post_connect": "Ask a question about a public repository, for example microsoft/vscode.",
+  "source": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+}

@@ -1,5 +1,7 @@
 import 'package:uuid/uuid.dart';
 
+import 'tool_selection.dart';
+
 enum McpAuthType {
   none('None'),
   bearer('Bearer token'),
@@ -31,6 +33,7 @@ class McpServerConfig {
     DateTime? createdAt,
     this.enabled = true,
     this.disabledTools = const [],
+    this.toolSelection,
     this.command,
     this.args = const [],
     this.secretArgs = const {},
@@ -58,6 +61,10 @@ class McpServerConfig {
   final DateTime createdAt;
   final bool enabled;
   final List<String> disabledTools;
+
+  /// The glob-aware tool selection this connector carries, or `null` when it
+  /// declares none (which means every tool, unless a catalog default applies).
+  final McpToolSelection? toolSelection;
   final String? command;
   final List<String> args;
   final Map<int, String> secretArgs;
@@ -84,6 +91,7 @@ class McpServerConfig {
       if (description?.trim().isNotEmpty == true) 'description': description,
       if (!enabled) 'disabled': true,
       if (disabledTools.isNotEmpty) 'disabledTools': disabledTools,
+      if (toolSelection != null) 'toolSelection': toolSelection!.toJson(),
       'transport': transport.name,
       'authType': authType.name,
     };
@@ -171,6 +179,7 @@ class McpServerConfig {
       createdAt: _date(json['createdAt']),
       enabled: json['disabled'] != true,
       disabledTools: _stringList(json['disabledTools']),
+      toolSelection: _toolSelection(json['toolSelection']),
       command: _string(json['command']),
       args: _stringList(json['args']),
       secretArgs: _secretArgRefMap(json['secretArgs']),
@@ -208,6 +217,8 @@ class McpServerConfig {
     McpTransportType? transport,
     bool? enabled,
     List<String>? disabledTools,
+    McpToolSelection? toolSelection,
+    bool clearToolSelection = false,
     String? command,
     List<String>? args,
     Map<int, String>? secretArgs,
@@ -234,6 +245,9 @@ class McpServerConfig {
     createdAt: createdAt,
     enabled: enabled ?? this.enabled,
     disabledTools: disabledTools ?? this.disabledTools,
+    toolSelection: clearToolSelection
+        ? null
+        : toolSelection ?? this.toolSelection,
     command: command ?? this.command,
     args: args ?? this.args,
     secretArgs: secretArgs ?? this.secretArgs,
@@ -255,6 +269,18 @@ class McpServerConfig {
 
   bool isToolDisabled(String toolName) =>
       disabledTools.contains(toolName.trim());
+
+  /// Whether this connector exposes [toolName] to the model and the executor.
+  ///
+  /// The exact-name [disabledTools] list stays authoritative for the existing
+  /// per-server toggles, and a glob-aware [toolSelection] narrows it further.
+  /// A tool is selected only when both owners agree, so a disabled tool can
+  /// never re-enter through a broader include pattern.
+  bool isToolSelected(String toolName) {
+    if (isToolDisabled(toolName)) return false;
+    final selection = toolSelection;
+    return selection == null || selection.includes(toolName);
+  }
 
   static McpTransportType _parseTransport(
     Map<String, dynamic> json, {
@@ -305,6 +331,11 @@ class McpServerConfig {
   static List<String> _stringList(Object? value) => value is List
       ? value.map((item) => item.toString()).toList(growable: false)
       : const [];
+
+  /// A stored selection this build cannot read fails closed to "no tool".
+  static McpToolSelection? _toolSelection(Object? value) => value == null
+      ? null
+      : McpToolSelection.parseStored(value);
 
   static Map<String, String> _stringMap(Object? value) => value is Map
       ? value.map((key, item) => MapEntry(key.toString(), item.toString()))

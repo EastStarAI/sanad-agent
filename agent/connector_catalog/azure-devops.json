@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "azure-devops",
+  "name": "Azure DevOps",
+  "description": "Read work items, pull requests, and pipelines from an Azure DevOps organization.",
+  "category": "developer_tools",
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.dev.azure.com/"
+  },
+  "authorization": {
+    "kind": "oauth_user_client",
+    "setup_note": "Azure DevOps signs in through Microsoft Entra ID and this server has no dynamic client registration, so create a Microsoft Entra app registration for a public client, register the redirect URI that appears in the sign-in URL, then paste its application (client) ID."
+  },
+  "post_connect": "Name your organization in the first request, for example list the work items of my organization.",
+  "source": "https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server"
+}

@@ -177,6 +177,11 @@ class WorkspaceMcpCoordinator {
         oauthClientSecretRef: existing.oauthClientSecretRef,
         oauthAccessTokenRef: existing.oauthAccessTokenRef,
         oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
+        // A mutation that does not mention the tool selection leaves the
+        // stored one untouched, so a partial save can never widen it.
+        toolSelection: normalizedConfig.containsKey('toolSelection')
+            ? null
+            : existing.toolSelection,
       );
     }
     server = await settingsStore.applySecretMutations(server, secretMutations);
