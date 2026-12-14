@@ -648,6 +648,16 @@ class SanadProtocolBridge {
           await _mcpHandler.buildCompleteMcpOAuthEnvelope(event),
         );
         return;
+      case CanonicalEventTypes.listConnectorCatalog:
+        await emitEnvelope(
+          await _mcpHandler.buildConnectorCatalogEnvelope(event),
+        );
+        return;
+      case CanonicalEventTypes.connectConnector:
+        await emitEnvelope(
+          await _mcpHandler.buildConnectConnectorEnvelope(event),
+        );
+        return;
       case CanonicalEventTypes.searchSlashCommands:
         await emitEnvelope(
           await _capabilityDiscoveryHandler.buildSlashCommandsEnvelope(event),

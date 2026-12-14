@@ -1,6 +1,6 @@
 ---
 title: "MCP Server Configuration, Secrets, and Inspection"
-description: "Daemon-owned MCP configuration, secret handling, inspection, OAuth, import/export, and runtime isolation architecture."
+description: "Daemon-owned MCP configuration, secret handling, inspection, OAuth, import/export, runtime isolation, and the reviewed connector catalog with its tool-selection precedence."
 ---
 
 # MCP Server Configuration, Secrets, and Inspection
@@ -38,6 +38,86 @@ workspace registered later — followed by a marker inside the Home copy. The
 previous folder is never written, moved, or deleted, and the existing Agent
 Home copy always wins a conflicting pair. An unreadable or unparseable previous
 document is ignored with one bounded log line that names no path and no content.
+
+## Connector catalog
+
+The connector catalog is how a user connects a service without typing a URL. It is reviewed data,
+not a service: entries are JSON files under `agent/connector_catalog/`, and **presence in that
+directory is the approval signal**. There is no remote registration endpoint, no signed feed, and no
+runtime download, so adding a connector is a review of a data file. A compiled daemon has no
+repository beside it, so `agent/tool/generate_connector_catalog.dart` embeds the authored documents
+into `lib/capabilities/mcp/catalog/generated_connector_catalog.dart`; the generator runs the
+daemon's own parser, so an invalid entry fails the build instead of shipping, and `--check` keeps the
+generated file in step with the directory.
+
+Every document is validated again when the daemon loads it, because approval is a review, not a
+signature. The entry fields are exactly:
+
+- `schema_version` — the entry schema version, currently `1`,
+- `id`, `name`, `description`, `category` — identity and the closed category set,
+- `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
+- `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?}`,
+- `scopes` — required scopes as non-secret metadata,
+- `tools` — the optional default tool selection (`include`/`exclude` patterns),
+- `post_connect` — advisory text shown after connecting,
+- `source` — the `https` documentation URL the endpoint claim came from.
+
+What a catalog entry may never contain, and what validation rejects:
+
+- install, setup, or bootstrap steps, repository clones, package names, and any executable text;
+- a raw `command`, `args`, `env`, or `headers` field — a local transport names a `command_id` that
+  the daemon itself pre-declares, so a catalog edit can never introduce executable authority (no
+  local command is pre-declared today);
+- secret material: secret-named fields, credential-shaped values, credential references, and a
+  transport URL carrying user information;
+- unknown keys at any level, unknown category/transport/authorization values, non-`https` endpoints,
+  malformed ids, and oversized documents.
+
+One invalid document never fails the catalog. It is skipped with one bounded diagnostic line that
+names the rejected rule and no content, and the rest of the catalog still loads. A document whose
+`schema_version` is newer than the build understands is skipped the same way, so a future catalog
+stays forward-compatible with an older daemon; a duplicate `id` is likewise skipped.
+
+Connecting an entry produces **one ordinary connector configuration** named by the entry `id`, in the
+scope the client asked for (`global` or `workspace`), written through `SanadSettingsStore` — the same
+settings owner runtime discovery reads — under the Agent Home, exactly like a hand-configured server.
+There is no second configuration model and no catalog-specific storage. An entry with
+`oauth_dynamic_registration` or `oauth_user_client` starts the existing OAuth flow; the client
+completes it through the existing `complete_mcp_oauth`, and a `oauth_user_client` entry requires a
+client ID the user created (and stores its secret, when the provider issues one, in the Agent vault).
+
+Two protocol commands expose that:
+
+- `list_connector_catalog` answers `connector_catalog_list` with one row per entry and its connection
+  state (`not_connected`, `connected`, `disabled`, or `authorization_required`). A row carries catalog
+  metadata and the effective tool selection only — never a configuration, a token, or a secret
+  reference.
+- `connect_connector` answers `connector_connected` with either the saved configuration snapshot (a
+  no-auth entry) or the started authorization flow plus the ordinary configuration the client returns
+  to `complete_mcp_oauth`.
+
+Both join the managed cloud admission set, so a cloud-origin connect passes the same reviewed save
+preview ticket as `save_mcp_server`.
+
+## Tool selection
+
+A connector's `toolSelection` is the glob-aware include/exclude pair carried by its configuration;
+the catalog may declare the same shape as its default. Precedence is fixed:
+
+1. the **user selection** stored on the connector configuration,
+2. the **catalog default** declared by the entry,
+3. **every tool** the server offers.
+
+Inside one selection an exclude pattern always wins over an include pattern, and matching is
+case-insensitive with `*` and `?` globs (never a regular expression). A tool is exposed only when the
+exact-name `disabledTools` list and the selection both allow it, so a disabled tool cannot re-enter
+through a broader include pattern; the model-facing catalog drops it and the executor rejects it.
+
+An **absent** selection means every tool. An **explicit empty** selection means no tool and is stored
+as `exclude: ["*"]`, because two empty lists are the absent value and a stored empty choice could
+otherwise widen into every tool on a later turn. A stored selection this build cannot read fails
+closed to "no tool". A failed probe — an unreachable server or a refused authorization start —
+writes nothing, so the previous selection survives untouched.
 
 ## Form-first product contract
 
