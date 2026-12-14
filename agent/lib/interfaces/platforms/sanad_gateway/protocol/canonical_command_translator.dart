@@ -43,6 +43,7 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.completeMcpOAuth,
     CanonicalEventTypes.listConnectorCatalog,
     CanonicalEventTypes.connectConnector,
+    CanonicalEventTypes.revokeConnectorAuthorization,
     CanonicalEventTypes.searchSlashCommands,
     CanonicalEventTypes.listSkills,
     CanonicalEventTypes.deviceSettingsGet,

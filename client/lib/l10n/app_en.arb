@@ -1808,6 +1808,45 @@
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
   "providerUsageWindowMonthly": "Monthly",
+  "connectorsErrorClientInvalid": "The application ID was not accepted. Check it and try again.",
+  "connectorsErrorRegistrationUnavailable": "This provider has no automatic sign-up for apps and no application ID was saved. Connect again with the application ID you created.",
+  "connectorsErrorRedirectMismatch": "This provider only accepts its exact redirect address, and Sanad could not open it. Free that address on this computer, or register the address shown with the provider, then try again.",
+  "connectorsErrorScopeDenied": "The provider did not grant the permissions this connector asks for.",
+  "connectorsErrorAuthorizationExpired": "Signing in took too long and expired. Connect again.",
+  "connectorsErrorAuthorizationRevoked": "The provider cancelled the saved sign-in. Connect again.",
+  "connectorsErrorAuthorizationMissing": "This connector has no saved sign-in to remove.",
+  "connectorsScopesGranted": "Permissions granted",
+  "connectorsScopesRequested": "Permissions this connector asks for",
+  "connectorsRedirectTitle": "Register this exact redirect address",
+  "connectorsRedirectSameMachine": "The browser must run on the same computer as the agent.",
+  "connectorsReauthorize": "Sign in again",
+  "connectorsRevoke": "Remove sign-in",
+  "connectorsRevoked": "Removed the sign-in for {name}.",
+  "@connectorsRevoked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeTitle": "Remove the sign-in for {name}?",
+  "@connectorsRevokeTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeBody": "This removes the saved sign-in for {name} from this computer, and its tools stop appearing. Its settings, tool choices, and configuration stay, so you can sign in again later.",
+  "@connectorsRevokeBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeConfirm": "Remove sign-in",
+  "connectorsRevokeFailed": "The sign-in was not removed. Try again.",
   "remove": "Remove",
   "providerSetupEditTitle": "Edit Provider Instance",
   "providerSetupAddTitle": "Add {name}",

@@ -48,6 +48,7 @@ class McpServerConfig {
     this.oauthTokenUrl,
     this.oauthAccessTokenRef,
     this.oauthRefreshTokenRef,
+    this.oauthGrantedScopes = const [],
     this.tokenExpiry,
   }) : id = id ?? const Uuid().v4(),
        createdAt = createdAt ?? DateTime.now().toUtc();
@@ -79,6 +80,12 @@ class McpServerConfig {
   final String? oauthTokenUrl;
   final String? oauthAccessTokenRef;
   final String? oauthRefreshTokenRef;
+
+  /// The scopes the provider reported granting, when it reported any.
+  ///
+  /// Non-secret metadata: a scope name is a permission label, never a
+  /// credential, so it is safe in configuration and in a snapshot.
+  final List<String> oauthGrantedScopes;
   final DateTime? tokenExpiry;
 
   McpTransportType get detectedTransport => transport;
@@ -120,6 +127,7 @@ class McpServerConfig {
         if (oauthAccessTokenRef != null) 'accessTokenRef': oauthAccessTokenRef,
         if (oauthRefreshTokenRef != null)
           'refreshTokenRef': oauthRefreshTokenRef,
+        if (oauthGrantedScopes.isNotEmpty) 'grantedScopes': oauthGrantedScopes,
         if (tokenExpiry != null)
           'tokenExpiry': tokenExpiry!.toUtc().toIso8601String(),
       };
@@ -205,6 +213,9 @@ class McpServerConfig {
       oauthRefreshTokenRef:
           _string(json['oauthRefreshTokenRef']) ??
           _string(oauth['refreshTokenRef']),
+      oauthGrantedScopes: _stringList(
+        json['oauthGrantedScopes'] ?? oauth['grantedScopes'],
+      ),
       tokenExpiry: _date(json['tokenExpiry'] ?? oauth['tokenExpiry']),
     );
   }
@@ -234,7 +245,9 @@ class McpServerConfig {
     String? oauthTokenUrl,
     String? oauthAccessTokenRef,
     String? oauthRefreshTokenRef,
+    List<String>? oauthGrantedScopes,
     DateTime? tokenExpiry,
+    bool clearOAuthCredentials = false,
   }) => McpServerConfig(
     id: id,
     name: name ?? this.name,
@@ -259,12 +272,24 @@ class McpServerConfig {
         ? null
         : bearerTokenRef ?? this.bearerTokenRef,
     oauthClientId: oauthClientId ?? this.oauthClientId,
-    oauthClientSecretRef: oauthClientSecretRef ?? this.oauthClientSecretRef,
+    oauthClientSecretRef: clearOAuthCredentials
+        ? null
+        : oauthClientSecretRef ?? this.oauthClientSecretRef,
     oauthAuthUrl: oauthAuthUrl ?? this.oauthAuthUrl,
     oauthTokenUrl: oauthTokenUrl ?? this.oauthTokenUrl,
-    oauthAccessTokenRef: oauthAccessTokenRef ?? this.oauthAccessTokenRef,
-    oauthRefreshTokenRef: oauthRefreshTokenRef ?? this.oauthRefreshTokenRef,
-    tokenExpiry: tokenExpiry ?? this.tokenExpiry,
+    // A revoked authorization clears every credential the connector held,
+    // while its client identity, endpoints, and tool selection stay: the user
+    // signs in again instead of recreating the configuration.
+    oauthAccessTokenRef: clearOAuthCredentials
+        ? null
+        : oauthAccessTokenRef ?? this.oauthAccessTokenRef,
+    oauthRefreshTokenRef: clearOAuthCredentials
+        ? null
+        : oauthRefreshTokenRef ?? this.oauthRefreshTokenRef,
+    oauthGrantedScopes: clearOAuthCredentials
+        ? const []
+        : oauthGrantedScopes ?? this.oauthGrantedScopes,
+    tokenExpiry: clearOAuthCredentials ? null : tokenExpiry ?? this.tokenExpiry,
   );
 
   bool isToolDisabled(String toolName) =>

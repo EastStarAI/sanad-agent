@@ -266,6 +266,42 @@ void main() {
     expect(result.config['name'], 'azure-devops');
   });
 
+  test('revokeConnectorAuthorization sends the entry only and reads the '
+      'state after the write', () async {
+    final future = client.revokeConnectorAuthorization(entryId: 'azure-devops');
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'revoke_connector_authorization');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['entry_id'], 'azure-devops');
+    expect(payload['scope'], 'global');
+    // Nothing about a credential travels with a revocation.
+    expect(
+      payload.keys.where(
+        (key) => key.toString().contains('secret') || key.toString().contains('token'),
+      ),
+      isEmpty,
+    );
+
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'connector_authorization_revoked',
+      'payload': {
+        'request_id': payload['request_id'],
+        'entry_id': 'azure-devops',
+        'connection_state': 'authorization_required',
+        'removed': ['access_token', 'refresh_token'],
+        'snapshot': {'effective': {'servers': []}},
+      },
+    });
+
+    final result = await future;
+    expect(result.connectionState, ConnectorConnectionState.authorizationRequired);
+    expect(result.removed, ['access_token', 'refresh_token']);
+    expect(result.snapshot, isNotNull);
+  });
+
   test('saveServer carries an explicit tool selection when one is given', () async {
     unawaited(
       client.saveServer(

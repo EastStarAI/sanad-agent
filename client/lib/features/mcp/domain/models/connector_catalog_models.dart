@@ -99,6 +99,34 @@ enum ConnectorAuthorizationKind {
   }
 }
 
+/// The exact loopback redirect a provider with an exact-match requirement
+/// accepts.
+///
+/// The daemon declares it, so the surface shows the value a user must register
+/// with the provider instead of a value guessed from a local port.
+class ConnectorRedirect {
+  const ConnectorRedirect({
+    required this.host,
+    required this.port,
+    required this.uri,
+  });
+
+  final String host;
+  final int port;
+
+  /// The exact address to register, already composed by the daemon.
+  final String uri;
+
+  static ConnectorRedirect? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final host = json['host']?.toString() ?? '';
+    final port = json['port'];
+    final uri = json['uri']?.toString() ?? '';
+    if (host.isEmpty || port is! int || uri.isEmpty) return null;
+    return ConnectorRedirect(host: host, port: port, uri: uri);
+  }
+}
+
 /// A connector's glob-aware tool selection as the daemon reports it.
 ///
 /// Precedence is daemon-owned: a user selection wins over the catalog default,
@@ -186,6 +214,8 @@ class ConnectorCatalogEntrySummary {
     this.postConnect,
     this.source,
     this.scopes = const <String>[],
+    this.grantedScopes = const <String>[],
+    this.redirect,
     this.installedScope,
     this.declaredIcon,
   });
@@ -213,6 +243,15 @@ class ConnectorCatalogEntrySummary {
 
   final List<String> scopes;
 
+  /// The scopes the provider reported granting, when it reported any.
+  ///
+  /// The display source is this list; when it is empty the surface falls back
+  /// to [scopes] and labels them as requested rather than granted.
+  final List<String> grantedScopes;
+
+  /// The exact redirect this provider accepts, when it matches exactly.
+  final ConnectorRedirect? redirect;
+
   /// The scope a matching configuration was found in, when one exists.
   final String? installedScope;
 
@@ -226,6 +265,15 @@ class ConnectorCatalogEntrySummary {
       ConnectorOutcomeGroup.fromCategory(category);
 
   bool get needsClientId => authorization.needsUserSuppliedClient;
+
+  /// The scopes this surface shows and whether the provider confirmed them.
+  ///
+  /// The granted list wins; a provider that reports nothing falls back to the
+  /// declared scopes, which the surface labels as requested instead of granted.
+  ({List<String> values, bool granted}) get displayedScopes =>
+      grantedScopes.isNotEmpty
+      ? (values: grantedScopes, granted: true)
+      : (values: scopes, granted: false);
 
   /// Whether [query] selects this entry by name, id, or description.
   bool matchesQuery(String query) {
@@ -262,6 +310,14 @@ class ConnectorCatalogEntrySummary {
                 .map((item) => item.toString())
                 .toList(growable: false)
           : const <String>[],
+      grantedScopes: json['granted_scopes'] is List
+          ? (json['granted_scopes'] as List)
+                .map((item) => item.toString())
+                .toList(growable: false)
+          : const <String>[],
+      redirect: authorization is Map
+          ? ConnectorRedirect.fromJson(authorization['redirect'])
+          : null,
       installedScope: json['installed_scope']?.toString(),
       declaredIcon: json['icon']?.toString(),
     );
@@ -320,6 +376,42 @@ class ConnectorCatalogSnapshot {
             )
             .toList(growable: false),
       );
+}
+
+/// The outcome of revoking one connector's authorization.
+class ConnectorRevocationResult {
+  const ConnectorRevocationResult({
+    required this.entryId,
+    required this.connectionState,
+    this.removed = const <String>[],
+    this.snapshot,
+  });
+
+  final String entryId;
+  final ConnectorConnectionState connectionState;
+
+  /// Non-secret categories the daemon cleared, for the completion message.
+  final List<String> removed;
+
+  final Map<String, dynamic>? snapshot;
+
+  factory ConnectorRevocationResult.fromJson(Map<String, dynamic> json) {
+    final snapshot = json['snapshot'];
+    return ConnectorRevocationResult(
+      entryId: json['entry_id']?.toString() ?? '',
+      connectionState: ConnectorConnectionState.fromWire(
+        json['connection_state'],
+      ),
+      removed: json['removed'] is List
+          ? (json['removed'] as List)
+                .map((item) => item.toString())
+                .toList(growable: false)
+          : const <String>[],
+      snapshot: snapshot is Map
+          ? Map<String, dynamic>.from(snapshot)
+          : null,
+    );
+  }
 }
 
 /// The outcome of connecting one catalog entry.

@@ -36,7 +36,16 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - `capabilities/mcp/catalog/` revalidates every entry at load time. An entry declares identity, description, category, transport, authorization kind, non-secret scopes, an optional default tool selection, advisory text, and the `https` documentation URL its claim came from.
 - An entry may never declare install/setup/bootstrap steps, a repository clone, an executable, `command`, `args`, `env`, or `headers`, secret material, an unknown key or enum value, or a non-`https` endpoint. A local transport names a `command_id` the daemon pre-declares; no local command is pre-declared today, so adding one is a reviewed code change, never a catalog edit.
 - One invalid entry is skipped with one bounded diagnostic that names the rule and no content; an entry whose `schema_version` is newer than the build is skipped the same way, and a duplicate `id` is skipped. No single entry may fail the catalog.
+- An entry whose provider matches its redirect exactly declares `authorization.redirect: {host, port}`. Only the loopback literal of the daemon's machine is valid there, and the declared port is the one the daemon binds, so a catalog entry can never point a sign-in at another host.
 - Connecting an entry produces one ordinary `McpServerConfig` named by the entry id, saved through `SanadSettingsStore` in the requested scope, and authorized through the existing OAuth flow. There is no second configuration model, and no catalog code path writes inside a workspace folder.
+
+## Authorization identity and revocation
+- The authorization identity order is fixed and never reordered: a client already stored on the configuration, then dynamic registration when the provider advertises `registration_endpoint`, then a user-supplied client. `McpOAuthClientResolution` is the one owner of that decision; a caller may not bypass it.
+- A supplied client ID and secret are validated before any network call, and a rejected value is never repeated in a failure, a log, or a protocol error. The secret goes to `McpSecretStore` (`mcp:` namespace, `mcp-secret://` reference) and only non-secret values reach configuration.
+- A stored client is reused for reauthorization: the same `connect_connector` and `start_mcp_oauth` paths must never require a user to re-enter an identity that configuration already holds.
+- A flow ends in a code from `McpOAuthFailureCode`, surfaced as `error_code`; unbounded provider text and token material never enter a snapshot, a log line, an export, or Advanced JSON.
+- Revocation is a mutation, not a deletion: it removes the connector's vault credentials, detaches their references, clears the recorded scopes and expiry, and drops the live session and cached tools, while the configuration, its client identity, and its tool selection stay. There is no second revocation path and no configuration rewrite.
+- A save that does not mention daemon-owned OAuth metadata keeps the stored `grantedScopes` and `tokenExpiry`; only an explicit reset clears them.
 
 ## Tool Selection
 - `capabilities/mcp/tool_selection.dart` owns glob-aware include/exclude matching and the precedence: user selection, then catalog default, then every tool. An exclude pattern always beats an include pattern, and patterns are globs with `*`/`?`, never regular expressions.

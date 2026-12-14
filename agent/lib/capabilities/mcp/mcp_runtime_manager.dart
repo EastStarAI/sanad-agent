@@ -359,6 +359,19 @@ class McpRuntimeManager {
     }
   }
 
+  /// Drops the live session and the cached tool specs for one server.
+  ///
+  /// Revocation uses this so the tools a connector contributed leave the
+  /// model-facing catalog immediately instead of after the next fingerprint
+  /// change; every cache is keyed by workspace, so clearing it wholesale is
+  /// both simpler and safe.
+  Future<void> forgetServer(String serverName) async {
+    _specsCache.clear();
+    _specsCacheFingerprints.clear();
+    await _closeConnection(serverName.trim().toLowerCase());
+    await _closeConnection(serverName);
+  }
+
   Future<void> _closeConnection(String serverName) async {
     final client = _activeClients.remove(serverName);
     _connectedConfigs.remove(serverName);

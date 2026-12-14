@@ -44,6 +44,7 @@ class McpServerConfig {
     this.oauthClientId,
     this.oauthAuthUrl,
     this.oauthTokenUrl,
+    this.oauthGrantedScopes = const [],
   }) : id = id ?? const Uuid().v4(),
        transport = transport ?? detectedTransport ?? McpTransportType.auto,
        createdAt = createdAt ?? DateTime.now();
@@ -69,6 +70,9 @@ class McpServerConfig {
   final String? oauthClientId;
   final String? oauthAuthUrl;
   final String? oauthTokenUrl;
+
+  /// The scopes the provider reported granting, as non-secret metadata.
+  final List<String> oauthGrantedScopes;
 
   McpTransportType get detectedTransport => transport;
 
@@ -148,6 +152,11 @@ class McpServerConfig {
       oauthClientId: oauth['clientId']?.toString(),
       oauthAuthUrl: oauth['authUrl']?.toString() ?? oauth['authorizationUrl']?.toString(),
       oauthTokenUrl: oauth['tokenUrl']?.toString(),
+      oauthGrantedScopes: oauth['grantedScopes'] is List
+          ? (oauth['grantedScopes'] as List)
+                .map((item) => item.toString())
+                .toList(growable: false)
+          : const <String>[],
     );
   }
 
@@ -171,6 +180,7 @@ class McpServerConfig {
     String? oauthClientId,
     String? oauthAuthUrl,
     String? oauthTokenUrl,
+    List<String>? oauthGrantedScopes,
   }) => McpServerConfig(
     id: id,
     name: name ?? this.name,
@@ -193,6 +203,7 @@ class McpServerConfig {
     oauthClientId: oauthClientId ?? this.oauthClientId,
     oauthAuthUrl: oauthAuthUrl ?? this.oauthAuthUrl,
     oauthTokenUrl: oauthTokenUrl ?? this.oauthTokenUrl,
+    oauthGrantedScopes: oauthGrantedScopes ?? this.oauthGrantedScopes,
   );
 
   bool isToolDisabled(String toolName) => disabledTools.contains(toolName.trim());

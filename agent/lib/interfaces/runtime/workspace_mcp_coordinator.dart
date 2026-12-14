@@ -182,6 +182,15 @@ class WorkspaceMcpCoordinator {
         toolSelection: normalizedConfig.containsKey('toolSelection')
             ? null
             : existing.toolSelection,
+        // Daemon-owned OAuth metadata follows the same rule: a save that does
+        // not mention it keeps what the daemon recorded, so toggling a tool
+        // never erases the grant's scopes or its expiry.
+        oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
+            ? null
+            : existing.oauthGrantedScopes,
+        tokenExpiry: _mentionsOAuthField(normalizedConfig, 'tokenExpiry')
+            ? null
+            : existing.tokenExpiry,
       );
     }
     server = await settingsStore.applySecretMutations(server, secretMutations);
@@ -388,6 +397,10 @@ class WorkspaceMcpCoordinator {
     required String serverName,
     required Map<String, dynamic> draftConfig,
     Map<String, dynamic> secretMutations = const {},
+    String? clientId,
+    String? clientSecret,
+    List<String> scopes = const <String>[],
+    McpOAuthRedirect? redirect,
   }) async {
     final config = McpServerConfig.fromJson({
       'name': serverName,
@@ -396,7 +409,10 @@ class WorkspaceMcpCoordinator {
     final oauth = _runtimeStringMap(secretMutations['oauth']);
     return _mcpOAuthService.start(
       config: config,
-      clientSecret: oauth['client_secret'],
+      clientId: clientId,
+      clientSecret: clientSecret ?? oauth['client_secret'],
+      scopes: scopes,
+      redirect: redirect,
     );
   }
 
@@ -419,6 +435,11 @@ class WorkspaceMcpCoordinator {
       'clientId': grant.clientId,
       'authorizationUrl': grant.authorizationUrl,
       'tokenUrl': grant.tokenUrl,
+      // The scopes the provider reported granting travel as non-secret
+      // metadata, so the surface can show what was actually approved. The key
+      // is always written, because an empty list means the provider reported
+      // none and must replace a previous grant instead of inheriting it.
+      'grantedScopes': grant.scopes,
       if (grant.expiresIn != null)
         'tokenExpiry': DateTime.now()
             .add(Duration(seconds: grant.expiresIn!))
@@ -436,6 +457,33 @@ class WorkspaceMcpCoordinator {
       scope: scope,
       workspaceId: workspaceId,
       config: normalized,
+    );
+  }
+
+  /// Removes every stored OAuth credential for one connector.
+  ///
+  /// The write goes through the ordinary save mutation with an explicit reset,
+  /// so no second configuration model appears: the document keeps its client
+  /// identity, endpoints, enablement, and tool selection, and the vault entries
+  /// are deleted in the same mutation.
+  Future<Map<String, dynamic>> revokeMcpAuthorization({
+    required String scope,
+    String? workspaceId,
+    required String serverName,
+  }) async {
+    final server = await _serverForScope(
+      serverName: serverName,
+      scope: scope,
+      workspaceId: workspaceId,
+    );
+    return saveMcpServer(
+      scope: scope,
+      workspaceId: workspaceId,
+      config: {
+        'name': server.name,
+        ...server.toConfigJson(),
+        '_secretMutations': const {'reset_oauth': true},
+      },
     );
   }
 
@@ -578,6 +626,12 @@ class WorkspaceMcpCoordinator {
             .firstOrNull;
     if (server == null) throw StateError("MCP server '$serverName' not found.");
     return server;
+  }
+
+  /// Whether one save mentions a daemon-owned field inside `oauth`.
+  bool _mentionsOAuthField(Map<String, dynamic> config, String field) {
+    final oauth = config['oauth'];
+    return oauth is Map && oauth.containsKey(field);
   }
 
   Map<String, dynamic> _encodeMcpServerEntry({

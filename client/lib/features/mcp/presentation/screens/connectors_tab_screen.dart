@@ -11,6 +11,7 @@ import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_authorization_section.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_directory.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -205,10 +206,16 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   // ---------------------------------------------------------------- connect
 
+  /// Connects or reauthorizes one entry.
+  ///
+  /// The application ID is asked for once per connector: an entry that already
+  /// has a configuration keeps the client the daemon stored, so reauthorizing
+  /// never repeats the form. Reauthorizing is the same daemon command, which
+  /// updates the one configuration instead of creating a second one.
   Future<void> _connect(ConnectorCatalogEntrySummary entry) async {
     if (_state(entry.id).connecting || _state(entry.id).authorizing) return;
     String? clientId;
-    if (entry.needsClientId) {
+    if (entry.needsClientId && !entry.connectionState.isInstalled) {
       clientId = await _promptClientId(entry);
       if (clientId == null || clientId.isEmpty) return;
     }
@@ -286,7 +293,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     if (!mounted || _cancelledAuthorizations.remove(entry.id)) return;
 
     if (current.status != McpOAuthStatus.approved) {
-      _failConnect(entry, _connectFailedMessage);
+      _failConnect(entry, _authorizationFailureMessage(current.errorCode));
       return;
     }
     try {
@@ -341,8 +348,55 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   Future<String?> _promptClientId(ConnectorCatalogEntrySummary entry) {
     return showDialog<String>(
       context: context,
-      builder: (dialogContext) => _ConnectorClientIdDialog(entry: entry),
+      builder: (dialogContext) => ConnectorClientIdDialog(entry: entry),
     );
+  }
+
+  /// Removes one connector's saved sign-in after an explicit confirmation.
+  ///
+  /// The daemon owns the removal; the surface reloads daemon truth afterwards,
+  /// so the entry reads disconnected and its tools are gone on the same turn.
+  Future<void> _revoke(ConnectorCatalogEntrySummary entry) async {
+    if (_writingEntries.contains(entry.id)) return;
+    final confirmed = await confirmConnectorRevocation(
+      context: context,
+      entry: entry,
+    );
+    if (!confirmed || !mounted) return;
+    _writingEntries.add(entry.id);
+    try {
+      await context.read<McpRuntimeClient>().revokeConnectorAuthorization(
+        device: widget.device,
+        entryId: entry.id,
+      );
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context)!;
+      // The entry collapses: its tools are gone with the session, and the
+      // card asks to sign in again instead of showing an empty tool list.
+      _updateState(
+        entry.id,
+        (state) => state.copyWith(
+          tools: ConnectorToolsView.idle,
+          expanded: false,
+          clearFailure: true,
+        ),
+      );
+      await _load();
+      if (!mounted) return;
+      ToastUtils.showSuccess(context, l10n.connectorsRevoked(entry.name));
+    } on DeviceCommandException catch (error) {
+      if (!mounted) return;
+      ToastUtils.showError(context, _revokeFailureMessage(error.code));
+      await _reloadTruth();
+      await _reloadCatalog();
+    } catch (_) {
+      if (!mounted) return;
+      ToastUtils.showError(context, _revokeFailedMessage);
+      await _reloadTruth();
+      await _reloadCatalog();
+    } finally {
+      _writingEntries.remove(entry.id);
+    }
   }
 
   // ------------------------------------------------------------------ tools
@@ -556,12 +610,49 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     return switch (code) {
       'connector_not_found' => l10n.connectorsErrorNotFound,
       'connector_client_required' => l10n.connectorsErrorClientRequired,
+      'connector_client_invalid' => l10n.connectorsErrorClientInvalid,
+      'connector_registration_unavailable' =>
+        l10n.connectorsErrorRegistrationUnavailable,
+      'connector_redirect_mismatch' => l10n.connectorsErrorRedirectMismatch,
+      'connector_scope_denied' => l10n.connectorsErrorScopeDenied,
+      'connector_authorization_expired' =>
+        l10n.connectorsErrorAuthorizationExpired,
+      'connector_authorization_revoked' =>
+        l10n.connectorsErrorAuthorizationRevoked,
+      'connector_authorization_missing' =>
+        l10n.connectorsErrorAuthorizationMissing,
       'connector_authorization_unavailable' =>
         l10n.connectorsErrorAuthorizationUnavailable,
       'connector_scope_required' => l10n.connectorsErrorScopeRequired,
       _ => l10n.connectorsConnectFailed,
     };
   }
+
+  /// The localized meaning of one bounded flow failure.
+  String _authorizationFailureMessage(String? code) {
+    final l10n = AppLocalizations.of(context)!;
+    return switch (code) {
+      'scope_denied' => l10n.connectorsErrorScopeDenied,
+      'redirect_mismatch' => l10n.connectorsErrorRedirectMismatch,
+      'flow_expired' => l10n.connectorsErrorAuthorizationExpired,
+      'authorization_revoked' => l10n.connectorsErrorAuthorizationRevoked,
+      'registration_unavailable' => l10n.connectorsErrorRegistrationUnavailable,
+      'invalid_client' => l10n.connectorsErrorClientInvalid,
+      _ => l10n.connectorsConnectFailed,
+    };
+  }
+
+  String _revokeFailureMessage(String? code) {
+    final l10n = AppLocalizations.of(context)!;
+    return switch (code) {
+      'connector_authorization_missing' =>
+        l10n.connectorsErrorAuthorizationMissing,
+      _ => l10n.connectorsRevokeFailed,
+    };
+  }
+
+  String get _revokeFailedMessage =>
+      AppLocalizations.of(context)!.connectorsRevokeFailed;
 
   String get _connectFailedMessage =>
       AppLocalizations.of(context)!.connectorsConnectFailed;
@@ -672,6 +763,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       onToggleEnabled: (entry, enabled) =>
           unawaited(_toggleEnabled(entry, enabled)),
       onRemove: (entry) => unawaited(_remove(entry)),
+      onReauthorize: (entry) => unawaited(_connect(entry)),
+      onRevoke: (entry) => unawaited(_revoke(entry)),
     );
   }
 
@@ -712,79 +805,4 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       ),
     ),
   );
-}
-
-/// Collects the public application ID a user-supplied OAuth client needs.
-///
-/// The dialog owns its controller and disposes it with the route, so a closed
-/// dialog can never hand a disposed controller back to the text field. It has no
-/// secret field: only the public application ID is requested here.
-class _ConnectorClientIdDialog extends StatefulWidget {
-  const _ConnectorClientIdDialog({required this.entry});
-
-  final ConnectorCatalogEntrySummary entry;
-
-  @override
-  State<_ConnectorClientIdDialog> createState() => _ConnectorClientIdDialogState();
-}
-
-class _ConnectorClientIdDialogState extends State<_ConnectorClientIdDialog> {
-  final TextEditingController _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final l10n = AppLocalizations.of(context)!;
-    final value = _controller.text.trim();
-    if (value.isEmpty) {
-      ToastUtils.showError(context, l10n.connectorsClientIdRequired);
-      return;
-    }
-    Navigator.pop(context, value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final setupNote = widget.entry.setupNote;
-    return AlertDialog(
-      title: Text(l10n.connectorsClientIdTitle(widget.entry.name)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (setupNote != null) ...[
-            Text(setupNote, style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 12),
-          ],
-          TextField(
-            key: const Key('connectors_client_id_field'),
-            controller: _controller,
-            autofocus: true,
-            onSubmitted: (_) => _submit(),
-            decoration: InputDecoration(
-              labelText: l10n.connectorsClientIdLabel,
-              helperText: l10n.connectorsClientIdHint,
-              helperMaxLines: 3,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          key: const Key('connectors_client_id_confirm'),
-          onPressed: _submit,
-          child: Text(l10n.connectorsConnect),
-        ),
-      ],
-    );
-  }
 }

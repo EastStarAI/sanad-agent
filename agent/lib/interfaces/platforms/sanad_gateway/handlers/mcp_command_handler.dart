@@ -278,6 +278,44 @@ class McpCommandHandler {
     }
   }
 
+  /// Revokes one connector's authorization, keeping its configuration.
+  ///
+  /// It passes the same reviewed cloud admission as a destructive mutation, and
+  /// it answers with the state after the write, so the surface never guesses
+  /// what was removed.
+  Future<Map<String, dynamic>> buildRevokeConnectorAuthorizationEnvelope(
+    CanonicalEvent event,
+  ) async {
+    final requestId = event.payload['request_id'] as String?;
+    final admitted = await _admitCloudMcp(
+      event: event,
+      requestId: requestId,
+      requireConfirmation: true,
+      previewType: CanonicalEventTypes.connectorAuthorizationRevokePreview,
+      operation: CanonicalEventTypes.revokeConnectorAuthorization,
+    );
+    if (admitted != null) return admitted;
+    try {
+      final outcome = await _runtimeService.revokeConnectorAuthorization(
+        entryId: requiredCommandString(event, 'entry_id'),
+        scope: event.payload['scope'] as String? ?? 'global',
+        workspaceId: event.payload['workspace_id'] as String?,
+      );
+      return buildAgentEventEnvelope(
+        CanonicalEvent(
+          type: CanonicalEventTypes.connectorAuthorizationRevoked,
+          payload: {'request_id': requestId, ...outcome.toJson()},
+        ),
+      );
+    } catch (error) {
+      return buildCommandMutationErrorEnvelope(
+        requestId: requestId,
+        action: 'revoke the connector authorization',
+        error: error,
+      );
+    }
+  }
+
   Future<Map<String, dynamic>> buildSaveMcpServerEnvelope(
     CanonicalEvent event,
   ) async {
