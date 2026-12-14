@@ -149,9 +149,12 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
       dispatch — starts or upgrades one. A fork child, a named schedule, and an
       already-`final` title start none; a named schedule-created conversation
       starts `final`, while an unnamed one starts `pending` and may be titled.
-- [x] Bounded retry: at most three attempts per session while it stays
-      `pending`, no attempt for a greeting or missing route, and no attempt on
-      the provider that already timed out at full budget.
+- [x] Bounded retry: at most three counted attempts per session while it stays
+      `pending` in a retained budget entry, no attempt for a greeting or missing
+      route, and no attempt on the provider that already timed out at full
+      budget. Eviction at the 512-entry bound drops the oldest entry and resets
+      that session's counted attempts (and timeout-provider record), so the cap
+      is per retained entry, not absolute.
 
 ### G3 — Restart recovery from the opener
 - [x] `recoverPendingTitles` builds the title from the first persisted user
@@ -161,8 +164,8 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
 - [x] Recovery skips only live-owned durable work (`running` or `resuming`); a
       `waiting` or `blocked` session has no live turn and is recovered.
 - [x] Recovery uses the same `TitleAttemptGate` as admission: it never races an
-      in-flight live attempt and spends the one three-attempt budget across
-      recovery passes.
+      in-flight live attempt and spends the one retained three-attempt budget
+      across recovery passes (eviction resets it).
 - [x] The existing case — a pending session with a persisted user + assistant
       exchange — still generates and finalizes.
 
@@ -328,7 +331,9 @@ every fix is in the same worktree with focused coverage.
   `TitleAttemptGate` owned by `TitleService` and shared by `SessionTitleRefresher`
   and `TitleService.recoverPendingTitles`; recovery skips only work owned by a
   live turn (`running` or `resuming`), recovering `waiting` and `blocked` work,
-  and both paths charge only provider-attempted outcomes. Tests:
+  and both paths charge only provider-attempted outcomes; budget eviction at the
+  512-entry bound drops the oldest entry and resets that session's counted
+  attempts (not an absolute cap). Tests:
   `session_title_refresher_test.dart` › restart recovery shares the in-flight
   guard with a live attempt; › restart recovery spends the same three-attempt
   budget as admission; `title_service_test.dart` › recovers a session whose
@@ -346,9 +351,10 @@ every fix is in the same worktree with focused coverage.
   update README`) stays whole (`title_service_test.dart` › keeps a title that
   merely mentions a title label); the first-signal title start is deferred to a
   microtask after publishing the signal; budget eviction is documented as
-  oldest-entry eviction at the bound; provider lookup for timeout suppression
-  happens only when a timeout provider was recorded, avoiding a duplicate route
-  resolve.
+  oldest-entry eviction at the bound that resets the evicted session's counted
+  attempts and timeout-provider record (not an absolute cap); provider lookup
+  for timeout suppression happens only when a timeout provider was recorded,
+  avoiding a duplicate route resolve.
 
 ## Acceptance evidence map
 

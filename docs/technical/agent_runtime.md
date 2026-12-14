@@ -252,8 +252,11 @@ by `TitleService` and shared by the live refresher and startup recovery, so the
 two never race one session or spend more than one budget. An accounting entry
 exists only for a session that was actually charged an attempt (a provider was
 actually attempted; greetings, missing input, and unresolved routes charge
-nothing), is pruned when solved, and is bounded: at the bound the oldest
-tracked entry is evicted to make room. A provider that already consumed this
+nothing), is pruned when solved, and is bounded at 512 entries. At the bound
+the oldest tracked entry is evicted to make room: eviction drops that session's
+entry and resets its counted attempts and recorded timeout provider, so the
+three-attempt ceiling is per retained entry, not an absolute process-wide cap.
+A provider that already consumed this
 session's full timeout budget is not asked again while the session's route
 resolves to that same provider — compared against the provider the attempt
 would actually resolve to, not the bare session row, so a route that falls back
@@ -270,7 +273,8 @@ opener is a bare greeting keeps its placeholder and its `pending` status, and a
 `final` title is never regenerated. Recovery skips only work owned by a live
 turn (`running` or `resuming`); `waiting` and `blocked` work has no live turn
 and is recovered, and the shared gate keeps recovery from racing a live title
-attempt and spends one three-attempt budget across recovery passes. Hydration
+attempt and spends one retained three-attempt budget across recovery passes
+(eviction resets it). Hydration
 delivers recovered titles without requiring the pre-restart transport
 connection; durable compare-and-set remains the cross-restart winner authority.
 

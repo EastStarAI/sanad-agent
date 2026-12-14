@@ -5,12 +5,17 @@
 /// two never race the same session for a title and spend one bounded retry
 /// budget. It is never durable state: a restart starts with a fresh gate.
 class TitleAttemptGate {
-  /// Total attempts a session may spend while it stays `pending`.
+  /// Total attempts a session may spend while it stays `pending` in one
+  /// retained budget entry.
   static const int maxAttempts = 3;
 
   /// Upper bound on retained per-session budget entries. An entry exists only
   /// for a session that was actually charged; when the bound is reached the
-  /// oldest tracked entry is evicted to make room for the new one.
+  /// oldest tracked entry is evicted to make room for the new one. Eviction
+  /// drops that session's entry, resetting its counted attempts (and any
+  /// recorded timeout provider), so a later attempt for that session starts
+  /// from zero: the three-attempt ceiling is per retained entry, not an
+  /// absolute process-wide cap.
   static const int maxTrackedSessions = 512;
 
   final Set<String> _inFlight = {};
@@ -47,7 +52,8 @@ class TitleAttemptGate {
   /// Charges one provider attempt to [sessionId].
   ///
   /// An entry is created only here, and only when the bound is already reached
-  /// does the oldest tracked entry get evicted to make room.
+  /// does the oldest tracked entry get evicted to make room; that eviction
+  /// resets the evicted session's counted attempts.
   void charge(String sessionId) {
     final budget = _budgets.putIfAbsent(sessionId, () {
       if (_budgets.length >= maxTrackedSessions) {

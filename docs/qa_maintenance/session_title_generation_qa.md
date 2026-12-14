@@ -73,17 +73,20 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 14. A manual rename performed while the request is in flight changes the state to
     final and wins; the delayed generated title compares-and-sets to no change and
     emits no event. Deletion behaves the same way.
-15. A session that stays `pending` spends at most three attempts across live
-    admission and startup recovery, and never a fresh one per turn. The shared
-    in-memory `TitleAttemptGate` holds both the per-session in-flight guard and
-    the budget: a budget is charged only when a provider attempt was actually
-    made (greetings, missing input, and unresolved routes charge nothing), is
-    pruned when the title is solved, and the tracked set is bounded by evicting
-    the oldest entry at the bound. A provider that already consumed this
-    session's full timeout budget is not asked again while the session's route
-    resolves to that same provider — including a route that falls back to the
-    live completed-turn signature — and a changed route may be attempted once
-    more.
+15. A session that stays `pending` spends at most three counted attempts across
+    live admission and startup recovery while its budget entry is retained, and
+    never a fresh one per turn. The shared in-memory `TitleAttemptGate` holds
+    both the per-session in-flight guard and the budget: a budget is charged
+    only when a provider attempt was actually made (greetings, missing input,
+    and unresolved routes charge nothing), is pruned when the title is solved,
+    and the tracked set is bounded at 512 entries by evicting the oldest entry
+    at the bound. That eviction drops the evicted session's entry, resetting
+    its counted attempts and any recorded timeout provider, so the ceiling is
+    per retained entry, not an absolute process-wide cap. A provider that
+    already consumed this session's full timeout budget is not asked again
+    while the session's route resolves to that same provider — including a
+    route that falls back to the live completed-turn signature — and a changed
+    route may be attempted once more.
 16. No log record carries title text, the provider reply, or transcript content.
     A title line states its length only; a discarded or failed attempt logs its
     rejection reason or error type only.
@@ -137,14 +140,16 @@ description: "Regression coverage for the instant placeholder, the admission-tim
   event-synchronized): `agent/test/interfaces/runtime/session_title_admission_test.dart`
 - Greeting provisional title then upgrade, failure keeping the placeholder
   upgradable, manual rename winning, one write per attempt, the three-attempt
-  ceiling, charged-only pruned and bounded budgets, timeout suppression by the
+  per-retained-entry ceiling (eviction resets the count), charged-only pruned
+  and bounded budgets, timeout suppression by the
   resolved provider, and the unresolved-route skip:
   `agent/test/interfaces/runtime/session_title_refresher_test.dart`
 - Opener-only prompt and bounds (surrogate-safe), attachment preview, JSON
   extraction (multi-brace scan, title-label preamble, example echo exception)
   and rejection rules, greeting detection, persisted-route authority, shared
   rate-limit ordering with no turn cancel token, adaptive output bound, timeout,
-  startup recovery from an opener alone, recovery skipping active durable work,
+  startup recovery from an opener alone, recovery skipping only live-owned
+  `running`/`resuming` work (with `waiting`/`blocked` recovered),
   and log hygiene: `agent/test/evolution/title_service_test.dart`
 - Pending/final persistence, atomic placeholder ownership, and
   deletion/manual-rename rejection:
