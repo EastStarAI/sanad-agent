@@ -26,6 +26,7 @@ class _RetainedSessionHistory {
   final String? nextCursor;
   final bool hasNewer;
   final String? nextNewerCursor;
+  final int? displayedHistoryGeneration;
 
   const _RetainedSessionHistory({
     required this.messages,
@@ -33,6 +34,7 @@ class _RetainedSessionHistory {
     required this.nextCursor,
     required this.hasNewer,
     required this.nextNewerCursor,
+    required this.displayedHistoryGeneration,
   });
 }
 
@@ -114,6 +116,13 @@ class DeviceConversationStore {
   String? _historyNextCursor;
   bool _historyHasNewer = false;
   String? _historyNextNewerCursor;
+
+  /// The daemon's rewrite-only generation that the loaded window was read at.
+  ///
+  /// Kept beside the pagination state and never persisted: a window restored
+  /// from disk has no proven provenance, so it reads as unknown and must be
+  /// revalidated before any row is retained across a reconcile.
+  int? _displayedHistoryGeneration;
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
 
@@ -187,6 +196,11 @@ class DeviceConversationStore {
   String? get historyNextCursor => _historyNextCursor;
   bool get historyHasNewer => _historyHasNewer;
   String? get historyNextNewerCursor => _historyNextNewerCursor;
+
+  /// The rewrite-only generation of the rows this store currently shows, or
+  /// `null` when the window's provenance is unknown (a restored snapshot, an
+  /// older daemon, or a navigation that has not hydrated yet).
+  int? get displayedHistoryGeneration => _displayedHistoryGeneration;
   bool get isDraftSession => _isDraftSession;
   String? get pendingSessionRequestId => _pendingSessionRequestId;
   DeviceSuspendedRequest? get currentPendingSuspendedRequest =>
@@ -269,12 +283,14 @@ class DeviceConversationStore {
       _historyNextCursor = null;
       _historyHasNewer = false;
       _historyNextNewerCursor = null;
+      _displayedHistoryGeneration = null;
     } else {
       _conversation.setHistory(retained.messages);
       _historyHasMore = retained.hasMore;
       _historyNextCursor = retained.nextCursor;
       _historyHasNewer = retained.hasNewer;
       _historyNextNewerCursor = retained.nextNewerCursor;
+      _displayedHistoryGeneration = retained.displayedHistoryGeneration;
     }
     _queuedMessages.clear();
     _emitMessages();
@@ -296,6 +312,7 @@ class DeviceConversationStore {
       nextCursor: _historyNextCursor,
       hasNewer: _historyHasNewer,
       nextNewerCursor: _historyNextNewerCursor,
+      displayedHistoryGeneration: _displayedHistoryGeneration,
     );
     while (_retainedSessionHistories.length > _maxRetainedSessionHistories) {
       _retainedSessionHistories.remove(_retainedSessionHistories.keys.first);
@@ -314,6 +331,7 @@ class DeviceConversationStore {
     _historyNextCursor = null;
     _historyHasNewer = false;
     _historyNextNewerCursor = null;
+    _displayedHistoryGeneration = null;
     _emitMessages();
     _emitQueuedMessages();
     _emitPendingSuspended();
@@ -554,6 +572,7 @@ class DeviceConversationStore {
     String? nextCursor,
     bool hasNewer = false,
     String? nextNewerCursor,
+    int? displayedHistoryGeneration,
   }) {
     _conversation.setHistory(
       _withRetainedRefusal(events, _currentSessionId),
@@ -564,6 +583,7 @@ class DeviceConversationStore {
     _historyNextCursor = _historyHasMore ? nextCursor : null;
     _historyHasNewer = hasNewer && nextNewerCursor != null;
     _historyNextNewerCursor = _historyHasNewer ? nextNewerCursor : null;
+    _displayedHistoryGeneration = displayedHistoryGeneration;
     _emitMessages();
   }
 

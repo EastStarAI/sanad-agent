@@ -503,6 +503,39 @@ void main() {
       expect(SttNativeTarget.windowsX64.macosDeploymentTarget, isNull);
     });
   });
+
+  group('library set', () {
+    late Directory directory;
+
+    setUp(() {
+      directory = Directory.systemTemp.createTempSync('stt-library-set-');
+    });
+
+    tearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+
+    test('names every library missing beside the shim, in set order', () {
+      final target = SttNativeTarget.linuxX64;
+      final shim = '${directory.path}/${target.shimFileName}';
+      File(shim).writeAsBytesSync([0]);
+
+      expect(
+        missingLibrariesBeside(shim, target),
+        target.requiredLibraries.where((name) => name != target.shimFileName),
+      );
+    });
+
+    test('an empty result means the whole runtime is installed', () {
+      final target = SttNativeTarget.linuxX64;
+      final shim = '${directory.path}/${target.shimFileName}';
+      for (final name in target.requiredLibraries) {
+        File('${directory.path}/$name').writeAsBytesSync([0]);
+      }
+
+      expect(missingLibrariesBeside(shim, target), isEmpty);
+    });
+  });
 }
 
 /// A process id outside every platform's live range, for dead-claim tests.

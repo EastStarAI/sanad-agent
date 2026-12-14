@@ -5,6 +5,7 @@ import 'package:sanad_client/features/auth/domain/auth_refresh_result.dart';
 import 'package:sanad_client/features/auth/domain/client_instance_identity.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_callback_contract.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
+import 'package:sanad_client/features/auth/infrastructure/auth_session_store.dart';
 import 'package:sanad_client/features/auth/infrastructure/colocated_auth_coupling_client.dart';
 import 'package:sanad_client/features/auth/infrastructure/portal_auth_client.dart';
 import 'package:sanad_client/infrastructure/local_tools/sanad_settings_store.dart';
@@ -669,4 +670,174 @@ void main() {
       },
     );
   });
+
+  group('AuthService credential durability', () {
+    DioException unauthorized() {
+      final options = RequestOptions(path: '/auth/refresh');
+      return DioException(
+        requestOptions: options,
+        response: Response(requestOptions: options, statusCode: 401),
+      );
+    }
+
+    AuthService serviceWith(AuthSessionStore store, PortalAuthClient portal) {
+      final service = AuthService(
+        dio: MockDio(),
+        prefs: prefs,
+        settingsStore: mockStore,
+        portalAuth: portal,
+        authSessionStore: store,
+      );
+      addTearDown(service.dispose);
+      return service;
+    }
+
+    test('adopts a newer persisted credential and retries the refresh once', () async {
+      AppPlatform.overrideIsDesktop = false;
+      addTearDown(() => AppPlatform.overrideIsDesktop = true);
+      final store = RecordingAuthSessionStore()
+        ..pair = const AuthCredentialPair(
+          accessToken: 'access-1',
+          refreshToken: 'refresh-1',
+          generation: 1,
+        );
+      final portal = ScriptedRefreshPortal([
+        unauthorized(),
+        const PortalAuthRefresh(
+          accessToken: 'access-3',
+          refreshToken: 'refresh-3',
+          tokenType: 'bearer',
+        ),
+      ]);
+      final service = serviceWith(store, portal);
+
+      await service.init();
+      expect(service.accessToken, 'access-1');
+
+      // Another instance rotated the family and persisted a newer generation
+      // that this instance never observed in memory.
+      store.pair = const AuthCredentialPair(
+        accessToken: 'access-2',
+        refreshToken: 'refresh-2',
+        generation: 2,
+      );
+
+      final result = await service.refreshAccessToken();
+
+      expect(result.outcome, AuthRefreshOutcome.success);
+      expect(portal.tokens, ['refresh-1', 'refresh-2']);
+      expect(service.accessToken, 'access-3');
+      expect(store.pair!.refreshToken, 'refresh-3');
+    });
+
+    test('a 401 for the newest persisted credential stays terminal', () async {
+      AppPlatform.overrideIsDesktop = false;
+      addTearDown(() => AppPlatform.overrideIsDesktop = true);
+      final store = RecordingAuthSessionStore()
+        ..pair = const AuthCredentialPair(
+          accessToken: 'access-1',
+          refreshToken: 'refresh-1',
+          generation: 1,
+        );
+      final portal = ScriptedRefreshPortal([unauthorized()]);
+      final service = serviceWith(store, portal);
+
+      await service.init();
+      final result = await service.refreshAccessToken();
+
+      expect(result.outcome, AuthRefreshOutcome.terminalRejected);
+      expect(portal.tokens, ['refresh-1']);
+    });
+
+    test('a successful refresh writes the rotated pair before it returns', () async {
+      AppPlatform.overrideIsDesktop = false;
+      addTearDown(() => AppPlatform.overrideIsDesktop = true);
+      final store = RecordingAuthSessionStore()
+        ..pair = const AuthCredentialPair(
+          accessToken: 'access-1',
+          refreshToken: 'refresh-1',
+          generation: 1,
+        );
+      final portal = ScriptedRefreshPortal([
+        const PortalAuthRefresh(
+          accessToken: 'access-2',
+          refreshToken: 'refresh-2',
+          tokenType: 'bearer',
+        ),
+      ]);
+      final service = serviceWith(store, portal);
+
+      await service.init();
+      final writesBefore = store.writes.length;
+      final result = await service.refreshAccessToken();
+
+      expect(result.outcome, AuthRefreshOutcome.success);
+      expect(store.writes.length, greaterThan(writesBefore));
+      expect(store.writes.last.accessToken, 'access-2');
+      expect(store.writes.last.refreshToken, 'refresh-2');
+      expect(store.pair!.generation, greaterThan(1));
+    });
+
+    test('init migrates a legacy pair into the durable store once', () async {
+      AppPlatform.overrideIsDesktop = false;
+      addTearDown(() => AppPlatform.overrideIsDesktop = true);
+      await prefs.setString(
+        'backend_auth_session_v1',
+        '{"access_token":"legacy-access","refresh_token":"legacy-refresh"}',
+      );
+      final store = RecordingAuthSessionStore();
+      final service = serviceWith(store, StubPortalAuthClient());
+
+      await service.init();
+
+      expect(service.accessToken, 'legacy-access');
+      expect(store.pair!.accessToken, 'legacy-access');
+      expect(store.pair!.refreshToken, 'legacy-refresh');
+      expect(store.writes, hasLength(1));
+    });
+  });
+}
+
+/// In-memory store that records every durable write.
+class RecordingAuthSessionStore implements AuthSessionStore {
+  AuthCredentialPair? pair;
+  final writes = <AuthCredentialPair>[];
+
+  @override
+  Future<AuthCredentialPair?> read() async => pair;
+
+  @override
+  Future<AuthCredentialPair> write({required String accessToken, String? refreshToken}) async {
+    final next = AuthCredentialPair(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      generation: (pair?.generation ?? 0) + 1,
+    );
+    pair = next;
+    writes.add(next);
+    return next;
+  }
+
+  @override
+  Future<void> clear() async {
+    pair = null;
+  }
+}
+
+/// Portal stub whose refresh answers follow a script.
+class ScriptedRefreshPortal extends StubPortalAuthClient {
+  ScriptedRefreshPortal(this.script);
+
+  final List<Object> script;
+  final tokens = <String>[];
+
+  @override
+  Future<PortalAuthRefresh> refresh({required String refreshToken}) async {
+    refreshCalls += 1;
+    tokens.add(refreshToken);
+    final next = script.isEmpty ? script : script.removeAt(0);
+    if (next is DioException) throw next;
+    if (next is PortalAuthRefresh) return next;
+    throw StateError('script exhausted');
+  }
 }

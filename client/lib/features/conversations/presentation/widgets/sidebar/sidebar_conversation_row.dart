@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:sanad_client/features/schedules/presentation/bloc/schedules_cubit.dart';
 import 'package:sanad_client/features/schedules/presentation/schedules_chrome_scope.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../../devices/presentation/bloc/device_capabilities_cubit.dart';
@@ -386,10 +387,17 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
   // deleted (S23); the warning is derived from the same schedule.list snapshot
   // the sidebar marker reads, so it costs no extra command.
   final ownedScheduleExists = conversationOwnsSchedules(context, device.id, session.id);
+  final failureMessage = AppLocalizations.of(context)!.conversationDeleteFailed;
+  // Both are owned by the app shell, so they outlive the confirmation route and
+  // the row that opened it: the dialog is only popped through this navigator,
+  // and a failed deletion reports through this messenger after the row the user
+  // confirmed is already gone from the sidebar.
+  final dialogNavigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.of(context);
   unawaited(
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Session'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -402,19 +410,25 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
         actions: [
           TextButton(
             key: const Key('conversation_delete_cancel_btn'),
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Cancel'),
           ),
           TextButton(
             key: const Key('conversation_delete_confirm_btn'),
-            onPressed: () async {
-              await sessionCubit.deleteSession(agent: device, session: session);
-              switch (context.mounted) {
-                case true:
-                  Navigator.pop(context);
-                case false:
-                  break;
-              }
+            onPressed: () {
+              // Confirming accepts the intent, so the dialog closes right here
+              // rather than waiting for the delete round-trip: the row leaving
+              // the sidebar is the deletion's only feedback.
+              dialogNavigator.pop();
+              unawaited(
+                _deleteConfirmedSession(
+                  sessionCubit: sessionCubit,
+                  device: device,
+                  session: session,
+                  messenger: messenger,
+                  failureMessage: failureMessage,
+                ),
+              );
             },
             child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
           ),
@@ -422,6 +436,28 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
       ),
     ),
   );
+}
+
+/// Runs a confirmed deletion after its dialog is already closed.
+///
+/// The confirmation never waits on this future, so the delete round-trip —
+/// including the session refresh it performs — cannot hold the dialog open.
+/// A refusal still needs a surface: it is reported through the messenger
+/// captured before the round-trip, because a successful delete also removes the
+/// row that would otherwise anchor a toast.
+Future<void> _deleteConfirmedSession({
+  required SessionCubit sessionCubit,
+  required DeviceConfig device,
+  required Session session,
+  required ScaffoldMessengerState messenger,
+  required String failureMessage,
+}) async {
+  try {
+    await sessionCubit.deleteSession(agent: device, session: session);
+  } catch (_) {
+    if (!messenger.mounted) return;
+    ToastUtils.showError(messenger.context, failureMessage);
+  }
 }
 
 class _SidebarSessionTrailing extends StatelessWidget {

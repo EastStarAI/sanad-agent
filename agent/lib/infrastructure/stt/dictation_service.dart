@@ -18,6 +18,7 @@ import 'stt_engine.dart';
 import 'stt_catalog.dart';
 import 'stt_model_store.dart';
 import 'stt_native_platform.dart';
+import 'stt_preparation_log.dart';
 import 'stt_settings.dart';
 import 'stt_types.dart';
 import 'whispercpp_bindings.dart';
@@ -36,6 +37,7 @@ class DictationService implements DictationControlHost {
     bool? platformSupported,
     Future<void> Function()? runtimeInstaller,
     String? nativeRuntimeRoot,
+    String? checkoutRoot,
     SttEngineAvailability availability = const SttEngineAvailability.build(),
     bool Function()? whisperRuntimeAvailable,
   }) : _engineFactory = engineFactory ?? SherpaSttEngine.new,
@@ -45,6 +47,7 @@ class DictationService implements DictationControlHost {
        _platformSupported = platformSupported ?? _nativeTargetSupported(),
        _runtimeInstaller = runtimeInstaller,
        _availability = availability,
+       _checkoutRoot = checkoutRoot ?? Directory.current.path,
        _nativeRoot = Directory(
          nativeRuntimeRoot ??
              '${File(Platform.resolvedExecutable).parent.path}/native',
@@ -96,6 +99,16 @@ class DictationService implements DictationControlHost {
   /// True while an injected runtime re-install is in flight, so readiness says
   /// "preparing" instead of repeating the failure it is retrying.
   bool _runtimeRetryInFlight = false;
+
+  /// The checkout that owns the developer acquisition tool and its durable log.
+  ///
+  /// Defaults to the working directory, which is where a source run starts the
+  /// daemon; it is injected so a test never depends on a process-wide value
+  /// another suite may be holding.
+  final String _checkoutRoot;
+
+  /// Last runtime problem written to the log, so readiness reports a fact once.
+  String? _loggedRuntimeProblem;
 
   late final SttModelStore _store;
   late final DictationControl _control;
@@ -177,11 +190,19 @@ class DictationService implements DictationControlHost {
     return const SttReadiness.ready();
   }
 
-  /// Why the native shim is not on disk, as a stable machine code.
+  /// Why the native runtime cannot be used right now, as a stable machine code.
   ///
-  /// A recorded install failure is its own reason: "the packaged runtime could
-  /// not be installed" is actionable (retry it), while "missing" reads like a
-  /// fresh checkout that only needs the developer tool.
+  /// Four facts, most specific first, and each one answers a different remedy:
+  ///
+  ///   * an attempt is running — wait;
+  ///   * the packaged runtime was downloaded and refused — re-fetch it;
+  ///   * the last attempt the user started has a verdict — read that verdict,
+  ///     because the retry must not look like it did nothing;
+  ///   * nothing is installed — acquire one.
+  ///
+  /// A recorded install failure outranks a preparation verdict because it is the
+  /// more specific cause: it names what the packaged installer refused, and
+  /// `prepareRuntime` retries exactly that.
   String _nativeRuntimeReason() {
     if (_runtimeRetryInFlight || WhisperCppLibrary.isBeingPrepared) {
       return 'native_runtime_preparing';
@@ -191,7 +212,81 @@ class DictationService implements DictationControlHost {
       _logger.warning('dictation runtime install failed: $cause');
       return NativeRuntimeInstall.readinessReason;
     }
+    // The durable log is the only surviving record of an attempt that ran in a
+    // detached child, so readiness projects its newest verdict instead of
+    // forgetting what the user's press just produced. Reading it adds no second
+    // source of truth: the tool already writes these keys for `sanad-dev`.
+    final outcome = _preparationOutcome();
+    if (outcome != null && outcome.failed) {
+      _logRuntimeProblemOnce(
+        'dictation runtime preparation failed: stage=${outcome.stage} '
+        'cause=${outcome.failure} log=native/$sttPreparationLogFileName',
+      );
+      return sttPreparationFailedReason;
+    }
+    final missing = WhisperCppLibrary.missingRuntimeLibraries;
+    if (missing.isNotEmpty) {
+      _logRuntimeProblemOnce(
+        'dictation runtime is incomplete: missing ${missing.join(', ')}',
+      );
+    }
     return 'native_runtime_missing';
+  }
+
+  /// Logs one runtime problem per distinct message.
+  ///
+  /// Readiness is asked on every status request, so an unconditional line would
+  /// repeat the same fact on every press and every reconnect. A changed message
+  /// is a changed fact and is worth one line.
+  void _logRuntimeProblemOnce(String message) {
+    if (_loggedRuntimeProblem == message) return;
+    _loggedRuntimeProblem = message;
+    _logger.warning(message);
+  }
+
+  /// The newest preparation verdict this device can see.
+  ///
+  /// Several roots can hold a log — the packaged runtime directory and the
+  /// checkout the developer tool writes into — so the newest write wins instead
+  /// of a fixed precedence that would report a stale attempt from one root while
+  /// the other holds the verdict the user just produced.
+  SttPreparationOutcome? _preparationOutcome() {
+    // A released Agent keeps its attempt log in its own runtime root. A source
+    // run executes a Dart VM from the SDK, so its log lands in the checkout
+    // instead — and that checkout is exactly the one that ships the tool.
+    final roots = <Directory>[
+      _nativeRoot,
+      if (_developerTool != null)
+        ...sttPreparationLogRoots(
+          executableDirectory: File(Platform.resolvedExecutable).parent.path,
+          workingDirectory: _checkoutRoot,
+        ),
+    ];
+    File? newest;
+    DateTime? newestAt;
+    for (final root in roots) {
+      final file = File('${root.path}/$sttPreparationLogFileName');
+      if (!file.existsSync()) continue;
+      final at = file.lastModifiedSync();
+      if (newestAt == null || at.isAfter(newestAt)) {
+        newest = file;
+        newestAt = at;
+      }
+    }
+    if (newest == null) return null;
+    return sttPreparationOutcome(newest.parent);
+  }
+
+  /// The developer acquisition tool, when this process runs from a checkout that
+  /// has one.
+  ///
+  /// It is also the ownership proof for the durable log: only a checkout that can
+  /// start that tool writes `native/.stt-prepare.log`, so a released Agent never
+  /// has its readiness decided by a stray file in whatever directory it happens
+  /// to be started from.
+  File? get _developerTool {
+    final tool = File('$_checkoutRoot/tool/ensure_native_stt.dart');
+    return tool.existsSync() ? tool : null;
   }
 
   /// Starts `tool/ensure_native_stt.dart` in the background.
@@ -206,9 +301,9 @@ class DictationService implements DictationControlHost {
   /// a retry started.
   @override
   bool prepareNativeRuntime() {
-    final workingDirectory = Directory.current.path;
-    final tool = File('$workingDirectory/tool/ensure_native_stt.dart');
-    if (tool.existsSync()) {
+    final workingDirectory = _checkoutRoot;
+    final tool = _developerTool;
+    if (tool != null) {
       // Bound the log before the redirect opens it: the shell owns the handle
       // after that, and this process cannot truncate a file the shell is
       // appending to. Without the reset a repeated retry grew it without limit.

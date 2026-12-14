@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_native_platform.dart';
+import 'package:sanad_agent/infrastructure/stt/whispercpp_bindings.dart';
 import 'package:sanad_release_contract/release_contract.dart';
 import 'package:test/test.dart';
 
@@ -55,6 +56,7 @@ void main() {
 
   DictationService service({
     String? nativeRuntimeRoot,
+    String? checkoutRoot,
     Future<void> Function()? runtimeInstaller,
     String? modelPath,
   }) {
@@ -68,6 +70,8 @@ void main() {
       sanadHome: home.path,
       platformSupported: true,
       nativeRuntimeRoot: nativeRuntimeRoot,
+      // Never inherit a process-wide working directory another suite may hold.
+      checkoutRoot: checkoutRoot ?? workdir.path,
       runtimeInstaller: runtimeInstaller,
     );
   }
@@ -147,6 +151,172 @@ void main() {
     );
   });
 
+  test('a shim without its libraries is not ready', () {
+    final target = SttNativeTarget.tryCurrent();
+    if (target == null) {
+      markTestSkipped('no native dictation runtime target for this ABI');
+      return;
+    }
+    // The reported defect: only the shim exists, so nothing can load it, and
+    // readiness still said "ready" and moved the failure into the first press.
+    File(
+      '${workdir.path}/native/${target.nativeDirectory}/${target.shimFileName}',
+    ).writeAsBytesSync(nativeBinaryFor(target.os, target.cpu));
+
+    final dictation = service();
+    expect(dictation.readiness().reason, 'native_runtime_missing');
+    expect(
+      WhisperCppLibrary.missingRuntimeLibraries,
+      target.requiredLibraries.where((name) => name != target.shimFileName),
+      reason: 'the log names the files the loader would have failed on',
+    );
+  });
+
+  test('the complete runtime set is available', () {
+    final target = SttNativeTarget.tryCurrent();
+    if (target == null) {
+      markTestSkipped('no native dictation runtime target for this ABI');
+      return;
+    }
+    final directory = Directory(
+      '${workdir.path}/native/${target.nativeDirectory}',
+    )..createSync(recursive: true);
+    for (final name in target.requiredLibraries) {
+      File('${directory.path}/$name').writeAsBytesSync(
+        name == target.shimFileName
+            ? nativeBinaryFor(target.os, target.cpu)
+            : const [0],
+      );
+    }
+
+    expect(WhisperCppLibrary.isAvailable, isTrue);
+    expect(WhisperCppLibrary.missingRuntimeLibraries, isEmpty);
+  });
+
+  test('a failed preparation is its own readiness reason', () {
+    final nativeRoot = Directory('${home.path}/native')
+      ..createSync(recursive: true);
+    File('${nativeRoot.path}/$sttPreparationLogFileName').writeAsStringSync(
+      '$sttPreparationStageKey=acquire\n'
+      '$sttPreparationResultKey=failed\n'
+      '$sttPreparationFailureKey=prerequisite_missing\n',
+    );
+
+    final readiness = service(nativeRuntimeRoot: nativeRoot.path).readiness();
+    expect(
+      readiness.reason,
+      sttPreparationFailedReason,
+      reason: 'the press ran and failed, so the retry must not look idle',
+    );
+    expect(readiness.isSupported, isTrue);
+    expect(readiness.isReady, isFalse);
+  });
+
+  test('the log a checkout writes beside its working directory is found', () {
+    // The reported defect: a source run executes a Dart VM from the SDK, so the
+    // tool's log lands in `<checkout>/native/` while the process's own runtime
+    // root is somewhere else entirely. The checkout is also the only place that
+    // ships the tool, which is what makes reading its log safe.
+    final checkout = Directory.systemTemp.createTempSync('stt-checkout-');
+    addTearDown(() {
+      if (checkout.existsSync()) checkout.deleteSync(recursive: true);
+    });
+    Directory('${checkout.path}/native').createSync(recursive: true);
+    Directory('${checkout.path}/tool').createSync(recursive: true);
+    File('${checkout.path}/tool/ensure_native_stt.dart').writeAsStringSync('');
+    File('${checkout.path}/native/$sttPreparationLogFileName')
+        .writeAsStringSync(
+          '$sttPreparationStageKey=acquire\n'
+          '$sttPreparationResultKey=failed\n'
+          '$sttPreparationFailureKey=prerequisite_missing\n',
+        );
+
+    expect(
+      service(
+        nativeRuntimeRoot: '${home.path}/elsewhere',
+        checkoutRoot: checkout.path,
+      ).readiness().reason,
+      sttPreparationFailedReason,
+    );
+  });
+
+  test('a runtime root without the tool never reads a stray log', () {
+    // The same file in the same place, but no tool: this is a released Agent, and
+    // whatever sits in its working directory must not decide its readiness.
+    final checkout = Directory.systemTemp.createTempSync('stt-no-checkout-');
+    addTearDown(() {
+      if (checkout.existsSync()) checkout.deleteSync(recursive: true);
+    });
+    Directory('${checkout.path}/native').createSync(recursive: true);
+    File('${checkout.path}/native/$sttPreparationLogFileName')
+        .writeAsStringSync(
+          '$sttPreparationStageKey=acquire\n'
+          '$sttPreparationResultKey=failed\n'
+          '$sttPreparationFailureKey=prerequisite_missing\n',
+        );
+
+    expect(
+      service(
+        nativeRuntimeRoot: '${home.path}/elsewhere',
+        checkoutRoot: checkout.path,
+      ).readiness().reason,
+      'native_runtime_missing',
+    );
+  });
+
+  test('a ready preparation verdict falls back to the disk fact', () {
+    final nativeRoot = Directory('${home.path}/native')
+      ..createSync(recursive: true);
+    File('${nativeRoot.path}/$sttPreparationLogFileName').writeAsStringSync(
+      '$sttPreparationStageKey=ready\n$sttPreparationResultKey=ready\n',
+    );
+
+    expect(
+      service(nativeRuntimeRoot: nativeRoot.path).readiness().reason,
+      'native_runtime_missing',
+      reason: 'a successful attempt must not report its own failure',
+    );
+  });
+
+  test('an in-flight attempt outranks a recorded verdict', () {
+    final nativeRoot = Directory('${home.path}/native')
+      ..createSync(recursive: true);
+    File('${nativeRoot.path}/$sttPreparationLogFileName').writeAsStringSync(
+      '$sttPreparationStageKey=acquire\n'
+      '$sttPreparationResultKey=failed\n'
+      '$sttPreparationFailureKey=prerequisite_missing\n',
+    );
+    // The marker is what readiness reads for an in-flight attempt; it lives at
+    // the root the loader probes, exactly where the tool writes it.
+    File('${workdir.path}/native/$sttPreparingMarkerName')
+        .writeAsStringSync('$pid');
+
+    expect(
+      service(nativeRuntimeRoot: nativeRoot.path).readiness().reason,
+      'native_runtime_preparing',
+    );
+  });
+
+  test('a packaged install failure outranks a preparation verdict', () async {
+    final nativeRoot = Directory('${home.path}/native')
+      ..createSync(recursive: true);
+    File('${nativeRoot.path}/$sttPreparationLogFileName').writeAsStringSync(
+      '$sttPreparationStageKey=acquire\n'
+      '$sttPreparationResultKey=failed\n'
+      '$sttPreparationFailureKey=prerequisite_missing\n',
+    );
+    await NativeRuntimeInstall.record(
+      nativeRoot,
+      NativeRuntimeInstall.checksumFailed,
+    );
+
+    expect(
+      service(nativeRuntimeRoot: nativeRoot.path).readiness().reason,
+      NativeRuntimeInstall.readinessReason,
+      reason: 'the more specific cause names the remedy prepareRuntime retries',
+    );
+  });
+
   test('an unknown marker value is ignored', () async {
     final nativeRoot = Directory('${home.path}/native')
       ..createSync(recursive: true);
@@ -183,9 +353,17 @@ void main() {
       runtimeInstaller: () async {
         attempts++;
         await gate.future;
-        File(
-          '${workdir.path}/native/${target.nativeDirectory}/${target.shimFileName}',
-        ).writeAsBytesSync(nativeBinaryFor(target.os, target.cpu));
+        final directory = Directory(
+          '${workdir.path}/native/${target.nativeDirectory}',
+        )..createSync(recursive: true);
+        // A runtime is the whole set: readiness refuses a lone shim.
+        for (final name in target.requiredLibraries) {
+          File('${directory.path}/$name').writeAsBytesSync(
+            name == target.shimFileName
+                ? nativeBinaryFor(target.os, target.cpu)
+                : const [0],
+          );
+        }
         await NativeRuntimeInstall.clear(nativeRoot);
       },
     );

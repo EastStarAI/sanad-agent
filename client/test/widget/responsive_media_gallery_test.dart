@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/responsive_media_gallery.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -314,8 +315,9 @@ void main() {
       // Tile 3 is error
       expect(find.byKey(const Key('view_image_error')), findsOneWidget);
       expect(find.byKey(const Key('view_image_error_message')), findsOneWidget);
-      // Tile 4 is unavailable
-      expect(find.byKey(const Key('view_image_unavailable')), findsOneWidget);
+      // Tile 4 states the permanent absence its descriptor declares
+      expect(find.byKey(const Key('view_image_no_longer_available')), findsOneWidget);
+      expect(find.text('Image no longer available'), findsOneWidget);
 
       // Complete the pending load
       pendingCompleter.complete(onePixelPng);
@@ -436,6 +438,8 @@ Widget _appWithHarness(
   required double width,
   required ViewImageMediaLoader loader,
 }) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: SizedBox(
       width: width,

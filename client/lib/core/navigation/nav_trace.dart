@@ -5,14 +5,18 @@ import 'conversation_destination.dart';
 /// Debug-only diagnostic surface for conversation back/forward navigation.
 ///
 /// Emits one `[NavTrace]` line per navigation decision so a live runtime can be
-/// filtered with `grep NavTrace`. Records go through the root logger, which the
-/// Client pins to [Level.INFO] only in debug builds and to [Level.OFF]
-/// otherwise, so this surface has no runtime flag and no release-build output.
+/// traced, but only when the tracing surface is explicitly enabled with
+/// `--dart-define=SANAD_NAV_TRACE=true`. Navigation decisions are targeted
+/// diagnostics rather than lifecycle events, so the default build must keep the
+/// console free of them: the guard below returns before the logger is touched.
 ///
 /// Only bounded fragments of a decision belong here: the destination kind, short
 /// id prefixes, and the route the decision produced. Never log credentials,
 /// tokens, message content, or a redirect value that carries them.
 final Logger _navTraceLogger = Logger('NavTrace');
+
+/// Opt-in switch for `[NavTrace]` output; off unless a developer asks for it.
+const bool navTraceEnabled = bool.fromEnvironment('SANAD_NAV_TRACE');
 
 /// Short, stable fragment of a device/session id for compact log lines.
 String shortId(String? id) {
@@ -42,4 +46,7 @@ String historyTrace({
   required List<ConversationDestination> forward,
 }) => 'back=${stackTrace(back)} current=${destTrace(current)} fwd=${stackTrace(forward)}';
 
-void navTrace(String event, String details) => _navTraceLogger.info('$event | $details');
+void navTrace(String event, String details) {
+  if (!navTraceEnabled) return;
+  _navTraceLogger.info('$event | $details');
+}

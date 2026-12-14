@@ -62,7 +62,8 @@ class SessionAnswerCommand extends SessionSubcommandBase {
       if (answerText == null) return 1;
     }
 
-    if (answerText == null || answerText.trim().isEmpty) {
+    final rawAnswer = answerText?.trim() ?? '';
+    if (rawAnswer.isEmpty) {
       stderrSink.writeln('Error: Answer cannot be empty.');
       stderrSink.writeln('Usage: $invocation');
       return 1;
@@ -70,10 +71,20 @@ class SessionAnswerCommand extends SessionSubcommandBase {
 
     try {
       return await withClient((client) async {
+        // Every CLI answer leaves here in the same `[{question, answer}]` shape
+        // the Client card emits, so a multi-question answer keeps each answer
+        // with its own question and the completed card renders the question
+        // sentence the user answered.
+        final answer = await clarificationAnswerPayload(
+          client: client,
+          sessionId: id,
+          requestId: reqId,
+          answerText: rawAnswer,
+        );
         final result = await client.respondAnswer(
           sessionId: id,
           requestId: reqId,
-          answer: answerText!.trim(),
+          answer: answer,
         );
 
         final payload = unwrapSessionPayload(result);

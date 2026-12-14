@@ -36,6 +36,7 @@ import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/agent_state_maintenance_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -159,6 +160,11 @@ void setupDI() {
   getIt.registerLazySingleton<AgentStateDatabase>(() => AgentStateDatabase());
   getIt.registerLazySingleton<AttachmentStore>(
     () => AttachmentStore(getIt<AgentStateDatabase>()),
+  );
+  // Durable conversation media for tool-result images. Bytes stay outside the
+  // model-facing history and outside every public projection.
+  getIt.registerLazySingleton<ToolResultMediaStore>(
+    () => ToolResultMediaStore(state: getIt<AgentStateDatabase>()),
   );
 
   // Persisted runtime state repository (post-Plan 30): durable mirror of

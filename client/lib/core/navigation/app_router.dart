@@ -247,7 +247,7 @@ class AppRouter {
     required String matchedLocation,
     GatewayConnectionStatus? gatewayStatus,
   }) {
-    _logger.info('NavTrace router.redirect | uri=${uri.path} matched=$matchedLocation');
+    navTrace('router.redirect', 'uri=${uri.path} matched=$matchedLocation');
     final currentUri = uri;
     final isLoggingIn = matchedLocation == AppRoutes.login;
     final isSplash = matchedLocation == AppRoutes.splash;

@@ -15,15 +15,16 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
-import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/infrastructure/socket/hosted_conversation_media.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/infrastructure/socket/event_router.dart';
 import 'package:sanad_client/infrastructure/local_gateway/local_gateway_credential_provider.dart';
 import 'package:sanad_client/infrastructure/local_gateway/local_gateway_uri_policy.dart';
 
 import '../../mocks/mock_socket_service.dart';
+import '../../mocks/relay_socket.dart';
 
 class _CountingCredentialProvider extends LocalGatewayCredentialProvider {
   var reads = 0;
@@ -33,58 +34,6 @@ class _CountingCredentialProvider extends LocalGatewayCredentialProvider {
     reads++;
     return const {LocalGatewayCredentialProvider.headerName: 'unused'};
   }
-}
-
-final class _RelaySocket implements socket_io.Socket {
-  final listeners = <String, List<Function>>{};
-  final emitted = <(String, dynamic)>[];
-  final _emitWaiters = <String, List<Completer<dynamic>>>{};
-
-  @override
-  Function() on(String event, Function fn) {
-    listeners.putIfAbsent(event, () => []).add(fn);
-    return () {};
-  }
-
-  @override
-  socket_io.Socket onAny(dynamic Function(String, dynamic) handler) => this;
-
-  @override
-  void emit(String event, [dynamic data]) {
-    emitted.add((event, data));
-    final waiters = _emitWaiters[event];
-    if (waiters != null && waiters.isNotEmpty) {
-      waiters.removeAt(0).complete(data);
-    }
-  }
-
-  Future<dynamic> nextEmit(String event) {
-    final completer = Completer<dynamic>();
-    _emitWaiters.putIfAbsent(event, () => []).add(completer);
-    return completer.future.timeout(const Duration(seconds: 2));
-  }
-
-  Future<void> receive(String event, dynamic data) async {
-    for (final listener in listeners[event] ?? const <Function>[]) {
-      final result = Function.apply(listener, [data]);
-      if (result is Future) await result;
-    }
-  }
-
-  @override
-  socket_io.Socket connect() {
-    scheduleMicrotask(() async {
-      await receive('connect', null);
-      await receive('auth_success', <String, dynamic>{});
-    });
-    return this;
-  }
-
-  @override
-  bool get connected => true;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 void main() {
@@ -119,11 +68,11 @@ void main() {
     expect(service.isConnected, isFalse);
   });
   group('hosted attachment and media relay', () {
-    late _RelaySocket socket;
+    late RelaySocket socket;
     late SanadSocketService service;
 
     setUp(() async {
-      socket = _RelaySocket();
+      socket = RelaySocket();
       service = SanadSocketService(
         url: 'https://gateway.invalid',
         hardwareId: 'client-hardware',
@@ -285,7 +234,16 @@ void main() {
 
       cancel();
 
-      await expectLater(fetched, throwsA(isA<StateError>()));
+      await expectLater(
+        fetched,
+        throwsA(
+          isA<HostedMediaFailure>().having(
+            (failure) => failure.kind,
+            'kind',
+            HostedMediaFailureKind.cancelled,
+          ),
+        ),
+      );
       expect(
         await cancelEmission,
         containsPair('route_id', fetch['route_id']),

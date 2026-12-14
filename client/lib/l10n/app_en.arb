@@ -90,6 +90,10 @@
   "renameConversation": "Rename conversation",
   "deleteConversation": "Delete conversation",
   "deleteConversationConfirm": "Are you sure you want to delete this conversation?",
+  "conversationDeleteFailed": "Could not delete the conversation. Try again.",
+  "@conversationDeleteFailed": {
+    "description": "Reported when a confirmed conversation deletion is refused by the Agent"
+  },
   "devices": "Devices",
   "addDevice": "Add Device",
   "connected": "Connected",
@@ -101,6 +105,30 @@
   "apiKey": "API key",
   "model": "Model",
   "attachFile": "Attach file",
+  "attachmentAdd": "Add attachments",
+  "@attachmentAdd": {
+    "description": "Semantics label and tooltip of the composer button that adds attachments."
+  },
+  "attachmentSourceTitle": "Add from",
+  "@attachmentSourceTitle": {
+    "description": "Sheet title that asks where a mobile attachment comes from."
+  },
+  "attachmentSourceCamera": "Camera",
+  "@attachmentSourceCamera": {
+    "description": "Mobile attachment source that captures a new photo with the system camera."
+  },
+  "attachmentSourceGallery": "Photo library",
+  "@attachmentSourceGallery": {
+    "description": "Mobile attachment source that picks existing photos from the system photo picker."
+  },
+  "attachmentSourceFiles": "Files",
+  "@attachmentSourceFiles": {
+    "description": "Mobile attachment source that keeps the system document browser."
+  },
+  "attachmentPickerFailed": "Could not open the selected source.",
+  "@attachmentPickerFailed": {
+    "description": "Composer feedback when a mobile camera or photo-library picker fails to open."
+  },
   "loading": "Loading…",
   "error": "Error",
   "unexpectedError": "Something went wrong. Please try again.",
@@ -719,6 +747,30 @@
   "@lightboxImageUnavailable": {
     "description": "Shown in the lightbox when the selected image's bytes could not be loaded."
   },
+  "mediaImageUnavailable": "Image unavailable",
+  "@mediaImageUnavailable": {
+    "description": "Generic sentence for a conversation image whose bytes could not be loaded for an unclassified reason."
+  },
+  "mediaImageNoLongerAvailable": "Image no longer available",
+  "@mediaImageNoLongerAvailable": {
+    "description": "Shown when the media descriptor or a definite 404 proves the image is gone; offers no action."
+  },
+  "mediaImageTemporaryFailure": "This image couldn't be loaded right now.",
+  "@mediaImageTemporaryFailure": {
+    "description": "Shown with a Retry action after a temporary image loading failure such as relay admission contention or a transport loss."
+  },
+  "mediaAttachmentUnavailable": "Attachment unavailable",
+  "@mediaAttachmentUnavailable": {
+    "description": "Generic sentence for an attached image whose bytes could not be loaded for an unclassified reason."
+  },
+  "mediaAttachmentNoLongerAvailable": "Attachment no longer available",
+  "@mediaAttachmentNoLongerAvailable": {
+    "description": "Shown when an attached image is known to be gone; offers no action."
+  },
+  "mediaAttachmentTemporaryFailure": "This attachment couldn't be loaded right now.",
+  "@mediaAttachmentTemporaryFailure": {
+    "description": "Shown with a Retry action after a temporary attachment image loading failure such as relay admission contention or a transport loss."
+  },
   "attachmentErrorUnsupported": "Attachments are not supported by this agent.",
   "@attachmentErrorUnsupported": {
     "description": "Composer feedback when the agent does not accept attachments."
@@ -835,6 +887,8 @@
   "dictationRuntimePreparing": "Preparing the dictation engine (download or build in progress)…",
   "dictationRuntimeMissing": "The dictation engine is not installed yet. The Sanad launcher prepares it automatically; use Set up now to retry.",
   "dictationRuntimeInstallFailed": "The dictation engine could not be installed with this Agent. The Agent itself is installed and running; use Set up now to retry the download.",
+  "dictationRuntimePrepareFailed": "The dictation engine could not be prepared. The attempt that just ran left its exact cause in the Agent's preparation log; use Set up now to retry.",
+  "dictationEngineLoadFailed": "The dictation engine is installed but could not be loaded. Re-install it with Set up now, then try again.",
   "dictationUnsupportedPlatform": "This platform is not supported yet.",
   "dictationNotReadyTooltip": "Dictation is not ready · press for details",
   "dictationPrepareNow": "Set up now",
@@ -1550,6 +1604,10 @@
   "providerUsageRetry": "Retry",
   "providerUsageReconnect": "Reconnect",
   "providerUsageUpdateApiKey": "Update API key",
+  "askUserQuestionLabel": "Question:",
+  "askUserAnswerLabel": "User Answer:",
+  "askUserNoAnswerProvided": "No answer provided.",
+  "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
   "providerUsageWindowMonthly": "Monthly",

@@ -704,7 +704,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
       return;
     }
     _olderHistoryRequestPending = true;
-    unawaited(widget.onLoadOlderHistory!());
+    unawaited(widget.onLoadOlderHistory!().whenComplete(() => _olderHistoryRequestPending = false));
   }
 
   void _requestNewerHistory() {
@@ -716,7 +716,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
       return;
     }
     _newerHistoryRequestPending = true;
-    unawaited(widget.onLoadNewerHistory!());
+    unawaited(widget.onLoadNewerHistory!().whenComplete(() => _newerHistoryRequestPending = false));
   }
 
   void _prefetchNearEdge(

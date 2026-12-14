@@ -246,6 +246,13 @@ class SessionHistoryPage {
   final bool hasNewer;
   final String? nextNewerCursor;
   final int historyRevision;
+
+  /// Durable rewrite-only generation of the displayed rows in this page.
+  ///
+  /// Read from the session row inside the same page read as [messages], so a
+  /// Client that records it alongside these rows can later prove whether the
+  /// rows it still holds were rewritten. It never moves on an append.
+  final int displayedHistoryGeneration;
   final int persistedBytes;
 
   /// The first active row of the same session after the page's newest row, or
@@ -260,6 +267,7 @@ class SessionHistoryPage {
     this.hasNewer = false,
     this.nextNewerCursor,
     required this.historyRevision,
+    this.displayedHistoryGeneration = 0,
     this.persistedBytes = 0,
     this.followingMessage,
   });
