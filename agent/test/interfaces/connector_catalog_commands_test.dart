@@ -115,10 +115,10 @@ void main() {
 
     expect(envelope['event'], CanonicalEventTypes.connectorCatalogList);
     expect(envelope['payload']['request_id'], 'catalog-1');
-    expect(envelope['payload']['catalog_size'], 4);
+    expect(envelope['payload']['catalog_size'], 5);
     expect(
       (envelope['payload']['entries'] as List).map((entry) => entry['id']),
-      ['azure-devops', 'deepwiki', 'googledrive', 'linear'],
+      ['azure-devops', 'deepwiki', 'gmail', 'googledrive', 'linear'],
     );
 
     final linear = entryNamed(envelope, 'linear');
@@ -198,6 +198,15 @@ void main() {
       'host': '127.0.0.1',
       'port': 27419,
       'uri': 'http://127.0.0.1:27419/callback',
+    });
+
+    final gmail = entryNamed(listed, 'gmail');
+    expect(gmail['authorization']['kind'], 'oauth_user_client');
+    expect(gmail['authorization']['requires_client_secret'], isTrue);
+    expect(gmail['authorization']['redirect'], {
+      'host': '127.0.0.1',
+      'port': 27420,
+      'uri': 'http://127.0.0.1:27420/callback',
     });
   });
 

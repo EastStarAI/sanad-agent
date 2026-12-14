@@ -222,16 +222,29 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
 tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
 
+**Seeded entries.** The shipped catalog contains five reviewed entries:
+
+| Entry | Category | Authorization | Endpoint / redirect |
+| --- | --- | --- | --- |
+| Azure DevOps (`azure-devops`) | developer_tools | user-supplied client | `https://mcp.dev.azure.com/`, `http://127.0.0.1:27418/callback` |
+| DeepWiki (`deepwiki`) | documentation | none | `https://mcp.deepwiki.com/mcp` |
+| Gmail (`gmail`) | mail_calendar | user-supplied client with secret, offline access | `https://gmailmcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27420/callback` |
+| Google Drive (`googledrive`) | documentation | user-supplied client with secret, offline access | `https://drivemcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27419/callback` |
+| Linear (`linear`) | project_management | dynamic registration | `https://mcp.linear.app/mcp` |
+
 **Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
-Microsoft Entra ID and Google Drive are the seeded examples — the steps are: open the provider's app
-registration, create a client for an AI agent, register the exact redirect address the card shows
-(`http://127.0.0.1:27418/callback` for Azure DevOps, `http://127.0.0.1:27419/callback` for Google
-Drive, one fixed port per provider so two sign-ins never contend for one listener), keep the sign-in
-browser on the machine that runs the daemon, then paste the application (client) ID. A provider that
-issues a client secret accepts it as a daemon mutation argument: an entry that declares
-`requires_client_secret` collects it after the ID, masked, and the value goes straight to the Agent
-vault behind an `mcp-secret://` reference. It is never rendered back, never written to a connector
-document, a snapshot, an export, an advanced-editor document, a log line, or a failure message.
+Microsoft Entra ID, Google Drive, and Gmail are the seeded examples — the steps are: open the
+provider's app registration, create a client for an AI agent, register the exact redirect address the
+card shows (`http://127.0.0.1:27418/callback` for Azure DevOps,
+`http://127.0.0.1:27419/callback` for Google Drive,
+`http://127.0.0.1:27420/callback` for Gmail, one fixed port per provider so two sign-ins never
+contend for one listener), keep the sign-in browser on the machine that runs the daemon, then paste
+the application (client) ID. Gmail asks for only the `gmail.readonly` and `gmail.send` scopes those
+two checks need. A provider that issues a client secret accepts it as a daemon mutation argument: an
+entry that declares `requires_client_secret` collects it after the ID, masked, and the value goes
+straight to the Agent vault behind an `mcp-secret://` reference. It is never rendered back, never
+written to a connector document, a snapshot, an export, an advanced-editor document, a log line, or
+a failure message.
 
 ## Connector directory (Client)
 
