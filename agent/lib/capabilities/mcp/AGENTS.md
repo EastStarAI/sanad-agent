@@ -16,7 +16,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 ## Runtime Manager
 - Own discovery and execution for enabled stdio, SSE, and streamable-HTTP servers.
 - Start STDIO servers only through `StrictStdioClientTransport` (`includeParentEnvironment: false`) with the allowlisted environment; never use `StdioClientTransport.create`, which merges the daemon environment.
-- Every managed connection speaks the `initialize` handshake: clients are built with `mcp_client`'s `ProtocolEra.legacy`, so no `server/discover` probe precedes it and connect latency stays what it was. A transport is created per attempt (`connectWithRetry` takes a factory and closes the transport of a failed attempt); never hand a retry loop one pre-built transport.
+- Every managed connection speaks the `initialize` handshake: clients are built with `mcp_client`'s `ProtocolEra.legacy`, so no `server/discover` probe precedes it and connect latency stays what it was. A transport is created per attempt (`connectWithRetry` takes a factory and closes the transport of a failed attempt); never hand a retry loop one pre-built transport. Tool-output validation stays off (`validateToolOutput`) because a managed call delivers only the text `content` of a result, and a call it rejected would be retried and re-executed.
 - Maintain persistent managed sessions rather than spawning and closing a server for each turn.
 - Cache tool specifications by a fast fingerprint of merged effective configuration.
 - Invalidate cache and rebuild connections when effective configuration changes.

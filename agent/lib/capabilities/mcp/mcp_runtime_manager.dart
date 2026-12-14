@@ -365,14 +365,7 @@ class McpRuntimeManager {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
   }) async {
-    // The 2.x handshake is preserved on purpose: the 3.x `server/discover` era
-    // probe would send a request before `initialize` and wait for an answer
-    // (up to 5s here) on every connection, including servers that only answer
-    // after `initialize`. Adopting the probe is a separate, observable change.
-    final clientConfig = McpClient.simpleConfig(
-      name: 'Sanad Agent',
-      version: '1.0.0',
-    ).copyWith(era: ProtocolEra.legacy);
+    final clientConfig = managedClientConfig();
 
     _lastConnectedTransport = null;
     if (config.transport == McpTransportType.stdio) {
@@ -388,6 +381,7 @@ class McpRuntimeManager {
         );
         final result = await Results.catchingAsync(() async {
           final client = McpClient.createClient(clientConfig);
+          applyManagedClientPolicy(client);
           await client.connectWithRetry(
             () => StrictStdioClientTransport.start(
               command: config.command!,
@@ -438,11 +432,14 @@ class McpRuntimeManager {
           config: clientConfig,
           transportConfig: transportConfig,
         ).timeout(const Duration(seconds: 20));
-        final connection = result.fold<dynamic>((client) => client, (error) {
+        final connection = result.fold<Client?>((client) => client, (error) {
           lastError = error.toString();
           return null;
         });
         if (connection != null) {
+          // Applied after connect: the policy is read at call time, and
+          // `createAndConnect` owns client construction.
+          applyManagedClientPolicy(connection);
           _lastConnectedTransport = candidate;
           return (client: connection, error: null);
         }
@@ -453,6 +450,29 @@ class McpRuntimeManager {
       }
     }
     return (client: null, error: lastError ?? 'MCP connection failed.');
+  }
+
+  /// The one client configuration every managed connection is built from.
+  ///
+  /// The 2.x handshake is preserved on purpose: the 3.x `server/discover` era
+  /// probe sends a request before `initialize` and waits for an answer (up to
+  /// 5s here) on every connection, including servers that only answer after
+  /// `initialize`. Adopting the probe is a separate, observable change; it is
+  /// also the seam a 2026-07-28 stateless connector would need.
+  static McpClientConfig managedClientConfig() => McpClient.simpleConfig(
+    name: 'Sanad Agent',
+    version: '1.0.0',
+  ).copyWith(era: ProtocolEra.legacy);
+
+  /// Client behavior that the constructor configuration does not carry.
+  ///
+  /// 3.x validates a tool's `structuredContent` against its `outputSchema` and
+  /// fails the call when they disagree. A Sanad tool call reads only the text
+  /// `content` of the result, so the check protects no consumer while turning
+  /// a working server into a failed call — which the execution retry then runs
+  /// a second time. It stays off until a Sanad path reads `structuredContent`.
+  static void applyManagedClientPolicy(Client client) {
+    client.validateToolOutput = false;
   }
 
   Future<void> disconnectClient(dynamic client) async {
