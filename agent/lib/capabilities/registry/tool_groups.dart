@@ -61,8 +61,9 @@ class ToolGroups {
   /// This is the only hand-written list in the group surface, and it exists for
   /// one purpose: the size of a group in a device that has not assembled a turn
   /// yet. Enforcement never reads it — it classifies the live [LocalToolSpec] —
-  /// and `tool_group_test.dart` asserts every entry still matches the category
-  /// its tool declares, so this list cannot drift from the tools.
+  /// and `tool_group_policy_test.dart` asserts every entry's category belongs
+  /// to a core group and every group has at least one entry, so a reported
+  /// count is never taken from a family that belongs to no group.
   static const Map<String, String> declaredCoreTools = <String, String>{
     'file_read': 'workspace_io',
     'file_write': 'workspace_io',
