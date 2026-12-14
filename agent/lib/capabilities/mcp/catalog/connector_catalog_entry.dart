@@ -149,6 +149,7 @@ class ConnectorCatalogEntry {
     this.redirectPort,
     this.requiresClientSecret = false,
     this.resourceIndicator = false,
+    this.offlineAccess = false,
     this.postConnect,
   });
 
@@ -218,6 +219,16 @@ class ConnectorCatalogEntry {
   /// publishes no advertisement, so no runtime heuristic has to guess.
   final bool resourceIndicator;
 
+  /// Whether this entry asks for an authorization the daemon can renew without
+  /// a browser.
+  ///
+  /// The default is off, so a connector that does not declare it sends exactly
+  /// the authorization request it sent before. It is a capability, never a
+  /// provider list: an entry whose provider issues a refresh token only for an
+  /// offline grant declares it here, and the daemon adds the offline marker to
+  /// that one authorization request.
+  final bool offlineAccess;
+
   /// Advisory text shown after the connector is connected.
   final String? postConnect;
 
@@ -253,6 +264,7 @@ class ConnectorCatalogEntry {
     'redirect',
     'requires_client_secret',
     'resource_indicator',
+    'offline_access',
   };
   static const Set<String> _redirectKeys = <String>{'host', 'port'};
   static const Set<String> _toolsKeys = <String>{'include', 'exclude'};
@@ -436,6 +448,7 @@ class ConnectorCatalogEntry {
       redirectPort: authorization.redirect?.port,
       requiresClientSecret: authorization.requiresClientSecret,
       resourceIndicator: authorization.resourceIndicator,
+      offlineAccess: authorization.offlineAccess,
       postConnect: postConnect,
     );
   }
@@ -572,6 +585,7 @@ class ConnectorCatalogEntry {
     McpOAuthRedirect? redirect,
     bool requiresClientSecret,
     bool resourceIndicator,
+    bool offlineAccess,
   })
   _parseAuthorization(Object? raw) {
     if (raw is! Map) {
@@ -610,6 +624,11 @@ class ConnectorCatalogEntry {
       resourceIndicator: _flag(
         json,
         'resource_indicator',
+        scope: 'authorization',
+      ),
+      offlineAccess: _flag(
+        json,
+        'offline_access',
         scope: 'authorization',
       ),
     );

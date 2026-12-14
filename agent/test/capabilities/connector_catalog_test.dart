@@ -382,6 +382,34 @@ void main() {
       );
     });
 
+    test('accepts the offline capability as a boolean', () {
+      final offline = ConnectorCatalogEntry.parse(
+        _entry()..['authorization'] = {
+          'kind': 'oauth_dynamic_registration',
+          'offline_access': true,
+        },
+      );
+      expect(offline.offlineAccess, isTrue);
+      expect(
+        ConnectorCatalogEntry.parse(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+          },
+        ).offlineAccess,
+        isFalse,
+        reason: 'the default is off so no provider sees a new parameter',
+      );
+      expect(
+        _rejectionCode(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'offline_access': 'offline',
+          },
+        ),
+        'invalid_authorization',
+      );
+    });
+
     test('rejects an https-only remote transport and a malformed id', () {
       expect(
         _rejectionCode(_entry()..['id'] = 'Example MCP'),
@@ -532,6 +560,18 @@ void main() {
         drive.resourceIndicator,
         isFalse,
         reason: 'Google publishes no resource identifier to bind a token to',
+      );
+      // Google issues a refresh token only for an offline grant, so this one
+      // entry asks for one instead of forcing an hourly re-consent.
+      expect(
+        drive.offlineAccess,
+        isTrue,
+        reason: 'the entry declares the capability, not a provider list',
+      );
+      expect(
+        linear.offlineAccess,
+        isFalse,
+        reason: 'an entry that declares nothing keeps its old request',
       );
       // Its own fixed loopback port, distinct from the other pinned provider,
       // so two sign-ins never contend for one listener.
