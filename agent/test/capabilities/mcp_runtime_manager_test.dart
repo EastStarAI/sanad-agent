@@ -14,6 +14,7 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
   int connectCallCount = 0;
   int disconnectCallCount = 0;
   List<McpServerConfig> mockServers = [];
+  List<Tool>? mockTools;
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -27,7 +28,7 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
     Map<String, String>? resolvedEnvironment,
   }) async {
     connectCallCount++;
-    return (client: FakeMcpClient(config), error: null);
+    return (client: FakeMcpClient(config, tools: mockTools), error: null);
   }
 
   @override
@@ -40,13 +41,16 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class FakeMcpClient {
-  FakeMcpClient(this.config);
+  FakeMcpClient(this.config, {this.tools});
   final McpServerConfig config;
+  final List<Tool>? tools;
   bool isDisconnected = false;
 
   Future<List<Tool>> listTools() async {
+    final override = tools;
+    if (override != null) return override;
     return [
-      const Tool(
+      Tool(
         name: 'hello',
         description: 'Mock Hello',
         inputSchema: {'type': 'object'},
@@ -230,6 +234,45 @@ void main() {
         );
 
         expect(environment, {'PATH': r'C:\server\bin'});
+      },
+    );
+
+    test('a managed connection keeps the 2.x handshake and call semantics', () {
+      final config = McpRuntimeManager.managedClientConfig();
+      // 3.x defaults to `auto`, which probes with `server/discover` before the
+      // `initialize` handshake; the pin is what keeps the 2.x sequence.
+      expect(config.era, ProtocolEra.legacy);
+      final client = McpClient.createClient(config);
+      // 3.x validates `structuredContent` by default while a Sanad call reads
+      // only the text content, so the managed policy turns the check off.
+      expect(client.validateToolOutput, isTrue);
+      McpRuntimeManager.applyManagedClientPolicy(client);
+      expect(client.validateToolOutput, isFalse);
+    });
+
+    test(
+      'a tool the server leaves undescribed is catalogued with an empty description',
+      () async {
+        manager.mockServers = [
+          McpServerConfig(
+            name: 'bare-server',
+            enabled: true,
+            command: 'node',
+            authType: McpAuthType.none,
+            transport: McpTransportType.stdio,
+          ),
+        ];
+        // 3.x makes `description` optional on the wire; the catalog field and
+        // the inspection payload stay a string, so an absent one is empty.
+        manager.mockTools = [
+          Tool(name: 'bare', inputSchema: const {'type': 'object'}),
+        ];
+
+        final specs = await manager.listToolSpecs(workspacePath: 'workspace-d');
+
+        expect(specs, hasLength(1));
+        expect(specs.single.name, equals('mcp__bare-server__bare'));
+        expect(specs.single.description, isEmpty);
       },
     );
 
