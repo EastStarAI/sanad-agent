@@ -1,10 +1,22 @@
 ---
 title: "Task 546a — Workspace Settings Storage Moves Under the Agent Home"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/546"
-status: planned
+status: completed
 reference_grounding: "required"
 evidence_id: "E546"
+delivery: "[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552)"
 ---
+
+## Completion — 2026-12-14
+
+Delivered on `plan/546-capabilities-connectors` in
+[PR 552](https://github.com/EastStarAI/sanad-agent/pull/552), together with the rest of Plan 546,
+after independent review of this package. Analyzer and test evidence for the package is recorded
+in that review and in the pull-request checks on the branch; no number is restated here. The gate
+and acceptance checklists below are the authored scope record rather than a remaining-work list.
+
+Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
+environment and no `graphify-out/` graph exists in this worktree.
 
 ## Goal
 
@@ -66,5 +78,7 @@ one-time migration from the previous location.
 - [ ] `fvm dart analyze` clean in `agent/`.
 - [ ] Focused suites for the settings store and the policy store pass, including new cases.
 - [ ] Documentation and the local contract updated in the same change.
-- [ ] `graphify update .` run after the change.
-- [ ] Merged independently to main.
+- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
+      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
+- [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).
+      Merged on `plan/546-capabilities-connectors`, not independently to `main`.

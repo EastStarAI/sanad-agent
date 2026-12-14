@@ -1,11 +1,16 @@
+---
+title: "Workspace Tool Groups"
+description: "Derived core and connector tool groups, the versioned workspace-scoped disabled set under the Agent Home, catalog and executor enforcement, the tools.groups and tools.set_group protocol, and the single computer-use control."
+---
+
 # Workspace Tool Groups
 
 Tool groups are the product surface that lets a user switch a whole family of tools
 off without editing configuration. This page owns the storage, the classification, the
 enforcement, the protocol, and the surface ownership of that feature.
 
-Task 546f introduced it; `docs/plans/546-capabilities-connectors.md` owns the plan
-context and `docs/plans/tasks/546f-core-tool-groups-and-computer-use.md` the gate
+Task 546f introduced it; `docs/plans/done/546-capabilities-connectors.md` owns the plan
+context and `docs/plans/tasks/done/546f-core-tool-groups-and-computer-use.md` the gate
 record.
 
 ## Why groups, not tool lists
