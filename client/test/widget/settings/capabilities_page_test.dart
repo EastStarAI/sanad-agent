@@ -6,6 +6,7 @@ import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
+import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
@@ -153,6 +154,13 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_connectors')));
       await _pumpFrames(tester);
+      // The Connectors tab opens on the catalog directory; the manual flows are
+      // its secondary custom-server section.
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(find.byKey(const Key('add-mcp-server')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('connectors_section_custom')));
+      await _pumpFrames(tester);
       expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
       expect(find.text('demo-server'), findsWidgets);
 
@@ -168,7 +176,7 @@ void main() {
     testWidgets('opens on the tab a removed destination owned', (tester) async {
       await _pumpPage(tester, initialTab: CapabilityTab.connectors);
 
-      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
       expect(find.text('release-notes'), findsNothing);
     });
 
@@ -236,7 +244,7 @@ void main() {
 
       // One writable control per setting: the group detail forwards to the tab
       // that owns connector enablement instead of toggling it.
-      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
     });
   });
 
@@ -551,6 +559,12 @@ class _StubMcpClient extends McpRuntimeClient {
     listServersCalls++;
     return _snapshot();
   }
+
+  @override
+  Future<ConnectorCatalogSnapshot> listConnectorCatalog({
+    DeviceConfig? device,
+    String? workspaceId,
+  }) async => ConnectorCatalogSnapshot.empty;
 
   @override
   Future<McpServerInspection> inspectServer({

@@ -73,10 +73,17 @@ enum ConnectorAuthorizationKind {
 }
 
 /// The closed set of catalog categories a connector may declare.
+///
+/// A category names what a connector contributes, never how it is transported
+/// or which vendor ships it. The Client groups the directory by user outcome on
+/// top of this vocabulary, so the set covers mail and calendars, files and docs,
+/// chat, work tracking, code, and data instead of enumerating products.
 enum ConnectorCategory {
-  developerTools('developer_tools'),
-  projectManagement('project_management'),
+  mailCalendar('mail_calendar'),
   documentation('documentation'),
+  chat('chat'),
+  projectManagement('project_management'),
+  developerTools('developer_tools'),
   observability('observability'),
   data('data');
 

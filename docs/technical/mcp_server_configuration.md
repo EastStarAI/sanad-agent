@@ -52,7 +52,10 @@ Every document is validated again when the daemon loads it, because approval is 
 signature. The entry fields are exactly:
 
 - `schema_version` — the entry schema version, currently `1`,
-- `id`, `name`, `description`, `category` — identity and the closed category set,
+- `id`, `name`, `description`, `category` — identity and the closed category set
+  (`mail_calendar`, `documentation`, `chat`, `project_management`, `developer_tools`,
+  `observability`, `data`); a category names what a connector contributes, never its transport or
+  vendor, and the Client folds it into a user-outcome group,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
 - `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?}`,
 - `scopes` — required scopes as non-secret metadata,
@@ -96,6 +99,52 @@ Two protocol commands expose that:
 
 Both join the managed cloud admission set, so a cloud-origin connect passes the same reviewed save
 preview ticket as `save_mcp_server`.
+
+## Connector directory (Client)
+
+The Connectors tab of the capabilities page is the product surface over those two commands. It is a
+directory first and a configuration screen second, and it owns no connector truth of its own:
+
+- **Grouping by outcome.** Rows are grouped as mail and calendar, files and docs, chat, work
+  tracking, code, and data, in that fixed order, derived from the entry `category`. `observability`
+  folds into code, and a category a Client build does not recognize folds into data instead of
+  disappearing, so a newer catalog stays reachable in an older Client.
+- **Search and state.** One search field filters by name, id, and description. Each card states the
+  connection state the daemon reported (`not_connected`, `connected`, `disabled`,
+  `authorization_required`); the Client never infers a state from a local cache.
+- **Connect.** Connecting sends `connect_connector` for the entry's id. A no-auth entry is connected
+  by that command. An OAuth entry returns the started flow; the Client opens the daemon-provided
+  authorization URL in the browser, polls the opaque flow id with a bounded wait, and completes
+  through `complete_mcp_oauth` with the daemon-provided configuration, so an approval started in the
+  browser lands back in the running Client and the card refreshes without a manual reload. A failed
+  or refused start writes nothing and keeps the previous configuration, and Retry reuses the same
+  entry id, so a retry updates one configuration instead of creating a second one. A
+  `oauth_user_client` entry asks for the public application ID only; no secret is requested,
+  rendered, or kept by this surface.
+- **Tool panel.** Expanding a connected entry lists the tools the server actually reports, each with
+  a plain-language label beside its real name, its declared description, one switch, and an
+  access hint. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a
+  connector keeps receiving tools it gains later. Enabling a tool the stored selection excludes
+  pins an explicit `include` list of exactly the tools the user then sees enabled, because an
+  include pattern can never be widened by a narrower exclude.
+- **Access hint.** The daemon catalog carries no per-tool classification and the MCP client model
+  drops tool annotations, so the panel derives a read/write hint from the tool name's leading verb
+  and treats every unrecognized verb as a write. The hint is presentation only: it never decides
+  whether a tool may run, and execution policy stays with the daemon.
+- **Bounded failure.** An unreachable server shows one localized failure line with Retry and keeps
+  the previously listed tools and their enable state; the switches stay disabled until a read
+  succeeds again, so an unverifiable server cannot change what the user believes is enabled. Daemon
+  error text is mapped to localized copy and never rendered verbatim.
+- **Icons resolve locally.** A connector mark is a bundled glyph keyed by entry id, then a declared
+  icon name from a fixed allowlist, then the entry's first letter. No favicon or remote image is
+  ever requested for a connector, because an endpoint can name a private host.
+- **Custom servers stay available.** The tab's secondary Custom servers section renders the existing
+  management screen unchanged (add, edit, import with preview, one-server Advanced JSON) and hides
+  entries the catalog owns. One connector therefore has exactly one writable card, in the directory.
+
+Cloud and local management keep sharing one command client with an explicit target device: the
+directory sends `list_connector_catalog` and `connect_connector` through the same
+`DeviceCommandClient` the rest of connector management uses.
 
 ## Tool selection
 
