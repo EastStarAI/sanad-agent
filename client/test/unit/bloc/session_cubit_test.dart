@@ -3396,6 +3396,8 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? comment,
     String? answer,
     Map<String, String>? secretValues,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
   }) async {
     _pendingSuspendedRequest = allow ? null : _pendingSuspendedRequest;
     _pendingSuspendedController.add(_pendingSuspendedRequest);

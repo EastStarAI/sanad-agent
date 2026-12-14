@@ -59,20 +59,34 @@ class LocalRuntimeCatalog {
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
-       _mcpRuntimeManager = mcpRuntimeManager ?? McpRuntimeManager(),
        _permissionManager = permissionManager ?? PermissionManager(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
        _pathResolver = pathResolver ?? const WorkspacePathResolver(),
        _admittedAttachmentPathsResolver =
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
-       _userSecrets = userSecrets;
+       _userSecrets = userSecrets {
+    _mcpRuntimeManager =
+        mcpRuntimeManager ??
+        McpRuntimeManager(
+          elicitationPresenter:
+              ({
+                required String sessionId,
+                required Map<String, dynamic> payload,
+                required Duration? timeout,
+              }) => _platformRuntimeBridge.requestElicitationPermission(
+                sessionId: sessionId,
+                payload: payload,
+                timeout: timeout,
+              ),
+        );
+  }
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final WorkspacePathResolver _pathResolver;
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
-  final McpRuntimeManager _mcpRuntimeManager;
+  late final McpRuntimeManager _mcpRuntimeManager;
   final PermissionManager _permissionManager;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
@@ -238,6 +252,7 @@ class LocalRuntimeCatalog {
               spec.name,
               args,
               workspacePath: workspacePath,
+              context: toolContext,
             );
           },
         ),

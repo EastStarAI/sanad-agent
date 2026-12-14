@@ -22,6 +22,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - Invalidate cache and rebuild connections when effective configuration changes.
 - Recover dropped connections through managed reconnect and bounded retry without duplicating tool execution.
 - Runtime teardown closes every managed MCP connection and every internally owned OAuth callback/client resource.
+- Server-initiated MCP `elicitation/create` is form mode only and fail-closed: advertise the client form capability only when a presenter is installed, parse bounded primitive fields, reject non-form/unsupported/oversized requests, bind the request to the active serialized call's session and workspace context, mask secret-looking fields, accept only schema-valid values (a zero-field confirmation accepts empty content; a form with fields is never accepted empty), strip display-spoofing control/bidi/Unicode-tag characters before rendering, and decline on timeout or any validation failure. Log only bounded reason/error codes, never request or answer values, and never automatically retry a tool call that exchanged an elicitation.
 
 ## Tool Catalog
 - Namespace MCP tools to avoid collision with built-ins and other servers.

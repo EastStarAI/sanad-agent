@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -151,6 +152,17 @@ class CliPlatform extends BasePlatform {
           'request_id': payload['request_id'],
           'allowed': false,
           'decision': 'deny',
+        };
+      }
+
+      if (toolName == McpElicitation.toolName) {
+        print(
+          '\nThe connector requested confirmation, which this terminal cannot '
+          'render; declining.',
+        );
+        return {
+          'request_id': payload['request_id'],
+          'elicitation_action': McpElicitation.actionDecline,
         };
       }
 
