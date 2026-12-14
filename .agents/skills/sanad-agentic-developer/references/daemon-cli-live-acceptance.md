@@ -39,8 +39,8 @@ Verified options (`agent/lib/cli/runner/commands/run_command.dart`):
 - `--brief-file`, `-b`: Path to a non-empty file containing task prompt instructions. Mutually exclusive with inline prompt arguments; exits `2` if missing or empty.
 - `--execution-root`: Working directory execution context for tool calls executed by the agent.
 - `--session`, `-s`: Target session UUID to attach or resume.
-- `--provider`: Provider override (e.g., `"OpenCode Go"`, `"openai"`), resolved by `ModelProviderResolver`.
-- `--model`, `-m`: Model identifier override (e.g., `deepseek-v4.1-flash`).
+- `--provider`: Provider override (e.g., `"<provider>"`), resolved by `ModelProviderResolver`.
+- `--model`, `-m`: Model identifier override (e.g., `<model>`).
 - `--home`: Custom Sanad Home path targeting the isolated Test Home. Ensure shell tildes are expanded (e.g., `"$HOME/.sanad-test"`).
 - `--gateway-url`: Discovered WebSocket gateway URL (e.g., `ws://127.0.0.1:<port>/ws`). When omitted, auto-discovered from `--home`.
 - `--out-dir`, `-o`: Directory where `result.json` and `events.jsonl` are written by `RunArtifactStore`.
@@ -99,7 +99,7 @@ fvm dart run agent/bin/sanad_agent.dart run \
   --brief-file "${case_dir}/phase1_seed.txt" \
   --execution-root "$PWD" \
   --session "${session_id}" \
-  --provider "OpenCode Go" --model deepseek-v4.1-flash \
+  --provider "<provider>" --model <model> \
   --home "${test_home}" \
   --gateway-url "${gateway_url}" \
   --out-dir "${case_dir}/phase1-out" \
@@ -132,7 +132,7 @@ fvm dart run agent/bin/sanad_agent.dart run \
   --brief-file "${case_dir}/phase3_continue.txt" \
   --execution-root "$PWD" \
   --session "${session_id}" \
-  --provider "OpenCode Go" --model deepseek-v4.1-flash \
+  --provider "<provider>" --model <model> \
   --home "${test_home}" \
   --gateway-url "${gateway_url}" \
   --out-dir "${case_dir}/phase3-out" \

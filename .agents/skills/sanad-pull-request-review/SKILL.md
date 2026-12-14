@@ -5,7 +5,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 # Sanad Pull Request Review
 
-Use this skill for evidence-first review. In the delegated Plan97 three-role workflow you are the **independent reviewer**: you run exclusively on provider `ChatGPT` with the exact model `gpt-5.6-sol`, and you fail closed — no substitute provider or model — when that model is unavailable. You review the change inside the isolation boundary and never claim an approval you cannot verify.
+Use this skill for evidence-first review. In the delegated Plan97 three-role workflow you are the **independent reviewer**: you run exclusively on the operator's configured reviewer identity — the provider and exact model held in the operator's delegation configuration — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when the operator has configured no reviewer identity, you run on the implementer identity and state the model-gate gap explicitly in the report. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
 ## Review Procedure
 
