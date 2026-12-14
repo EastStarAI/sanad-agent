@@ -283,4 +283,10 @@ Notes:
 - The daemon needed no change: `get_sessions` without `workspace_id` already returns a device-wide recency list.
 - `flutter pub get` and `flutter gen-l10n` ran in this worktree; generated localization files are git-ignored.
 - Open finding: the live UI gate (G4) is intentionally not executed yet; delivery stays `in_progress` until it produces evidence.
+- The four absences the implementer declared are judged: an offline device's cached row is represented
+  by reachability (grey dot, `Offline`, inert tap), not by a current state, and that is documented;
+  "no snapshot" and `idle` deliberately render nothing; a withdrawn request cannot be mistaken for a
+  permission because `SessionAttentionVisualState.userQuestionOrPermission` is produced only while a
+  request is pending (`session_attention_state.dart`); and the dense identity is the same widget with
+  smaller `iconSize`/`dotSize`, not a second composition.
 - Consequence of the short fallback: a user who opens the window with the chord and then holds `Ctrl` without pressing any key for `900 ms` is dismissed without navigating. That is the intended bound for a grabbed chord; a pointer-opened window is not armed at all.

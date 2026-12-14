@@ -118,6 +118,14 @@ lists cannot drift; the sidebar keeps its historical keys
 the row, so neither surface decides which state to show and the window and the
 sidebar list always agree for the same session.
 
+Two absences are deliberate. A conversation whose device is offline may still
+carry the Client's last attention snapshot — nothing newer can arrive — so the
+row states reachability instead: the grey dot, the `Offline` label and an inert
+tap target make the staleness unambiguous, and the cached rows are exactly what
+the window exists to reach. A session with no attention snapshot and one whose
+snapshot reports `normal` both render nothing, because the slot claims attention
+only when the Agent reports some and never invents an unknown state.
+
 **Workspace labels.** A workspace identity is never shown to a user. A session's `workspace_name` can
 arrive carrying the opaque id of a workspace the Agent knows only by key, and a
 Client-side workspace is synthesized for sessions whose workspace is not
