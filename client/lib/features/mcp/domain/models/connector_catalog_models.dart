@@ -216,6 +216,8 @@ class ConnectorCatalogEntrySummary {
     this.scopes = const <String>[],
     this.grantedScopes = const <String>[],
     this.redirect,
+    this.requiresClientSecret = false,
+    this.clientSecretConfigured = false,
     this.installedScope,
     this.declaredIcon,
   });
@@ -252,6 +254,20 @@ class ConnectorCatalogEntrySummary {
   /// The exact redirect this provider accepts, when it matches exactly.
   final ConnectorRedirect? redirect;
 
+  /// Whether the entry declares that the user must also supply the client
+  /// secret the provider issued.
+  ///
+  /// The catalog carries the requirement only; a value a user types goes to the
+  /// Agent vault over the connect command and never returns to this surface.
+  final bool requiresClientSecret;
+
+  /// Whether this Agent already holds the secret the entry requires.
+  ///
+  /// A presence fact only: the value stays in the Agent vault. It exists because
+  /// revoking a connector deletes its client secret while keeping its client ID,
+  /// so an installed entry can still need the secret again.
+  final bool clientSecretConfigured;
+
   /// The scope a matching configuration was found in, when one exists.
   final String? installedScope;
 
@@ -265,6 +281,17 @@ class ConnectorCatalogEntrySummary {
       ConnectorOutcomeGroup.fromCategory(category);
 
   bool get needsClientId => authorization.needsUserSuppliedClient;
+
+  /// Whether connecting must also collect a client secret.
+  ///
+  /// Only a user-supplied client can carry one: a dynamic registration issues
+  /// its own credentials, and a no-auth entry has no client at all. A secret the
+  /// Agent already holds is never asked for again, so reauthorizing asks for
+  /// nothing while a revocation — which deletes the secret — asks once more.
+  bool get needsClientSecret =>
+      authorization.needsUserSuppliedClient &&
+      requiresClientSecret &&
+      !clientSecretConfigured;
 
   /// The scopes this surface shows and whether the provider confirmed them.
   ///
@@ -318,6 +345,10 @@ class ConnectorCatalogEntrySummary {
       redirect: authorization is Map
           ? ConnectorRedirect.fromJson(authorization['redirect'])
           : null,
+      requiresClientSecret:
+          authorization is Map &&
+          authorization['requires_client_secret'] == true,
+      clientSecretConfigured: json['client_secret_configured'] == true,
       installedScope: json['installed_scope']?.toString(),
       declaredIcon: json['icon']?.toString(),
     );

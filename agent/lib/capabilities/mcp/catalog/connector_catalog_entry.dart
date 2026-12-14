@@ -147,6 +147,9 @@ class ConnectorCatalogEntry {
     this.setupNote,
     this.redirectHost,
     this.redirectPort,
+    this.requiresClientSecret = false,
+    this.resourceIndicator = false,
+    this.offlineAccess = false,
     this.postConnect,
   });
 
@@ -199,6 +202,33 @@ class ConnectorCatalogEntry {
       ? null
       : McpOAuthRedirect(host: redirectHost!, port: redirectPort);
 
+  /// Whether the user must also supply the client secret the provider issued.
+  ///
+  /// This is a requirement, never a value: the secret a user types goes to the
+  /// Agent vault, and the configuration keeps only its opaque reference. A
+  /// provider with no dynamic registration and no public-client mode (Google's
+  /// hosted MCP endpoints are one) rejects a token exchange without it, so the
+  /// catalog must be able to say so before the surface asks for anything.
+  final bool requiresClientSecret;
+
+  /// Whether this entry asks for RFC 8707 resource indicators even when the
+  /// authorization server does not advertise them.
+  ///
+  /// The default is off, because a strict provider rejects an unknown token
+  /// parameter. It exists for a reviewed provider that needs the indicator but
+  /// publishes no advertisement, so no runtime heuristic has to guess.
+  final bool resourceIndicator;
+
+  /// Whether this entry asks for an authorization the daemon can renew without
+  /// a browser.
+  ///
+  /// The default is off, so a connector that does not declare it sends exactly
+  /// the authorization request it sent before. It is a capability, never a
+  /// provider list: an entry whose provider issues a refresh token only for an
+  /// offline grant declares it here, and the daemon adds the offline marker to
+  /// that one authorization request.
+  final bool offlineAccess;
+
   /// Advisory text shown after the connector is connected.
   final String? postConnect;
 
@@ -232,6 +262,9 @@ class ConnectorCatalogEntry {
     'kind',
     'setup_note',
     'redirect',
+    'requires_client_secret',
+    'resource_indicator',
+    'offline_access',
   };
   static const Set<String> _redirectKeys = <String>{'host', 'port'};
   static const Set<String> _toolsKeys = <String>{'include', 'exclude'};
@@ -372,6 +405,14 @@ class ConnectorCatalogEntry {
 
     final transport = _parseTransport(json['transport']);
     final authorization = _parseAuthorization(json['authorization']);
+    if (authorization.requiresClientSecret &&
+        authorization.kind != ConnectorAuthorizationKind.userSuppliedClient) {
+      throw const ConnectorCatalogRejection(
+        'invalid_authorization',
+        'Only a connector that needs a user-supplied client can require a '
+        'client secret.',
+      );
+    }
     final scopes = _parseScopes(json['scopes']);
     final defaultToolSelection = _parseTools(json['tools']);
 
@@ -405,6 +446,9 @@ class ConnectorCatalogEntry {
       setupNote: authorization.setupNote,
       redirectHost: authorization.redirect?.host,
       redirectPort: authorization.redirect?.port,
+      requiresClientSecret: authorization.requiresClientSecret,
+      resourceIndicator: authorization.resourceIndicator,
+      offlineAccess: authorization.offlineAccess,
       postConnect: postConnect,
     );
   }
@@ -448,6 +492,9 @@ class ConnectorCatalogEntry {
     'authorization': {
       'kind': authorization.wireName,
       if (setupNote != null) 'setup_note': setupNote,
+      // The requirement travels, the value never does: the surface needs to
+      // know whether to ask for a secret, and nothing here can carry one.
+      if (requiresClientSecret) 'requires_client_secret': true,
       // A provider with an exact-match requirement states the one address it
       // will accept, so the surface can show the exact value before sign-in
       // instead of after a failed attempt.
@@ -536,6 +583,9 @@ class ConnectorCatalogEntry {
     ConnectorAuthorizationKind kind,
     String? setupNote,
     McpOAuthRedirect? redirect,
+    bool requiresClientSecret,
+    bool resourceIndicator,
+    bool offlineAccess,
   })
   _parseAuthorization(Object? raw) {
     if (raw is! Map) {
@@ -566,7 +616,43 @@ class ConnectorCatalogEntry {
         maxLength: _maxAdvisoryLength,
       ),
       redirect: redirect,
+      requiresClientSecret: _flag(
+        json,
+        'requires_client_secret',
+        scope: 'authorization',
+      ),
+      resourceIndicator: _flag(
+        json,
+        'resource_indicator',
+        scope: 'authorization',
+      ),
+      offlineAccess: _flag(
+        json,
+        'offline_access',
+        scope: 'authorization',
+      ),
     );
+  }
+
+  /// An optional boolean declaration.
+  ///
+  /// A requirement is a flag, never a value: a document that supplies anything
+  /// other than a boolean is rejected instead of being read as "truthy", so a
+  /// pasted credential can never be accepted as a requirement.
+  static bool _flag(
+    Map<String, Object?> json,
+    String key, {
+    required String scope,
+  }) {
+    final value = json[key];
+    if (value == null) return false;
+    if (value is! bool) {
+      throw ConnectorCatalogRejection(
+        'invalid_authorization',
+        'A catalog entry $scope field "$key" must be a boolean.',
+      );
+    }
+    return value;
   }
 
   /// The exact loopback redirect a provider with an exact-match requirement

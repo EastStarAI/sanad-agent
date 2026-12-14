@@ -401,6 +401,8 @@ class WorkspaceMcpCoordinator {
     String? clientSecret,
     List<String> scopes = const <String>[],
     McpOAuthRedirect? redirect,
+    bool resourceIndicator = false,
+    bool offlineAccess = false,
   }) async {
     final config = McpServerConfig.fromJson({
       'name': serverName,
@@ -413,6 +415,8 @@ class WorkspaceMcpCoordinator {
       clientSecret: clientSecret ?? oauth['client_secret'],
       scopes: scopes,
       redirect: redirect,
+      resourceIndicator: resourceIndicator,
+      offlineAccess: offlineAccess,
     );
   }
 
@@ -440,6 +444,11 @@ class WorkspaceMcpCoordinator {
       // is always written, because an empty list means the provider reported
       // none and must replace a previous grant instead of inheriting it.
       'grantedScopes': grant.scopes,
+      // The RFC 8707 decision travels with the grant, so a refresh repeats the
+      // same choice instead of introducing a token parameter the provider never
+      // accepted. It is non-secret: it says whether an indicator was sent, not
+      // what it was.
+      'resourceIndicatorsSupported': grant.resourceIndicatorsSupported,
       if (grant.expiresIn != null)
         'tokenExpiry': DateTime.now()
             .add(Duration(seconds: grant.expiresIn!))

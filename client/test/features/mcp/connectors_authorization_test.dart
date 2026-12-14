@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 import 'package:toastification/toastification.dart';
 
@@ -15,6 +18,7 @@ import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
 
@@ -26,8 +30,32 @@ void main() {
   late DeviceConnectionCoordinator coordinator;
   late _StubMcpClient client;
   late DeviceConfig device;
+  late String? copiedText;
+  late List<String> logLines;
+  late List<String> errors;
+  late List<String> notices;
+  StreamSubscription<LogRecord>? logRecords;
+  Level originalLevel = Level.INFO;
 
   setUp(() async {
+    copiedText = null;
+    logLines = <String>[];
+    errors = <String>[];
+    notices = <String>[];
+    originalLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    logRecords = Logger.root.onRecord.listen(
+      (record) => logLines.add(record.message),
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text']?.toString();
+          }
+          return null;
+        });
+    ToastUtils.debugOnShowError = errors.add;
+    ToastUtils.debugOnShowInfo = notices.add;
     await getIt.reset();
     getIt.registerSingleton<WorkspaceToolRuntimeContext>(
       WorkspaceToolRuntimeContext(),
@@ -55,6 +83,12 @@ void main() {
 
   tearDown(() async {
     await getIt.reset();
+    await logRecords?.cancel();
+    Logger.root.level = originalLevel;
+    ToastUtils.debugOnShowError = null;
+    ToastUtils.debugOnShowInfo = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/url_launcher'),
@@ -65,7 +99,11 @@ void main() {
     localSocket.dispose();
   });
 
-  Future<void> pumpTab(WidgetTester tester, {Size size = const Size(1100, 1600)}) async {
+  Future<void> pumpTab(
+    WidgetTester tester, {
+    Size size = const Size(1100, 1600),
+    Future<bool> Function(Uri url)? launcher,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -77,7 +115,12 @@ void main() {
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
-            home: Scaffold(body: ConnectorsTabScreen(device: device)),
+            home: Scaffold(
+              body: ConnectorsTabScreen(
+                device: device,
+                authorizationLauncher: launcher,
+              ),
+            ),
           ),
         ),
       ),
@@ -433,6 +476,277 @@ void main() {
       expect(find.text('Could not open the sign-in redirect.'), findsNothing);
     });
   });
+  group('a host without a browser handler', () {
+    // A distinctive address: the flow's own state token is what must never
+    // reach a log, a toast, or a snapshot.
+    const authUrl =
+        'https://login.example/authorize?client_id=app-1&state=SECRET-STATE';
+
+    ConnectorConnectResult authorizationRequired(String entryId) =>
+        ConnectorConnectResult(
+          entryId: entryId,
+          connectionState: ConnectorConnectionState.authorizationRequired,
+          authorization: ConnectorAuthorizationKind.dynamicRegistration,
+          config: const {'name': 'linear'},
+          oauth: const {
+            'flow_id': 'flow-1',
+            'status': 'authorization_required',
+            'authorization_url': authUrl,
+          },
+        );
+
+    Future<void> connectLinear(
+      WidgetTester tester, {
+      required Future<bool> Function(Uri url) launcher,
+    }) async {
+      client.catalog = _catalog([
+        _entry(
+          id: 'linear',
+          state: 'not_connected',
+          authorization: const {'kind': 'oauth_dynamic_registration'},
+        ),
+      ]);
+      client.onConnect = authorizationRequired;
+      await pumpTab(tester, launcher: launcher);
+      await tester.tap(find.byKey(const Key('connectors_connect_linear')));
+      await _pumpFrames(tester);
+    }
+
+    testWidgets('shows the address and keeps the flow instead of aborting', (
+      tester,
+    ) async {
+      await connectLinear(tester, launcher: (_) async => false);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('connectors_auth_url_value')), findsOneWidget);
+      expect(find.text(authUrl), findsOneWidget);
+      // Nothing failed and nothing was cancelled: the daemon flow is still
+      // pending for its own timeout.
+      expect(find.text(l10n.connectorsConnectFailed), findsNothing);
+      expect(errors, isEmpty);
+      expect(client.cancelledFlows, isEmpty);
+      expect(
+        find.byKey(const Key('connectors_authorizing_linear')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a launcher that throws is the same fact as one that answers '
+        'false', (tester) async {
+      await connectLinear(
+        tester,
+        launcher: (_) async => throw StateError('no handler'),
+      );
+
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsOneWidget,
+      );
+      expect(client.cancelledFlows, isEmpty);
+    });
+
+    testWidgets('copy puts the exact address on the clipboard', (tester) async {
+      await connectLinear(tester, launcher: (_) async => false);
+
+      await tester.tap(find.byKey(const Key('connectors_auth_url_copy')));
+      await _pumpFrames(tester);
+
+      expect(copiedText, authUrl);
+      expect(find.byKey(const ValueKey('copied')), findsOneWidget);
+      // Let the copy confirmation expire before the tree is disposed.
+      await tester.pump(const Duration(seconds: 8));
+    });
+
+    testWidgets('checks the same flow again instead of starting a second '
+        'authorization', (tester) async {
+      var checks = 0;
+      client.onStatus = () {
+        checks++;
+        return McpOAuthFlow.fromJson({
+          'flow_id': 'flow-1',
+          'status': checks == 1 ? 'pending' : 'approved',
+        });
+      };
+      client.onComplete = () {
+        client.catalog = _catalog([
+          _entry(
+            id: 'linear',
+            state: 'connected',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+        ]);
+        client.serverSnapshot = _serverSnapshot('linear');
+      };
+
+      await connectLinear(tester, launcher: (_) async => false);
+
+      await tester.tap(find.byKey(const Key('connectors_auth_url_check')));
+      await _pumpFrames(tester);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.connectorsAuthUrlWaiting), findsOneWidget);
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsOneWidget,
+        reason: 'a pending flow keeps the address on screen',
+      );
+      // Checking is not a second authorization.
+      expect(client.connectCalls, hasLength(1));
+
+      await tester.tap(find.byKey(const Key('connectors_auth_url_check')));
+      await _pumpFrames(tester);
+
+      expect(client.completeCalls.single.flowId, 'flow-1');
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_state_linear')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsStateConnected,
+      );
+    });
+
+    testWidgets('returning to the app re-checks the pending flow', (
+      tester,
+    ) async {
+      client.onStatus = () => McpOAuthFlow.fromJson({
+        'flow_id': 'flow-1',
+        'status': 'approved',
+      });
+      client.onComplete = () {};
+
+      await connectLinear(tester, launcher: (_) async => false);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pumpFrames(tester);
+
+      expect(client.completeCalls.single.flowId, 'flow-1');
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsNothing,
+      );
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a failed check leaves the address on screen', (tester) async {
+      client.onStatus = () => throw _commandError('command_failed', 'refused');
+
+      await connectLinear(tester, launcher: (_) async => false);
+      await tester.tap(find.byKey(const Key('connectors_auth_url_check')));
+      await _pumpFrames(tester);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(find.text(l10n.connectorsAuthUrlCheckFailed), findsOneWidget);
+      expect(find.text(authUrl), findsOneWidget);
+      expect(client.cancelledFlows, isEmpty);
+    });
+
+    testWidgets('cancelling the prompt cancels the daemon flow', (tester) async {
+      await connectLinear(tester, launcher: (_) async => false);
+
+      await tester.tap(find.byKey(const Key('connectors_auth_url_cancel')));
+      await _pumpFrames(tester);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(client.cancelledFlows, ['flow-1']);
+      expect(client.completeCalls, isEmpty);
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsNothing,
+      );
+      // No orphaned spinner and no failure sentence: the user ended the flow.
+      expect(
+        find.byKey(const Key('connectors_authorizing_linear')),
+        findsNothing,
+      );
+      expect(find.text(l10n.connectorsConnectFailed), findsNothing);
+      // The address is gone with the prompt.
+      expect(find.text(authUrl), findsNothing);
+    });
+
+    testWidgets('the address never reaches a log, a toast, or the surface', (
+      tester,
+    ) async {
+      // Prove the capture itself works before trusting a negative result.
+      Logger('auth.url.probe').info('log-capture-live');
+
+      await connectLinear(tester, launcher: (_) async => false);
+      await tester.tap(find.byKey(const Key('connectors_auth_url_copy')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('connectors_auth_url_check')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('connectors_auth_url_cancel')));
+      await _pumpFrames(tester);
+      await tester.pump(const Duration(seconds: 8));
+
+      expect(logLines, contains('log-capture-live'));
+      final leaks = [...logLines, ...errors, ...notices]
+          .where((line) => line.contains('SECRET-STATE'))
+          .toList(growable: false);
+      expect(leaks, isEmpty, reason: 'no log, toast, or message carries it');
+      expect(find.textContaining('SECRET-STATE'), findsNothing);
+    });
+  });
+
+  group('a host with a browser handler', () {
+    testWidgets('launches the address and shows no prompt', (tester) async {
+      final launched = <Uri>[];
+      client.catalog = _catalog([
+        _entry(
+          id: 'linear',
+          state: 'not_connected',
+          authorization: const {'kind': 'oauth_dynamic_registration'},
+        ),
+      ]);
+      client.onConnect = (entryId) => ConnectorConnectResult(
+        entryId: entryId,
+        connectionState: ConnectorConnectionState.authorizationRequired,
+        authorization: ConnectorAuthorizationKind.dynamicRegistration,
+        config: const {'name': 'linear'},
+        oauth: const {
+          'flow_id': 'flow-1',
+          'status': 'authorization_required',
+          'authorization_url': 'https://linear.example/authorize',
+        },
+      );
+      client.onStatus = () => McpOAuthFlow.fromJson({
+        'flow_id': 'flow-1',
+        'status': 'approved',
+      });
+      client.onComplete = () {};
+
+      await pumpTab(
+        tester,
+        launcher: (url) async {
+          launched.add(url);
+          return true;
+        },
+      );
+      await tester.tap(find.byKey(const Key('connectors_connect_linear')));
+      await _pumpFrames(tester);
+
+      expect(launched.single.toString(), 'https://linear.example/authorize');
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.pump(const Duration(seconds: 2));
+      await _pumpFrames(tester);
+
+      expect(client.completeCalls.single.flowId, 'flow-1');
+      expect(client.cancelledFlows, isEmpty);
+      await tester.pump(const Duration(seconds: 6));
+    });
+  });
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {
@@ -516,6 +830,7 @@ class _StubMcpClient extends McpRuntimeClient {
   final List<({String flowId, ConnectorToolSelection? toolSelection})>
   completeCalls = [];
   final List<String> revokedEntries = [];
+  final List<String> cancelledFlows = [];
 
   ConnectorConnectResult Function(String entryId)? onConnect;
   McpOAuthFlow Function()? onStatus;
@@ -578,6 +893,18 @@ class _StubMcpClient extends McpRuntimeClient {
     final handler = onStatus;
     if (handler == null) throw StateError('unexpected status poll');
     return handler();
+  }
+
+  @override
+  Future<McpOAuthFlow> cancelOAuth({
+    DeviceConfig? device,
+    required String flowId,
+  }) async {
+    cancelledFlows.add(flowId);
+    return McpOAuthFlow.fromJson({
+      'flow_id': flowId,
+      'status': 'cancelled',
+    });
   }
 
   @override

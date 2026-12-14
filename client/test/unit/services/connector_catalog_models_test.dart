@@ -108,6 +108,67 @@ void main() {
       expect(slack.needsClientId, isTrue);
       expect(slack.setupNote, 'Create an app.');
       expect(slack.connectionState.isInstalled, isFalse);
+      expect(
+        slack.needsClientSecret,
+        isFalse,
+        reason: 'this entry declares no secret requirement',
+      );
+    });
+
+    test('a declared secret requirement reaches the client as a requirement', () {
+      final drive = ConnectorCatalogEntrySummary.fromJson({
+        'id': 'googledrive',
+        'name': 'Google Drive',
+        'description': 'Create and read files.',
+        'category': 'documentation',
+        'connection_state': 'not_connected',
+        'authorization': {
+          'kind': 'oauth_user_client',
+          'setup_note': 'Create an app and paste both values.',
+          'requires_client_secret': true,
+        },
+      });
+
+      expect(drive.needsClientId, isTrue);
+      expect(drive.needsClientSecret, isTrue);
+      // The projection is a requirement only: nothing on this object can hold
+      // a value a user typed.
+      expect(drive.requiresClientSecret, isTrue);
+
+      // A secret the Agent already holds is never asked for again, and a
+      // revocation — which deletes it and keeps the client ID — asks once more.
+      final stored = ConnectorCatalogEntrySummary.fromJson({
+        'id': 'googledrive',
+        'name': 'Google Drive',
+        'category': 'documentation',
+        'connection_state': 'authorization_required',
+        'authorization': {
+          'kind': 'oauth_user_client',
+          'requires_client_secret': true,
+        },
+        'client_secret_configured': true,
+      });
+      expect(stored.requiresClientSecret, isTrue);
+      expect(stored.connectionState.isInstalled, isTrue);
+      expect(
+        stored.needsClientSecret,
+        isFalse,
+        reason: 'the Agent holds the secret, so only the client ID is stored',
+      );
+
+      final dynamicEntry = ConnectorCatalogEntrySummary.fromJson({
+        'id': 'linear',
+        'category': 'project_management',
+        'authorization': {
+          'kind': 'oauth_dynamic_registration',
+          'requires_client_secret': true,
+        },
+      });
+      expect(
+        dynamicEntry.needsClientSecret,
+        isFalse,
+        reason: 'a dynamically registered client owns its own credentials',
+      );
     });
 
     test('tool selection applies exclude over include, glob-aware', () {

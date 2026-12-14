@@ -20,6 +20,10 @@ class ConnectorCommandErrorCodes {
   /// provider.
   static const clientInvalid = 'connector_client_invalid';
 
+  /// The entry requires the client secret the provider issued with the client
+  /// ID, and neither a supplied nor a stored one exists.
+  static const clientSecretRequired = 'connector_client_secret_required';
+
   /// No client is stored or supplied and the provider advertises no dynamic
   /// registration.
   static const registrationUnavailable = 'connector_registration_unavailable';
@@ -284,12 +288,27 @@ class WorkspaceConnectorCoordinator {
     // Validation happens here, before any network call: an identity the
     // provider could never accept is refused without contacting it, and the
     // rejected value never appears in the failure.
-    final effectiveClientId = storedClientId.isNotEmpty
-        ? storedClientId
-        : McpOAuthClientResolution.validateClientId(suppliedClientId);
-    final effectiveClientSecret = clientSecret?.isNotEmpty == true
-        ? McpOAuthClientResolution.validateClientSecret(clientSecret)
-        : _storedClientSecret(existing);
+    final suppliedClientSecret = clientSecret ?? '';
+    final storedClientSecret = _storedClientSecret(existing);
+    final identity = _validatedClientIdentity(
+      storedClientId: storedClientId,
+      suppliedClientId: suppliedClientId,
+      suppliedClientSecret: suppliedClientSecret,
+      storedClientSecret: storedClientSecret,
+    );
+    // A provider with no dynamic registration and no public-client mode (Google
+    // is one) rejects the token exchange without the secret that was issued
+    // beside the client ID, so an entry that declares the requirement is
+    // refused here instead of after the user has already signed in.
+    if (entry.requiresClientSecret && identity.clientSecret == null) {
+      throw ConnectorCommandException(
+        ConnectorCommandErrorCodes.clientSecretRequired,
+        'Connector "${entry.id}" needs the client secret that was issued with '
+        'its client ID.',
+      );
+    }
+    final effectiveClientId = identity.clientId;
+    final effectiveClientSecret = identity.clientSecret;
 
     // A stored client belongs in the configuration, not in the supplied-client
     // channel: the resolver reads the configured identity from there, so this
@@ -328,6 +347,8 @@ class WorkspaceConnectorCoordinator {
         clientSecret: effectiveClientSecret,
         scopes: entry.scopes,
         redirect: entry.oauthRedirect,
+        resourceIndicator: entry.resourceIndicator,
+        offlineAccess: entry.offlineAccess,
       );
     } on McpOAuthException catch (error) {
       throw ConnectorCommandException(
@@ -434,6 +455,36 @@ class WorkspaceConnectorCoordinator {
     ).resolveOAuthClientSecret(config);
   }
 
+  /// The client identity a flow would use, validated before any network call.
+  ///
+  /// A typed OAuth rejection becomes the connector failure a surface already
+  /// maps to localized copy, and the rejected value is never repeated: a user
+  /// can paste a secret into the identity field.
+  ({String? clientId, String? clientSecret}) _validatedClientIdentity({
+    required String storedClientId,
+    required String suppliedClientId,
+    required String suppliedClientSecret,
+    required String? storedClientSecret,
+  }) {
+    try {
+      return (
+        clientId: storedClientId.isNotEmpty
+            ? storedClientId
+            : McpOAuthClientResolution.validateClientId(suppliedClientId),
+        clientSecret: suppliedClientSecret.isNotEmpty
+            ? McpOAuthClientResolution.validateClientSecret(
+                suppliedClientSecret,
+              )
+            : storedClientSecret,
+      );
+    } on McpOAuthException catch (error) {
+      throw ConnectorCommandException(
+        connectorErrorCodeFor(error.code),
+        error.message,
+      );
+    }
+  }
+
   Map<String, dynamic> _catalogRow(
     ConnectorCatalogEntry entry,
     Map<String, _InstalledConnector> installed,
@@ -453,6 +504,12 @@ class WorkspaceConnectorCoordinator {
       // requested set and label it as such.
       if (match?.config.oauthGrantedScopes.isNotEmpty == true)
         'granted_scopes': match!.config.oauthGrantedScopes,
+      // Whether this Agent already holds the secret the entry requires. It is a
+      // presence fact, never a secret or a reference: revocation deletes the
+      // secret while keeping the client ID, so this is what tells the surface to
+      // ask again instead of sending a connect the daemon must refuse.
+      if (entry.requiresClientSecret)
+        'client_secret_configured': _storedClientSecret(match?.config) != null,
       'tool_selection': selection.toJson(),
       'tool_selection_source': _selectionSource(
         userSelection: match?.config.toolSelection,

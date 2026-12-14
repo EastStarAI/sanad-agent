@@ -57,11 +57,26 @@ signature. The entry fields are exactly:
   `observability`, `data`); a category names what a connector contributes, never its transport or
   vendor, and the Client folds it into a user-outcome group,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
-- `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?}`,
+- `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
+  redirect?, requires_client_secret?, resource_indicator?, offline_access?}`,
 - `scopes` — required scopes as non-secret metadata,
 - `tools` — the optional default tool selection (`include`/`exclude` patterns),
 - `post_connect` — advisory text shown after connecting,
 - `source` — the `https` documentation URL the endpoint claim came from.
+
+`authorization.requires_client_secret` is a **requirement, never a value**: a boolean that says the
+user must also supply the secret the provider issued beside the client ID, because the provider has no
+dynamic registration and no public-client mode. Only an `oauth_user_client` entry may declare it, a
+non-boolean is rejected as `invalid_authorization`, and the row projects `requires_client_secret: true`
+so the surface can ask. The projection also carries `client_secret_configured`: a presence fact, never a
+value or a reference, because revoking a connector deletes its client secret while keeping its client
+ID, and the surface must know to ask again rather than send a connect the daemon will refuse.
+`authorization.resource_indicator` is the matching opt-in for RFC 8707 resource
+indicators: a reviewed entry that needs the indicator may declare it when its authorization server
+publishes no advertisement of its own. `authorization.offline_access` is the third flag: a reviewed
+entry whose provider issues a refresh token only for an offline grant declares it, the daemon adds
+`access_type=offline` to that entry's authorization request alone, and a non-boolean is rejected the
+same way.
 
 What a catalog entry may never contain, and what validation rejects:
 
@@ -117,9 +132,55 @@ Three authorization paths exist, and their order is fixed:
 
 If none applies the connect fails with `connector_registration_unavailable`; it never falls back to an
 anonymous flow or to a committed shared secret. `connector_client_required` answers a
-`oauth_user_client` entry that has neither a stored client nor a supplied one, and
-`connector_client_invalid` answers a value that cannot be a client identity. A rejected value is never
-repeated in the failure, because a user can paste a secret into that field.
+`oauth_user_client` entry that has neither a stored client nor a supplied one,
+`connector_client_secret_required` answers an entry that declares
+`requires_client_secret` while neither a supplied nor a stored secret exists, and
+`connector_client_invalid` answers a value that cannot be a client identity. Both identity checks run
+before any network call, and a rejected value is never repeated in the failure, because a user can
+paste a secret into either field.
+
+**Discovery.** The daemon reads OAuth metadata in one fixed, provider-neutral order. It requests
+the RFC 9728 protected-resource document at the path-suffixed well-known location of the exact MCP
+endpoint first (`https://drivemcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1` for
+Google Drive, whose hosted endpoint publishes nothing at the root), then the root location of the
+same host as a fallback for a server that serves one document for every resource, and only when
+neither answers does it send one bounded unauthenticated `initialize` to the endpoint and follow the
+`resource_metadata` URL a 401 `WWW-Authenticate` challenge advertises. That fallback is the only path a
+provider that publishes nothing at either well-known location can use; Linear, the seeded example,
+publishes its path-suffixed document and also advertises that same document in its challenge, so both
+routes read one document there while the challenge route stays the general case. The authorization-server
+document is then requested from the first `authorization_servers` entry with the RFC 8414 well-known
+suffix inserted at the host, and from the resource host root when the protected-resource document names
+no server. A protected-resource document whose `resource` names another identifier is refused rather than
+used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
+hostname; a provider is reachable when it publishes a document, not because it was named in code.
+
+**Offline access.** A provider that issues a refresh token only for an offline grant declares the
+`authorization.offline_access` capability in its catalog entry, and the daemon adds
+`access_type=offline` to that entry's authorization request. The capability is an entry declaration,
+never a provider list in code: an entry that does not declare it sends exactly the request it sent
+before, and RFC 6749 requires an authorization server to ignore a request parameter it does not
+recognize. The refresh token that comes back is stored in the Agent vault behind
+`oauth.refreshTokenRef`, and the runtime manager renews with it when the recorded expiry has passed,
+writing the rotated pair back so the next connection presents the new access token.
+
+A reconnect is a new authorization request, not a refresh, and a provider that already has the app's
+consent may answer it without a refresh token. That case keeps the token already stored: the completion
+mutation writes only the credentials the provider returned, so an absent `refresh_token` never clears
+the reference the connector already had. A reconnect that has no stored refresh token to fall back on
+(sign-in after a revocation, or a connector that never received one) ends with an access token and no
+renewal, which is exactly the repeated-sign-in case Google documents, and Google's own remedy for it is
+`prompt=consent` on that one request; the daemon does not send `prompt=consent` today, so a first
+consent that returns no refresh token is reported to the user as a connected connector with no renewal
+rather than silently repaired.
+
+**Resource indicators.** The daemon sends the RFC 8707 `resource` parameter only when the authorization
+server advertises the resource model — its metadata publishes a `resource` identifier, or it declares
+`resource_indicators_supported: true` — or when the entry sets `authorization.resource_indicator: true`.
+One decision is made at discovery and reused for the authorization request and the token exchange, and
+the result is stored as non-secret `oauth.resourceIndicatorsSupported` so a refresh repeats the same
+choice. A provider that advertises nothing is never handed an unknown token parameter; a provider that
+advertises the resource model keeps the audience binding.
 
 **Pinned redirects.** A provider that matches its redirect exactly declares the one address it accepts
 in its catalog entry, as `authorization.redirect: {host, port}`. Only the loopback literal of the
@@ -149,7 +210,10 @@ every OAuth credential the connector held from the Agent vault, detaches the ref
 configuration, clears the recorded scopes and token expiry, and drops the connector's live session and
 cached tools so they leave the model-facing catalog on the same change. The connector configuration
 stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry
-reads `authorization_required` and the user signs in again instead of recreating it. The command
+reads `authorization_required` and the user signs in again instead of recreating it. The client secret
+is deleted with the other credentials while the client ID stays, so an entry that declares
+`requires_client_secret` reports `client_secret_configured: false` and its next connect asks for the
+secret again; a connect that supplies none is refused as `connector_client_secret_required`. The command
 accepts `global` or `workspace` scope like `connect_connector`, passes the same reviewed cloud
 admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
 
@@ -157,12 +221,15 @@ A save that does not mention daemon-owned OAuth metadata keeps what the daemon r
 tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
 
 **Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
-Microsoft Entra ID is the seeded example — the steps are: open the provider's app registration, create
-a public client, register the exact redirect address the card shows (for example
-`http://127.0.0.1:27418/callback`), keep the sign-in browser on the machine that runs the daemon, then
-paste the application (client) ID into the connector. A provider that issues a client secret accepts it
-as a daemon mutation argument; the connector surface collects the public application ID only and never
-renders, holds, or asks for a secret.
+Microsoft Entra ID and Google Drive are the seeded examples — the steps are: open the provider's app
+registration, create a client for an AI agent, register the exact redirect address the card shows
+(`http://127.0.0.1:27418/callback` for Azure DevOps, `http://127.0.0.1:27419/callback` for Google
+Drive, one fixed port per provider so two sign-ins never contend for one listener), keep the sign-in
+browser on the machine that runs the daemon, then paste the application (client) ID. A provider that
+issues a client secret accepts it as a daemon mutation argument: an entry that declares
+`requires_client_secret` collects it after the ID, masked, and the value goes straight to the Agent
+vault behind an `mcp-secret://` reference. It is never rendered back, never written to a connector
+document, a snapshot, an export, an advanced-editor document, a log line, or a failure message.
 
 ## Connector directory (Client)
 
@@ -197,8 +264,22 @@ directory first and a configuration screen second, and it owns no connector trut
   allowed before consent instead of widening to every tool the server offers. A failed
   or refused start writes nothing and keeps the previous configuration, and Retry reuses the same
   entry id, so a retry updates one configuration instead of creating a second one. A
-  `oauth_user_client` entry asks for the public application ID only; no secret is requested,
-  rendered, or kept by this surface.
+  `oauth_user_client` entry asks for the public application ID; an entry that also declares
+  `requires_client_secret` asks for the secret after the ID, in a masked field, and cancelling either
+  prompt sends no command, so no partial connector state and no half-collected identity exist. The
+  secret prompt is driven by the entry requirement and by `client_secret_configured`, never by the
+  connection state: a revocation deletes the secret and keeps the client ID, so the next connect asks
+  for the secret again and the daemon reuses the stored client ID it retained.
+- **No browser handler.** Opening the address can fail: no installed handler answers it, the platform
+  launcher returns false, or it throws. The Client never aborts in that case, because a host without
+  an `https` handler would otherwise be unable to connect anything. It keeps the pending daemon flow
+  for its own timeout and shows the address in one prompt that offers a copy action, **Check again**
+  — which re-reads the same flow id instead of sending a second `connect_connector` — and **Cancel
+  sign-in**, which sends `cancel_mcp_oauth` so no pending flow outlives the prompt. Returning to the
+  app re-reads the flow too, so an approval completed in an external browser resolves back into the
+  running Client exactly as the polling path does. The address is shown on that surface only: it is
+  never logged, never stored in a snapshot or entry state, and never placed in a failure message. A
+  host that does have a handler keeps the unchanged launch-and-poll behaviour and sees no prompt.
 - **Tool panel.** Expanding a connected entry lists the tools the server actually reports, each with
   a plain-language label beside its real name, its declared description, one switch, and an
   access hint. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a
