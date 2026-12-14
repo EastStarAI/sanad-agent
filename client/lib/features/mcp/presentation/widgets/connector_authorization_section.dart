@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -100,8 +101,8 @@ class ConnectorRedirectNote extends StatelessWidget {
           const SizedBox(height: 4),
           SelectableText(
             redirect.uri,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
+            style: AppTypography.mono(
+              textStyle: theme.textTheme.bodySmall,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
