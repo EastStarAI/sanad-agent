@@ -326,6 +326,37 @@ void main() {
       expect(groupsClient.writeCalls, 8);
       expect(groupsClient.writtenValues.skip(4).every((value) => value == true), isTrue);
     });
+
+    testWidgets('a bulk action never overlaps a write or a single toggle', (tester) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+      groupsClient.writeDelay = const Duration(milliseconds: 30);
+
+      // Mount one group's switch, so the single-toggle path is reachable.
+      await tester.tap(find.byKey(const Key('capabilities_tool_group_core:shell')));
+      await _pumpFrames(tester);
+      final switchFinder = find.byKey(
+        const Key('capabilities_tool_group_switch_core:shell'),
+      );
+      expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNotNull);
+
+      await tester.tap(find.byKey(const Key('capabilities_tool_groups_disable_all')));
+      await tester.pump(const Duration(milliseconds: 5));
+
+      // While the bulk write runs, the single-toggle path is closed.
+      expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNull);
+
+      await _pumpFrames(tester);
+
+      expect(groupsClient.writeCalls, 4);
+      // Every write waited for the previous one: the queue is the only writer, so
+      // a bulk action cannot race the single-toggle path over one document.
+      expect(groupsClient.maxConcurrentWrites, 1);
+      expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNotNull);
+    });
   });
 
   group('computer use', () {
@@ -561,6 +592,13 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   final List<bool> writtenValues = [];
   bool failWrites = false;
 
+  /// How many writes are unanswered right now, and the worst overlap seen.
+  ///
+  /// Each write is a read-modify-write of one workspace document, so more than
+  /// one in flight means two decisions can lose each other.
+  int inFlightWrites = 0;
+  int maxConcurrentWrites = 0;
+
   /// Delay applied before a write settles, so a test can observe the value the
   /// surface shows while the Agent has not answered yet.
   Duration writeDelay = Duration.zero;
@@ -609,22 +647,30 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     String? workspaceId,
   }) async {
     writeCalls++;
+    inFlightWrites++;
+    if (inFlightWrites > maxConcurrentWrites) {
+      maxConcurrentWrites = inFlightWrites;
+    }
     lastWrittenGroupId = groupId;
     lastWorkspaceId = workspaceId;
     writtenGroupIds.add(groupId);
     writtenValues.add(enabled);
-    if (writeDelay > Duration.zero) {
-      await Future<void>.delayed(writeDelay);
+    try {
+      if (writeDelay > Duration.zero) {
+        await Future<void>.delayed(writeDelay);
+      }
+      if (failWrites) {
+        throw DeviceCommandException(
+          'The tool group setting could not be saved.',
+          code: 'write_failed',
+          command: 'tools.set_group',
+        );
+      }
+      _enabled[groupId] = enabled;
+      return _projection();
+    } finally {
+      inFlightWrites--;
     }
-    if (failWrites) {
-      throw DeviceCommandException(
-        'The tool group setting could not be saved.',
-        code: 'write_failed',
-        command: 'tools.set_group',
-      );
-    }
-    _enabled[groupId] = enabled;
-    return _projection();
   }
 }
 

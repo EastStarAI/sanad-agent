@@ -163,7 +163,8 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab> {
       _selectedGroupId = null;
       _readGroups();
       return;
-    }    if (!oldWidget.device.isOnline && widget.device.isOnline) {
+    }
+    if (!oldWidget.device.isOnline && widget.device.isOnline) {
       // A reconnected device is an authoritative invalidation, not a rebuild:
       // the previous projection is never presented as current.
       _startForDevice();
