@@ -46,7 +46,7 @@ class FakeMcpClient {
 
   Future<List<Tool>> listTools() async {
     return [
-      const Tool(
+      Tool(
         name: 'hello',
         description: 'Mock Hello',
         inputSchema: {'type': 'object'},

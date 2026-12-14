@@ -21,7 +21,7 @@ dependencies:
   json_annotation: ^4.11.0
   sqlite3: ^2.4.6
   socket_io_client: ^3.1.4
-  mcp_client: ^2.0.0
+  mcp_client: ^3.0.2
   uuid: ^4.5.1
   ffi: ^2.1.2
   # Swappable dictation engine: `packages/stt_sherpa` (real) or
