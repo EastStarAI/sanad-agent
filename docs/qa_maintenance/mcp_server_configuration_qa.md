@@ -52,6 +52,11 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
   Retry is used after a failure.
 - A user-supplied client asks only for the public application ID. No field, line, or log on this
   surface displays a secret, and an edit view still receives configured markers only.
+- On a host with no browser handler, Connect still starts the flow instead of failing: the Client
+  shows the authorization address with a copy action, a Check again action, and Cancel sign-in.
+  Copying, checking, and cancelling never start a second authorization; cancelling ends the daemon
+  flow, checking re-reads the same one, and the address appears in no log, snapshot, or failure
+  message.
 - The section states bounded, localized failures for an unreachable authorization server, an unknown
   entry, and an unreachable tool read; daemon error text never appears verbatim.
 - An unreachable tool read keeps the previously listed tools and their enable state on screen and

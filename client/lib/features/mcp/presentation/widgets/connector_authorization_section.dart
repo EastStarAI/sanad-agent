@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
+import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// The permissions one connector reports, and the exact redirect it accepts.
@@ -347,6 +351,188 @@ class _ConnectorClientSecretDialogState
           key: const Key('connectors_client_secret_confirm'),
           onPressed: _submit,
           child: Text(l10n.connectorsConnect),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shows the authorization address when this host could not open a browser.
+///
+/// The address is the only handle the user has on such a host, so the dialog
+/// shows it once, offers it for copying, and re-reads the same daemon flow on
+/// demand instead of starting a second authorization. Returning to the app
+/// re-reads it too, because finishing in an external browser is how the flow
+/// normally settles. The address is never written anywhere else: no log, no
+/// snapshot, no failure sentence — a copy is the only way it leaves this state.
+///
+/// It settles with the terminal [McpOAuthFlow] the daemon reported, so the
+/// caller keeps one owner of completion and failure copy. A cancelled or
+/// otherwise closed prompt settles with no value, which the caller reads as
+/// "end the daemon flow".
+class ConnectorAuthorizationUrlDialog extends StatefulWidget {
+  const ConnectorAuthorizationUrlDialog({
+    super.key,
+    required this.entryId,
+    required this.authorizationUrl,
+    required this.onCheck,
+  });
+
+  /// The connector whose sign-in this address belongs to.
+  final String entryId;
+
+  /// The exact address the daemon minted for the pending flow.
+  final Uri authorizationUrl;
+
+  /// Reads the pending flow again; the dialog settles on a terminal answer.
+  final Future<McpOAuthFlow> Function() onCheck;
+
+  @override
+  State<ConnectorAuthorizationUrlDialog> createState() =>
+      _ConnectorAuthorizationUrlDialogState();
+}
+
+class _ConnectorAuthorizationUrlDialogState
+    extends State<ConnectorAuthorizationUrlDialog>
+    with WidgetsBindingObserver {
+  bool _checking = false;
+  bool _waiting = false;
+  bool _checkFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // A user who completes the browser step comes back to this app; that
+    // return is the moment to ask the daemon again.
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_check());
+  }
+
+  /// Re-reads the pending flow and settles the prompt when it is terminal.
+  Future<void> _check() async {
+    if (_checking || !mounted) return;
+    setState(() {
+      _checking = true;
+      _checkFailed = false;
+    });
+
+    McpOAuthFlow? flow;
+    try {
+      flow = await widget.onCheck();
+    } catch (_) {
+      flow = null;
+    }
+    if (!mounted) return;
+
+    if (flow == null) {
+      setState(() {
+        _checking = false;
+        _checkFailed = true;
+      });
+      return;
+    }
+    if (flow.isTerminal) {
+      Navigator.pop(context, flow);
+      return;
+    }
+    setState(() {
+      _checking = false;
+      _waiting = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final address = widget.authorizationUrl.toString();
+    return AlertDialog(
+      key: Key('connectors_auth_url_dialog_${widget.entryId}'),
+      title: Text(l10n.connectorsAuthUrlTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.connectorsAuthUrlBody, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      address,
+                      key: const Key('connectors_auth_url_value'),
+                      style: AppTypography.mono(
+                        textStyle: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  CopyButton(
+                    key: const Key('connectors_auth_url_copy'),
+                    text: address,
+                    successMessage: l10n.connectorsAuthUrlCopied,
+                    errorMessage: l10n.connectorsAuthUrlCopyFailed,
+                  ),
+                ],
+              ),
+            ),
+            if (_waiting) ...[
+              const SizedBox(height: 12),
+              Text(
+                l10n.connectorsAuthUrlWaiting,
+                key: const Key('connectors_auth_url_waiting'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (_checkFailed) ...[
+              const SizedBox(height: 12),
+              Text(
+                l10n.connectorsAuthUrlCheckFailed,
+                key: const Key('connectors_auth_url_check_failed'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('connectors_auth_url_cancel'),
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.connectorsCancelAuthorization),
+        ),
+        FilledButton(
+          key: const Key('connectors_auth_url_check'),
+          onPressed: _checking ? null : _check,
+          child: _checking
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(l10n.connectorsAuthUrlCheck),
         ),
       ],
     );
