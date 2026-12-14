@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/presentation/connector_tool_labels.dart';
@@ -182,8 +183,8 @@ class _ConnectorToolRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   tool.name,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontFamily: 'monospace',
+                  style: AppTypography.mono(
+                    textStyle: theme.textTheme.bodySmall,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
