@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/config.dart' show ModelAwareCompactionPolicy;
 import '../../interfaces/models/agent_turn_request.dart';
+import 'cli_elicitation_fields.dart';
 import 'cli_turn_client.dart';
 import '../discovery/local_gateway_discovery.dart';
 import '../models/cli_events.dart';
@@ -580,8 +581,7 @@ class LocalGatewayCliClient implements CliTurnClient {
         // Every re-check is an ordered transport barrier: the daemon answers it
         // only after it has received the preceding stop command, so a running
         // projection here means the stop has not landed yet.
-        final current = await _readSessionRuntimeState(sessionId);
-        if (current.isIdle) return;
+        if (await _readSessionRuntimeState(sessionId)) return;
         if (!DateTime.now().isBefore(deadline)) {
           throw CliClientException(
             'Timed out waiting for session $sessionId to stop.',
@@ -603,10 +603,9 @@ class LocalGatewayCliClient implements CliTurnClient {
     }
   }
 
-  /// Reads the daemon's authoritative runtime projection for [sessionId].
-  Future<_CliSessionRuntimeState> _readSessionRuntimeState(
-    String sessionId,
-  ) async {
+  /// Reads whether the daemon's authoritative runtime projection for
+  /// [sessionId] is idle.
+  Future<bool> _readSessionRuntimeState(String sessionId) async {
     final history = await getSessionHistory(
       sessionId: sessionId,
       timeout: requestTimeout,
@@ -615,12 +614,8 @@ class LocalGatewayCliClient implements CliTurnClient {
     final payload = history['payload'] is Map
         ? Map<String, dynamic>.from(history['payload'] as Map)
         : history;
-    final inFlight = payload['in_flight'] is Map
-        ? Map<String, dynamic>.from(payload['in_flight'] as Map)
-        : null;
-    return _CliSessionRuntimeState(
-      isIdle: inFlight == null && payload['pending_permission_request'] == null,
-    );
+    final inFlight = payload['in_flight'] is Map;
+    return !inFlight && payload['pending_permission_request'] == null;
   }
 
   /// Responds to an interactive tool permission or clarification request.
@@ -632,6 +627,8 @@ class LocalGatewayCliClient implements CliTurnClient {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   }) async {
     final payload = <String, dynamic>{
@@ -641,6 +638,7 @@ class LocalGatewayCliClient implements CliTurnClient {
       'decision': ?decision,
       'answer': ?answer,
       'comment': ?comment,
+      ...elicitationDecisionFields(elicitationAction, elicitationContent),
       'session_id': ?sessionId,
     };
 
@@ -683,6 +681,8 @@ class LocalGatewayCliClient implements CliTurnClient {
     String scope = 'once',
     String? decision,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     Duration? timeout,
   }) async {
     final payload = <String, dynamic>{
@@ -692,6 +692,7 @@ class LocalGatewayCliClient implements CliTurnClient {
       'scope': scope,
       'decision': decision ?? (allowed ? 'allow' : 'deny'),
       'comment': ?comment,
+      ...elicitationDecisionFields(elicitationAction, elicitationContent),
     };
 
     final result = await query(
@@ -1235,13 +1236,4 @@ class LocalGatewayCliClient implements CliTurnClient {
     }
     return future;
   }
-}
-
-/// The daemon's authoritative runtime projection for one session.
-class _CliSessionRuntimeState {
-  const _CliSessionRuntimeState({required this.isIdle});
-
-  /// True when the session has no in-flight execution and no pending
-  /// intervention request.
-  final bool isIdle;
 }

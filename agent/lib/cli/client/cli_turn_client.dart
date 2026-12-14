@@ -53,6 +53,8 @@ abstract interface class CliTurnClient {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   });
 

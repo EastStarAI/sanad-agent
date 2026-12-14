@@ -1,6 +1,6 @@
 ---
 title: "CLI Session Observability & Safe Intervention QA Matrix"
-description: "QA validation matrix for daemon-backed CLI session observability, authoritative inspection, non-interactive live steering, runtime recovery retry, explicit question answering, ordinary tool permission decisions, cross-session safety, and scoped session termination."
+description: "QA validation matrix for daemon-backed CLI session observability, authoritative inspection, non-interactive live steering, runtime recovery retry, explicit question answering, ordinary tool permission decisions, MCP elicitation decisions, cross-session safety, and scoped session termination."
 ---
 
 # CLI Session Observability & Safe Intervention QA Matrix
@@ -13,6 +13,7 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 | List sessions in JSON mode | `sanad session list --json` | Valid JSON array of session objects containing `session_id`, `title`, `model`, and metadata with `has_pending_permission_request`. | 0 |
 | Show session pending clarification | `sanad session show <session-id>` | Authoritative status `needs_input`, displays question prompt, options (if present), request ID, and the exact intervention command syntax. | 0 |
 | Show session pending tool permission | `sanad session show <session-id>` | Authoritative status `needs_permission`, displays tool name, formatted tool input arguments, request ID, and the permission decision command syntax. | 0 |
+| Show session pending MCP elicitation | `sanad session show <session-id>` | Authoritative status `needs_permission`, displays connector and message, request ID, and the `--elicitation-action accept --elicitation-content '<json>'` / `decline\|cancel` intervention commands. | 0 |
 | Show session running | `sanad session show <session-id>` | Authoritative status `running`, displays `in_flight` execution snapshot including `type` and `run_id`. | 0 |
 | Show session executing a tool with no partial stream | `sanad session show <session-id>` | Authoritative status `running` from the durable `execution_state`, even though `in_flight` is absent: a tool executes without publishing a partial stream. Never `idle`. | 0 |
 | Show a session the daemon is retrying | `sanad session show <session-id> --json` | Status `retrying`; `execution_state` is `waiting`, `runtime_notice` carries `status`, `reason`, `retry_attempt`, `retry_budget`, and `retry` reports `pending: true` with `label: \"retrying (1/1)\"`. Text mode prints `Status: retrying`, `Execution: waiting`, and `Recovery: retrying (1/1) (timeout) in 2s — the daemon continues this turn automatically`. | 0 |
@@ -37,6 +38,10 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 | Submit allow decision for gated tool | `sanad session permission <session-id> -r <req-id> --allow` | Dispatches `allowed: true, decision: allow` to daemon, claims checkpoint, executes tool, returns `outcome: resolved`. | 0 |
 | Submit deny decision for gated tool with comment and scope | `sanad session permission <session-id> -r <req-id> --deny --scope session --comment "Disallowed"` | Dispatches `allowed: false, decision: deny`, scope `session`, and comment, cancels tool invocation, returns `outcome: resolved`. | 0 |
 | Submit permission via JSON file payload | `sanad session permission <session-id> -r <req-id> --file decision.json` | Reads `allowed`, `decision`, `scope`, `comment` keys, dispatches payload, returns `outcome: resolved`. | 0 |
+| Submit elicitation accept with values | `sanad session permission <session-id> -r <req-id> --elicitation-action accept --elicitation-content '{"recipient":"person@example.com"}'` | Dispatches `allowed: true`, `elicitation_action: accept`, and schema-valid `elicitation_content`; output reports the action without echoing values. | 0 |
+| Submit elicitation decline or cancel | `sanad session permission <session-id> -r <req-id> --elicitation-action decline\|cancel` | Dispatches `allowed: false` and the elicitation action with no content; output reports the action. | 0 |
+| Submit elicitation via JSON file payload | `sanad session permission <session-id> -r <req-id> --file elicitation.json` | Reads `elicitation_action` and optional `elicitation_content` keys (content only valid with accept), dispatches payload, returns `outcome: resolved`. | 0 |
+| Invalid elicitation options | `--elicitation-action dismiss`, non-JSON content, content with decline/cancel, or conflicting `--deny`/`--allow` | Exits `1` before dispatch with a bounded usage error; request remains pending. | 1 |
 
 ---
 
@@ -59,6 +64,11 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 |---|---|---|
 | Gated tool encountered in headless run without flags | `sanad run "<prompt>"` | Emits notice to stderr (`Notice: Gated tool "..." requires permission for session ... Intervene via: sanad session permission ...`), leaves permission pending for external intervention, does NOT auto-deny. |
 | Gated tool encountered with `--allow-all-tools` | `sanad run "<prompt>" --allow-all-tools` | Auto-approves ordinary tool execution; model turn continues without intervention. |
+| Valid MCP elicitation without `--allow-all-tools` | `sanad run "<prompt>"` | Stays pending; stderr notice names request id, sanitized connector, session id, and `sanad session permission ... --elicitation-action accept\|decline\|cancel [--elicitation-content '<json>']`; no response is sent. |
+| Zero-field MCP confirmation with `--allow-all-tools` | `sanad run "<prompt>" --allow-all-tools` | Sends `elicitation_action: accept` with empty `elicitation_content`; never sends a plain allow without the action. |
+| MCP form with fields under `--allow-all-tools` | `sanad run "<prompt>" --allow-all-tools` | Stays pending with the actionable notice; fields are never auto-accepted. |
+| Malformed or over-bound MCP elicitation | `sanad run "<prompt>"` or `--allow-all-tools` | Declines fail-closed with `elicitation_action: decline`; raw content is not echoed. |
+| Interactive REPL/standalone elicitation | `sanad chat` in a terminal | Renders bounded confirmation/fields, prompts typed/enum/boolean values, re-prompts invalid input, hides secret input, maps EOF/control words to decline/cancel, and submits `elicitation_action`/`elicitation_content`. Non-interactive REPL leaves valid requests pending with the notice. |
 | Clarification question (`system_ask_user`) encountered with `--allow-all-tools` | `sanad run "<prompt>" --allow-all-tools` | Notice emitted to stderr; question remains pending and is NOT auto-approved; `--allow-all-tools` applies only to ordinary tool permissions. |
 | Turn refused before it starts | `sanad run "<prompt>" --workspace <gone-workspace>` | Exit `1` at once with one line, `Error: turn_failed: <cause>.` — no repeated `Error:` prefix and no doubled period. |
 | Turn blocked by the daemon | `sanad run "<prompt>" --timeout 120` against a route that blocks | Exit `1` at once with one line, `Error: blocked: <reason>. Intervene with sanad session stop <id> or retry from a client.` (a single period before `Intervene`), and no Stop is sent. |
@@ -209,5 +219,8 @@ restart), all daemon-free.
 |---|---|---|
 | Clarification question surfaces as `needs_input` without terminating the run, resumption returns to `running`, and a gated tool stays `needs_permission` (fail-closed, no auto-answer) before completing | `surfaces non-terminal needs_input and needs_permission events without terminating run` | Turn dispatch readiness |
 | `--allow-all-tools` auto-approves ordinary tool permissions only; `system_ask_user` remains pending | `--allow-all-tools auto-approves ordinary tool permissions but leaves system_ask_user pending` | Turn dispatch readiness |
+| `sanad run` leaves valid elicitations pending with the actionable notice, `--allow-all-tools` accepts only zero-field confirmations with empty content, and malformed elicitations decline fail-closed | `run_command_test.dart` `Non-Interactive Tool Permissions` elicitation cases | Turn dispatch readiness |
+| Full-access zero-field confirmation auto-accepts without calling the presenter and logs the value-free reason; fields, default mode, malformed/over-bound requests, and turn-level bypass metadata never take the exception | `mcp_elicitation_runtime_test.dart` full-access and malformed cases | Direct handler seam |
+| Interactive REPL/standalone prompts typed and secret fields, re-prompts invalid input, maps EOF/control words, and non-interactive REPL stays pending; terminal line reader never echoes secret input | `cli_elicitation_prompt_test.dart`, `repl_session_test.dart` elicitation and secret-read cases | Direct prompt and turn dispatch readiness |
 | The `running` artifact is observable while the run has no turn-event subscriber, and an intervention emitted after dispatch readiness is always observed | `turn event readiness is the dispatch signal, not the initial running artifact` | Unbounded (held) pre-dispatch window |
 | Terminal classification precedence: timeout (124), SIGINT (130), external cancellation (130) and incomplete `missing_final` (1) are not overwritten by late events | sibling `run_delegation_test.dart` cases | Post-dispatch and post-terminal emission |

@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../interfaces/models/agent_turn_request.dart';
+import '../../interfaces/platforms/cli_elicitation_prompt.dart';
 import '../client/local_gateway_cli_client.dart';
 import '../models/cli_events.dart';
 import '../models/model_provider_resolver.dart';
@@ -277,6 +278,62 @@ class InteractiveReplSession {
             stdoutSink.writeln(event.secretRequestNotice(effectiveSessionId));
             return;
           }
+          if (event.isElicitationRequest) {
+            final request = event.elicitationRequest;
+            if (request == null) {
+              stdoutSink.writeln(
+                'Elicitation request ${event.requestId} is malformed; '
+                'declining.',
+              );
+              try {
+                await activeClient!.respondPermission(
+                  requestId: event.requestId,
+                  allowed: false,
+                  scope: 'once',
+                  elicitationAction: CliElicitationResponse.declined.action,
+                  sessionId: effectiveSessionId,
+                );
+              } catch (e) {
+                _logger.warning(
+                  'Failed to respond to elicitation request: '
+                  '${e.runtimeType}',
+                );
+              }
+              return;
+            }
+            final input = _ReplElicitationInput(lineReader);
+            if (!input.isInteractive) {
+              stdoutSink.writeln(
+                cliElicitationPendingNotice(
+                  requestId: event.requestId,
+                  connector: request.serverName,
+                  sessionId: effectiveSessionId,
+                ),
+              );
+              return;
+            }
+            final response = await CliElicitationPrompt.prompt(
+              request: request,
+              input: input,
+              output: stdoutSink,
+            );
+            try {
+              await activeClient!.respondPermission(
+                requestId: event.requestId,
+                allowed: response.isAccepted,
+                scope: 'once',
+                elicitationAction: response.action,
+                elicitationContent: response.content,
+                sessionId: effectiveSessionId,
+              );
+            } catch (e) {
+              _logger.warning(
+                'Failed to respond to elicitation request: '
+                '${e.runtimeType}',
+              );
+            }
+            return;
+          }
           if (event.isUserQuestion) {
             final answer = await InteractiveAskUserHandler.prompt(
               event: event,
@@ -529,4 +586,32 @@ class InteractiveReplSession {
       }
     }
   }
+}
+
+class _ReplElicitationInput implements CliElicitationInput {
+  _ReplElicitationInput(this._reader);
+
+  final ReplLineReader _reader;
+
+  @override
+  bool get isInteractive => _reader.supportsInteractivePrompts;
+
+  @override
+  Future<String?> readLine({
+    required String prompt,
+    required bool secret,
+  }) => _reader.readLine(prompt: prompt, secret: secret);
+
+  @override
+  Future<int> selectOption({
+    required String title,
+    required List<String> options,
+    int defaultIndex = 0,
+    Map<String, int>? shortcutMap,
+  }) => _reader.selectOption(
+    title: title,
+    options: options,
+    defaultIndex: defaultIndex,
+    shortcutMap: shortcutMap,
+  );
 }

@@ -18,8 +18,8 @@ const int productionLineLimit = 1000;
 /// the same pull request, and a file that drops under [productionLineLimit]
 /// loses its entry.
 const Map<String, int> allowlistedFiles = <String, int>{
-  'lib/cli/client/local_gateway_cli_client.dart': 1247,
-  'lib/cli/oneshot/oneshot_runner.dart': 1496,
+  'lib/cli/client/local_gateway_cli_client.dart': 1240,
+  'lib/cli/oneshot/oneshot_runner.dart': 1495,
   'lib/engine/adapters/base_anthropic_adapter.dart': 1260,
   'lib/engine/adapters/base_openai_adapter.dart': 1515,
   'lib/engine/agent_runner.dart': 2025,

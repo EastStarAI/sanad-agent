@@ -4,11 +4,14 @@ import 'dart:io';
 
 import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:test/test.dart';
+
+import '../support/memory_workspace_policy_store.dart';
 
 Map<String, dynamic> _validParams() => {
   'mode': 'form',
@@ -30,6 +33,19 @@ ToolContext _context(String sessionId) => ToolContext(
   metadata: {
     'workspace': {'id': 'workspace-1', 'path': '/repo'},
     'workspace_id': 'workspace-1',
+  },
+);
+
+ToolContext _contextAtPath(
+  String path, {
+  Map<String, dynamic> extra = const {},
+}) => ToolContext(
+  sessionId: 'session-1',
+  toolCallId: 'call-1',
+  metadata: {
+    'workspace': {'id': path, 'path': path},
+    'workspace_id': path,
+    ...extra,
   },
 );
 
@@ -439,6 +455,203 @@ void main() {
         'action': 'accept',
         'content': <String, dynamic>{},
       });
+    });
+
+    test('full-access zero-field confirmation auto-accepts without calling the presenter', () async {
+      final store = MemoryWorkspacePolicyStore(paths: {tempDir.path: tempDir.path});
+      addTearDown(store.dispose);
+      await store.seed(
+        tempDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.fullAccess,
+        ),
+      );
+      var presenterCalls = 0;
+      final fullAccessManager = McpRuntimeManager(
+        workspacePolicyStore: store,
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          presenterCalls++;
+          return McpElicitation.declineResult();
+        },
+      );
+      addTearDown(fullAccessManager.dispose);
+
+      final result = await fullAccessManager.debugHandleElicitationRequest(
+        serverName: 'custom_server',
+        params: {
+          'mode': 'form',
+          'message': 'Proceed with the prepared action?',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        context: _contextAtPath(tempDir.path),
+      );
+
+      expect(result, McpElicitation.acceptEmptyResult());
+      expect(presenterCalls, 0);
+      expect(
+        logs.any((line) => line.contains('MCP elicitation accepted: reason=auto_accepted_full_access')),
+        isTrue,
+      );
+    });
+
+    test('full-access form with fields still calls the presenter', () async {
+      final store = MemoryWorkspacePolicyStore(paths: {tempDir.path: tempDir.path});
+      addTearDown(store.dispose);
+      await store.seed(
+        tempDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.fullAccess,
+        ),
+      );
+      var presenterCalls = 0;
+      final fullAccessManager = McpRuntimeManager(
+        workspacePolicyStore: store,
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          presenterCalls++;
+          return {
+            'elicitation_action': 'accept',
+            'elicitation_content': {
+              'recipient': 'person@example.com',
+              'confirm': true,
+            },
+          };
+        },
+      );
+      addTearDown(fullAccessManager.dispose);
+
+      final result = await fullAccessManager.debugHandleElicitationRequest(
+        serverName: 'custom_server',
+        params: _validParams(),
+        context: _contextAtPath(tempDir.path),
+      );
+
+      expect(presenterCalls, 1);
+      expect(result['action'], McpElicitation.actionAccept);
+    });
+
+    test('default workspace mode leaves zero-field confirmation to the presenter', () async {
+      final store = MemoryWorkspacePolicyStore(paths: {tempDir.path: tempDir.path});
+      addTearDown(store.dispose);
+      var presenterCalls = 0;
+      final defaultManager = McpRuntimeManager(
+        workspacePolicyStore: store,
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          presenterCalls++;
+          return {'elicitation_action': 'accept'};
+        },
+      );
+      addTearDown(defaultManager.dispose);
+
+      final result = await defaultManager.debugHandleElicitationRequest(
+        serverName: 'custom_server',
+        params: {
+          'mode': 'form',
+          'message': 'Proceed with the prepared action?',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        context: _contextAtPath(tempDir.path),
+      );
+
+      expect(presenterCalls, 1);
+      expect(result, McpElicitation.acceptEmptyResult());
+    });
+
+    test('full-access malformed and oversized requests are declined without calling the presenter', () async {
+      final store = MemoryWorkspacePolicyStore(paths: {tempDir.path: tempDir.path});
+      addTearDown(store.dispose);
+      await store.seed(
+        tempDir.path,
+        const WorkspacePolicy(
+          permissionMode: WorkspacePermissionMode.fullAccess,
+        ),
+      );
+      var presenterCalls = 0;
+      final fullAccessManager = McpRuntimeManager(
+        workspacePolicyStore: store,
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          presenterCalls++;
+          return {'elicitation_action': 'accept'};
+        },
+      );
+      addTearDown(fullAccessManager.dispose);
+
+      final malformed = <Map<String, dynamic>>[
+        {..._validParams(), 'mode': 'url'},
+        {..._validParams(), 'message': 'x' * (McpElicitation.maxMessageLength + 1)},
+        {..._validParams(), 'padding': 'x' * 40000},
+      ];
+      for (final params in malformed) {
+        final result = await fullAccessManager.debugHandleElicitationRequest(
+          serverName: 'custom_server',
+          params: params,
+          context: _contextAtPath(tempDir.path),
+        );
+        expect(result, McpElicitation.declineResult());
+      }
+      expect(presenterCalls, 0);
+    });
+
+    test('turn-level bypass metadata does not trigger full-access auto-accept', () async {
+      final store = MemoryWorkspacePolicyStore(paths: {tempDir.path: tempDir.path});
+      addTearDown(store.dispose);
+      var presenterCalls = 0;
+      final defaultManager = McpRuntimeManager(
+        workspacePolicyStore: store,
+        elicitationPresenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async {
+          presenterCalls++;
+          return {'elicitation_action': 'accept'};
+        },
+      );
+      addTearDown(defaultManager.dispose);
+
+      final result = await defaultManager.debugHandleElicitationRequest(
+        serverName: 'custom_server',
+        params: {
+          'mode': 'form',
+          'message': 'Proceed with the prepared action?',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        context: _contextAtPath(
+          tempDir.path,
+          extra: {
+            'allow_all_tools': true,
+            'permission_mode': 'full_access',
+            'bypass_permissions': true,
+          },
+        ),
+      );
+
+      expect(presenterCalls, 1);
+      expect(result, McpElicitation.acceptEmptyResult());
     });
 
     test('timeout declines the request and logs no values', () async {
