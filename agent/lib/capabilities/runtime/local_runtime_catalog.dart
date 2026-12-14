@@ -1,11 +1,12 @@
-import 'dart:convert';
-
+import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
+import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -49,31 +50,48 @@ class LocalRuntimeCatalog {
     WorkspacePathResolver? pathResolver,
     AdmittedAttachmentPathsResolver? admittedAttachmentPathsResolver,
     WorkspacePolicyStore? workspacePolicyStore,
+    ToolGroupStore? toolGroupStore,
     Map<String, String>? hostEnvironment,
     UserSecretVault? userSecrets,
   }) : _workspaceRuntimeService = workspaceRuntimeService,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _hostEnvironment = hostEnvironment,
        _webSearchService = webSearchService ?? WebSearchService(),
        _webFetchService = webFetchService ?? WebFetchService(),
-       _mcpRuntimeManager = mcpRuntimeManager ?? McpRuntimeManager(),
        _permissionManager = permissionManager ?? PermissionManager(),
        _platformRuntimeBridge =
            platformRuntimeBridge ?? PlatformRuntimeBridge(),
        _pathResolver = pathResolver ?? const WorkspacePathResolver(),
        _admittedAttachmentPathsResolver =
            admittedAttachmentPathsResolver ?? _noAdmittedAttachmentPaths,
-       _userSecrets = userSecrets;
+       _userSecrets = userSecrets {
+    _mcpRuntimeManager =
+        mcpRuntimeManager ??
+        McpRuntimeManager(
+          elicitationPresenter:
+              ({
+                required String sessionId,
+                required Map<String, dynamic> payload,
+                required Duration? timeout,
+              }) => _platformRuntimeBridge.requestElicitationPermission(
+                sessionId: sessionId,
+                payload: payload,
+                timeout: timeout,
+              ),
+        );
+  }
 
   final LocalWorkspaceRuntimeService _workspaceRuntimeService;
   final WorkspacePathResolver _pathResolver;
   final WebSearchService _webSearchService;
   final WebFetchService _webFetchService;
-  final McpRuntimeManager _mcpRuntimeManager;
+  late final McpRuntimeManager _mcpRuntimeManager;
   final PermissionManager _permissionManager;
   final PlatformRuntimeBridge _platformRuntimeBridge;
   final AdmittedAttachmentPathsResolver _admittedAttachmentPathsResolver;
   final WorkspacePolicyStore _workspacePolicyStore;
+  final ToolGroupStore _toolGroupStore;
   final Map<String, String>? _hostEnvironment;
   final UserSecretVault? _userSecrets;
 
@@ -91,6 +109,18 @@ class LocalRuntimeCatalog {
     List<String> pendingAttachmentIds = const [],
   }) async {
     final workspacePath = await _resolveTargetWorkspacePath(request);
+    // One read per turn: the workspace's switched-off groups decide what this
+    // turn may offer and what it may execute. The registry keeps the same
+    // decision so a name that reaches the executor anyway is rejected there.
+    final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
+    registry.applyToolGroupPolicy(toolGroupPolicy);
+    // The discovery bridges are exempt from the group filter because they carry
+    // no core group; their `tool_search` spec projects the deferred set on read,
+    // so evaluating it here would simply rebuild the listing for a filter that
+    // always admits them.
+    bool allowed(BaseTool tool) =>
+        tool is DiscoveryBridge ||
+        toolGroupPolicy.allows(registry.specFor(tool));
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -114,8 +144,6 @@ class LocalRuntimeCatalog {
       ...pendingAttachmentPaths,
     }.toList(growable: false);
     final tools = <BaseTool>[
-      // TEMPORARILY DISABLED: tool_search — paused for review.
-      // _buildSearchTool(registry),
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath),
@@ -139,7 +167,11 @@ class LocalRuntimeCatalog {
           userSecrets: _userSecrets,
         ),
       );
-      final discovery = await _hostDiscoveryTool(request, workspacePath, tools);
+      final discovery = await _hostDiscoveryTool(
+        request,
+        workspacePath,
+        tools.where(allowed).toList(growable: false),
+      );
       if (discovery != null) tools.add(discovery);
     }
     if ((workspacePath != null && workspacePath.isNotEmpty) ||
@@ -180,6 +212,12 @@ class LocalRuntimeCatalog {
     final mcpSpecs = await _mcpRuntimeManager.listToolSpecs(
       workspacePath: workspacePath,
     );
+    // The runtime manager owns connector liveness, so its per-turn answer is
+    // the authoritative offering: a connector the user removed or disabled is
+    // absent from it, and the registry stops serving tools whose connector is
+    // no longer behind them. Recording it instead of unregistering keeps the
+    // registry's no-removal invariant for live tools intact.
+    registry.applyConnectorOffering({for (final spec in mcpSpecs) spec.name});
     for (final spec in mcpSpecs) {
       tools.add(
         CallbackTool(
@@ -214,13 +252,22 @@ class LocalRuntimeCatalog {
               spec.name,
               args,
               workspacePath: workspacePath,
+              context: toolContext,
             );
           },
         ),
       );
     }
 
-    return tools;
+    // The discovery bridges register last so `tool_search` describes the
+    // deferrable set this turn actually contributes, connectors included.
+    tools.addAll(buildToolSearchBridges(registry: registry));
+
+    // A tool group switched off for this workspace never reaches the payload:
+    // the turn only ever sees the tools it is allowed to run. The bridges are
+    // ungrouped, so they survive the filter and the deferred set stays
+    // reachable without resurrecting a tool the policy removed.
+    return tools.where(allowed).toList(growable: false);
   }
 
   Future<String?> _resolveTargetWorkspacePath(AgentTurnRequest request) async {
@@ -266,42 +313,6 @@ class LocalRuntimeCatalog {
       workspaceId,
     );
     return workspace?['path'] as String?;
-  }
-
-  // ignore: unused_element
-  BaseTool _buildSearchTool(ToolsRegistry registry) {
-    return CallbackTool(
-      toolSpec: const LocalToolSpec(
-        name: 'tool_search',
-        displayName: 'Tool Search',
-        description:
-            'Search for specialized or non-core tools by exact name or keywords.',
-        inputSchema: {
-          'type': 'object',
-          'properties': {
-            'query': {'type': 'string'},
-            'max_results': {'type': 'integer', 'minimum': 1, 'maximum': 20},
-          },
-          'required': ['query'],
-          'additionalProperties': false,
-        },
-        source: {'type': 'builtin_local', 'id': 'sanad-agent.discovery'},
-        category: 'tool_discovery',
-        workspaceRequired: false,
-        approval: {'mode': 'default', 'sensitive': false},
-        execution: {'target': 'local_runtime', 'timeout_ms': 10000},
-        serverName: 'discovery',
-      ),
-      onExecute: (args, {context}) async {
-        final query = args['query']?.toString() ?? '';
-        final maxResults = args['max_results'] is int
-            ? args['max_results'] as int
-            : int.tryParse(args['max_results']?.toString() ?? '');
-        return const JsonEncoder.withIndent(
-          '  ',
-        ).convert(registry.search(query, maxResults: maxResults ?? 5));
-      },
-    );
   }
 
   BaseTool _buildSkillLoadTool(String? workspacePath) {

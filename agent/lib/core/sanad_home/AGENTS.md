@@ -56,6 +56,10 @@ no writer outside this helper reaches the filesystem.
   symlinks; the resulting real path is verified against the canonical root.
 - Identity prepare creates `workspaces/` as a non-symlink managed remote
   workspace root. The daemon MUST refuse to start on a symlink or overlap home.
+  That same directory also holds one settings folder per registered workspace
+  (`workspaces/<workspace-id>/settings.json` beside `mcp_config.json` and the
+  migration marker), written only through this boundary by the MCP settings
+  owner, so it is never created, renamed, or deleted as a workspace folder.
 - Loopback is mandatory for any local binding; non-loopback is rejected
   with a single warning and non-zero exit (INV-1).
 

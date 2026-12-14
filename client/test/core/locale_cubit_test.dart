@@ -171,8 +171,7 @@ void main() {
     });
   });
 
-  group('secrets screen strings', () {
-    // Task 140 C4: every key the task names is authored in both locales.
+  group('secrets screen strings', () {    // Task 140 C4: every key the task names is authored in both locales.
     const required = <String>{
       'privacyAndSecurity',
       'secrets',
@@ -212,6 +211,68 @@ void main() {
           required.difference(_keys(path)),
           isEmpty,
           reason: '$path is missing Secrets screen keys',
+        );
+      }
+    });
+  });
+
+  group('capabilities screen strings', () {
+    // Task 546d: one capabilities page with Skills, Connectors, and Tools tabs.
+    const required = <String>{
+      'capabilities',
+      'capabilitiesSubtitle',
+      'capabilitiesTabConnectors',
+      'capabilitiesTabTools',
+      'capabilitiesToolsSubtitle',
+      'capabilitiesToolGroupsConnectors',
+      'capabilitiesToolGroupsCore',
+      'capabilitiesToolGroupConnector',
+      'capabilitiesToolGroupCore',
+      'capabilitiesToolGroupEnabled',
+      'capabilitiesToolGroupDisabled',
+      'capabilitiesToolGroupConnectorNote',
+      'capabilitiesToolGroupCoreNote',
+      'capabilitiesOpenConnectors',
+      'capabilitiesToolGroupSelectHint',
+      'capabilitiesToolGroupDetails',
+      'capabilitiesToolGroupsEmptyConnectors',
+      'capabilitiesToolGroupsFailed',
+      'capabilitiesToolsOffline',
+      'capabilitiesCoreGroupFiles',
+      'capabilitiesCoreGroupShell',
+      'capabilitiesCoreGroupWebSearch',
+      'capabilitiesCoreGroupComputerUse',
+      // Task 546f: the writable core-group surface, its scope and its refusals.
+      'capabilitiesToolGroupToolCount',
+      'capabilitiesToolGroupSwitchTitle',
+      'capabilitiesToolGroupsWorkspace',
+      'capabilitiesToolGroupsNoWorkspace',
+      'capabilitiesToolGroupsEmptyCore',
+      'capabilitiesToolGroupsEnableAll',
+      'capabilitiesToolGroupsDisableAll',
+      'capabilitiesToolGroupWriteFailed',
+      'capabilitiesToolGroupNewerAgent',
+      'capabilitiesToolGroupOwnerRequired',
+      'capabilitiesToolGroupUnsupported',
+      'capabilitiesComputerUseAccessGranted',
+      'capabilitiesComputerUseAccessRequired',
+      'capabilitiesComputerUseAccessDenied',
+      'capabilitiesComputerUseCapabilityOff',
+      'capabilitiesComputerUseGrantAccess',
+      'capabilitiesComputerUseManagedExternally',
+      'capabilitiesComputerUseStatusEnabled',
+      'capabilitiesComputerUseStatusDisabled',
+      'capabilitiesComputerUseOpenTools',
+      'skills',
+      'retry',
+    };
+
+    test('every capabilities screen key exists in en and ar', () {
+      for (final path in ['lib/l10n/app_en.arb', 'lib/l10n/app_ar.arb']) {
+        expect(
+          required.difference(_keys(path)),
+          isEmpty,
+          reason: '$path is missing capabilities screen keys',
         );
       }
     });

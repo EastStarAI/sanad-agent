@@ -7,7 +7,10 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import 'mcp_oauth_failure.dart';
 import 'mcp_server_config.dart';
+
+export 'mcp_oauth_failure.dart';
 
 enum McpOAuthStatus {
   pending,
@@ -27,6 +30,8 @@ class McpOAuthGrant {
     this.clientSecret,
     required this.authorizationUrl,
     required this.tokenUrl,
+    this.resourceIndicatorsSupported = false,
+    this.scopes = const <String>[],
   });
 
   final String accessToken;
@@ -36,6 +41,19 @@ class McpOAuthGrant {
   final String? clientSecret;
   final String authorizationUrl;
   final String tokenUrl;
+
+  /// Whether this flow sent RFC 8707 resource indicators.
+  ///
+  /// Non-secret flow metadata: a refresh must make the same choice, because a
+  /// provider that was never sent `resource` may reject it on the next call.
+  final bool resourceIndicatorsSupported;
+
+  /// The scopes the provider reported granting, when it reported any.
+  ///
+  /// An empty list means the provider said nothing, which is different from
+  /// granting nothing; the surface falls back to the declared scopes and
+  /// labels them as requested.
+  final List<String> scopes;
 }
 
 class McpOAuthService {
@@ -51,9 +69,34 @@ class McpOAuthService {
   final DateTime Function() _clock;
   final Map<String, _McpOAuthFlow> _flows = {};
 
+  /// Starts one authorization flow.
+  ///
+  /// [clientId] and [clientSecret] are the identity a user supplied for this
+  /// connector. The three paths keep their locked order: a client id already
+  /// stored on the configuration wins, then dynamic registration when the
+  /// provider advertises it, then the supplied client. [scopes] are the
+  /// non-secret scopes the connector declares, and [redirect] pins the exact
+  /// loopback address a provider with an exact-match requirement demands.
+  ///
+  /// [resourceIndicator] opts in to RFC 8707 resource indicators for a reviewed
+  /// provider that needs them without advertising them. Otherwise the
+  /// indicator is sent only when the discovered metadata declares the resource
+  /// model, because a strict authorization server rejects an unknown token
+  /// parameter instead of ignoring it.
+  ///
+  /// [offlineAccess] is the entry-level capability that asks the provider for a
+  /// grant the daemon can renew without a browser. It is off by default, so a
+  /// connector that does not declare it sends exactly the request it sent
+  /// before, and it never becomes a provider list: the caller decides from what
+  /// the reviewed entry declares.
   Future<Map<String, dynamic>> start({
     required McpServerConfig config,
+    String? clientId,
     String? clientSecret,
+    List<String> scopes = const <String>[],
+    McpOAuthRedirect? redirect,
+    bool resourceIndicator = false,
+    bool offlineAccess = false,
   }) async {
     if (config.authType != McpAuthType.oauth) {
       throw const FormatException('OAuth flow requires OAuth authentication.');
@@ -65,23 +108,52 @@ class McpOAuthService {
         'OAuth requires a valid HTTP or HTTPS server URL.',
       );
     }
-
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final redirectUri = Uri.parse(
-      'http://${InternetAddress.loopbackIPv4.address}:${server.port}/callback',
+    // A client identity is validated before any network call, and a rejected
+    // value is never repeated: a user can paste a secret into this field.
+    final suppliedClientId = McpOAuthClientResolution.validateClientId(clientId);
+    final suppliedClientSecret = McpOAuthClientResolution.validateClientSecret(
+      clientSecret,
     );
+    final target = redirect ?? McpOAuthRedirect.ephemeral;
+    if (!target.isBindable) {
+      throw const McpOAuthException(
+        McpOAuthFailureCode.redirectMismatch,
+        'The sign-in redirect must be the loopback address of the machine the '
+        'daemon runs on.',
+      );
+    }
+    final requestedScopes = _scopes(scopes);
+
+    final server = await _bind(target);
+    final redirectUri = target.uriFor(server.port);
     try {
-      final metadata = await _discover(config, resource);
-      var clientId = config.oauthClientId;
-      var resolvedSecret = clientSecret;
-      if (clientId?.trim().isEmpty != false) {
-        final registered = await _register(metadata, redirectUri);
-        clientId = registered.clientId;
-        resolvedSecret = registered.clientSecret;
+      final metadata = await _discoverOrFail(config, resource);
+      final sendResource =
+          metadata.resourceIndicatorsSupported || resourceIndicator;
+      final path = McpOAuthClientResolution.resolvePath(
+        configuredClientId: config.oauthClientId,
+        suppliedClientId: suppliedClientId,
+        dynamicRegistrationAdvertised: metadata.registrationEndpoint != null,
+      );
+      String? resolvedClientId;
+      String? resolvedSecret;
+      switch (path) {
+        case McpOAuthClientPath.configured:
+          resolvedClientId = config.oauthClientId!.trim();
+          resolvedSecret = suppliedClientSecret;
+        case McpOAuthClientPath.userSupplied:
+          resolvedClientId = suppliedClientId;
+          resolvedSecret = suppliedClientSecret;
+        case McpOAuthClientPath.dynamicRegistration:
+          final registered = await _registerOrFail(metadata, redirectUri);
+          resolvedClientId = registered.clientId;
+          resolvedSecret = registered.clientSecret;
       }
-      if (clientId == null || clientId.trim().isEmpty) {
-        throw const FormatException(
-          'OAuth client ID is required when dynamic registration is unavailable.',
+      if (resolvedClientId == null || resolvedClientId.trim().isEmpty) {
+        throw const McpOAuthException(
+          McpOAuthFailureCode.registrationUnavailable,
+          'OAuth client ID is required when dynamic registration is '
+          'unavailable.',
         );
       }
 
@@ -95,12 +167,18 @@ class McpOAuthService {
         queryParameters: {
           ...metadata.authorizationEndpoint.queryParameters,
           'response_type': 'code',
-          'client_id': clientId,
+          'client_id': resolvedClientId,
           'redirect_uri': redirectUri.toString(),
           'code_challenge': challenge,
           'code_challenge_method': 'S256',
           'state': state,
-          'resource': resource.toString(),
+          if (sendResource) 'resource': resource.toString(),
+          // The one provider-neutral spelling of "issue a grant the daemon can
+          // renew": RFC 6749 requires an authorization server to ignore a
+          // request parameter it does not recognize, so a connector that never
+          // declares the capability is the only one that does not send it.
+          if (offlineAccess) 'access_type': 'offline',
+          if (requestedScopes.isNotEmpty) 'scope': requestedScopes.join(' '),
         },
       );
       final flow = _McpOAuthFlow(
@@ -110,8 +188,11 @@ class McpOAuthService {
         redirectUri: redirectUri,
         verifier: verifier,
         state: state,
-        clientId: clientId,
+        clientId: resolvedClientId,
         clientSecret: resolvedSecret,
+        clientPath: path,
+        resourceIndicatorsSupported: sendResource,
+        requestedScopes: requestedScopes,
         authorizationEndpoint: metadata.authorizationEndpoint,
         tokenEndpoint: metadata.tokenEndpoint,
         authorizationUri: authorizationUri,
@@ -121,6 +202,7 @@ class McpOAuthService {
       flow.expiryTimer = Timer(flowLifetime, () {
         if (!_terminal(flow.status)) {
           flow.status = McpOAuthStatus.expired;
+          flow.errorCode = McpOAuthFailureCode.flowExpired;
           flow.error = 'Authorization expired. Start a new flow.';
           unawaited(flow.server.close(force: true));
         }
@@ -181,11 +263,22 @@ class McpOAuthService {
             'refresh_token': refreshToken,
             'client_id': clientId!,
             'client_secret': ?clientSecret,
-            'resource': config.serverUrl,
+            // The stored decision from the flow that obtained this grant: a
+            // provider that never accepted the indicator keeps not seeing it.
+            if (config.oauthResourceIndicatorsSupported)
+              'resource': config.serverUrl,
           },
         )
         .timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      // A provider that withdrew the grant answers `invalid_grant`; that is a
+      // revoked authorization, not a transient failure.
+      if (response.body.contains('invalid_grant')) {
+        throw const McpOAuthException(
+          McpOAuthFailureCode.authorizationRevoked,
+          'The provider revoked this authorization. Reconnect the connector.',
+        );
+      }
       throw StateError('OAuth refresh failed.');
     }
     final json = _jsonObject(response.body, 'OAuth refresh response');
@@ -203,6 +296,10 @@ class McpOAuthService {
       clientSecret: clientSecret,
       authorizationUrl: config.oauthAuthUrl ?? '',
       tokenUrl: tokenEndpoint.toString(),
+      resourceIndicatorsSupported: config.oauthResourceIndicatorsSupported,
+      scopes: _scopes(
+        json['scope']?.toString().split(' ') ?? const <String>[],
+      ),
     );
   }
 
@@ -233,12 +330,21 @@ class McpOAuthService {
         final returnedState = request.uri.queryParameters['state'];
         final code = request.uri.queryParameters['code'];
         if (error != null) {
+          // A provider that refuses the scopes and a user who declines both
+          // end here; the code keeps them distinguishable without echoing the
+          // provider's error string.
           flow.status = McpOAuthStatus.error;
-          flow.error = 'Authorization server rejected the request.';
+          flow.errorCode = error == 'access_denied' || error == 'invalid_scope'
+              ? McpOAuthFailureCode.scopeDenied
+              : McpOAuthFailureCode.callbackInvalid;
+          flow.error = error == 'access_denied' || error == 'invalid_scope'
+              ? 'The provider did not grant the requested permissions.'
+              : 'Authorization server rejected the request.';
         } else if (returnedState != flow.state ||
             code == null ||
             code.isEmpty) {
           flow.status = McpOAuthStatus.error;
+          flow.errorCode = McpOAuthFailureCode.callbackInvalid;
           flow.error = 'OAuth callback validation failed.';
         } else {
           flow.status = McpOAuthStatus.pending;
@@ -247,6 +353,7 @@ class McpOAuthService {
             flow.status = McpOAuthStatus.approved;
           } catch (_) {
             flow.status = McpOAuthStatus.error;
+            flow.errorCode = McpOAuthFailureCode.tokenExchangeFailed;
             flow.error = 'OAuth token exchange failed.';
           }
         }
@@ -281,7 +388,11 @@ class McpOAuthService {
             'client_id': flow.clientId,
             'code_verifier': flow.verifier,
             if (flow.clientSecret != null) 'client_secret': flow.clientSecret!,
-            'resource': flow.resource.toString(),
+            // Only a flow that decided to send the indicator repeats it here:
+            // a provider that never saw it in the authorization request must
+            // not receive an unknown parameter in the token exchange.
+            if (flow.resourceIndicatorsSupported)
+              'resource': flow.resource.toString(),
           },
         )
         .timeout(const Duration(seconds: 20));
@@ -301,8 +412,84 @@ class McpOAuthService {
       clientSecret: flow.clientSecret,
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
+      resourceIndicatorsSupported: flow.resourceIndicatorsSupported,
+      scopes: _scopes(
+        json['scope']?.toString().split(' ') ?? const <String>[],
+      ),
     );
   }
+
+  /// Binds the loopback listener, reporting an exact-match failure in plain
+  /// language with the address the provider will accept.
+  Future<HttpServer> _bind(McpOAuthRedirect redirect) async {
+    try {
+      return await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        redirect.port ?? 0,
+      );
+    } on SocketException {
+      throw McpOAuthException(
+        McpOAuthFailureCode.redirectMismatch,
+        redirect.isPinned
+            ? 'Could not open the sign-in redirect ${redirect.pinnedUri} on '
+                  'this machine. Free that port, register exactly that address '
+                  'with the provider, and keep the browser on the machine that '
+                  'runs the daemon.'
+            : 'Could not open a loopback sign-in redirect on this machine. Keep '
+                  'the browser on the machine that runs the daemon.',
+      );
+    }
+  }
+
+  /// Discovery, mapped to one typed failure without echoing provider content.
+  Future<_OAuthMetadata> _discoverOrFail(
+    McpServerConfig config,
+    Uri resource,
+  ) async {
+    try {
+      return await _discover(config, resource);
+    } on McpOAuthException {
+      rethrow;
+    } catch (error) {
+      throw McpOAuthException(
+        McpOAuthFailureCode.metadataUnavailable,
+        _boundedReason(error),
+      );
+    }
+  }
+
+  /// Dynamic registration, mapped to one typed failure.
+  Future<({String clientId, String? clientSecret})> _registerOrFail(
+    _OAuthMetadata metadata,
+    Uri redirectUri,
+  ) async {
+    try {
+      return await _register(metadata, redirectUri);
+    } on McpOAuthException {
+      rethrow;
+    } catch (error) {
+      throw McpOAuthException(
+        McpOAuthFailureCode.metadataUnavailable,
+        _boundedReason(error),
+      );
+    }
+  }
+
+  /// One bounded sentence from a failure, never a body or a token.
+  static String _boundedReason(Object error) {
+    final text = error
+        .toString()
+        .replaceAll('Bad state: ', '')
+        .replaceAll('\n', ' ')
+        .trim();
+    return text.length <= 160 ? text : '${text.substring(0, 160)}...';
+  }
+
+  static List<String> _scopes(Iterable<Object?> values) => List.unmodifiable(
+    values
+        .map((value) => value.toString().trim())
+        .where((value) => value.isNotEmpty),
+  );
 
   Future<_OAuthMetadata> _discover(McpServerConfig config, Uri resource) async {
     final explicitAuthorization = Uri.tryParse(config.oauthAuthUrl ?? '');
@@ -314,27 +501,18 @@ class McpOAuthService {
       );
     }
 
-    Uri authorizationServer = resource.replace(
-      path: '/.well-known/oauth-authorization-server',
-      query: null,
-      fragment: null,
+    var authorizationServer = _authorizationServerMetadataUri(
+      // With no advertised authorization server the only identity available is
+      // the resource's origin: an MCP endpoint path is not an issuer path, so
+      // the document is requested at the host root, as before.
+      resource.replace(path: '/', query: null, fragment: null),
     );
-    final protectedUri = resource.replace(
-      path: '/.well-known/oauth-protected-resource',
-      query: null,
-      fragment: null,
-    );
-    final protected = await _getOptionalJson(protectedUri);
+    final protected = await _protectedResourceMetadata(resource);
     final advertised = protected?['authorization_servers'];
     if (advertised is List && advertised.isNotEmpty) {
       final value = Uri.tryParse(advertised.first.toString());
-      if (value != null) {
-        authorizationServer = value.replace(
-          path:
-              '${value.path == '/' ? '' : value.path}/.well-known/oauth-authorization-server',
-          query: null,
-          fragment: null,
-        );
+      if (_isHttpUri(value)) {
+        authorizationServer = _authorizationServerMetadataUri(value!);
       }
     }
     final metadata = await _getRequiredJson(
@@ -357,7 +535,192 @@ class McpOAuthService {
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
       registrationEndpoint: _isHttpUri(registration) ? registration : null,
+      // The advertisement for RFC 8707 is the resource identifier itself: an
+      // authorization server that publishes `resource` (as the MCP servers that
+      // implement resource indicators do) is stating which audience its tokens
+      // are bound to. The boolean spelling is accepted for a server that
+      // advertises the capability without naming one resource.
+      resourceIndicatorsSupported:
+          _isHttpUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
+          metadata['resource_indicators_supported'] == true,
     );
+  }
+
+  /// The RFC 9728 protected-resource metadata for [resource], in a fixed order.
+  ///
+  /// 1. The path-suffixed well-known location of this exact endpoint
+  ///    (`/.well-known/oauth-protected-resource/mcp/v1`). A host that publishes
+  ///    one document per resource — Google's hosted MCP endpoints are one —
+  ///    answers only here.
+  /// 2. The root well-known location, for a host that serves a single document
+  ///    for every resource on it.
+  /// 3. The `resource_metadata` URL the endpoint itself advertises, which is
+  ///    the only way to reach a provider that publishes the document at an
+  ///    address of its own choosing.
+  ///
+  /// The authorization-server document is read from whatever
+  /// `authorization_servers` names, so nothing here depends on a hostname.
+  Future<Map<String, dynamic>?> _protectedResourceMetadata(Uri resource) async {
+    final candidates = <String, Uri>{};
+    final suffixed = _wellKnown(
+      resource,
+      'oauth-protected-resource',
+      pathSuffix: _pathSuffix(resource),
+    );
+    candidates[suffixed.toString()] = suffixed;
+    final root = _wellKnown(resource, 'oauth-protected-resource');
+    candidates[root.toString()] = root;
+    for (final candidate in candidates.values) {
+      final document = await _protectedResourceAt(candidate, resource);
+      if (document != null) return document;
+    }
+    final advertised = await _advertisedResourceMetadata(resource);
+    if (advertised == null) return null;
+    return _protectedResourceAt(advertised, resource);
+  }
+
+  /// One protected-resource document, refused unless it names [resource].
+  ///
+  /// A document with no `authorization_servers` names nothing to continue with,
+  /// and RFC 9728 section 3.3 requires the returned `resource` to be identical
+  /// to the identifier this request used, so a document that names another
+  /// resource is not trusted as this endpoint's metadata.
+  Future<Map<String, dynamic>?> _protectedResourceAt(
+    Uri uri,
+    Uri resource,
+  ) async {
+    final document = await _getOptionalJson(uri);
+    if (document == null) return null;
+    final servers = document['authorization_servers'];
+    if (servers is! List || servers.isEmpty) return null;
+    final declared = document['resource'];
+    if (declared != null) {
+      final value = Uri.tryParse(declared.toString());
+      if (value != null && !_sameResource(value, resource)) return null;
+    }
+    return document;
+  }
+
+  /// The `resource_metadata` URL a 401 from [resource] advertises.
+  ///
+  /// RFC 9728 section 5 lets the protected resource name its own metadata
+  /// document in `WWW-Authenticate`. The probe is one bounded, unauthenticated
+  /// `initialize`: a server that requires authorization answers 401 with the
+  /// challenge, and any other answer means there is nothing to follow. A probe
+  /// that does open a session closes it again, so discovery never leaves one
+  /// behind on the provider.
+  Future<Uri?> _advertisedResourceMetadata(Uri resource) async {
+    final String? sessionId;
+    try {
+      final response = await _client
+          .post(
+            resource,
+            headers: const {
+              'content-type': 'application/json',
+              'accept': 'application/json, text/event-stream',
+            },
+            body: jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 1,
+              'method': 'initialize',
+              'params': {
+                'protocolVersion': '2025-06-18',
+                'capabilities': <String, Object?>{},
+                'clientInfo': {'name': 'Sanad Agent', 'version': '1'},
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      sessionId = _header(response.headers, 'mcp-session-id');
+      if (response.statusCode == HttpStatus.unauthorized) {
+        return _resourceMetadataUri(
+          _header(response.headers, 'www-authenticate'),
+        );
+      }
+    } catch (_) {
+      return null;
+    }
+    if (sessionId != null) await _closeProbeSession(resource, sessionId);
+    return null;
+  }
+
+  Future<void> _closeProbeSession(Uri resource, String sessionId) async {
+    try {
+      await _client
+          .delete(resource, headers: {'mcp-session-id': sessionId})
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // A provider that refuses the close leaves one short-lived session; the
+      // discovery result is what matters and stays unchanged.
+    }
+  }
+
+  /// The `resource_metadata` parameter of a `WWW-Authenticate` challenge.
+  ///
+  /// The quoted and the bare token forms are both accepted, and a value that is
+  /// not an http(s) URL is ignored so a challenge can never move discovery to
+  /// another scheme.
+  Uri? _resourceMetadataUri(String? challenge) {
+    if (challenge == null) return null;
+    final match = RegExp(
+      r'resource_metadata\s*=\s*(?:"([^"]*)"|([^,\s]+))',
+      caseSensitive: false,
+    ).firstMatch(challenge);
+    if (match == null) return null;
+    final value = Uri.tryParse((match.group(1) ?? match.group(2) ?? '').trim());
+    return _isHttpUri(value) ? value : null;
+  }
+
+  /// One response header, matched without regard to case.
+  String? _header(Map<String, String> headers, String name) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name) return entry.value;
+    }
+    return null;
+  }
+
+  /// A well-known document on the host of [base].
+  ///
+  /// [pathSuffix] is the RFC 9728 resource path that distinguishes one resource
+  /// from another on the same host; it is empty for the root document.
+  Uri _wellKnown(Uri base, String suffix, {String pathSuffix = ''}) {
+    return base.replace(
+      path: '/.well-known/$suffix$pathSuffix',
+      query: null,
+      fragment: null,
+    );
+  }
+
+  /// The RFC 9728 path suffix of [resource], or nothing for a root URL.
+  String _pathSuffix(Uri resource) =>
+      resource.path.isEmpty || resource.path == '/' ? '' : resource.path;
+
+  /// The RFC 8414 metadata location of the authorization server [issuer].
+  ///
+  /// The well-known suffix is inserted between the host and the issuer path,
+  /// which is what makes a multi-tenant authorization server resolvable.
+  Uri _authorizationServerMetadataUri(Uri issuer) => issuer.replace(
+    path: '/.well-known/oauth-authorization-server${_pathSuffix(issuer)}',
+    query: null,
+    fragment: null,
+  );
+
+  /// Whether two identifiers name the same endpoint.
+  ///
+  /// RFC 9728 asks for identity between the document's `resource` and the
+  /// identifier it was requested for; one trailing slash is tolerated because
+  /// providers publish it inconsistently.
+  bool _sameResource(Uri left, Uri right) {
+    String normalize(Uri uri) {
+      final path = uri.path.length > 1 && uri.path.endsWith('/')
+          ? uri.path.substring(0, uri.path.length - 1)
+          : uri.path;
+      // Scheme and host are already lowercased by Uri; the path keeps its case
+      // because two paths that differ by case are two resources.
+      return uri.replace(path: path, query: null, fragment: null).toString();
+    }
+
+    return normalize(left) == normalize(right);
   }
 
   Future<({String clientId, String? clientSecret})> _register(
@@ -425,6 +788,15 @@ class McpOAuthService {
     if (flow.status == McpOAuthStatus.authorizationRequired)
       'authorization_url': flow.authorizationUri.toString(),
     if (flow.error != null) 'error': flow.error,
+    if (flow.errorCode != null) 'error_code': flow.errorCode!.wireName,
+    // Both are public: the redirect is what the provider must accept, and the
+    // path says which identity decision authorized the flow. No token,
+    // verifier, or client secret is ever part of a snapshot.
+    'redirect_uri': flow.redirectUri.toString(),
+    'client_path': flow.clientPath.wireName,
+    if (flow.requestedScopes.isNotEmpty) 'requested_scopes': flow.requestedScopes,
+    if (flow.grant?.scopes case final granted? when granted.isNotEmpty)
+      'granted_scopes': granted,
     'expires_at': flow.expiresAt.toUtc().toIso8601String(),
   };
 
@@ -439,6 +811,7 @@ class McpOAuthService {
   void _expireIfNeeded(_McpOAuthFlow flow) {
     if (!_terminal(flow.status) && !_clock().isBefore(flow.expiresAt)) {
       flow.status = McpOAuthStatus.expired;
+      flow.errorCode = McpOAuthFailureCode.flowExpired;
       flow.error = 'Authorization expired. Start a new flow.';
       unawaited(flow.server.close(force: true));
     }
@@ -483,11 +856,15 @@ class _OAuthMetadata {
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     this.registrationEndpoint,
+    this.resourceIndicatorsSupported = false,
   });
 
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;
   final Uri? registrationEndpoint;
+
+  /// Whether the discovered metadata declares the RFC 8707 resource model.
+  final bool resourceIndicatorsSupported;
 }
 
 class _McpOAuthFlow {
@@ -500,6 +877,9 @@ class _McpOAuthFlow {
     required this.state,
     required this.clientId,
     required this.clientSecret,
+    required this.clientPath,
+    required this.resourceIndicatorsSupported,
+    required this.requestedScopes,
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     required this.authorizationUri,
@@ -514,11 +894,17 @@ class _McpOAuthFlow {
   final String state;
   final String clientId;
   final String? clientSecret;
+  final McpOAuthClientPath clientPath;
+
+  /// The single RFC 8707 decision this flow made at discovery time.
+  final bool resourceIndicatorsSupported;
+  final List<String> requestedScopes;
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;
   final Uri authorizationUri;
   final DateTime expiresAt;
   McpOAuthStatus status = McpOAuthStatus.pending;
+  McpOAuthFailureCode? errorCode;
   String? error;
   McpOAuthGrant? grant;
   Timer? expiryTimer;

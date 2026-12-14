@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/mcp/workspace_settings_home.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
@@ -169,6 +171,12 @@ Future<void> main(List<String> args) async {
   // window: one sweep at startup, then daily while the daemon runs.
   startRequestDumpRetentionSafely();
 
+  // Task 546a — workspace settings live under this Home. One bounded pass
+  // imports a legacy project-folder document for every registered workspace,
+  // so no user loses configuration to the move; the read path repeats the same
+  // idempotent import for a workspace registered later.
+  await runWorkspaceSettingsMigrationSafely();
+
   // Keep the process alive if needed, though CliPlatform has its own loop.
   // ProcessSignal.sigint.watch().listen((_) async {
   //   print('\nShutting down...');
@@ -259,6 +267,32 @@ void startRequestDumpRetentionSafely({
   } catch (error, stack) {
     (logger ?? Logger('DaemonStartup')).warning(
       'Request dump retention did not start; the daemon remains available.',
+      error,
+      stack,
+    );
+  }
+}
+
+/// Imports every registered workspace's previous settings documents once.
+///
+/// Task 546a moved workspace settings under the Agent Home. The import is
+/// idempotent, never names a path, and is retried by the read path, so neither a
+/// missing folder nor a read-only one can affect daemon readiness.
+Future<void> runWorkspaceSettingsMigrationSafely({Logger? logger}) async {
+  try {
+    await migrateRegisteredWorkspaceSettings(
+      homeDirectoryPath: getSanadHome(),
+      workspaces: [
+        for (final record in getIt<SessionManager>().db.getStoredWorkspaces())
+          (
+            id: record['id']?.toString() ?? '',
+            path: record['path']?.toString() ?? '',
+          ),
+      ],
+    );
+  } catch (error, stack) {
+    (logger ?? Logger('DaemonStartup')).warning(
+      'Workspace settings migration did not run; the read path retries it.',
       error,
       stack,
     );

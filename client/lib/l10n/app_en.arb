@@ -156,7 +156,77 @@
   "devicesLoading": "Loading devices…",
   "deviceSettings": "{device} Settings",
   "overview": "Overview",
-  "mcpServers": "MCP Servers",
+  "capabilities": "Capabilities",
+  "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
+  "@capabilitiesSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesTabConnectors": "Connectors",
+  "capabilitiesTabTools": "Tools",
+  "capabilitiesToolsSubtitle": "Tool groups available on {device}.",
+  "@capabilitiesToolsSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsConnectors": "Connector groups",
+  "capabilitiesToolGroupsCore": "Core groups",
+  "capabilitiesToolGroupConnector": "Connector",
+  "capabilitiesToolGroupCore": "Core",
+  "capabilitiesToolGroupEnabled": "Enabled",
+  "capabilitiesToolGroupDisabled": "Disabled",
+  "capabilitiesToolGroupConnectorNote": "This group follows its connector. Connector enablement is managed in the Connectors tab.",
+  "capabilitiesToolGroupCoreNote": "Switching this group off removes its tools from the model and blocks calls to them in this workspace.",
+  "capabilitiesOpenConnectors": "Open Connectors",
+  "capabilitiesToolGroupSelectHint": "Select a group to see its details.",
+  "capabilitiesToolGroupDetails": "Tool group",
+  "capabilitiesToolGroupsEmptyConnectors": "No connectors are configured on this device yet.",
+  "capabilitiesToolGroupsFailed": "Tool groups could not be loaded.",
+  "capabilitiesToolsOffline": "This device is offline. Tool groups return when it reconnects.",
+  "capabilitiesCoreGroupFiles": "Files",
+  "capabilitiesCoreGroupShell": "Shell",
+  "capabilitiesCoreGroupWebSearch": "Web search",
+  "capabilitiesCoreGroupComputerUse": "Computer use",
+  "capabilitiesToolGroupToolCount": "{count, plural, one{1 tool} other{{count} tools}}",
+  "@capabilitiesToolGroupToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "capabilitiesToolGroupSwitchTitle": "Allow this group",
+  "capabilitiesToolGroupsWorkspace": "Applies to {workspace}.",
+  "@capabilitiesToolGroupsWorkspace": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "capabilitiesToolGroupsNoWorkspace": "Open a workspace to switch its tool groups. Each workspace keeps its own set.",
+  "capabilitiesToolGroupsEmptyCore": "This Agent reports no core tool groups.",
+  "capabilitiesToolGroupsEnableAll": "Enable all",
+  "capabilitiesToolGroupsDisableAll": "Disable all",
+  "capabilitiesToolGroupWriteFailed": "The tool group setting could not be saved.",
+  "capabilitiesToolGroupNewerAgent": "These settings were written by a newer Agent. Update this Agent to change them.",
+  "capabilitiesToolGroupOwnerRequired": "Changing tool groups requires the device owner.",
+  "capabilitiesToolGroupUnsupported": "This Agent does not classify that tool group.",
+  "capabilitiesComputerUseAccessGranted": "Accessibility and screen-recording access is granted on this device.",
+  "capabilitiesComputerUseAccessRequired": "Accessibility and screen-recording access is required before this device can be controlled.",
+  "capabilitiesComputerUseAccessDenied": "Accessibility or screen-recording access was not granted.",
+  "capabilitiesComputerUseCapabilityOff": "Computer use is off for this device, so the group adds no tools until access is granted.",
+  "capabilitiesComputerUseGrantAccess": "Grant access",
+  "capabilitiesComputerUseManagedExternally": "Computer use is managed by the device environment and cannot be changed here.",
+  "capabilitiesComputerUseStatusEnabled": "Computer use is on. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseStatusDisabled": "Computer use is off. It is controlled from Settings → Capabilities → Tools.",
+  "capabilitiesComputerUseOpenTools": "Open Tools",
   "skills": "Skills",
   "workspaces": "Workspaces",
   "showLess": "Show less",
@@ -318,6 +388,116 @@
       }
     }
   },
+  "connectorsSectionDirectory": "Directory",
+  "connectorsSectionCustom": "Custom servers",
+  "connectorsSearchHint": "Search connectors",
+  "connectorsClearSearch": "Clear search",
+  "connectorsDirectoryEmpty": "No connectors are available on this device.",
+  "connectorsSearchEmpty": "No connector matches “{query}”.",
+  "@connectorsSearchEmpty": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsDirectoryFailed": "Connectors could not be loaded.",
+  "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
+  "connectorsGroupMailCalendar": "Mail and calendar",
+  "connectorsGroupFilesDocs": "Files and docs",
+  "connectorsGroupChat": "Chat",
+  "connectorsGroupWorkTracking": "Work tracking",
+  "connectorsGroupCode": "Code",
+  "connectorsGroupData": "Data",
+  "connectorsStateNotConnected": "Not connected",
+  "connectorsStateConnected": "Connected",
+  "connectorsStateDisabled": "Disabled",
+  "connectorsStateAuthorizationRequired": "Sign-in incomplete",
+  "connectorsConnect": "Connect",
+  "connectorsConnecting": "Connecting…",
+  "connectorsShowTools": "Show tools",
+  "connectorsHideTools": "Hide tools",
+  "connectorsAuthorizing": "Finish signing in in your browser. Sanad returns here automatically.",
+  "connectorsCancelAuthorization": "Cancel sign-in",
+  "connectorsAuthUrlTitle": "Finish signing in with this address",
+  "connectorsAuthUrlBody": "Sanad could not open a browser on this machine. Open this address in a browser on the machine running the Agent, finish signing in, then choose Check again. The sign-in stays valid until it expires.",
+  "connectorsAuthUrlCheck": "Check again",
+  "connectorsAuthUrlWaiting": "Not approved yet. Finish signing in in the browser, then check again.",
+  "connectorsAuthUrlCheckFailed": "The sign-in could not be checked. The address above is still valid; check again.",
+  "connectorsAuthUrlCopied": "The sign-in address is copied.",
+  "connectorsAuthUrlCopyFailed": "The sign-in address could not be copied.",
+  "connectorsConnectFailed": "The connector could not be connected. Try again.",
+  "connectorsErrorNotFound": "This connector is not in this version of Sanad. Update the Agent and try again.",
+  "connectorsErrorClientRequired": "This connector needs an application ID you create with the provider.",
+  "connectorsErrorAuthorizationUnavailable": "The provider could not be reached to start signing in. Try again.",
+  "connectorsErrorScopeRequired": "Select a workspace before connecting this connector.",
+  "connectorsClientIdTitle": "Connect {name}",
+  "@connectorsClientIdTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientIdLabel": "Application ID",
+  "connectorsClientIdHint": "Paste the application ID of the registration you created for this connector.",
+  "connectorsClientIdRequired": "Enter the application ID.",
+  "connectorsClientSecretTitle": "Client secret for {name}",
+  "@connectorsClientSecretTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientSecretBody": "This provider requires the client secret that was issued with the application ID. Sanad stores it in the Agent vault on this device and never shows it again.",
+  "connectorsClientSecretLabel": "Client secret",
+  "connectorsClientSecretHint": "Paste the client secret from the same registration.",
+  "connectorsClientSecretRequired": "Enter the client secret.",
+  "connectorsErrorClientSecretRequired": "This connector needs the client secret that was issued with its application ID.",
+  "connectorsSetupNote": "Before you connect",
+  "connectorsPostConnect": "What to try first",
+  "connectorsToolsTitle": "Tools from {name}",
+  "@connectorsToolsTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsLoading": "Reading tools…",
+  "connectorsToolsFailed": "This connector could not be reached, so its tools are unchanged.",
+  "connectorsToolsEmpty": "This connector reports no tools.",
+  "connectorsToolRead": "Read-only",
+  "connectorsToolWrite": "Can change data",
+  "connectorsToolEnable": "Enable tool {tool}",
+  "@connectorsToolEnable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolDisable": "Disable tool {tool}",
+  "@connectorsToolDisable": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolSaveFailed": "The tool setting was not saved, so the previous setting is kept.",
+  "connectorsConnectorSaveFailed": "The connector setting was not saved, so the previous setting is kept.",
+  "connectorsRemoveFailed": "The connector was not removed. Try again.",
+  "connectorsRemoved": "Removed {name}.",
+  "@connectorsRemoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCustomSectionHint": "Catalog connectors are managed in the directory. Servers you add yourself are managed here.",
   "timeNow": "now",
   "secondsShort": "{n}s",
   "@secondsShort": {
@@ -1450,5 +1630,81 @@
   "askUserFailed": "Clarifying question failed.",
   "providerUsageWindowSession": "Session",
   "providerUsageWindowWeekly": "Weekly",
-  "providerUsageWindowMonthly": "Monthly"
+  "providerUsageWindowMonthly": "Monthly",
+  "connectorsErrorClientInvalid": "The application ID was not accepted. Check it and try again.",
+  "connectorsErrorRegistrationUnavailable": "This provider has no automatic sign-up for apps and no application ID was saved. Connect again with the application ID you created.",
+  "connectorsErrorRedirectMismatch": "This provider only accepts its exact redirect address, and Sanad could not open it. Free that address on this computer, or register the address shown with the provider, then try again.",
+  "connectorsErrorScopeDenied": "The provider did not grant the permissions this connector asks for.",
+  "connectorsErrorAuthorizationExpired": "Signing in took too long and expired. Connect again.",
+  "connectorsErrorAuthorizationRevoked": "The provider cancelled the saved sign-in. Connect again.",
+  "connectorsErrorAuthorizationMissing": "This connector has no saved sign-in to remove.",
+  "connectorsScopesGranted": "Permissions granted",
+  "connectorsScopesRequested": "Permissions this connector asks for",
+  "connectorsRedirectTitle": "Register this exact redirect address",
+  "connectorsRedirectSameMachine": "The browser must run on the same computer as the agent.",
+  "connectorsReauthorize": "Sign in again",
+  "connectorsRevoke": "Remove sign-in",
+  "connectorsRevoked": "Removed the sign-in for {name}.",
+  "@connectorsRevoked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeTitle": "Remove the sign-in for {name}?",
+  "@connectorsRevokeTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeBody": "This removes the saved sign-in for {name} from this computer, and its tools stop appearing. Its settings, tool choices, and configuration stay, so you can sign in again later.",
+  "@connectorsRevokeBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsRevokeConfirm": "Remove sign-in",
+  "connectorsRevokeFailed": "The sign-in was not removed. Try again.",
+  "elicitationRequestTitle": "Confirmation required",
+  "elicitationRequestConnector": "From {connector}",
+  "@elicitationRequestConnector": {
+    "description": "Names the MCP connector that requested user confirmation",
+    "placeholders": {
+      "connector": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestFieldTypeString": "Text",
+  "elicitationRequestFieldTypeNumber": "Number",
+  "elicitationRequestFieldTypeInteger": "Whole number",
+  "elicitationRequestFieldTypeBoolean": "Yes / No",
+  "elicitationRequestRequired": "Required",
+  "elicitationRequestOptional": "Optional",
+  "elicitationRequestAccept": "Accept",
+  "elicitationRequestDecline": "Decline",
+  "elicitationRequestCancel": "Cancel",
+  "elicitationRequestMissingField": "Complete {field}.",
+  "@elicitationRequestMissingField": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestInvalidValue": "Enter a valid value for {field}.",
+  "@elicitationRequestInvalidValue": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitationRequestMaskedNotice": "Masked value — not stored.",
+  "elicitationRequestEnumPlaceholder": "Select an option"
 }

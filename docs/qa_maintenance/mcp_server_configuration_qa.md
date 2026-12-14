@@ -33,15 +33,56 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
 ## OAuth lifecycle
 
 - Discovery accepts explicit metadata or standards-based protected-resource/authorization-server metadata; missing endpoints and registration failures end with redacted actionable errors.
+- Discovery reads the path-suffixed protected-resource document of the exact endpoint before the root one, follows a `resource_metadata` URL advertised by a 401 challenge when neither well-known location answers, and refuses a document whose `resource` names another identifier. Requesting a root-only provider and a path-suffixed provider (Google Drive publishes only the path-suffixed document; Linear publishes it and also advertises it in its challenge) both reach an authorization URL.
+- An entry that declares `authorization.offline_access` sends `access_type=offline` on its authorization request; an entry that declares nothing gains no new parameter. When the provider returns a refresh token, that stored token is what renews the connection after the recorded expiry; a reconnect that returns none keeps the token already stored, and a connector that holds none ends with an access token and no renewal.
 - Authorization uses an opaque flow ID, loopback callback, random state, and S256 PKCE. Client snapshots expose only status, authorization URL, expiry, and redacted error.
 - Approval validates state and exchanges the code; access/refresh/client-secret values move directly into daemon secret storage before normal runtime inspection.
 - Cancellation and expiry close callback resources. Wrong state, denied authorization, failed exchange, and late callbacks are terminal and cannot persist partial configuration.
 - Retrying starts a fresh flow. Closing the browser leaves the bounded flow pending until cancellation or expiry; it never creates an unbounded poll or listener.
 
+## Connector directory
+
+- The Connectors tab opens on the directory, grouped as mail and calendar, files and docs, chat,
+  work tracking, code, and data. Search filters by name, id, and description; an empty result names
+  the query instead of showing a blank list.
+- Each card shows the state the daemon reported. A `not_connected` or `authorization_required` card
+  offers Connect; a connected card offers Show tools and, when expanded, its enable switch and
+  Remove — the same settings the custom-server section would otherwise duplicate.
+- Connect with no authorization completes in one step. An OAuth entry opens the provider page in the
+  browser, the card says a sign-in is in progress, and approval returns to the running Client with
+  the card connected and its tools expanded — with no manual reload and no second configuration when
+  Retry is used after a failure.
+- A user-supplied client asks only for the public application ID. No field, line, or log on this
+  surface displays a secret, and an edit view still receives configured markers only. An entry that
+  declares `requires_client_secret` asks for the secret after the ID in a masked field, never asks
+  again while the Agent holds one, and asks again after a revocation, which deletes the secret and
+  keeps the client ID.
+- On a host with no browser handler, Connect still starts the flow instead of failing: the Client
+  shows the authorization address with a copy action, a Check again action, and Cancel sign-in.
+  Copying, checking, and cancelling never start a second authorization; cancelling ends the daemon
+  flow, checking re-reads the same one, and the address appears in no log, snapshot, or failure
+  message.
+- The section states bounded, localized failures for an unreachable authorization server, an unknown
+  entry, and an unreachable tool read; daemon error text never appears verbatim.
+- An unreachable tool read keeps the previously listed tools and their enable state on screen and
+  disables every switch until a read succeeds, so a failure cannot imply a changed selection.
+- Tool switches write through the daemon: disabling sends the exact name, and enabling a tool the
+  selection excluded sends an explicit include list. A failed write shows the bounded message and
+  reloads daemon truth instead of retrying automatically.
+- An OAuth completion returns the tool selection the daemon resolved with the configuration, so
+  approving an entry never widens it to every tool the server offers. Verify the completion payload,
+  not only the resulting card.
+- Icons never come from the network: a bundled mark, a declared allowlist name, then the first
+  letter. Verify no connector triggers an icon or favicon request.
+- The Custom servers section still provides add, edit, import with preview, and one-server Advanced
+  JSON, and hides catalog entries so each connector has one writable card. The Advanced JSON dialog
+  still requires a preview before Save.
+
 ## Automated verification
 
 - Agent: MCP configuration/secret/import/Advanced tests, runtime inspection tests, OAuth lifecycle tests, local protocol tests, and remote-management rejection tests.
 - Client: typed runtime-client tests; form branch/configured-secret/import widget tests; and management-card Export, Advanced preview/save, tool-selection, origin/precedence, compact-width, and semantics tests.
+- Client connector directory: catalog projection and outcome-group mapping, tool access/label hints, directory grouping/search/offline/retry, both connect paths (no-auth and OAuth with poll and completion), the refused-start retry, the user-supplied client dialog, per-tool writes in both directions, the unreachable-server failure that keeps the previous list, and the custom-server section hiding catalog entries.
 - Management accessibility assertions cover a named expandable card, an independently named/toggled server control, and named/toggled tool controls; compact verification uses a 320 px logical width and fails on any layout exception.
 - Advanced JSON tests must close through the real dialog animation so controller ownership and post-close reload cannot regress into use-after-dispose failures.
 - Run both analyzers. Run the daemon-backed local MCP protocol E2E with isolated temporary state and `--concurrency=1`. Migration and OAuth loopback use bounded real filesystem/HTTP fixtures in agent tests; do not add or run external STDIO/OAuth fixtures unless they are deterministic, secret-free, and prove a boundary not already covered.

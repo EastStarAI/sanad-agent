@@ -886,6 +886,66 @@ void main() {
     });
   });
 
+  test('submitElicitationResponse sends accept values through the response flow without storing them in state', () async {
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-1',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: 'workspace-1',
+      workspaceName: 'desktop-agent',
+      workspacePath: '/repo',
+      toolInput: {},
+      tool: {},
+    );
+    const secretValue = 'dummy-secret-546';
+
+    await inputCubit.submitElicitationResponse(
+      request: request,
+      content: const {'recipient': 'person@example.com', 'access_token': secretValue},
+    );
+
+    expect(conversationRepository.permissionResponses.single, {
+      'device_id': agent.id,
+      'request_id': 'elicit-1',
+      'allow': 'true',
+      'scope': 'once',
+      'comment': null,
+      'answer': null,
+      'elicitation_action': 'accept',
+      'elicitation_content': const {
+        'recipient': 'person@example.com',
+        'access_token': secretValue,
+      },
+    });
+    expect(inputCubit.state.toString(), isNot(contains(secretValue)));
+  });
+
+  test('respondElicitationRequest sends decline and cancel without content or state storage', () async {
+    const request = DeviceSuspendedRequest(
+      requestId: 'elicit-2',
+      sessionId: 'session-1',
+      toolName: 'mcp_elicitation',
+      permissionClass: 'mcp_elicitation',
+      scope: 'once',
+      workspaceId: null,
+      workspaceName: null,
+      workspacePath: null,
+      toolInput: {},
+      tool: {},
+    );
+
+    for (final action in ['decline', 'cancel']) {
+      await inputCubit.respondElicitationRequest(request: request, action: action);
+      final recorded = conversationRepository.permissionResponses.last;
+      expect(recorded['elicitation_action'], action);
+      expect(recorded.containsKey('elicitation_content'), isFalse);
+      expect(recorded['allow'], 'false');
+    }
+    expect(inputCubit.state.toString(), isNot(contains('elicitation')));
+  });
+
   test('mirrors workspace selection from SessionMessagesCubit', () async {
     messagesCubit.emitState(const SessionMessagesState(requiresWorkspace: true, availableWorkspaces: [workspace]));
     await Future<void>.delayed(Duration.zero);

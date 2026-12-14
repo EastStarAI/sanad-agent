@@ -474,6 +474,42 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     }
   }
 
+  /// Sends a server-initiated MCP elicitation answer. Values go only into the
+  /// response command and are never kept in Client state, caches or logs.
+  Future<void> submitElicitationResponse({
+    required DeviceSuspendedRequest request,
+    required Map<String, dynamic> content,
+  }) async {
+    try {
+      await messagesCubit.respondToSuspendedRequest(
+        request,
+        allow: true,
+        scope: 'once',
+        elicitationAction: 'accept',
+        elicitationContent: content,
+      );
+    } catch (e) {
+      emit(state.copyWith(error: e.toString()));
+    }
+  }
+
+  /// Declines or cancels a server-initiated MCP elicitation without accepting.
+  Future<void> respondElicitationRequest({
+    required DeviceSuspendedRequest request,
+    required String action,
+  }) async {
+    try {
+      await messagesCubit.respondToSuspendedRequest(
+        request,
+        allow: false,
+        scope: 'once',
+        elicitationAction: action,
+      );
+    } catch (e) {
+      emit(state.copyWith(error: e.toString()));
+    }
+  }
+
   Future<void> answerPendingSuspendedRequest({
     required DeviceSuspendedRequest request,
     required String answer,

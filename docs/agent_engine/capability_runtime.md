@@ -92,6 +92,104 @@ checkpoint path of `system_ask_user` through `InteractiveUserInput`),
 names after an explicit approval. The model receives names and an outcome,
 never a value, and uses a stored name only through `shell_execute` `secrets`.
 
+## Tool Groups
+
+A workspace can switch a whole tool family off. Core groups are derived from the
+category each tool declares (`files`, `shell`, `web_search`, `computer_use`) and
+connector groups from the MCP server namespace; the disabled set is stored per
+workspace in the settings document the Agent Home owns, under the versioned
+`tool_groups` block. `LocalRuntimeCatalog` returns only allowed tools, and
+`ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
+that is off reaches neither the model-facing payload nor execution. A tool whose
+declared category names no group is unproven: it runs while nothing is switched
+off, and does not run once any group is, so a family the build cannot classify is
+never enabled by omission. Connector groups keep their own per-server `enabled`
+and `disabledTools` state instead of appearing in that document.
+[Workspace Tool Groups](../technical/tool_groups.md) owns the design, protocol,
+and surface rules.
+
+## Deferred Tool Discovery
+
+The per-turn tool payload is bounded by deferring the tools a turn does not need
+up front. Deferral is decided by tool source: `mcp_server` (connector) and
+`plugin` tools are deferred, and every other tool — workspace file operations,
+shell, web, image, secrets, schedules, memory, skills, platform tools, and the
+discovery bridges themselves — stays in the payload. A turn therefore transmits
+the core set that survived its tool groups plus three bridges, however many
+connectors are configured.
+
+The two rules compose rather than compete, and only in one direction. A tool
+whose group is switched off is withheld from the payload *and* absent from the
+deferred set, so the deferred path can narrow what the model sees but never
+resurrect what the workspace disabled: `tool_search` does not list it,
+`tool_describe` and `tool_call` refuse it with the same named permission denial
+the executor reports, and a call by its own name is refused by policy instead of
+being wrapped for the bridge. Switching a group off therefore stays effective
+whether the model reaches the tool directly or through discovery.
+
+The three cooperating bridges are model-visible tools:
+
+- `tool_search` finds deferred tools by keyword, or by a full namespaced name
+  such as `mcp__github__create_issue`. It returns names, owner, category, and a
+  short purpose, never schemas.
+- `tool_describe` returns one tool's JSON schema and purpose, which is what the
+  model needs to build a valid call.
+- `tool_call` executes one deferred tool with an arguments object shaped by that
+  schema and returns the tool's real typed result.
+
+Search without describe is inert, and describe without call cannot run
+anything, so the three exist together and no subset is sufficient.
+
+Retrieval ranks candidates and admits a result only when the query's most
+selective (rarest) token matches. A query about something no connector provides
+has no matching token and admits nothing; a query that mixes one rare word with
+common ones returns the rare word's tools instead of every tool the common words
+touch. Results are capped at eight by default and twenty-five at most, and the
+catalog is name sorted, so identical input always produces byte-identical output.
+
+The model is told what exists before it searches. `tool_search`'s description
+carries a listing of the deferred tools — name sorted, bounded at forty entries
+and 1,200 characters with one `+N more` marker — so a deferred tool is never
+undiscoverable while the payload stays bounded. The listing is projected from
+the registry's current deferred set whenever the bridge spec is read, so it names
+exactly what that turn withheld regardless of when its bridge registered.
+
+A connector that is removed or disabled stops naming its tools on the next turn.
+The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
+— the same per-turn answer the turn registers connector tools from — is recorded
+as that turn's connector offering, and the deferred listing, the search index,
+`tool_describe`, `tool_call`, and call resolution all stop serving a connector
+tool outside it. A call to a withdrawn name fails closed with the ordinary
+`not_found` result, exactly as an unregistered name does, and a plugin tool is
+never withdrawn because no runtime manager owns it.
+
+The payload array has one order, and the projection owns it rather than
+registration: `payloadTools` returns names ascending with the three bridges
+closing the array, and the deferred listing in `tool_search` is derived from the
+current deferred set rather than a registration snapshot. The same tool set
+therefore transmits the same bytes after a restart, after a shuffled assembly
+order, and after a connector joins the session. That is what keeps a provider's
+cached request prefix valid across those events.
+
+A model that emits a deferred tool's own name is routed through `tool_call`
+instead of failing lookup: the executor resolves every call through the registry
+and rewrites a deferrable target into the bridge arguments. The bridge then runs
+the target's own `executeResult` with the caller's `ToolContext` unchanged
+(tool-call identity, cancellation, image support) and catches nothing, so schema
+checks, `PermissionManager` approval, suspension for a prompt, and typed results
+are the direct-call path rather than a parallel copy of it. A refusal or a
+connector that vanished between turns fails the same way it does on a direct
+call. Unknown, unavailable, non-deferrable, and reserved targets fail closed with
+a typed error before the target is touched.
+
+`tool_search`, `tool_describe`, and `tool_call` are reserved names. Registration
+refuses any connector, plugin, or skill tool that claims one, and refuses a
+bridge that declares a different name than it registers, because a tool that
+answered to `tool_call` would receive the arguments of every deferred call. The
+two lookups are parallel safe; `tool_call` is not, because the wrapped tool's own
+concurrency is unknown. A bridge call is restart-replay safe only when the
+wrapped tool is, which the executor takes from the model-emitted target name.
+
 ## Tool Output Budgets
 
 The engine tool-execution boundary applies a provider-neutral output guard after
