@@ -212,12 +212,21 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// has a configuration keeps the client the daemon stored, so reauthorizing
   /// never repeats the form. Reauthorizing is the same daemon command, which
   /// updates the one configuration instead of creating a second one.
+  ///
+  /// An entry that declares a client secret asks for it after the ID, masked.
+  /// Both prompts are collected before any command is sent, so cancelling
+  /// either one aborts with no partial connector state and no network call.
   Future<void> _connect(ConnectorCatalogEntrySummary entry) async {
     if (_state(entry.id).connecting || _state(entry.id).authorizing) return;
     String? clientId;
+    String? clientSecret;
     if (entry.needsClientId && !entry.connectionState.isInstalled) {
       clientId = await _promptClientId(entry);
       if (clientId == null || clientId.isEmpty) return;
+      if (entry.needsClientSecret) {
+        clientSecret = await _promptClientSecret(entry);
+        if (clientSecret == null || clientSecret.isEmpty) return;
+      }
     }
     if (!mounted) return;
     _cancelledAuthorizations.remove(entry.id);
@@ -230,6 +239,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         device: widget.device,
         entryId: entry.id,
         clientId: clientId,
+        clientSecret: clientSecret,
       );
       if (!mounted) return;
       if (result.connectionState ==
@@ -349,6 +359,18 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => ConnectorClientIdDialog(entry: entry),
+    );
+  }
+
+  /// Asks for the client secret a provider issued beside the client ID.
+  ///
+  /// The value is masked on screen and is handed straight to the daemon, which
+  /// stores it in the Agent vault: it is never written to connector state, a
+  /// log line, or a failure message on this surface.
+  Future<String?> _promptClientSecret(ConnectorCatalogEntrySummary entry) {
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => ConnectorClientSecretDialog(entry: entry),
     );
   }
 
@@ -611,6 +633,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       'connector_not_found' => l10n.connectorsErrorNotFound,
       'connector_client_required' => l10n.connectorsErrorClientRequired,
       'connector_client_invalid' => l10n.connectorsErrorClientInvalid,
+      'connector_client_secret_required' =>
+        l10n.connectorsErrorClientSecretRequired,
       'connector_registration_unavailable' =>
         l10n.connectorsErrorRegistrationUnavailable,
       'connector_redirect_mismatch' => l10n.connectorsErrorRedirectMismatch,

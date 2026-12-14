@@ -435,6 +435,19 @@
   "connectorsClientIdLabel": "Application ID",
   "connectorsClientIdHint": "Paste the application ID of the registration you created for this connector.",
   "connectorsClientIdRequired": "Enter the application ID.",
+  "connectorsClientSecretTitle": "Client secret for {name}",
+  "@connectorsClientSecretTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsClientSecretBody": "This provider requires the client secret that was issued with the application ID. Sanad stores it in the Agent vault on this device and never shows it again.",
+  "connectorsClientSecretLabel": "Client secret",
+  "connectorsClientSecretHint": "Paste the client secret from the same registration.",
+  "connectorsClientSecretRequired": "Enter the client secret.",
+  "connectorsErrorClientSecretRequired": "This connector needs the client secret that was issued with its application ID.",
   "connectorsSetupNote": "Before you connect",
   "connectorsPostConnect": "What to try first",
   "connectorsToolsTitle": "Tools from {name}",

@@ -30,6 +30,7 @@ class McpOAuthGrant {
     this.clientSecret,
     required this.authorizationUrl,
     required this.tokenUrl,
+    this.resourceIndicatorsSupported = false,
     this.scopes = const <String>[],
   });
 
@@ -40,6 +41,12 @@ class McpOAuthGrant {
   final String? clientSecret;
   final String authorizationUrl;
   final String tokenUrl;
+
+  /// Whether this flow sent RFC 8707 resource indicators.
+  ///
+  /// Non-secret flow metadata: a refresh must make the same choice, because a
+  /// provider that was never sent `resource` may reject it on the next call.
+  final bool resourceIndicatorsSupported;
 
   /// The scopes the provider reported granting, when it reported any.
   ///
@@ -70,12 +77,19 @@ class McpOAuthService {
   /// provider advertises it, then the supplied client. [scopes] are the
   /// non-secret scopes the connector declares, and [redirect] pins the exact
   /// loopback address a provider with an exact-match requirement demands.
+  ///
+  /// [resourceIndicator] opts in to RFC 8707 resource indicators for a reviewed
+  /// provider that needs them without advertising them. Otherwise the
+  /// indicator is sent only when the discovered metadata declares the resource
+  /// model, because a strict authorization server rejects an unknown token
+  /// parameter instead of ignoring it.
   Future<Map<String, dynamic>> start({
     required McpServerConfig config,
     String? clientId,
     String? clientSecret,
     List<String> scopes = const <String>[],
     McpOAuthRedirect? redirect,
+    bool resourceIndicator = false,
   }) async {
     if (config.authType != McpAuthType.oauth) {
       throw const FormatException('OAuth flow requires OAuth authentication.');
@@ -107,6 +121,8 @@ class McpOAuthService {
     final redirectUri = target.uriFor(server.port);
     try {
       final metadata = await _discoverOrFail(config, resource);
+      final sendResource =
+          metadata.resourceIndicatorsSupported || resourceIndicator;
       final path = McpOAuthClientResolution.resolvePath(
         configuredClientId: config.oauthClientId,
         suppliedClientId: suppliedClientId,
@@ -149,7 +165,7 @@ class McpOAuthService {
           'code_challenge': challenge,
           'code_challenge_method': 'S256',
           'state': state,
-          'resource': resource.toString(),
+          if (sendResource) 'resource': resource.toString(),
           if (requestedScopes.isNotEmpty) 'scope': requestedScopes.join(' '),
         },
       );
@@ -163,6 +179,7 @@ class McpOAuthService {
         clientId: resolvedClientId,
         clientSecret: resolvedSecret,
         clientPath: path,
+        resourceIndicatorsSupported: sendResource,
         requestedScopes: requestedScopes,
         authorizationEndpoint: metadata.authorizationEndpoint,
         tokenEndpoint: metadata.tokenEndpoint,
@@ -234,7 +251,10 @@ class McpOAuthService {
             'refresh_token': refreshToken,
             'client_id': clientId!,
             'client_secret': ?clientSecret,
-            'resource': config.serverUrl,
+            // The stored decision from the flow that obtained this grant: a
+            // provider that never accepted the indicator keeps not seeing it.
+            if (config.oauthResourceIndicatorsSupported)
+              'resource': config.serverUrl,
           },
         )
         .timeout(const Duration(seconds: 20));
@@ -264,6 +284,7 @@ class McpOAuthService {
       clientSecret: clientSecret,
       authorizationUrl: config.oauthAuthUrl ?? '',
       tokenUrl: tokenEndpoint.toString(),
+      resourceIndicatorsSupported: config.oauthResourceIndicatorsSupported,
       scopes: _scopes(
         json['scope']?.toString().split(' ') ?? const <String>[],
       ),
@@ -355,7 +376,11 @@ class McpOAuthService {
             'client_id': flow.clientId,
             'code_verifier': flow.verifier,
             if (flow.clientSecret != null) 'client_secret': flow.clientSecret!,
-            'resource': flow.resource.toString(),
+            // Only a flow that decided to send the indicator repeats it here:
+            // a provider that never saw it in the authorization request must
+            // not receive an unknown parameter in the token exchange.
+            if (flow.resourceIndicatorsSupported)
+              'resource': flow.resource.toString(),
           },
         )
         .timeout(const Duration(seconds: 20));
@@ -375,6 +400,7 @@ class McpOAuthService {
       clientSecret: flow.clientSecret,
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
+      resourceIndicatorsSupported: flow.resourceIndicatorsSupported,
       scopes: _scopes(
         json['scope']?.toString().split(' ') ?? const <String>[],
       ),
@@ -506,6 +532,14 @@ class McpOAuthService {
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
       registrationEndpoint: _isHttpUri(registration) ? registration : null,
+      // The advertisement for RFC 8707 is the resource identifier itself: an
+      // authorization server that publishes `resource` (as the MCP servers that
+      // implement resource indicators do) is stating which audience its tokens
+      // are bound to. The boolean spelling is accepted for a server that
+      // advertises the capability without naming one resource.
+      resourceIndicatorsSupported:
+          _isHttpUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
+          metadata['resource_indicators_supported'] == true,
     );
   }
 
@@ -642,11 +676,15 @@ class _OAuthMetadata {
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     this.registrationEndpoint,
+    this.resourceIndicatorsSupported = false,
   });
 
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;
   final Uri? registrationEndpoint;
+
+  /// Whether the discovered metadata declares the RFC 8707 resource model.
+  final bool resourceIndicatorsSupported;
 }
 
 class _McpOAuthFlow {
@@ -660,6 +698,7 @@ class _McpOAuthFlow {
     required this.clientId,
     required this.clientSecret,
     required this.clientPath,
+    required this.resourceIndicatorsSupported,
     required this.requestedScopes,
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
@@ -676,6 +715,9 @@ class _McpOAuthFlow {
   final String clientId;
   final String? clientSecret;
   final McpOAuthClientPath clientPath;
+
+  /// The single RFC 8707 decision this flow made at discovery time.
+  final bool resourceIndicatorsSupported;
   final List<String> requestedScopes;
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;

@@ -115,11 +115,10 @@ void main() {
 
     expect(envelope['event'], CanonicalEventTypes.connectorCatalogList);
     expect(envelope['payload']['request_id'], 'catalog-1');
-    expect(envelope['payload']['catalog_size'], 3);
-    expect(envelope['payload']['skipped_entries'], 0);
+    expect(envelope['payload']['catalog_size'], 4);
     expect(
       (envelope['payload']['entries'] as List).map((entry) => entry['id']),
-      ['azure-devops', 'deepwiki', 'linear'],
+      ['azure-devops', 'deepwiki', 'googledrive', 'linear'],
     );
 
     final linear = entryNamed(envelope, 'linear');
@@ -138,7 +137,6 @@ void main() {
 
     final serialized = jsonEncode(envelope);
     for (final forbidden in [
-      'secret',
       'accessTokenRef',
       'refreshTokenRef',
       'Bearer',
@@ -150,6 +148,16 @@ void main() {
         isNot(contains(forbidden)),
         reason: 'the catalog list must not carry $forbidden',
       );
+    }
+    // The only place the word "secret" may appear is the requirement flag, and
+    // a flag is a boolean: no row carries a value or a reference.
+    for (final entry
+        in (envelope['payload']['entries'] as List).cast<Map<String, dynamic>>()) {
+      final authorization = entry['authorization'] as Map;
+      expect(authorization.containsKey('client_secret'), isFalse);
+      if (authorization['requires_client_secret'] case final value?) {
+        expect(value, isA<bool>());
+      }
     }
   });
 
@@ -172,6 +180,25 @@ void main() {
       isFalse,
       reason: 'a provider that registers dynamically pins no redirect',
     );
+  });
+
+  test('a secret-requiring entry declares the requirement in its row', () async {
+    registerRuntime();
+
+    final listed = await send(CanonicalEventTypes.listConnectorCatalog, {});
+    final drive = entryNamed(listed, 'googledrive');
+    expect(drive['authorization']['kind'], 'oauth_user_client');
+    expect(drive['authorization']['requires_client_secret'], isTrue);
+    expect(
+      (drive['authorization'] as Map).containsKey('client_secret'),
+      isFalse,
+      reason: 'the row carries the requirement, never a value',
+    );
+    expect(drive['authorization']['redirect'], {
+      'host': '127.0.0.1',
+      'port': 27419,
+      'uri': 'http://127.0.0.1:27419/callback',
+    });
   });
 
   test('connecting with a supplied client starts the flow on that path', () async {

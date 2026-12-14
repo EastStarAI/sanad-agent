@@ -277,6 +277,109 @@ void main() {
       );
       expect(entry.authorization, ConnectorAuthorizationKind.userSuppliedClient);
       expect(entry.setupNote, 'Create an app and paste its client ID.');
+      expect(
+        entry.requiresClientSecret,
+        isFalse,
+        reason: 'a requirement is declared, never assumed',
+      );
+    });
+
+    test('accepts a client-secret requirement as a requirement only', () {
+      final entry = ConnectorCatalogEntry.parse(
+        _entry()..['authorization'] = {
+          'kind': 'oauth_user_client',
+          'setup_note': 'Create an app, register the redirect, paste both.',
+          'requires_client_secret': true,
+        },
+      );
+
+      expect(entry.requiresClientSecret, isTrue);
+      expect(entry.authorization, ConnectorAuthorizationKind.userSuppliedClient);
+      final authorization =
+          entry.toCatalogJson()['authorization'] as Map<String, dynamic>;
+      expect(authorization['requires_client_secret'], isTrue);
+      // The projection carries the flag and no value of any kind beside it.
+      expect(authorization.keys, isNot(contains('client_secret')));
+      expect(authorization.keys, isNot(contains('secret')));
+      expect(jsonEncode(entry.toCatalogJson()), isNot(contains('mcp-secret://')));
+    });
+
+    test('rejects a client-secret requirement that is not a boolean', () {
+      for (final value in <Object>['true', 1, <String>['yes']]) {
+        expect(
+          _rejectionCode(
+            _entry()..['authorization'] = {
+              'kind': 'oauth_user_client',
+              'setup_note': 'Create an app and paste its client ID.',
+              'requires_client_secret': value,
+            },
+          ),
+          'invalid_authorization',
+          reason: 'a $value is not a requirement',
+        );
+      }
+      // A value pasted into the requirement field is refused as a field, so no
+      // credential can ride in on a flag.
+      expect(
+        _rejectionCode(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_user_client',
+            'setup_note': 'Create an app and paste its client ID.',
+            'client_secret': 'shh',
+          },
+        ),
+        'secret_material_forbidden',
+      );
+    });
+
+    test('rejects a client-secret requirement no client could satisfy', () {
+      expect(
+        _rejectionCode(
+          _entry()..['authorization'] = {
+            'kind': 'none',
+            'requires_client_secret': true,
+          },
+        ),
+        'invalid_authorization',
+      );
+      expect(
+        _rejectionCode(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'requires_client_secret': true,
+          },
+        ),
+        'invalid_authorization',
+        reason: 'a registered client brings its own credentials',
+      );
+    });
+
+    test('accepts the resource-indicator opt-in as a boolean', () {
+      final optedIn = ConnectorCatalogEntry.parse(
+        _entry()..['authorization'] = {
+          'kind': 'oauth_dynamic_registration',
+          'resource_indicator': true,
+        },
+      );
+      expect(optedIn.resourceIndicator, isTrue);
+      expect(
+        ConnectorCatalogEntry.parse(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+          },
+        ).resourceIndicator,
+        isFalse,
+        reason: 'the default is off so a strict provider is never surprised',
+      );
+      expect(
+        _rejectionCode(
+          _entry()..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'resource_indicator': 'yes',
+          },
+        ),
+        'invalid_authorization',
+      );
     });
 
     test('rejects an https-only remote transport and a malformed id', () {
@@ -378,7 +481,7 @@ void main() {
       expect(catalog.skips, isEmpty);
       expect(
         catalog.entries.map((entry) => entry.id),
-        ['azure-devops', 'deepwiki', 'linear'],
+        ['azure-devops', 'deepwiki', 'googledrive', 'linear'],
       );
       final linear = catalog.entryById('linear')!;
       expect(linear.url, 'https://mcp.linear.app/mcp');
@@ -415,6 +518,38 @@ void main() {
           'port': 27418,
           'uri': 'http://127.0.0.1:27418/callback',
         }),
+      );
+
+      // Google's Drive server has no dynamic registration and no public-client
+      // mode, so the entry declares the secret requirement beside the ID.
+      final drive = catalog.entryById('googledrive')!;
+      expect(drive.authorization, ConnectorAuthorizationKind.userSuppliedClient);
+      expect(drive.requiresClientSecret, isTrue);
+      expect(drive.url, 'https://drivemcp.googleapis.com/mcp/v1');
+      expect(drive.source, startsWith('https://developers.google.com/'));
+      expect(drive.scopes, ['https://www.googleapis.com/auth/drive.file']);
+      expect(
+        drive.resourceIndicator,
+        isFalse,
+        reason: 'Google publishes no resource identifier to bind a token to',
+      );
+      // Its own fixed loopback port, distinct from the other pinned provider,
+      // so two sign-ins never contend for one listener.
+      expect(drive.redirectHost, '127.0.0.1');
+      expect(drive.redirectPort, 27419);
+      expect(drive.redirectPort, isNot(azure.redirectPort));
+      expect(
+        drive.oauthRedirect!.pinnedUri.toString(),
+        'http://127.0.0.1:27419/callback',
+      );
+      expect(
+        drive.setupNote,
+        contains('http://127.0.0.1:27419/callback'),
+        reason: 'the note names the exact redirect a user must register',
+      );
+      expect(
+        drive.toCatalogJson()['authorization'],
+        containsPair('requires_client_secret', true),
       );
     });
   });
