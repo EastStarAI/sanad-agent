@@ -25,9 +25,11 @@ description: "Regression coverage for the instant placeholder, the admission-tim
    the title, and the `session_updated` is emitted while tools are still running
    and the turn's stream is still open.
 5. Exactly one title request is made per admitted turn, no matter how many
-   stream signals follow. A resumed turn, a fork child, a named schedule, and a
-   session whose title is already `final` start none; a queued user turn that is
-   later drained does start one, because it runs as a fresh admitted user turn.
+   stream signals follow. A resumed turn starts none; any non-resumed admitted
+   user-role turn on a still-pending session — including a drained queued user
+   turn or a schedule dispatch — starts or upgrades one. A fork child, a named
+   schedule, and a session whose title is already `final` start none; an unnamed
+   schedule conversation starts `pending` and may be titled.
 
 ### Opener-only input
 
@@ -52,9 +54,10 @@ description: "Regression coverage for the instant placeholder, the admission-tim
     first-line prose fallback, and cleans reasoning tags, quotes, prefix labels,
     trailing punctuation, and the 80-character cap. Every opening brace is tried
     in turn, so a brace in a preamble cannot hide the JSON object after it. A
-    prose line carrying a title label (`Here is a title for this conversation:
-    ...`) is stripped to the labelled text; a label with nothing after it is
-    rejected as empty output.
+    prose line opening with a lead-in title label (`Here is a title for this
+    conversation: ...`) is stripped to the labelled text; a real title that
+    merely mentions a title label (`Fix the title: update README`) stays whole,
+    and a label with nothing after it is rejected as empty output.
 11. Answer-shaped output above about twelve words and an exact echo of the
     prompt's examples are rejected. The one echo exception is the user's own
     opener: when the opener itself says the example text, that title is kept. An
@@ -70,14 +73,17 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 14. A manual rename performed while the request is in flight changes the state to
     final and wins; the delayed generated title compares-and-sets to no change and
     emits no event. Deletion behaves the same way.
-15. A session that stays `pending` spends at most three attempts, and never a
-    fresh one per turn. A budget is charged only when a provider attempt was
-    actually made (greetings and unresolved routes charge nothing), is pruned
-    once the session is final or gone, and the tracked set is bounded. A
-    provider that already consumed this session's full timeout budget is not
-    asked again while the session's route resolves to that same provider —
-    including a route that falls back to the live completed-turn signature — and
-    a changed route may be attempted once more.
+15. A session that stays `pending` spends at most three attempts across live
+    admission and startup recovery, and never a fresh one per turn. The shared
+    in-memory `TitleAttemptGate` holds both the per-session in-flight guard and
+    the budget: a budget is charged only when a provider attempt was actually
+    made (greetings, missing input, and unresolved routes charge nothing), is
+    pruned when the title is solved, and the tracked set is bounded by evicting
+    the oldest entry at the bound. A provider that already consumed this
+    session's full timeout budget is not asked again while the session's route
+    resolves to that same provider — including a route that falls back to the
+    live completed-turn signature — and a changed route may be attempted once
+    more.
 16. No log record carries title text, the provider reply, or transcript content.
     A title line states its length only; a discarded or failed attempt logs its
     rejection reason or error type only.
@@ -85,26 +91,37 @@ description: "Regression coverage for the instant placeholder, the admission-tim
 ### Route binding and recovery
 
 17. The request always uses the session's own persisted provider instance and
-    model; the live completed-turn signature is only a fallback for a row
-    missing either, and `AgentRuntimeService.defaultAdapter` is never used. The
-    adapter comes from `AgentRuntimeService.titleAdapterFor`: it shares the
-    per-instance rate-limit permit with the turn, waits behind the turn's own
-    request, and carries neither the turn's cancellation token nor its
-    runtime-notice callback.
-18. A session whose own provider route cannot be resolved is skipped without any
-    provider call, and its title stays `pending`.
+    model; a row carrying that metadata never falls back to the live signature
+    when the persisted route fails to resolve, and the live completed-turn
+    signature is only a fallback for a row missing provider or model metadata.
+    `AgentRuntimeService.defaultAdapter` is never used. The adapter comes from
+    `AgentRuntimeService.titleAdapterFor`: it shares the per-instance rate-limit
+    permit with the turn, waits behind the turn's own request, and carries
+    neither the turn's cancellation token nor its runtime-notice callback. Each
+    title request owns a title-scoped `RunCancellationScope`; when its request
+    budget expires the scope is cancelled, so a waiting limiter waiter is
+    cancelled before it can acquire a slot and a timed-out request can never
+    take a ghost rate-limit permit or send a late request. A learned unsupported
+    output-bound capability is cached per route (provider instance, model,
+    protocol) and survives a fresh per-request adapter wrapper.
+18. A session whose own provider route cannot be resolved — including a row
+    whose persisted provider instance or model fails to resolve — is skipped
+    without any provider call, and its title stays `pending`.
 19. Daemon startup regenerates a pending title from the first persisted user
     message alone — text or attachment preview — so a first-message-triggered
     title no longer needs a stored assistant exchange. A pending session that
     does have a persisted exchange still generates, legacy sessions migrate as
-    final, and a `final` title is never regenerated. A session with an active
-    durable work item (running, resuming, waiting, or blocked) is skipped, so
-    recovery never races the live turn that owns its title attempt.
+    final, and a `final` title is never regenerated. Recovery skips only work
+    owned by a live turn (`running` or `resuming`); `waiting` and `blocked` work
+    has no live turn and is recovered, and the shared gate prevents recovery
+    from racing a live title attempt or spending a second budget.
 20. Startup recovery writes nothing for a greeting opener, a session without a
-    usable opener, an unresolvable route, or a session with active durable work.
+    usable opener, an unresolvable route, or a session whose live-owned work is
+    `running` or `resuming`; a blocked or waiting session without a live turn is
+    recovered.
 21. A structured HTTP 400 that explicitly rejects `max_output_tokens`,
     `max_completion_tokens`, or `max_tokens` retries once without the optional
-    bound and caches that adapter capability; unrelated 400 responses do not
+    bound and caches that route capability; unrelated 400 responses do not
     retry, and a full-budget timeout is not retried at all.
 
 ### Client synchronization

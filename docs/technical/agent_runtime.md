@@ -176,19 +176,23 @@ eager client creation command carries its visible snippet with
 accidentally, and an omitted or false marker keeps a supplied title explicit and
 final for backward compatibility. Manually renamed, generated, and legacy titles
 are also `final`; fork children and named schedules start `final` and are never
-regenerated. The placeholder is published to every client before anything else
-and is the only name the conversation needs while the model title is missing.
+regenerated, while an unnamed schedule-created conversation starts `pending`
+with a derived placeholder and may be titled. The placeholder is published to
+every client before anything else and is the only name the conversation needs
+while the model title is missing.
 
 The model upgrade starts on the admitted turn's first stream signal — its first
-content chunk, tool event, or thought/reasoning delta — once the turn's own
-provider request is already in flight, so the turn queues first on a shared
-rate-limit permit — and runs concurrently with the turn. It is started once per
-turn with `unawaited` from `SessionTurnExecutor`, so title work can never delay
-the turn, terminal delivery, cleanup, or queue drain, and a long tool-heavy turn
-no longer holds the conversation under its placeholder for the whole turn.
-Resumed turns and non-user admissions never start one; a queued user turn that
-is later drained does start a title when it runs, because it is a fresh admitted
-user turn.
+content chunk, tool event, or thought/reasoning delta — deferred off stream
+delivery to a microtask, once the turn's own provider request is already in
+flight, so the turn queues first on a shared rate-limit permit, and runs
+concurrently with the turn. It is started once per turn with `unawaited` from
+`SessionTurnExecutor`, so title work can never delay the turn, terminal
+delivery, cleanup, or queue drain, and a long tool-heavy turn no longer holds
+the conversation under its placeholder for the whole turn. A resumed turn
+starts none; any non-resumed admitted user-role turn on a still-pending session
+— including a drained queued user turn or a schedule dispatch — starts or
+upgrades one, while a fork child, named schedule, or already-final title starts
+none.
 
 The input is the user's opening message alone. When that message carries no
 text, the input is an attachment preview built from each attachment's safe
@@ -201,7 +205,10 @@ asks for 3–7 words in the user's own language and takes a JSON-only reply
 back to the first line of prose. Every opening brace is tried in turn so a brace
 in the preamble cannot hide the JSON object after it, and a prose line with a
 title label (`Here is a title for this conversation: ...`) is stripped to the
-labelled text, with an empty remainder rejected. Answer-shaped output above
+labelled text when the line opens with a lead-in (`Here's`, `Here is`, `This
+is`, `That is`, `It is`, `Below is`, `The following is`, or `The title is`),
+with an empty remainder rejected; a real title that merely mentions a title
+label (`Fix the title: update README`) stays whole. Answer-shaped output above
 about twelve words, an echo of the prompt's own examples, and an unparseable
 structured fragment are all rejected; an echo is accepted only when the user's
 own opener says exactly that text. A rejected or empty reply is never written,
@@ -210,18 +217,27 @@ name. The request keeps the 30-second Future timeout, the 500-token output
 bound, and the 80-character storage cap; the opener bound and the storage cap
 truncate without splitting a surrogate pair. If a structured HTTP 400 response
 explicitly rejects the protocol's output-token field, the service records that
-adapter capability and retries once without the optional bound; unrelated HTTP
-errors do not retry.
+capability for the route (provider instance, model, and protocol) so it
+survives a fresh per-request adapter wrapper, and retries once without the
+optional bound; unrelated HTTP errors do not retry.
 
-The title request always stays on the session's own provider route: the session's
-persisted provider instance and model are authoritative, which is exactly what
-admission just wrote, and the live completed-turn signature is only a fallback
-for a row that is missing either. The route is built by
+The title request always stays on the session's own provider route: a session's
+persisted provider instance and model are authoritative, and a row carrying
+that metadata never falls back to the live completed-turn signature when the
+persisted route fails to resolve — a deleted instance or failed adapter build
+is no route. The live completed-turn signature is a fallback only for a row
+missing provider or model metadata. The route is built by
 `AgentRuntimeService.titleAdapterFor`: the cached provider adapter wrapped in
 the same per-instance `ProviderRateLimiter` permit the turn uses, so a title can
 never jump ahead of the turn's own request, but deliberately carrying neither
 the turn's cancellation token nor its runtime-notice callback, so a background
-request cannot be cancelled or publish notices for the turn it runs beside.
+request cannot be cancelled by the turn or publish notices for the turn it runs
+beside. Each title request owns a title-scoped `RunCancellationScope` passed
+through
+`LLMRequestOptions.cancellationScope`: the request timeout cancels that scope,
+which closes the limiter waiter before it can acquire a slot and blocks any
+post-grant send, so a timed-out title can never take a ghost rate-limit permit
+or send a late request; the scope is also closed on every other exit.
 `AgentRuntimeService.defaultAdapter` is never used, because a default provider
 instance does not own another session's model and would answer with a
 model-not-found error. A session whose own route cannot be resolved (no
@@ -230,18 +246,20 @@ skipped without any provider request, and its title stays `pending`.
 
 The write is one SQLite compare-and-set requiring both the captured placeholder
 and `pending` status, so a manual rename, deletion, or newer winner prevents
-both the mutation and the `session_updated` event. Live execution permits at
-most one in-flight request per session, and a session that stays `pending`
-spends at most three attempts in that process — never one per turn forever. An
-accounting entry exists only for a session that was actually charged an attempt,
-is pruned as soon as that session is final or gone, and the map is bounded in
-size. A provider that already consumed this session's full timeout budget is not
-asked again while the session's route resolves to that same provider — compared
-against the provider the attempt would actually resolve to, not the bare session
-row, so a route that falls back to the live signature is still recognized; a
-changed route is a new question. This accounting is in memory only: it is not
-durable state and a restart simply starts a fresh budget for a session that is
-still pending.
+both the mutation and the `session_updated` event. The per-session in-flight
+guard and bounded attempt budget live in one in-memory `TitleAttemptGate` owned
+by `TitleService` and shared by the live refresher and startup recovery, so the
+two never race one session or spend more than one budget. An accounting entry
+exists only for a session that was actually charged an attempt (a provider was
+actually attempted; greetings, missing input, and unresolved routes charge
+nothing), is pruned when solved, and is bounded: at the bound the oldest
+tracked entry is evicted to make room. A provider that already consumed this
+session's full timeout budget is not asked again while the session's route
+resolves to that same provider — compared against the provider the attempt
+would actually resolve to, not the bare session row, so a route that falls back
+to the live signature is still recognized; a changed route is a new question.
+This accounting is in memory only: it is not durable state and a restart simply
+starts a fresh budget for a session that is still pending.
 
 Daemon startup scans pending sessions and restarts interrupted title work from
 the first persisted user message alone — text, or the attachment preview when
@@ -249,9 +267,10 @@ that opener is attachment-only — because a first-message-triggered title no
 longer guarantees a persisted user + assistant exchange. Recovery never invents
 a title: a session without a usable opener, without its own route, or whose
 opener is a bare greeting keeps its placeholder and its `pending` status, and a
-`final` title is never regenerated. A session with an active durable work item
-(running, resuming, waiting, or blocked) is skipped, because its live turn owns
-the admission-time title attempt and recovery must not race it. Hydration
+`final` title is never regenerated. Recovery skips only work owned by a live
+turn (`running` or `resuming`); `waiting` and `blocked` work has no live turn
+and is recovered, and the shared gate keeps recovery from racing a live title
+attempt and spends one three-attempt budget across recovery passes. Hydration
 delivers recovered titles without requiring the pre-restart transport
 connection; durable compare-and-set remains the cross-restart winner authority.
 

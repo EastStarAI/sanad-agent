@@ -176,6 +176,7 @@ void main() {
     mockSessionManager = MockSessionManager();
     mockSessionDb = MockSessionDB();
     mockTitleService = MockTitleService();
+    when(mockTitleService.titleAttempts).thenReturn(TitleAttemptGate());
     stubAgentRunner();
     stubSessionManager();
 

@@ -10,27 +10,36 @@ import '../core/models/user_attachment.dart';
 import '../engine/adapters/llm_adapter.dart';
 import '../engine/adapters/llm_http_exception.dart';
 import '../engine/adapters/llm_request_options.dart';
+import '../engine/runtime/run_cancellation_scope.dart';
 import 'db/persisted_runtime_state_repository.dart';
 import 'models/session_state.dart';
 import 'session_manager.dart';
+import 'title_attempt_gate.dart';
+
+export 'title_attempt_gate.dart' show TitleAttemptGate;
 
 /// The exact provider-bound route one title request must use.
 ///
 /// [adapter] is the provider adapter that owns the session's model, and
 /// [providerInstanceId] keeps usage and thinking attribution on that same
-/// instance. A title request is never sent when this route cannot be resolved.
+/// instance. [routeKey] is the stable identity of that route — provider
+/// instance, model, and protocol — so a capability learned about the route
+/// survives a fresh per-request adapter wrapper. A title request is never sent
+/// when this route cannot be resolved.
 typedef TitleRoute = ({
   LLMAdapter adapter,
   String? modelOverride,
   String? providerInstanceId,
+  String routeKey,
 });
 
 /// Why one title attempt ended.
 ///
 /// Only [generated] carries a title that may be written. Every other outcome
 /// means no write at all, so the persisted placeholder keeps its `pending`
-/// status and stays eligible for a later real user turn. That is deliberate:
-/// a failed call must never finalize a conversation under a guessed name.
+/// status and a later eligible attempt may still upgrade it. That is
+/// deliberate: a failed call must never finalize a conversation under a
+/// guessed name.
 enum TitleAttemptOutcome {
   /// A cleaned title was produced and may be applied through compare-and-set.
   generated,
@@ -67,6 +76,32 @@ typedef TitleAttempt = ({
   TitleAttemptOutcome outcome,
   String? providerInstanceId,
 });
+
+/// Records [attempt] in the shared title attempt [gate] for [sessionId].
+///
+/// Only an attempt that actually reached the provider spends budget; greeting,
+/// no-input, no-route, and generated outcomes charge nothing. A full timeout
+/// also records the provider that consumed it for later suppression.
+void recordTitleAttempt(
+  TitleAttemptGate gate,
+  String sessionId,
+  TitleAttempt attempt,
+) {
+  switch (attempt.outcome) {
+    case TitleAttemptOutcome.generated:
+    case TitleAttemptOutcome.bareGreeting:
+    case TitleAttemptOutcome.noInput:
+    case TitleAttemptOutcome.noRoute:
+      return;
+    case TitleAttemptOutcome.timedOut:
+      gate.charge(sessionId);
+      gate.recordTimedOutProvider(sessionId, attempt.providerInstanceId);
+    case TitleAttemptOutcome.unavailable:
+    case TitleAttemptOutcome.emptyOutput:
+    case TitleAttemptOutcome.rejectedOutput:
+      gate.charge(sessionId);
+  }
+}
 
 class TitleService {
   static final Logger _logger = Logger('TitleService');
@@ -172,7 +207,12 @@ class TitleService {
 
   final LLMAdapter? _adapter;
   final Duration _requestTimeout;
-  final Expando<bool> _omitsUnsupportedOutputBound = Expando<bool>();
+  final Map<String, bool> _omitsUnsupportedOutputBound = {};
+
+  /// Process-wide in-memory guard and retry budget shared with the live title
+  /// refresher, so startup recovery and admission never race one session and
+  /// spend one budget. [TitleService] is a DI singleton in the daemon.
+  final TitleAttemptGate titleAttempts = TitleAttemptGate();
 
   TitleService({
     LLMAdapter? adapter,
@@ -243,6 +283,7 @@ class TitleService {
         modelOverride: resolvedRoute.modelOverride,
         sessionId: sessionId,
         providerInstanceId: providerInstanceId,
+        routeKey: resolvedRoute.routeKey,
       );
 
       final extraction = _extractTitle(
@@ -304,8 +345,9 @@ class TitleService {
     required String? modelOverride,
     required String sessionId,
     required String? providerInstanceId,
+    required String routeKey,
   }) async {
-    final shouldBoundOutput = _omitsUnsupportedOutputBound[adapter] != true;
+    final shouldBoundOutput = _omitsUnsupportedOutputBound[routeKey] != true;
     try {
       return await _requestTitleResponse(
         adapter: adapter,
@@ -319,7 +361,7 @@ class TitleService {
       if (!shouldBoundOutput || !_rejectsOutputTokenParameter(error)) {
         rethrow;
       }
-      _omitsUnsupportedOutputBound[adapter] = true;
+      _omitsUnsupportedOutputBound[routeKey] = true;
       _logger.info(
         'Title provider rejected its output-token parameter; retrying once without the optional bound.',
       );
@@ -341,19 +383,37 @@ class TitleService {
     required String sessionId,
     required String? providerInstanceId,
     required int? maxOutputTokens,
-  }) {
-    return adapter
-        .generateResponse(
-          messages,
-          modelOverride: modelOverride,
-          options: LLMRequestOptions(
-            sessionId: sessionId,
-            providerInstanceId: providerInstanceId,
-            timeout: _requestTimeout,
-            maxOutputTokens: maxOutputTokens,
-          ),
-        )
-        .timeout(_requestTimeout);
+  }) async {
+    // Every title request owns a title-scoped cancellation scope. The limiter
+    // and transport observe it, so when the request budget expires the waiter
+    // is cancelled and can never acquire a permit and send a ghost request
+    // later; the finally closes it on every other exit too.
+    final scope = RunCancellationScope(
+      sessionId: sessionId,
+      runId: 'title_request',
+      workItemId: null,
+      generation: 0,
+    );
+    try {
+      return await adapter
+          .generateResponse(
+            messages,
+            modelOverride: modelOverride,
+            options: LLMRequestOptions(
+              sessionId: sessionId,
+              providerInstanceId: providerInstanceId,
+              timeout: _requestTimeout,
+              maxOutputTokens: maxOutputTokens,
+              cancellationScope: scope,
+            ),
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      unawaited(scope.cancel(reason: RunCancellationReason.timeout));
+      rethrow;
+    } finally {
+      unawaited(scope.cancel());
+    }
   }
 
   bool _rejectsOutputTokenParameter(LlmHttpException error) {
@@ -380,27 +440,45 @@ class TitleService {
   Future<int> recoverPendingTitles() async {
     if (!getIt.isRegistered<SessionManager>()) return 0;
     final sessionManager = getIt<SessionManager>();
+    final gate = titleAttempts;
     var updatedCount = 0;
     for (final session in sessionManager.getPendingTitleSessions()) {
-      // A session with active durable work belongs to a live turn, whose own
-      // admission-time title attempt owns this write; racing it would send a
-      // duplicate request and could replace a newer title.
-      if (_hasActiveDurableWork(session.sessionId)) continue;
+      final sessionId = session.sessionId;
+      // A live turn owns its own admission-time title attempt; waiting or
+      // blocked durable work has no live turn, so recovery may title it. The
+      // shared gate covers a live attempt that is not visible as running work.
+      if (_hasLiveOwnedDurableWork(sessionId)) continue;
       final opener = _firstPersistedOpener(session);
       if (opener == null) continue;
-      final expectedTitle = session.title;
-      final attempt = await generateTitle(
-        sessionId: session.sessionId,
-        openingMessage: opener,
-      );
-      final title = attempt.title;
-      if (title == null) continue;
-      final updated = sessionManager.updateSessionTitleIfCurrent(
-        session.sessionId,
-        expectedTitle: expectedTitle,
-        title: title,
-      );
-      if (updated) updatedCount++;
+      if (gate.isInFlight(sessionId) ||
+          gate.isExhausted(sessionId) ||
+          (gate.hasTimedOutProvider(sessionId) &&
+              gate.suppressedForProvider(
+                sessionId,
+                titleProviderInstanceId(sessionId),
+              ))) {
+        continue;
+      }
+      if (!gate.enter(sessionId)) continue;
+      try {
+        final expectedTitle = session.title;
+        final attempt = await generateTitle(
+          sessionId: sessionId,
+          openingMessage: opener,
+        );
+        recordTitleAttempt(gate, sessionId, attempt);
+        final title = attempt.title;
+        if (title == null) continue;
+        final updated = sessionManager.updateSessionTitleIfCurrent(
+          sessionId,
+          expectedTitle: expectedTitle,
+          title: title,
+        );
+        gate.prune(sessionId);
+        if (updated) updatedCount++;
+      } finally {
+        gate.leave(sessionId);
+      }
     }
     if (updatedCount > 0) {
       _logger.info('Recovered $updatedCount pending session title(s).');
@@ -408,12 +486,18 @@ class TitleService {
     return updatedCount;
   }
 
-  bool _hasActiveDurableWork(String sessionId) {
+  /// Whether [sessionId] has a durable work item owned by a live turn
+  /// (`running` or `resuming`). `waiting` and `blocked` work has no live turn
+  /// and does not block recovery.
+  bool _hasLiveOwnedDurableWork(String sessionId) {
     if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) return false;
-    return getIt<PersistedRuntimeStateRepository>().findActiveWorkItem(
-          sessionId,
-        ) !=
-        null;
+    return getIt<PersistedRuntimeStateRepository>()
+        .findAllWorkItems(sessionId)
+        .any(
+          (item) =>
+              item.state == SessionWorkState.running ||
+              item.state == SessionWorkState.resuming,
+        );
   }
 
   /// The user's opening message as persisted, including attachments so an
@@ -638,11 +722,15 @@ class TitleService {
       var candidate = line.trim();
       if (candidate.isEmpty) continue;
       candidate = candidate.replaceAll(RegExp(r'^[-*•]\s*'), '').trim();
-      // A reply that opens with a sentence ending in a title label ("Here is a
-      // title for this conversation: ...") still names the title after the
-      // label. A label with nothing after it is a reply with no title at all.
+      // A reply that opens with a lead-in sentence ending in a title label
+      // ("Here is a title for this conversation: ...") still names the title
+      // after the label. The lead-in must begin the line, so a real title that
+      // merely mentions a title label ("Fix the title: update README") stays
+      // whole. A label with nothing after it is a reply with no title at all.
       final preamble = RegExp(
-        r'^.*\btitle\b[^:\n]{0,40}:\s*',
+        r"^(?:here(?:'s|’s| is)|this is|that is|it is|below is|"
+        r"the following is|the title (?:is|would be|could be|should be))"
+        r'\b[^:\n]{0,60}:\s*',
         caseSensitive: false,
       ).firstMatch(candidate);
       if (preamble != null) {
@@ -743,7 +831,12 @@ class TitleService {
   TitleRoute? _resolveSessionRoute(String sessionId) {
     // When an explicit adapter was injected (tests), use it directly.
     if (_adapter != null) {
-      return (adapter: _adapter, modelOverride: null, providerInstanceId: null);
+      return (
+        adapter: _adapter,
+        modelOverride: null,
+        providerInstanceId: null,
+        routeKey: 'injected',
+      );
     }
     if (!getIt.isRegistered<AgentRuntimeService>()) {
       _logger.warning(
@@ -761,6 +854,9 @@ class TitleService {
         adapter: runtime.titleAdapterFor(signature),
         modelOverride: signature.modelId,
         providerInstanceId: signature.providerInstanceId,
+        routeKey:
+            '${signature.providerInstanceId}|${signature.modelId}|'
+            '${signature.protocol}',
       );
     } catch (error) {
       _logger.warning(
@@ -771,39 +867,52 @@ class TitleService {
     }
   }
 
-  /// The session's route: its persisted provider and model are authoritative,
-  /// and the live completed-turn signature is only a fallback for a row that
-  /// is missing either.
+  /// The session's route. Persisted provider and model metadata is
+  /// authoritative: a row that carries it never falls back to the live
+  /// signature when that route fails to resolve (a deleted instance or a failed
+  /// adapter build is no route). The live completed-turn signature is a
+  /// fallback only for a row that lacks route metadata.
   RouteSignature? _sessionSignature(
     AgentRuntimeService runtime,
     String sessionId,
-  ) =>
-      _persistedSessionSignature(runtime, sessionId) ??
-      runtime.sessionSignature(sessionId);
+  ) {
+    final persisted = _persistedRoute(runtime, sessionId);
+    if (persisted.hasRouteMetadata) return persisted.signature;
+    return runtime.sessionSignature(sessionId);
+  }
 
   /// Rebuilds the signature from the provider instance and model the session
-  /// persisted, so a route is available before this process has run a turn.
-  RouteSignature? _persistedSessionSignature(
+  /// persisted, and reports whether the row carried that route metadata at all.
+  ({bool hasRouteMetadata, RouteSignature? signature}) _persistedRoute(
     AgentRuntimeService runtime,
     String sessionId,
   ) {
-    if (!getIt.isRegistered<SessionManager>()) return null;
+    if (!getIt.isRegistered<SessionManager>()) {
+      return (hasRouteMetadata: false, signature: null);
+    }
     final session = getIt<SessionManager>().getSessionRecord(sessionId);
     final providerInstanceId = session?.providerId?.trim();
-    if (providerInstanceId == null || providerInstanceId.isEmpty) return null;
     final modelId = session?.model.trim();
-    if (modelId == null || modelId.isEmpty) return null;
+    if (providerInstanceId == null ||
+        providerInstanceId.isEmpty ||
+        modelId == null ||
+        modelId.isEmpty) {
+      return (hasRouteMetadata: false, signature: null);
+    }
     try {
-      return runtime.resolveSignature(
-        providerId: providerInstanceId,
-        modelId: modelId,
+      return (
+        hasRouteMetadata: true,
+        signature: runtime.resolveSignature(
+          providerId: providerInstanceId,
+          modelId: modelId,
+        ),
       );
     } catch (error) {
       _logger.warning(
         'Session $sessionId provider route is unavailable: '
         '${error.runtimeType}',
       );
-      return null;
+      return (hasRouteMetadata: true, signature: null);
     }
   }
 }

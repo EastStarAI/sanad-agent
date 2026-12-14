@@ -828,4 +828,7 @@ class _FixedTitleService implements TitleService {
 
   @override
   String? titleProviderInstanceId(String sessionId) => null;
+
+  @override
+  final TitleAttemptGate titleAttempts = TitleAttemptGate();
 }

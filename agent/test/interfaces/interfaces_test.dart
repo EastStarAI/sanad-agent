@@ -370,6 +370,7 @@ Use the review skill.''',
     ).thenReturn(true);
 
     final mockTitleService = MockTitleService();
+    when(mockTitleService.titleAttempts).thenReturn(TitleAttemptGate());
     when(
       mockTitleService.generateTitle(
         sessionId: anyNamed('sessionId'),
@@ -1583,7 +1584,7 @@ Use the review skill.''',
   );
 
   test(
-    'GatewayManager should asynchronously generate intelligent title and dispatch session_updated on first assistant response',
+    'GatewayManager should asynchronously generate intelligent title and dispatch session_updated on the first stream signal',
     () async {
       final mockSessionManager = getIt<SessionManager>();
       final mockTitleService = getIt<TitleService>() as MockTitleService;

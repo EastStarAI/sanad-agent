@@ -79,6 +79,33 @@ class FakeLLMAdapter implements LLMAdapter {
   Future<int> getContextLimit([String? modelOverride]) async => 4096;
 }
 
+/// Rejects the optional output bound with a structured 400, exactly like a
+/// provider that does not support `max_output_tokens`.
+class _BoundRejectingAdapter extends FakeLLMAdapter {
+  @override
+  Future<AgentResponse> generateResponse(
+    List<Message> history, {
+    List<ToolSchema>? tools,
+    String? modelOverride,
+    LLMRequestOptions options = const LLMRequestOptions(),
+  }) async {
+    lastModelOverride = modelOverride;
+    lastHistory = history;
+    lastOptions = options;
+    optionsSeen.add(options);
+    onCall?.call();
+    if (options.maxOutputTokens != null) {
+      throw const LlmHttpException(
+        statusCode: 400,
+        body: '{"detail":"Unsupported parameter: max_output_tokens"}',
+        headers: {},
+        operation: 'generateResponse',
+      );
+    }
+    return responseToReturn!;
+  }
+}
+
 /// Simulates the routing authority: the persisted session row is the route the
 /// request must use, and the live signature is only a fallback.
 class _FakeRuntime extends AgentRuntimeService {
@@ -91,6 +118,7 @@ class _FakeRuntime extends AgentRuntimeService {
 
   final Map<String, FakeLLMAdapter> providerAdapters = {};
   final List<({String? providerId, String? modelId})> resolvedSignatures = [];
+  final Set<String> unresolvableProviders = {};
   RouteSignature? liveSignature;
 
   @override
@@ -99,6 +127,9 @@ class _FakeRuntime extends AgentRuntimeService {
   @override
   RouteSignature resolveSignature({String? providerId, String? modelId}) {
     resolvedSignatures.add((providerId: providerId, modelId: modelId));
+    if (unresolvableProviders.contains(providerId)) {
+      throw StateError('Provider instance $providerId was deleted.');
+    }
     return RouteSignature(
       providerInstanceId: providerId!,
       templateId: 'opencode-go',
@@ -118,6 +149,18 @@ class _FakeRuntime extends AgentRuntimeService {
 AgentResponse _reply(String content) => AgentResponse(
   message: Message(role: MessageRole.assistant, content: content),
 );
+
+/// A random source that never adds wait jitter, so short waits stay exact.
+class _ZeroRandom implements Random {
+  @override
+  int nextInt(int max) => 0;
+
+  @override
+  double nextDouble() => 0;
+
+  @override
+  bool nextBool() => false;
+}
 
 Message _opener(String content) =>
     Message(role: MessageRole.user, content: content);
@@ -298,6 +341,17 @@ void main() {
 
       expect(attempt.outcome, TitleAttemptOutcome.generated);
       expect(attempt.title, 'Debugging the daemon restart');
+    });
+
+    test('keeps a title that merely mentions a title label', () async {
+      adapter.responseToReturn = _reply('Fix the title: update README');
+      final attempt = await TitleService(adapter: adapter).generateTitle(
+        sessionId: 'title-mention',
+        openingMessage: _opener('the README title is outdated'),
+      );
+
+      expect(attempt.outcome, TitleAttemptOutcome.generated);
+      expect(attempt.title, 'Fix the title: update README');
     });
 
     test('rejects a title label that carries nothing after it', () async {
@@ -634,6 +688,249 @@ void main() {
         await getIt.reset();
       }
     });
+
+    test(
+      'a timed-out title never takes the permit or sends a ghost request',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final repo = ProviderInstanceRepository.fromDatabase(state.db);
+        final now = DateTime.utc(2026, 12, 14, 12);
+        repo.createInstance(
+          ProviderInstance(
+            id: 'limited-provider',
+            templateId: 'opencode-go',
+            displayName: 'Limited provider',
+            protocol: 'openai',
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'new-model',
+            status: InstanceStatus.ready,
+            requestsPerMinute: 1,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        var current = now;
+        final limiter = ProviderRateLimiter(
+          now: () => current,
+          random: _ZeroRandom(),
+        );
+        final notices = <Map<String, dynamic>>[];
+        final recovery = RuntimeRecoveryService(
+          repo,
+          limiter,
+          noticeSink: notices.add,
+        );
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          repo,
+          rateLimiter: limiter,
+          recoveryService: recovery,
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        final titleService = TitleService(
+          requestTimeout: const Duration(milliseconds: 15),
+        );
+        try {
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'ghost-title',
+              model: 'new-model',
+              providerId: 'limited-provider',
+              title: 'Ghost title placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          final provider = FakeLLMAdapter()
+            ..responseToReturn = _reply('{"title": "Ghost Title"}');
+          runtime.providerAdapters['limited-provider'] = provider;
+          final signature = runtime.resolveSignature(
+            providerId: 'limited-provider',
+            modelId: 'new-model',
+          );
+
+          // The turn takes the sole permit for the current window.
+          await runtime
+              .adapterForTurn(signature, sessionId: 'ghost-title')
+              .generateResponse([
+                Message(role: MessageRole.user, content: 'a real turn request'),
+              ]);
+          expect(provider.optionsSeen, hasLength(1));
+
+          // The title probes while the window is almost open, so an uncancelled
+          // waiter would wake, take the reset window's permit, and send.
+          current = now.add(
+            const Duration(minutes: 1) - const Duration(milliseconds: 40),
+          );
+          final attempt = await titleService.generateTitle(
+            sessionId: 'ghost-title',
+            openingMessage: _opener('a real turn request'),
+          );
+
+          expect(attempt.outcome, TitleAttemptOutcome.timedOut);
+          expect(attempt.title, isNull);
+
+          // The window opens: the cancelled waiter must not wake and send.
+          current = now.add(const Duration(minutes: 2));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+
+          expect(provider.optionsSeen, hasLength(1));
+          expect(
+            sessions.getSession('ghost-title')?.titleStatus,
+            SessionTitleStatus.pending,
+          );
+          expect(notices, isEmpty);
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
+
+    test(
+      'never falls back to the live signature when the persisted route fails',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        try {
+          final now = DateTime.utc(2026, 12, 14);
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'deleted-route',
+              model: 'gone-model',
+              providerId: 'deleted-provider',
+              title: 'Deleted route placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          runtime.unresolvableProviders.add('deleted-provider');
+          runtime.liveSignature = const RouteSignature(
+            providerInstanceId: 'live-provider',
+            templateId: 'opencode-go',
+            protocol: 'openai',
+            normalizedBaseUrl: 'https://old.example/v1',
+            modelId: 'deepseek-v4.1-flash',
+            configRevision: 1,
+            credentialRevision: 1,
+          );
+          runtime.providerAdapters['live-provider'] = FakeLLMAdapter()
+            ..responseToReturn = _reply('{"title": "Stale Live Title"}');
+          final service = TitleService();
+
+          final attempt = await service.generateTitle(
+            sessionId: 'deleted-route',
+            openingMessage: _opener('Study the deleted persisted route'),
+          );
+
+          expect(attempt.outcome, TitleAttemptOutcome.noRoute);
+          expect(attempt.title, isNull);
+          expect(attempt.providerInstanceId, isNull);
+          expect(service.titleProviderInstanceId('deleted-route'), isNull);
+          expect(
+            runtime.providerAdapters['live-provider']!.lastHistory,
+            isNull,
+          );
+          expect(
+            sessions.getSession('deleted-route')?.titleStatus,
+            SessionTitleStatus.pending,
+          );
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
+
+    test(
+      'falls back to the live signature only when the row lacks metadata',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          ProviderInstanceRepository.fromDatabase(state.db),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        try {
+          final now = DateTime.utc(2026, 12, 14);
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'metadata-less-route',
+              model: 'deepseek-v4.1-flash',
+              providerId: null,
+              title: 'Live route placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          runtime.liveSignature = const RouteSignature(
+            providerInstanceId: 'live-provider',
+            templateId: 'opencode-go',
+            protocol: 'openai',
+            normalizedBaseUrl: 'https://old.example/v1',
+            modelId: 'live-model',
+            configRevision: 1,
+            credentialRevision: 1,
+          );
+          runtime.providerAdapters['live-provider'] = FakeLLMAdapter()
+            ..responseToReturn = _reply('{"title": "Live Route Title"}');
+          final service = TitleService();
+
+          final attempt = await service.generateTitle(
+            sessionId: 'metadata-less-route',
+            openingMessage: _opener('Study the live signature route'),
+          );
+
+          expect(attempt.title, 'Live Route Title');
+          expect(attempt.providerInstanceId, 'live-provider');
+          expect(
+            service.titleProviderInstanceId('metadata-less-route'),
+            'live-provider',
+          );
+          expect(
+            runtime.providerAdapters['live-provider']!.lastModelOverride,
+            'live-model',
+          );
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
   });
 
   group('provider bounds', () {
@@ -658,6 +955,88 @@ void main() {
       expect(adapter.optionsSeen.first.maxOutputTokens, 500);
       expect(adapter.optionsSeen.last.maxOutputTokens, isNull);
     });
+
+    test(
+      'remembers the rejected output bound for the route across rate-limited calls',
+      () async {
+        await getIt.reset();
+        SessionManager.resetForTesting();
+        final state = AgentStateDatabase.inMemory();
+        getIt.registerSingleton<AgentStateDatabase>(state);
+        final sessions = SessionManager();
+        getIt.registerSingleton<SessionManager>(sessions);
+        final repo = ProviderInstanceRepository.fromDatabase(state.db);
+        final now = DateTime.utc(2026, 12, 14, 12);
+        repo.createInstance(
+          ProviderInstance(
+            id: 'limited-provider',
+            templateId: 'opencode-go',
+            displayName: 'Limited provider',
+            protocol: 'openai',
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'new-model',
+            status: InstanceStatus.ready,
+            requestsPerMinute: 60,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final runtime = _FakeRuntime(
+          Config(
+            environment: const {},
+            modelAwarePolicy: ModelAwareRuntimePolicy.defaults,
+          ),
+          repo,
+          rateLimiter: ProviderRateLimiter(),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(runtime);
+        try {
+          sessions.db.saveSession(
+            SessionState(
+              sessionId: 'cached-bound',
+              model: 'new-model',
+              providerId: 'limited-provider',
+              title: 'Bound placeholder',
+              titleStatus: SessionTitleStatus.pending,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          final provider = _BoundRejectingAdapter()
+            ..responseToReturn = _reply('{"title": "First Limited Title"}');
+          runtime.providerAdapters['limited-provider'] = provider;
+          final service = TitleService();
+
+          final first = await service.generateTitle(
+            sessionId: 'cached-bound',
+            openingMessage: _opener('first rate limited opener'),
+          );
+          provider.responseToReturn = _reply(
+            '{"title": "Second Limited Title"}',
+          );
+          final second = await service.generateTitle(
+            sessionId: 'cached-bound',
+            openingMessage: _opener('second rate limited opener'),
+          );
+
+          expect(first.title, 'First Limited Title');
+          expect(second.title, 'Second Limited Title');
+          // The fresh rate-limit wrapper per request must not reset the learned
+          // capability: one bounded 400, then unbounded requests only.
+          expect(provider.optionsSeen, hasLength(3));
+          expect(
+            provider.optionsSeen.where(
+              (option) => option.maxOutputTokens != null,
+            ),
+            hasLength(1),
+          );
+        } finally {
+          SessionManager.resetForTesting();
+          state.dispose();
+          await getIt.reset();
+        }
+      },
+    );
 
     test('does not retry unrelated HTTP 400 failures', () async {
       adapter.errorToThrow = const LlmHttpException(
@@ -781,6 +1160,63 @@ void main() {
         SessionTitleStatus.pending,
       );
     });
+
+    test('recovers a session whose durable work has no live turn', () async {
+      saveSession(
+        sessionId: 'blocked-work-recovery',
+        model: 'deepseek-v4.1-flash',
+        providerId: 'provider-1',
+        history: [_opener('Upgrade the pending title now')],
+      );
+      routeAdapter('provider-1', 'Recovered Blocked Title');
+      final persisted = PersistedRuntimeStateRepository.fromState(state);
+      getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+      persisted.executionState.enqueueWorkItem(
+        workItemId: 'work-blocked-recovery',
+        sessionId: 'blocked-work-recovery',
+        requestId: 'request-blocked-recovery',
+        state: SessionWorkState.blocked,
+      );
+
+      final recovered = await TitleService().recoverPendingTitles();
+
+      expect(recovered, 1);
+      expect(
+        sessions.getSession('blocked-work-recovery')?.title,
+        'Recovered Blocked Title',
+      );
+      expect(
+        sessions.getSession('blocked-work-recovery')?.titleStatus,
+        SessionTitleStatus.finalized,
+      );
+    });
+
+    test(
+      'spends the same three-attempt budget across recovery passes',
+      () async {
+        saveSession(
+          sessionId: 'recovery-budget',
+          model: 'deepseek-v4.1-flash',
+          providerId: 'provider-1',
+          history: [_opener('Upgrade the pending title now')],
+        );
+        final failing = FakeLLMAdapter()
+          ..errorToThrow = Exception('provider down');
+        runtime.providerAdapters['provider-1'] = failing;
+        final titleService = TitleService();
+        getIt.registerSingleton<TitleService>(titleService);
+
+        for (var pass = 0; pass < 5; pass++) {
+          expect(await titleService.recoverPendingTitles(), 0);
+        }
+
+        expect(failing.optionsSeen, hasLength(3));
+        expect(
+          sessions.getSession('recovery-budget')?.titleStatus,
+          SessionTitleStatus.pending,
+        );
+      },
+    );
 
     test('finalizes from a persisted opener alone', () async {
       saveSession(

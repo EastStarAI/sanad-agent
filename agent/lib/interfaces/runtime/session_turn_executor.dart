@@ -285,20 +285,23 @@ class SessionTurnExecutor {
       var titleStarted = false;
       // Starts the title once, on the turn's first stream signal: the turn's
       // own provider request is already in flight (so it queues first) and the
-      // committed root message is final. Never awaited — title work cannot
-      // delay the turn, terminal delivery, cleanup, or queue drain. A resumed
-      // turn is not a new user opener.
+      // committed root message is final. Deferred to a microtask so no
+      // title-path work sits on stream delivery, and never awaited — title work
+      // cannot delay the turn, terminal delivery, cleanup, or queue drain. A
+      // resumed turn is not a new user opener.
       void startTitleOnce() {
         if (isResume || titleStarted || !ownsRun(owner)) return;
         titleStarted = true;
-        unawaited(
-          _titleRefresher.startForAdmittedTurn(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            opener: committedRoot ?? event.message,
-            runId: runId,
-          ),
-        );
+        scheduleMicrotask(() {
+          unawaited(
+            _titleRefresher.startForAdmittedTurn(
+              sessionId: event.sessionId,
+              platformId: event.platformId,
+              opener: committedRoot ?? event.message,
+              runId: runId,
+            ),
+          );
+        });
       }
 
       activeRuns[event.sessionId] = activeRun;
@@ -380,7 +383,6 @@ class SessionTurnExecutor {
         int? runtimeMs,
         String? errorCode,
       }) async {
-        startTitleOnce();
         await _events.emitToolEvent(
           owner: owner,
           event: event,
@@ -398,6 +400,7 @@ class SessionTurnExecutor {
           errorCode: errorCode,
           onResetFullContent: fullContent.clear,
         );
+        startTitleOnce();
       }
 
       void onSteerContinuation() {
@@ -412,17 +415,16 @@ class SessionTurnExecutor {
       }
 
       void onThoughtDelta(String thought) {
-        startTitleOnce();
         _events.emitThoughtDelta(
           owner: owner,
           event: event,
           agentRunner: agentRunner,
           thought: thought,
         );
+        startTitleOnce();
       }
 
       void onReasoningDelta(String reasoning) {
-        startTitleOnce();
         _events.emitReasoningDelta(
           owner: owner,
           event: event,
@@ -430,6 +432,7 @@ class SessionTurnExecutor {
           fallbackRunId: runId,
           reasoning: reasoning,
         );
+        startTitleOnce();
       }
 
       final stream = isResume
@@ -463,7 +466,6 @@ class SessionTurnExecutor {
             owner.complete();
             return;
           }
-          startTitleOnce();
           fullContent.write(chunk);
           if (getIt.isRegistered<RuntimeRecoveryService>()) {
             getIt<RuntimeRecoveryService>().clearResumingOnProgress(
@@ -477,6 +479,7 @@ class SessionTurnExecutor {
             agentRunner: agentRunner,
             content: chunk,
           );
+          startTitleOnce();
         },
         onDone: () {
           owner.cancellationScope.markCompleted();

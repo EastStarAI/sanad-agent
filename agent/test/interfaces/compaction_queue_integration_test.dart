@@ -135,7 +135,9 @@ void main() {
     when(mockSessionManager.clearInFlightSnapshot(any)).thenReturn(null);
 
     getIt.registerSingleton<SessionManager>(mockSessionManager);
-    getIt.registerSingleton<TitleService>(MockTitleService());
+    final mockTitleService = MockTitleService();
+    when(mockTitleService.titleAttempts).thenReturn(TitleAttemptGate());
+    getIt.registerSingleton<TitleService>(mockTitleService);
     getIt.registerSingleton<LocalWorkspaceRuntimeService>(
       LocalWorkspaceRuntimeService(
         sanadHomePath: '/tmp/sanad-compaction-queue-test',

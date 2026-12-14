@@ -29,6 +29,7 @@ class _FakeTitleAdapter implements LLMAdapter {
   AgentResponse? responseToReturn;
   Object? errorToThrow;
   Completer<AgentResponse>? gate;
+  Completer<void>? entered;
   Duration? responseDelay;
   final List<LLMRequestOptions> optionsSeen = [];
 
@@ -40,6 +41,7 @@ class _FakeTitleAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     optionsSeen.add(options);
+    if (entered != null && !entered!.isCompleted) entered!.complete();
     if (responseDelay != null) await Future<void>.delayed(responseDelay!);
     final pending = gate;
     if (pending != null) return pending.future;
@@ -468,6 +470,60 @@ void main() {
         state.dispose();
         await getIt.reset();
       }
+    },
+  );
+
+  test(
+    'restart recovery shares the in-flight guard with a live attempt',
+    () async {
+      savePendingSession(sessionId: 'shared-guard');
+      sessions.saveSessionHistory('shared-guard', [
+        _opener('restart the failing daemon'),
+      ]);
+      final owner = refresher();
+      adapter
+        ..gate = Completer<AgentResponse>()
+        ..entered = Completer<void>();
+
+      final inFlight = owner.startForAdmittedTurn(
+        sessionId: 'shared-guard',
+        platformId: 'local',
+        opener: _opener('restart the failing daemon'),
+      );
+      await adapter.entered!.future.timeout(const Duration(seconds: 5));
+
+      final recovered = await getIt<TitleService>().recoverPendingTitles();
+
+      expect(recovered, 0);
+      expect(adapter.optionsSeen, hasLength(1));
+
+      adapter.gate!.complete(_reply('Shared Guard Title'));
+      await inFlight;
+
+      expect(sessions.getSession('shared-guard')?.title, 'Shared Guard Title');
+      expect(owner.trackedBudgetSessions, 0);
+    },
+  );
+
+  test(
+    'restart recovery spends the same three-attempt budget as admission',
+    () async {
+      savePendingSession(sessionId: 'recovery-budget');
+      sessions.saveSessionHistory('recovery-budget', [
+        _opener('restart the failing daemon'),
+      ]);
+      adapter.errorToThrow = Exception('provider down');
+      final titleService = getIt<TitleService>();
+
+      for (var pass = 0; pass < 5; pass++) {
+        expect(await titleService.recoverPendingTitles(), 0);
+      }
+
+      expect(adapter.optionsSeen, hasLength(SessionTitleRefresher.maxAttempts));
+      expect(
+        sessions.getSession('recovery-budget')?.titleStatus,
+        SessionTitleStatus.pending,
+      );
     },
   );
 

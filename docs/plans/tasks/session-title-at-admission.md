@@ -2,7 +2,7 @@
 title: "Conversation title at admission — model upgrade concurrent with the turn"
 status: in-review
 current_gate: handoff
-remaining: "Independent-review fix pass complete locally; no live runtime, provider call, or Client verification was run"
+remaining: "Second independent-review fix pass complete locally on de82f9b7; no live runtime, provider call, or Client verification was run"
 ---
 
 # Conversation title at admission
@@ -113,29 +113,42 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
 - [x] A failed, empty, rejected, or timed-out attempt returns no title, so the
       persisted placeholder stays `pending` and upgradeable instead of being
       finalized from a failed call.
-- [x] Route resolution prefers the session's persisted provider instance and
-      model (authoritative at admission and after restart) and falls back to the
-      live signature; an unresolved route returns no-route with no request.
+- [x] Route resolution treats the session's persisted provider instance and
+      model as authoritative: a row carrying that metadata never falls back to
+      the live signature when the persisted route fails to resolve, and a
+      failed resolve returns no-route with no request; the live completed-turn
+      signature is a fallback only for a row missing provider or model metadata.
 - [x] Timeout is reported as its own outcome with the provider instance used, so
       the caller can refuse a same-provider retry.
 
 ### G2 — Admission trigger
-- [x] `SessionTitleRefresher` owns the concurrent start, the per-session
-      in-flight guard, the bounded retry budget, and timeout-provider
-      suppression; it publishes `session_updated` only after the
-      compare-and-set succeeds.
+- [x] `SessionTitleRefresher` owns the concurrent start, resolved-provider
+      timeout suppression, and the compare-and-set publication; it delegates the
+      per-session in-flight guard and bounded retry budget to the
+      `TitleAttemptGate` owned by `TitleService` and shared with startup
+      recovery, and publishes `session_updated` only after the compare-and-set
+      succeeds.
 - [x] `SessionTurnExecutor.runTurn` starts it once, on the admitted turn's first
-      stream signal — so the turn's own provider request is already in flight
-      and queues first on a shared rate-limit permit — and never waits for it;
-      the post-terminal title block, its in-flight set, and its now-unused
-      `isNewSession`, `existingSession`, and `payloadModel` parameters are gone.
-      The opener is the committed canonical root message when available.
+      stream signal, after publishing that signal and deferred to a microtask
+      off stream delivery — so the turn's own provider request is already in
+      flight and queues first on a shared rate-limit permit — and never waits
+      for it; the post-terminal title block, its in-flight set, and its
+      now-unused `isNewSession`, `existingSession`, and `payloadModel` parameters
+      are gone. The opener is the committed canonical root message when
+      available.
+- [x] Each title request owns a title-scoped `RunCancellationScope`; a request
+      timeout cancels its limiter waiter before it can acquire a slot and
+      blocks any post-grant send, so a timed-out title takes no ghost permit and
+      sends no late request. The learned unsupported-output-bound capability is
+      cached per route (provider instance, model, protocol), so it survives a
+      fresh per-request adapter wrapper.
 - [x] `SessionRunOrchestrator` and `SessionCreationProjector` stop carrying the
       terminal title owner.
-- [x] Resumed turns, fork children, and schedules never start a title upgrade;
-      a session that is already `final` is skipped. A queued user turn that is
-      later drained does start one, because it runs as a fresh admitted user
-      turn.
+- [x] A resumed turn starts none; any non-resumed admitted user-role turn on a
+      still-pending session — including a drained queued user turn or a schedule
+      dispatch — starts or upgrades one. A fork child, a named schedule, and an
+      already-`final` title start none; a named schedule-created conversation
+      starts `final`, while an unnamed one starts `pending` and may be titled.
 - [x] Bounded retry: at most three attempts per session while it stays
       `pending`, no attempt for a greeting or missing route, and no attempt on
       the provider that already timed out at full budget.
@@ -145,6 +158,11 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
       message (text or attachments) alone and compare-and-sets as before.
 - [x] Recovery skips a greeting, a missing opener, and an unresolvable route
       without writing anything.
+- [x] Recovery skips only live-owned durable work (`running` or `resuming`); a
+      `waiting` or `blocked` session has no live turn and is recovered.
+- [x] Recovery uses the same `TitleAttemptGate` as admission: it never races an
+      in-flight live attempt and spends the one three-attempt budget across
+      recovery passes.
 - [x] The existing case — a pending session with a persisted user + assistant
       exchange — still generates and finalizes.
 
@@ -208,13 +226,13 @@ cheaper model routing, platform renames, and any loop/drain semantic change.
 
 ## Evidence
 
-Base commit for this pass: `a1eff2e0` (the implementation and documentation
-commit); the fix pass is one local commit on top of it.
+Base commit for this pass: `de82f9b7` (the first review-fix commit); this
+re-review fix pass is one local commit on top of it.
 
 - `cd agent && fvm dart analyze` → `No issues found!`
-- `fvm dart test test/evolution/title_service_test.dart` → 35 passed.
+- `fvm dart test test/evolution/title_service_test.dart` → 42 passed.
 - `fvm dart test test/interfaces/runtime/session_title_refresher_test.dart` →
-  10 passed.
+  12 passed.
 - `fvm dart test test/interfaces/runtime/session_title_admission_test.dart` →
   3 passed.
 - `fvm dart test test/interfaces/interfaces_test.dart` → 83 passed.
@@ -222,14 +240,16 @@ commit); the fix pass is one local commit on top of it.
   `test/interfaces/run_session_permission_projection_test.dart` → 15 passed;
   `test/interfaces/compaction_queue_integration_test.dart` → 2 passed;
   `test/guards/file_size_ratchet_guard_test.dart` → 3 passed;
-  `test/evolution/session_title_update_test.dart` → 6 passed.
-- Mockito mocks regenerated for the added `TitleService.titleProviderInstanceId`
-  (`fvm dart run build_runner build --delete-conflicting-outputs`, 2 outputs:
-  `interfaces_test.mocks.dart` and `compaction_queue_integration_test.mocks.dart`).
-- Size ratchet lowered, never raised: `session_run_orchestrator.dart` stayed at
-  1547, `session_turn_executor.dart` is 961 lines with no allowlist entry (the
-  entry was removed in the base commit), and no other touched file approaches
-  the limit.
+  `test/evolution/session_title_update_test.dart` → 6 passed;
+  `test/core/provider_runtime/provider_rate_limiter_test.dart` → 12 passed,
+  1 skipped (the time-based wait test remains skipped by its own design).
+- Mockito mocks updated for the added `TitleService.titleAttempts` accessor
+  (`interfaces_test.mocks.dart` and `compaction_queue_integration_test.mocks.dart`;
+  2 outputs).
+- Size ratchet never raised: no allowlist entry was added or increased;
+  `session_turn_executor.dart` is 964 lines and `title_service.dart` is 937
+  lines, both under the 1000-line limit with no allowlist entry. The new
+  `title_attempt_gate.dart` is 79 lines.
 - Documentation updated: `docs/technical/agent_runtime.md` (title section and
   owner table), `docs/technical/agent_interface_runtime.md`,
   `docs/qa_maintenance/session_title_generation_qa.md`,
@@ -255,23 +275,80 @@ same worktree with a focused test where one was asked for.
   adapter with the same per-instance `ProviderRateLimiter` permit the turn uses,
   waits behind a full window, and carries neither the turn's cancellation token
   nor its runtime-notice callback.
-- Route binding: persisted provider + model stay authoritative; the live
-  signature is only a fallback for a row missing either.
+- Route binding: persisted provider + model stay authoritative; a row carrying
+  that metadata never falls back to the live signature when the persisted route
+  fails to resolve, and the live signature is a fallback only for a row missing
+  provider or model metadata.
 - Extraction hardening: every opening brace is tried in turn, a prose preamble
-  ending in a title label is stripped (empty remainder rejected), the prompt
+  opening with a lead-in title label is stripped (empty remainder rejected; a
+  real title that merely mentions a title label stays whole), the prompt
   example echo is accepted when the opener itself says it, and truncation at the
   opener bound and the 80-character cap never splits a surrogate pair.
 - Refresher accounting: budgets are created only when an attempt is charged,
   pruned when the session becomes final or is deleted, bounded in size, and
   timeout suppression is keyed to the provider the attempt resolves to.
-- Recovery safety: startup recovery skips a session with an active durable work
-  item (`running`, `resuming`, `waiting`, or `blocked`) so it never races a live
-  turn's own title attempt.
+- Recovery safety: startup recovery skips only a session with a live-owned
+  durable work item (`running` or `resuming`) so it never races a live turn's
+  own title attempt; `waiting` and `blocked` work has no live turn and is
+  recovered, through the same shared gate and budget as admission.
 - Errors at admission are caught and logged with the session id and error type
   only; no title, opener, reply, or transcript text is logged.
-- Queued turns: a drained queued user turn does start a title (it is a fresh
-  admitted user turn); only resumed turns and non-user admissions start none.
+- Queued turns: a drained queued user turn starts a title (it is a fresh
+  admitted user turn), as does any non-resumed admitted user-role turn on a
+  still-pending session; only resumed turns and already-final titles start none.
 - Tests: admission assertions are event-synchronized rather than delay-based.
+
+## Second review fix pass (on de82f9b7)
+
+A re-review of `de82f9b7` raised five findings plus small contract corrections;
+every fix is in the same worktree with focused coverage.
+
+- Ghost rate-limit permit after title timeout: every title request owns a
+  title-scoped `RunCancellationScope` passed through
+  `LLMRequestOptions.cancellationScope`; the request timeout cancels it and
+  `ProviderRateLimiter.waitForSlot` checks the scope before every acquisition
+  attempt (and `RateLimitedLLMAdapter` re-checks after the wait), so a
+  timed-out title can neither acquire a permit nor send a late request.
+  Tests: `title_service_test.dart` › a timed-out title never takes the permit
+  or sends a ghost request; `provider_rate_limiter_test.dart` › waitForSlot with
+  synchronous cancellation records no request.
+- Capability cache keyed by route: the unsupported-output-bound cache is keyed
+  by the route identity (provider instance, model, protocol) instead of the
+  adapter object, so a fresh per-request wrapper does not forget it. Test:
+  `title_service_test.dart` › remembers the rejected output bound for the route
+  across rate-limited calls.
+- Persisted-route fallback only when metadata is absent: a row with persisted
+  provider and model never falls back to the live signature when that route
+  fails to resolve; the live signature is used only when the row lacks provider
+  or model metadata. Tests: `title_service_test.dart` › never falls back to the
+  live signature when the persisted route fails; › falls back to the live
+  signature only when the row lacks metadata.
+- Shared recovery/admission title guard and live-owner-only recovery skip: the
+  per-session in-flight guard and three-attempt budget live in one in-memory
+  `TitleAttemptGate` owned by `TitleService` and shared by `SessionTitleRefresher`
+  and `TitleService.recoverPendingTitles`; recovery skips only work owned by a
+  live turn (`running` or `resuming`), recovering `waiting` and `blocked` work,
+  and both paths charge only provider-attempted outcomes. Tests:
+  `session_title_refresher_test.dart` › restart recovery shares the in-flight
+  guard with a live attempt; › restart recovery spends the same three-attempt
+  budget as admission; `title_service_test.dart` › recovers a session whose
+  durable work has no live turn (blocked state); › spends the same three-attempt
+  budget across recovery passes.
+- Stale queued/non-user contract wording: the daemon recovery log, contracts,
+  docs, and test name now state the real rule — a resumed turn starts none; any
+  non-resumed admitted user-role turn on a still-pending session, including a
+  drained queued turn or schedule dispatch, starts or upgrades one; fork
+  children, named schedules, and already-final titles start none; unnamed
+  schedule conversations start pending and may be titled. Tests:
+  `interfaces_test.dart` › session update and `bin/daemon.dart` log wording.
+- Cheap corrections: title-label preamble stripping requires a lead-in at the
+  start of the line so a title that merely mentions a label (`Fix the title:
+  update README`) stays whole (`title_service_test.dart` › keeps a title that
+  merely mentions a title label); the first-signal title start is deferred to a
+  microtask after publishing the signal; budget eviction is documented as
+  oldest-entry eviction at the bound; provider lookup for timeout suppression
+  happens only when a timeout provider was recorded, avoiding a duplicate route
+  resolve.
 
 ## Acceptance evidence map
 
@@ -285,12 +362,17 @@ same worktree with a focused test where one was asked for.
 | Failure keeps the placeholder upgradeable | `session_title_refresher_test.dart` › a provider failure leaves the placeholder upgradeable |
 | Real output written once, never over a manual rename | `session_title_refresher_test.dart` › a manual rename wins over a late generated title; › writes once per attempt and stops after the title is final |
 | Restart recovery finalizes from the opener alone | `title_service_test.dart` › restart recovery finalizes from a persisted opener alone; › still finalizes a pending session with an exchange |
-| Restart recovery never races a live turn | `title_service_test.dart` › restart recovery skips a session with active durable work |
+| Restart recovery never races a live turn | `title_service_test.dart` › restart recovery skips a session with active durable work; `session_title_refresher_test.dart` › restart recovery shares the in-flight guard with a live attempt |
+| Recovery recovers waiting/blocked work with no live turn | `title_service_test.dart` › recovers a session whose durable work has no live turn (blocked state) |
+| Recovery shares the three-attempt budget with admission | `session_title_refresher_test.dart` › restart recovery spends the same three-attempt budget as admission; `title_service_test.dart` › spends the same three-attempt budget across recovery passes |
+| Persisted route is authoritative; no live fallback when metadata is present | `title_service_test.dart` › never falls back to the live signature when the persisted route fails; › falls back to the live signature only when the row lacks metadata |
 | No request without a resolved route | `title_service_test.dart` › skips without a request when no route resolves; `session_title_refresher_test.dart` › makes no request when the session route cannot resolve |
+| Timed-out title takes no ghost permit and sends no late request | `title_service_test.dart` › a timed-out title never takes the permit or sends a ghost request; `provider_rate_limiter_test.dart` › waitForSlot with synchronous cancellation records no request |
+| Unsupported output bound cached per route | `title_service_test.dart` › remembers the rejected output bound for the route across rate-limited calls |
 | No transcript or title text in logs | `title_service_test.dart` › a generated title is logged by size, never by text; › a rejected or failed reply is never logged |
 | JSON-only handling rejects answers, echoes, fragments | `title_service_test.dart` › rejects answer-shaped output; › rejects an echo of the prompt examples; › rejects a truncated JSON fragment instead of storing it |
 | Example echo accepted when the opener says it | `title_service_test.dart` › keeps a prompt example when it is the user opener itself |
-| Preamble title label stripped; empty remainder rejected | `title_service_test.dart` › strips a prose preamble that ends in a title label; › rejects a title label that carries nothing after it |
+| Preamble title label stripped only with a lead-in; empty remainder rejected | `title_service_test.dart` › strips a prose preamble that ends in a title label; › rejects a title label that carries nothing after it; › keeps a title that merely mentions a title label |
 | Brace in the preamble cannot hide the JSON title | `title_service_test.dart` › skips a brace in the preamble and reads the JSON title after it |
 | Surrogate pairs never split | `title_service_test.dart` › never splits a surrogate pair at the opener bound; › never splits a surrogate pair at the stored title cap |
 | Attachment-only opener preview | `title_service_test.dart` › names an attachment-only opener from its safe attachment names |
@@ -336,6 +418,6 @@ providers; a long turn usually outlives the request.
 
 ## Current status
 
-Implementation, the independent-review fix pass, focused verification, and
+Implementation, both independent-review fix passes, focused verification, and
 documentation are complete in this worktree. Delivery is a local commit only;
 no push, PR, runtime, or provider call is part of this pass.

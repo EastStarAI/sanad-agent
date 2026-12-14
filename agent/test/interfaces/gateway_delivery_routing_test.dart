@@ -174,6 +174,7 @@ void main() {
     ).thenReturn(true);
 
     final mockTitleService = MockTitleService();
+    when(mockTitleService.titleAttempts).thenReturn(TitleAttemptGate());
     when(
       mockTitleService.generateTitle(
         sessionId: anyNamed('sessionId'),
