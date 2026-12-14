@@ -201,7 +201,8 @@ Future<bool> confirmConnectorRevocation({
 /// dialog can never hand a disposed controller back to the text field. It has no
 /// secret field: only the public application ID is requested here, and the
 /// exact redirect the provider accepts is shown so it can be registered first.
-class ConnectorClientIdDialog extends StatefulWidget {  const ConnectorClientIdDialog({super.key, required this.entry});
+class ConnectorClientIdDialog extends StatefulWidget {
+  const ConnectorClientIdDialog({super.key, required this.entry});
 
   final ConnectorCatalogEntrySummary entry;
 

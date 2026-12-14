@@ -135,6 +135,27 @@ void main() {
       // a value a user typed.
       expect(drive.requiresClientSecret, isTrue);
 
+      // A secret the Agent already holds is never asked for again, and a
+      // revocation — which deletes it and keeps the client ID — asks once more.
+      final stored = ConnectorCatalogEntrySummary.fromJson({
+        'id': 'googledrive',
+        'name': 'Google Drive',
+        'category': 'documentation',
+        'connection_state': 'authorization_required',
+        'authorization': {
+          'kind': 'oauth_user_client',
+          'requires_client_secret': true,
+        },
+        'client_secret_configured': true,
+      });
+      expect(stored.requiresClientSecret, isTrue);
+      expect(stored.connectionState.isInstalled, isTrue);
+      expect(
+        stored.needsClientSecret,
+        isFalse,
+        reason: 'the Agent holds the secret, so only the client ID is stored',
+      );
+
       final dynamicEntry = ConnectorCatalogEntrySummary.fromJson({
         'id': 'linear',
         'category': 'project_management',

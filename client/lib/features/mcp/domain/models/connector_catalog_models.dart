@@ -217,6 +217,7 @@ class ConnectorCatalogEntrySummary {
     this.grantedScopes = const <String>[],
     this.redirect,
     this.requiresClientSecret = false,
+    this.clientSecretConfigured = false,
     this.installedScope,
     this.declaredIcon,
   });
@@ -260,6 +261,13 @@ class ConnectorCatalogEntrySummary {
   /// Agent vault over the connect command and never returns to this surface.
   final bool requiresClientSecret;
 
+  /// Whether this Agent already holds the secret the entry requires.
+  ///
+  /// A presence fact only: the value stays in the Agent vault. It exists because
+  /// revoking a connector deletes its client secret while keeping its client ID,
+  /// so an installed entry can still need the secret again.
+  final bool clientSecretConfigured;
+
   /// The scope a matching configuration was found in, when one exists.
   final String? installedScope;
 
@@ -277,9 +285,13 @@ class ConnectorCatalogEntrySummary {
   /// Whether connecting must also collect a client secret.
   ///
   /// Only a user-supplied client can carry one: a dynamic registration issues
-  /// its own credentials, and a no-auth entry has no client at all.
+  /// its own credentials, and a no-auth entry has no client at all. A secret the
+  /// Agent already holds is never asked for again, so reauthorizing asks for
+  /// nothing while a revocation — which deletes the secret — asks once more.
   bool get needsClientSecret =>
-      authorization.needsUserSuppliedClient && requiresClientSecret;
+      authorization.needsUserSuppliedClient &&
+      requiresClientSecret &&
+      !clientSecretConfigured;
 
   /// The scopes this surface shows and whether the provider confirmed them.
   ///
@@ -336,6 +348,7 @@ class ConnectorCatalogEntrySummary {
       requiresClientSecret:
           authorization is Map &&
           authorization['requires_client_secret'] == true,
+      clientSecretConfigured: json['client_secret_configured'] == true,
       installedScope: json['installed_scope']?.toString(),
       declaredIcon: json['icon']?.toString(),
     );

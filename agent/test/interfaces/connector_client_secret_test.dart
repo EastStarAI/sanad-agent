@@ -385,4 +385,68 @@ void main() {
       );
     },
   );
+
+  test(
+    'the catalog states whether the required secret is stored, and a '
+    'revocation is answerable by asking for it again',
+    () async {
+      registerRuntime();
+
+      Future<Map<String, dynamic>> row() async {
+        final listed = await send(CanonicalEventTypes.listConnectorCatalog, {});
+        return (listed['payload']['entries'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((entry) => entry['id'] == 'googledrive');
+      }
+
+      // Nothing stored yet: the surface has to collect the secret.
+      expect((await row())['client_secret_configured'], isFalse);
+
+      final connected = await send(CanonicalEventTypes.connectConnector, {
+        'entry_id': 'googledrive',
+        'scope': 'global',
+        'client_id': 'client-1',
+        'client_secret': secret,
+      });
+      final oauth = oauthOf(connected);
+      await approve(oauth);
+      await send(CanonicalEventTypes.completeMcpOAuth, {
+        'flow_id': oauth['flow_id'],
+        'scope': 'global',
+        'config': {
+          ...(connected['payload']['config'] as Map<String, dynamic>),
+          'name': 'googledrive',
+        },
+      });
+      expect((await row())['client_secret_configured'], isTrue);
+
+      // Revocation deletes the secret and keeps the client ID, so the entry
+      // stays installed while the requirement is unmet: the row says the secret
+      // is gone, and the daemon refuses a connect that supplies none.
+      await send(CanonicalEventTypes.revokeConnectorAuthorization, {
+        'entry_id': 'googledrive',
+        'scope': 'global',
+      });
+      final revoked = await row();
+      expect(revoked['client_secret_configured'], isFalse);
+      expect(revoked['connection_state'], 'authorization_required');
+
+      final refused = await send(CanonicalEventTypes.connectConnector, {
+        'entry_id': 'googledrive',
+        'scope': 'global',
+      });
+      expect(refused['event'], 'error');
+      expect(refused['payload']['code'], 'connector_client_secret_required');
+
+      // The same connect succeeds once the surface can ask for the secret, and
+      // the client ID it kept is reused instead of being collected again.
+      final again = await send(CanonicalEventTypes.connectConnector, {
+        'entry_id': 'googledrive',
+        'scope': 'global',
+        'client_secret': secret,
+      });
+      expect(again['event'], CanonicalEventTypes.connectorConnected);
+      expect(oauthOf(again)['client_path'], 'configured');
+    },
+  );
 }

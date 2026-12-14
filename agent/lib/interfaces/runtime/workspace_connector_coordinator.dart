@@ -504,6 +504,12 @@ class WorkspaceConnectorCoordinator {
       // requested set and label it as such.
       if (match?.config.oauthGrantedScopes.isNotEmpty == true)
         'granted_scopes': match!.config.oauthGrantedScopes,
+      // Whether this Agent already holds the secret the entry requires. It is a
+      // presence fact, never a secret or a reference: revocation deletes the
+      // secret while keeping the client ID, so this is what tells the surface to
+      // ask again instead of sending a connect the daemon must refuse.
+      if (entry.requiresClientSecret)
+        'client_secret_configured': _storedClientSecret(match?.config) != null,
       'tool_selection': selection.toJson(),
       'tool_selection_source': _selectionSource(
         userSelection: match?.config.toolSelection,
