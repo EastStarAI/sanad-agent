@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert' hide json;
 
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
+
 import '../../../models/runtime_retry_state.dart';
 import 'session_subcommand_base.dart';
 
@@ -294,12 +296,22 @@ class SessionShowCommand extends SessionSubcommandBase {
           } else if (isElicitation) {
             final elicitation = pending['elicitation'];
             if (elicitation is Map) {
-              final serverName = elicitation['server_name']?.toString().trim();
-              if (serverName != null && serverName.isNotEmpty) {
+              final rawServerName = elicitation['server_name']?.toString();
+              final serverName =
+                  rawServerName == null
+                      ? ''
+                      : McpElicitation.sanitizeDisplayText(
+                        rawServerName,
+                      ).trim();
+              if (serverName.isNotEmpty) {
                 stdoutSink.writeln('  Connector: $serverName');
               }
-              final message = elicitation['message']?.toString().trim();
-              if (message != null && message.isNotEmpty) {
+              final rawMessage = elicitation['message']?.toString();
+              final message =
+                  rawMessage == null
+                      ? ''
+                      : McpElicitation.sanitizeDisplayText(rawMessage).trim();
+              if (message.isNotEmpty) {
                 stdoutSink.writeln('  Message: $message');
               }
             }

@@ -121,27 +121,86 @@ class SessionPermissionCommand extends SessionSubcommandBase {
       }
     }
 
+    final allowFlag = getFlag('allow');
+    final denyFlag = getFlag('deny');
+    if (allowFlag && denyFlag) {
+      stderrSink.writeln('Error: --allow conflicts with --deny.');
+      return 1;
+    }
+    final rawDecisionOption = getOption('decision')?.trim().toLowerCase();
+    final decisionOption =
+        rawDecisionOption == null || rawDecisionOption.isEmpty
+            ? null
+            : rawDecisionOption;
+    if (decisionOption != null &&
+        decisionOption != 'allow' &&
+        decisionOption != 'deny') {
+      stderrSink.writeln('Error: --decision must be allow or deny.');
+      return 1;
+    }
+    bool? flagAllowed;
+    if (allowFlag) flagAllowed = true;
+    if (denyFlag) flagAllowed = false;
+    if (decisionOption != null) {
+      final decisionAllows = decisionOption == 'allow';
+      if (flagAllowed != null && flagAllowed != decisionAllows) {
+        stderrSink.writeln('Error: --decision conflicts with --allow/--deny.');
+        return 1;
+      }
+      flagAllowed = decisionAllows;
+    }
+    if (flagAllowed != null) {
+      if (allowed != null && allowed != flagAllowed) {
+        stderrSink.writeln(
+          'Error: Decision conflicts between --file and CLI flags.',
+        );
+        return 1;
+      }
+      allowed = flagAllowed;
+      decision = flagAllowed ? 'allow' : 'deny';
+    }
+
     final optionAction = getOption('elicitation-action')?.trim().toLowerCase();
     if (optionAction != null && optionAction.isNotEmpty) {
+      final fileAction = elicitationAction?.trim().toLowerCase();
+      if (fileAction != null &&
+          fileAction.isNotEmpty &&
+          fileAction != optionAction) {
+        stderrSink.writeln(
+          'Error: --elicitation-action conflicts with elicitation_action in '
+          '--file.',
+        );
+        return 1;
+      }
       elicitationAction = optionAction;
     }
     final rawContentOption = getOption('elicitation-content');
     if (rawContentOption != null && rawContentOption.trim().isNotEmpty) {
+      final Map<String, dynamic> decodedContent;
       try {
-        final decodedContent = jsonDecode(rawContentOption);
-        if (decodedContent is! Map) {
+        final decoded = jsonDecode(rawContentOption);
+        if (decoded is! Map) {
           stderrSink.writeln(
             'Error: --elicitation-content must be a JSON object.',
           );
           return 1;
         }
-        elicitationContent = Map<String, dynamic>.from(decodedContent);
-      } catch (e) {
+        decodedContent = Map<String, dynamic>.from(decoded);
+      } catch (_) {
         stderrSink.writeln(
-          'Error: Failed to parse --elicitation-content JSON: $e',
+          'Error: Failed to parse --elicitation-content JSON.',
         );
         return 1;
       }
+      if (elicitationContent != null &&
+          !_jsonValueEquals(elicitationContent, decodedContent)) {
+        stderrSink.writeln(
+          'Error: --elicitation-content conflicts with elicitation_content in '
+          '--file.',
+        );
+        return 1;
+      }
+      elicitationContent = decodedContent;
     }
 
     if (elicitationAction != null) {
@@ -165,26 +224,6 @@ class SessionPermissionCommand extends SessionSubcommandBase {
         'Error: --elicitation-content requires --elicitation-action accept.',
       );
       return 1;
-    }
-
-    if (allowed == null) {
-      final allowFlag = getFlag('allow');
-      final denyFlag = getFlag('deny');
-      final decisionOpt = getOption('decision')?.toLowerCase();
-
-      if (allowFlag && !denyFlag) {
-        allowed = true;
-        decision = 'allow';
-      } else if (denyFlag && !allowFlag) {
-        allowed = false;
-        decision = 'deny';
-      } else if (decisionOpt == 'allow') {
-        allowed = true;
-        decision = 'allow';
-      } else if (decisionOpt == 'deny') {
-        allowed = false;
-        decision = 'deny';
-      }
     }
 
     if (elicitationAction != null) {
@@ -267,4 +306,25 @@ class SessionPermissionCommand extends SessionSubcommandBase {
       return 1;
     }
   }
+}
+
+bool _jsonValueEquals(Object? left, Object? right) {
+  if (left is Map && right is Map) {
+    if (left.length != right.length) return false;
+    for (final entry in left.entries) {
+      if (!right.containsKey(entry.key) ||
+          !_jsonValueEquals(entry.value, right[entry.key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (left is List && right is List) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (!_jsonValueEquals(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  return left == right;
 }
