@@ -49,6 +49,7 @@ class McpServerConfig {
     this.oauthAccessTokenRef,
     this.oauthRefreshTokenRef,
     this.oauthGrantedScopes = const [],
+    this.oauthResourceIndicatorsSupported = false,
     this.tokenExpiry,
   }) : id = id ?? const Uuid().v4(),
        createdAt = createdAt ?? DateTime.now().toUtc();
@@ -86,6 +87,13 @@ class McpServerConfig {
   /// Non-secret metadata: a scope name is a permission label, never a
   /// credential, so it is safe in configuration and in a snapshot.
   final List<String> oauthGrantedScopes;
+
+  /// Whether this connector's authorization server accepted RFC 8707 resource
+  /// indicators, recorded from the flow that obtained the grant.
+  ///
+  /// Non-secret flow metadata: it keeps a refresh from introducing a token
+  /// parameter the provider never accepted in the first place.
+  final bool oauthResourceIndicatorsSupported;
   final DateTime? tokenExpiry;
 
   McpTransportType get detectedTransport => transport;
@@ -128,6 +136,8 @@ class McpServerConfig {
         if (oauthRefreshTokenRef != null)
           'refreshTokenRef': oauthRefreshTokenRef,
         if (oauthGrantedScopes.isNotEmpty) 'grantedScopes': oauthGrantedScopes,
+        if (oauthResourceIndicatorsSupported)
+          'resourceIndicatorsSupported': true,
         if (tokenExpiry != null)
           'tokenExpiry': tokenExpiry!.toUtc().toIso8601String(),
       };
@@ -216,6 +226,9 @@ class McpServerConfig {
       oauthGrantedScopes: _stringList(
         json['oauthGrantedScopes'] ?? oauth['grantedScopes'],
       ),
+      oauthResourceIndicatorsSupported:
+          json['oauthResourceIndicatorsSupported'] == true ||
+          oauth['resourceIndicatorsSupported'] == true,
       tokenExpiry: _date(json['tokenExpiry'] ?? oauth['tokenExpiry']),
     );
   }
@@ -246,6 +259,7 @@ class McpServerConfig {
     String? oauthAccessTokenRef,
     String? oauthRefreshTokenRef,
     List<String>? oauthGrantedScopes,
+    bool? oauthResourceIndicatorsSupported,
     DateTime? tokenExpiry,
     bool clearOAuthCredentials = false,
   }) => McpServerConfig(
@@ -289,6 +303,9 @@ class McpServerConfig {
     oauthGrantedScopes: clearOAuthCredentials
         ? const []
         : oauthGrantedScopes ?? this.oauthGrantedScopes,
+    oauthResourceIndicatorsSupported:
+        oauthResourceIndicatorsSupported ??
+        this.oauthResourceIndicatorsSupported,
     tokenExpiry: clearOAuthCredentials ? null : tokenExpiry ?? this.tokenExpiry,
   );
 

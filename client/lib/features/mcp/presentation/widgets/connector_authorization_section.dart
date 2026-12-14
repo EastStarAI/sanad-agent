@@ -197,8 +197,7 @@ Future<bool> confirmConnectorRevocation({
 /// dialog can never hand a disposed controller back to the text field. It has no
 /// secret field: only the public application ID is requested here, and the
 /// exact redirect the provider accepts is shown so it can be registered first.
-class ConnectorClientIdDialog extends StatefulWidget {
-  const ConnectorClientIdDialog({super.key, required this.entry});
+class ConnectorClientIdDialog extends StatefulWidget {  const ConnectorClientIdDialog({super.key, required this.entry});
 
   final ConnectorCatalogEntrySummary entry;
 
@@ -263,6 +262,89 @@ class _ConnectorClientIdDialogState extends State<ConnectorClientIdDialog> {
         ),
         FilledButton(
           key: const Key('connectors_client_id_confirm'),
+          onPressed: _submit,
+          child: Text(l10n.connectorsConnect),
+        ),
+      ],
+    );
+  }
+}
+
+/// Collects the client secret a provider issued beside the client ID.
+///
+/// The field is masked and never rendered back: the value leaves this dialog
+/// only as the daemon command's argument, which stores it in the Agent vault
+/// behind an opaque reference. Cancelling returns `null`, so the caller can
+/// abort before any command is sent and no partial connector state exists.
+class ConnectorClientSecretDialog extends StatefulWidget {
+  const ConnectorClientSecretDialog({super.key, required this.entry});
+
+  final ConnectorCatalogEntrySummary entry;
+
+  @override
+  State<ConnectorClientSecretDialog> createState() =>
+      _ConnectorClientSecretDialogState();
+}
+
+class _ConnectorClientSecretDialogState
+    extends State<ConnectorClientSecretDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final l10n = AppLocalizations.of(context)!;
+    final value = _controller.text.trim();
+    if (value.isEmpty) {
+      ToastUtils.showError(context, l10n.connectorsClientSecretRequired);
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(l10n.connectorsClientSecretTitle(widget.entry.name)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.connectorsClientSecretBody,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('connectors_client_secret_field'),
+              controller: _controller,
+              autofocus: true,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: l10n.connectorsClientSecretLabel,
+                helperText: l10n.connectorsClientSecretHint,
+                helperMaxLines: 3,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          key: const Key('connectors_client_secret_confirm'),
           onPressed: _submit,
           child: Text(l10n.connectorsConnect),
         ),

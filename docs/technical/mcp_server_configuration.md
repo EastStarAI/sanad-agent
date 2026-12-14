@@ -59,11 +59,20 @@ signature. The entry fields are exactly:
   `observability`, `data`); a category names what a connector contributes, never its transport or
   vendor, and the Client folds it into a user-outcome group,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
-- `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?}`,
+- `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
+  redirect?, requires_client_secret?, resource_indicator?}`,
 - `scopes` — required scopes as non-secret metadata,
 - `tools` — the optional default tool selection (`include`/`exclude` patterns),
 - `post_connect` — advisory text shown after connecting,
 - `source` — the `https` documentation URL the endpoint claim came from.
+
+`authorization.requires_client_secret` is a **requirement, never a value**: a boolean that says the
+user must also supply the secret the provider issued beside the client ID, because the provider has no
+dynamic registration and no public-client mode. Only an `oauth_user_client` entry may declare it, a
+non-boolean is rejected as `invalid_authorization`, and the row projects `requires_client_secret: true`
+so the surface can ask. `authorization.resource_indicator` is the matching opt-in for RFC 8707 resource
+indicators: a reviewed entry that needs the indicator may declare it when its authorization server
+publishes no advertisement of its own.
 
 What a catalog entry may never contain, and what validation rejects:
 
@@ -119,9 +128,20 @@ Three authorization paths exist, and their order is fixed:
 
 If none applies the connect fails with `connector_registration_unavailable`; it never falls back to an
 anonymous flow or to a committed shared secret. `connector_client_required` answers a
-`oauth_user_client` entry that has neither a stored client nor a supplied one, and
-`connector_client_invalid` answers a value that cannot be a client identity. A rejected value is never
-repeated in the failure, because a user can paste a secret into that field.
+`oauth_user_client` entry that has neither a stored client nor a supplied one,
+`connector_client_secret_required` answers an entry that declares
+`requires_client_secret` while neither a supplied nor a stored secret exists, and
+`connector_client_invalid` answers a value that cannot be a client identity. Both identity checks run
+before any network call, and a rejected value is never repeated in the failure, because a user can
+paste a secret into either field.
+
+**Resource indicators.** The daemon sends the RFC 8707 `resource` parameter only when the authorization
+server advertises the resource model — its metadata publishes a `resource` identifier, or it declares
+`resource_indicators_supported: true` — or when the entry sets `authorization.resource_indicator: true`.
+One decision is made at discovery and reused for the authorization request and the token exchange, and
+the result is stored as non-secret `oauth.resourceIndicatorsSupported` so a refresh repeats the same
+choice. A provider that advertises nothing is never handed an unknown token parameter; a provider that
+advertises the resource model keeps the audience binding.
 
 **Pinned redirects.** A provider that matches its redirect exactly declares the one address it accepts
 in its catalog entry, as `authorization.redirect: {host, port}`. Only the loopback literal of the
@@ -159,12 +179,15 @@ A save that does not mention daemon-owned OAuth metadata keeps what the daemon r
 tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
 
 **Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
-Microsoft Entra ID is the seeded example — the steps are: open the provider's app registration, create
-a public client, register the exact redirect address the card shows (for example
-`http://127.0.0.1:27418/callback`), keep the sign-in browser on the machine that runs the daemon, then
-paste the application (client) ID into the connector. A provider that issues a client secret accepts it
-as a daemon mutation argument; the connector surface collects the public application ID only and never
-renders, holds, or asks for a secret.
+Microsoft Entra ID and Google Drive are the seeded examples — the steps are: open the provider's app
+registration, create a client for an AI agent, register the exact redirect address the card shows
+(`http://127.0.0.1:27418/callback` for Azure DevOps, `http://127.0.0.1:27419/callback` for Google
+Drive, one fixed port per provider so two sign-ins never contend for one listener), keep the sign-in
+browser on the machine that runs the daemon, then paste the application (client) ID. A provider that
+issues a client secret accepts it as a daemon mutation argument: an entry that declares
+`requires_client_secret` collects it after the ID, masked, and the value goes straight to the Agent
+vault behind an `mcp-secret://` reference. It is never rendered back, never written to a connector
+document, a snapshot, an export, an advanced-editor document, a log line, or a failure message.
 
 ## Connector directory (Client)
 
@@ -199,8 +222,9 @@ directory first and a configuration screen second, and it owns no connector trut
   allowed before consent instead of widening to every tool the server offers. A failed
   or refused start writes nothing and keeps the previous configuration, and Retry reuses the same
   entry id, so a retry updates one configuration instead of creating a second one. A
-  `oauth_user_client` entry asks for the public application ID only; no secret is requested,
-  rendered, or kept by this surface.
+  `oauth_user_client` entry asks for the public application ID; an entry that also declares
+  `requires_client_secret` asks for the secret after the ID, in a masked field, and cancelling either
+  prompt sends no command, so no partial connector state and no half-collected identity exist.
 - **Tool panel.** Expanding a connected entry lists the tools the server actually reports, each with
   a plain-language label beside its real name, its declared description, one switch, and an
   access hint. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a

@@ -262,7 +262,7 @@ void main() {
       await _pumpFrames(tester);
 
       expect(client.connectCalls, [
-        (entryId: 'deepwiki', clientId: null),
+        (entryId: 'deepwiki', clientId: null, clientSecret: null),
       ]);
       expect(
         tester
@@ -512,6 +512,121 @@ void main() {
       await _pumpFrames(tester);
 
       expect(client.connectCalls.single.clientId, 'app-123');
+      expect(client.connectCalls.single.clientSecret, isNull);
+    });
+
+    testWidgets(
+      'an entry that requires a secret asks for it masked after the ID',
+      (tester) async {
+        const secret = 'gocspx-CLIENT-SECRET-CANARY-1234';
+        client.catalog = _catalog(
+          entries: [
+            _entry(
+              id: 'googledrive',
+              category: 'documentation',
+              state: 'not_connected',
+              authorization: {
+                'kind': 'oauth_user_client',
+                'setup_note': 'Create an app and register the redirect.',
+                'requires_client_secret': true,
+                'redirect': {
+                  'host': '127.0.0.1',
+                  'port': 27419,
+                  'uri': 'http://127.0.0.1:27419/callback',
+                },
+              },
+            ),
+          ],
+        );
+        client.onConnect = (entryId) => ConnectorConnectResult(
+          entryId: entryId,
+          connectionState: ConnectorConnectionState.connected,
+          authorization: ConnectorAuthorizationKind.userSuppliedClient,
+          config: const <String, dynamic>{},
+        );
+        await pumpTab(tester);
+
+        await tester.tap(
+          find.byKey(const Key('connectors_connect_googledrive')),
+        );
+        await _pumpFrames(tester);
+
+        // The ID is asked for first, and that dialog still has no secret field.
+        await tester.enterText(
+          find.byKey(const Key('connectors_client_id_field')),
+          'app-123',
+        );
+        await tester.tap(find.byKey(const Key('connectors_client_id_confirm')));
+        await _pumpFrames(tester);
+
+        final secretField = find.byKey(
+          const Key('connectors_client_secret_field'),
+        );
+        expect(secretField, findsOneWidget);
+        expect(
+          tester.widget<TextField>(secretField).obscureText,
+          isTrue,
+          reason: 'the value is never rendered back in clear text',
+        );
+        expect(client.connectCalls, isEmpty);
+
+        await tester.enterText(secretField, secret);
+        await tester.tap(
+          find.byKey(const Key('connectors_client_secret_confirm')),
+        );
+        await _pumpFrames(tester);
+
+        expect(client.connectCalls.single.entryId, 'googledrive');
+        expect(client.connectCalls.single.clientId, 'app-123');
+        expect(client.connectCalls.single.clientSecret, secret);
+      },
+    );
+
+    testWidgets('cancelling the secret prompt sends no command', (tester) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'googledrive',
+            category: 'documentation',
+            state: 'not_connected',
+            authorization: {
+              'kind': 'oauth_user_client',
+              'setup_note': 'Create an app and register the redirect.',
+              'requires_client_secret': true,
+            },
+          ),
+        ],
+      );
+      client.onConnect = (entryId) => ConnectorConnectResult(
+        entryId: entryId,
+        connectionState: ConnectorConnectionState.connected,
+        authorization: ConnectorAuthorizationKind.userSuppliedClient,
+        config: const <String, dynamic>{},
+      );
+      await pumpTab(tester);
+
+      await tester.tap(find.byKey(const Key('connectors_connect_googledrive')));
+      await _pumpFrames(tester);
+      await tester.enterText(
+        find.byKey(const Key('connectors_client_id_field')),
+        'app-123',
+      );
+      await tester.tap(find.byKey(const Key('connectors_client_id_confirm')));
+      await _pumpFrames(tester);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      // The connect command was never sent, so no partial connector state and
+      // no half-collected identity exist anywhere.
+      expect(client.connectCalls, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const Key('connectors_connect_googledrive')), findsOneWidget);
     });
   });
 
@@ -766,7 +881,8 @@ class _StubMcpClient extends McpRuntimeClient {
   int catalogCalls = 0;
   int listServersCalls = 0;
   int statusCalls = 0;
-  final List<({String entryId, String? clientId})> connectCalls = [];
+  final List<({String entryId, String? clientId, String? clientSecret})>
+  connectCalls = [];
   final List<
     ({
       String flowId,
@@ -830,7 +946,11 @@ class _StubMcpClient extends McpRuntimeClient {
     String? clientId,
     String? clientSecret,
   }) async {
-    connectCalls.add((entryId: entryId, clientId: clientId));
+    connectCalls.add((
+      entryId: entryId,
+      clientId: clientId,
+      clientSecret: clientSecret,
+    ));
     final handler = onConnect;
     if (handler == null) {
       throw StateError('unexpected connect');
