@@ -30,6 +30,7 @@ Incoming events follow:
 - Create the session eagerly before the first dispatch, with or without a workspace, then activate and select it. Do not send client-generated placeholder session ids to `think`.
 - Mark an automatically derived first-message title as placeholder ownership; explicit user titles remain final.
 - Immediately synchronize `SessionCubit.selectedSession` after local session creation; do not wait for the remote `session_created` event.
+- An identity is never a label. A workspace label comes from `domain/utils/workspace_display_name.dart` (`resolveWorkspaceDisplayName`: registered name, then a human reported name, then the folder, then nothing) at both ingestion and render time, and a device is rendered by `features/devices/presentation/widgets/device_identity.dart`; never put `workspace_name` or a raw workspace/device id into text, and never hand-build a glyph-plus-name-plus-status composition. Conversation state has one vocabulary too — `ConversationStateIndicator` / `conversationVisualStateOf` — and no list row may declare its own state icons.
 
 ## Runtime Authority
 - The daemon alone classifies automatic delivery, resolves queue/steer intent, owns execution and recovery snapshots, and confirms provider/model routes.

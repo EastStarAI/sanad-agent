@@ -37,7 +37,9 @@ class RecentPreviousIntent extends Intent {
 ///
 /// A quick tap navigates without closing the pending press, so the same hold
 /// that started it can still reveal the window: the machine stays pending until
-/// the release, a second press, or one of the guards below resolves it.
+/// the release, a second press, or one of the guards below resolves it. Only a
+/// window the chord opened answers to the modifier, so a stray release cannot
+/// dismiss one the pointer opened.
 ///
 /// A release that never arrives is recovered by three independent guards, all
 /// of which dismiss the window without committing: the app leaving the
@@ -163,6 +165,11 @@ class RecentSwitcherHostState extends State<RecentSwitcherHost> with WidgetsBind
   bool _onHardwareKey(KeyEvent event) {
     if (event is KeyUpEvent) {
       if (!_isModifierKey(event.logicalKey)) return false;
+      // Only a press the chord opened is committed by its release. A window the
+      // pointer opened is not under the modifier's control: a stray `Ctrl`
+      // press and release (a shortcut the shell consumed, a habit) must leave it
+      // where the user put it, dismissed only by `Esc`, a row, or the barrier.
+      if (!_tabHeld) return false;
       _tabHeld = false;
       _cancelReveal();
       _cancelLostReleaseGuard();

@@ -78,7 +78,10 @@ dismiss it on the same frame, and a `900 ms` deadline while `Ctrl` is still held
 is the fallback for a platform that reports neither; none of them commits the
 highlight. `Esc` cancels whatever the switcher is holding — open window or pending
 press — without consulting the modifier, because a desktop that grabs the chord
-(such as `Ctrl+Esc` on XFCE or Windows) can swallow the key-up entirely.
+(such as `Ctrl+Esc` on XFCE or Windows) can swallow the key-up entirely. Only a
+window a chord press opened answers to the modifier: the pointer control arms no
+deadline, and a stray `Ctrl` press and release leaves that window open, so `Esc`,
+a row, or the barrier is its whole dismissal set.
 
 Both surfaces are navigation-only; rename and delete remain in the workspace
 tree.

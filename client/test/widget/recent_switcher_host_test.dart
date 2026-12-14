@@ -494,6 +494,25 @@ void main() {
     expect(location(tester), '/home');
   });
 
+  testWidgets('a Ctrl release does not dismiss a window the pointer opened', (tester) async {
+    await pumpSwitcher(tester);
+
+    await tester.tap(find.byKey(const Key('open_switcher')));
+    await tester.pump();
+    expect(find.byKey(panelKey), findsOneWidget);
+
+    // Only a chord press puts the window under the modifier's control. A window
+    // the pointer opened must ignore a stray Ctrl press and release — the shell
+    // may consume a shortcut, or the user may press Ctrl out of habit — instead
+    // of treating it as the commit that ends a hold.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(find.byKey(panelKey), findsOneWidget, reason: 'only a chord press arms the release');
+    expect(location(tester), '/home', reason: 'a stray release must not commit the highlight');
+  });
+
   testWidgets('the window renders the sidebar conversation-state vocabulary for a waiting session', (tester) async {
     await pumpSwitcher(tester);
 

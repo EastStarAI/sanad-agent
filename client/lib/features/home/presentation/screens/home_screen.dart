@@ -586,22 +586,22 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 return SchedulesChromeScope(
                   child: RecentSwitcherHost(
                     child: HomeShellScaffold(
-                    scaffoldKey: _scaffoldKey,
-                    drawer: isDesktop ? null : const SidebarDrawer(),
-                    body: Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        if (_providerSetupDevice != null && deviceContent == null)
-                          _ProviderSetupGate(
-                            device: _providerSetupDevice!,
-                            onReady: (readiness) => _dismissProviderSetupGate(
-                              readiness: readiness,
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            _ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                             ),
-                            onSkip: () => _dismissProviderSetupGate(skipped: true),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                   ),
                 );
               },

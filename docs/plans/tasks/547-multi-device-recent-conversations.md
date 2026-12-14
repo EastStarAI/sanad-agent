@@ -91,7 +91,13 @@ Code-style all-devices switcher opened by a small `Recent` control and by `Ctrl+
       a bottom-anchored sheet capped at 70 % height on compact layouts.
 - [x] Row: title, device name, workspace name under it, and a disabled state with a visible reason
       for devices that are offline.
-- [ ] Row running/attention marker — not implemented; the row carries no execution state.
+- [x] Row running/attention marker — the row's leading slot is the shared
+      `ConversationStateIndicator`, so a question, a permission request, a
+      blocked, waiting, stopping, queued or running session reads exactly as it
+      does in the sidebar. Evidence: `test/widget/recent_conversation_row_test.dart`
+      (every state at the sidebar's `16 px` slot and `14 px` icon, with its theme
+      role) and the architecture guard in
+      `test/unit/conversation_state_indicator_test.dart`.
 - [x] Workspace label: registered workspace name, then the reported name when it is human, then the
       workspace folder name, and the segment is omitted when none exists. A raw identifier can never
       reach a label. Evidence: `test/unit/workspace_display_name_test.dart`,
@@ -214,7 +220,8 @@ Verification evidence:
 
 - `flutter analyze` → `No issues found!`
 - `flutter test` (full client suite) → `+3044 ~3 -0`, all passed; 3 skips are the browser-only web guard.
-- `flutter test test/guards/file_size_ratchet_guard_test.dart` → passed; `home_screen.dart` stays at 951 lines after reverting an accidental formatter pass.
+- `flutter test test/guards/file_size_ratchet_guard_test.dart` → passed; `home_screen.dart`
+  stays under the limit at 956 lines after reverting an accidental formatter pass.
 - `resolve_packet.sh 547` → `status=ready`, fingerprint `sha256:8f1034e2…62fe`.
 
 Live-verification fixes (2026-12-14, second round):
@@ -256,6 +263,20 @@ Presentation unification (2026-12-14, third round):
 - Tests: mapping + architecture guard (4), row identity and every state (8), one window case, one
   flat list case. The architecture guard fails if either consumer reintroduces a state icon or a
   `buildIcon` call.
+
+Review repairs (2026-12-14, independent review):
+
+- **A stray `Ctrl` release dismissed a pointer-opened window.** `openFromButton` never arms
+  the lost-release guard, but the modifier key-up handler did not check that, so any `Ctrl`
+  press/release while the window was open ran `releaseModifier()` and closed it — with the
+  highlight committing whenever it had moved. The handler now returns early unless a `Tab`
+  press put the window under the modifier's control, so a pointer-opened window is dismissed
+  only by `Esc`, a row, or the barrier. Evidence: `test/widget/recent_switcher_host_test.dart`
+  — "a Ctrl release does not dismiss a window the pointer opened" fails with the guard absent
+  and passes with it.
+- **`home_screen.dart` wrapper indentation.** The `RecentSwitcherHost` wrap left
+  `HomeShellScaffold`'s arguments and its closing parenthesis at the previous nesting level.
+  Whitespace only; the file stays at 956 lines and inside the ratchet.
 
 Notes:
 
