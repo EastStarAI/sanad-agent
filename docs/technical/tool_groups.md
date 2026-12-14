@@ -81,9 +81,8 @@ earlier turn is still reachable through the registry:
    turn, applies it to the registry, and returns only the allowed tools. Host
    discovery is decided from the filtered set, so a switched-off shell never grants a
    host-`PATH` tool. The three deferred-tool discovery bridges are exempt from that
-   filter: they carry the ungrouped `tool_discovery` category, and evaluating their
-   spec there would freeze an empty deferred listing before the turn's connectors are
-   registered.
+   filter: they carry the ungrouped `tool_discovery` category, so no group switch
+   narrows them.
 2. **Registry and executor.** `ToolsRegistry` filters `allTools`, `allSpecs`, `getTool`,
    `getSpec`, the model-facing payload, and the deferred set, which is what
    `tool_search` searches. `ToolExecutionCoordinator` rejects a call to a blocked name
@@ -110,6 +109,14 @@ A plugin tool is the case where both rules meet: plugins are deferred by source,
 plugin that declares a core category is subject to that category's group.
 `agent/test/capabilities/tool_group_deferred_path_test.dart` proves both directions of
 this composition.
+
+A connector's own `enabled` flag and `disabledTools` list are a second, independent
+gate on the same deferred set. `McpRuntimeManager.listToolSpecs` already answers which
+connector tools the turn offers; the catalog records that answer as the turn's
+connector offering, and a tool outside it leaves the deferred listing and the bridge
+lookups with an ordinary `not_found` while its registration stays. A group switched off
+and a connector switched off therefore both narrow discovery, and neither unregisters
+a tool.
 
 ## Protocol
 

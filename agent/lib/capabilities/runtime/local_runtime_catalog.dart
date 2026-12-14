@@ -101,8 +101,9 @@ class LocalRuntimeCatalog {
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
     // The discovery bridges are exempt from the group filter because they carry
-    // no core group: reading their spec here, before this turn's connectors are
-    // registered, would freeze an empty deferred listing into `tool_search`.
+    // no core group; their `tool_search` spec projects the deferred set on read,
+    // so evaluating it here would simply rebuild the listing for a filter that
+    // always admits them.
     bool allowed(BaseTool tool) =>
         tool is DiscoveryBridge ||
         toolGroupPolicy.allows(registry.specFor(tool));
@@ -197,6 +198,12 @@ class LocalRuntimeCatalog {
     final mcpSpecs = await _mcpRuntimeManager.listToolSpecs(
       workspacePath: workspacePath,
     );
+    // The runtime manager owns connector liveness, so its per-turn answer is
+    // the authoritative offering: a connector the user removed or disabled is
+    // absent from it, and the registry stops serving tools whose connector is
+    // no longer behind them. Recording it instead of unregistering keeps the
+    // registry's no-removal invariant for live tools intact.
+    registry.applyConnectorOffering({for (final spec in mcpSpecs) spec.name});
     for (final spec in mcpSpecs) {
       tools.add(
         CallbackTool(

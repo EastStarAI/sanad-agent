@@ -8,6 +8,7 @@ This contract applies to `agent/lib/engine/`.
 - Keep provider adapters stateless and isolate provider-specific wire behavior from the runner.
 - Keep capability catalog construction, interface admission, and durable table ownership outside the engine.
 - Every provider request transmits `ToolsRegistry.payloadTools`, the model-facing projection; deferrable connector and plugin tools are reached through the discovery bridges and never become direct payload schemas.
+- The engine transmits that array's order unchanged: `payloadTools` already returns name-sorted tools with the discovery bridges last, so no runner, compaction, or adapter path re-sorts, re-orders, or rebuilds the sequence from registration timing.
 - `ToolExecutionCoordinator` resolves each model-emitted call through `ToolsRegistry.resolveCall` and executes the resolution's tool and arguments, so a deferred tool name the model emitted on its own crosses the call bridge.
 
 ## Prompt Assembly
