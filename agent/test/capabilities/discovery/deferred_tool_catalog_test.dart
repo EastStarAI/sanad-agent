@@ -98,6 +98,23 @@ void main() {
       expect(search.toJson()['hint'], isNotNull);
     });
 
+    test('a large catalog admits nothing for an uncovered query', () {
+      final large = DeferredToolCatalog(_manySpecs(120));
+
+      final uncovered = large.search('send email to a customer');
+      expect(uncovered.results, isEmpty);
+      expect(uncovered.matched, 0);
+      expect(uncovered.mostSelectiveToken, 'customer');
+      expect(uncovered.toJson()['hint'], isNotNull);
+
+      // A query every tool covers is admitted by the gate and then bounded by
+      // the result cap, so a broad query never floods the model.
+      final broad = large.search('bulk');
+      expect(broad.matched, 120);
+      expect(broad.results, hasLength(DeferredToolCatalog.defaultResultCap));
+      expect(broad.truncated, isTrue);
+    });
+
     test('caps results, reports truncation, and honors a smaller limit', () {
       final capped = catalog.search('github');
       expect(capped.matched, 10);
