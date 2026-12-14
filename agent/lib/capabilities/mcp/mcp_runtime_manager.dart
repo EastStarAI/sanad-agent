@@ -83,7 +83,7 @@ class McpRuntimeManager {
         );
 
         for (final tool in tools) {
-          if (server.isToolDisabled(tool.name)) {
+          if (!server.isToolSelected(tool.name)) {
             continue;
           }
           specs.add(
@@ -137,9 +137,9 @@ class McpRuntimeManager {
     if (!server.enabled) {
       throw StateError("MCP server '$serverName' is disabled.");
     }
-    if (server.isToolDisabled(toolName)) {
+    if (!server.isToolSelected(toolName)) {
       throw StateError(
-        "Tool '$toolName' is disabled for server '$serverName'.",
+        "Tool '$toolName' is not selected for server '$serverName'.",
       );
     }
 

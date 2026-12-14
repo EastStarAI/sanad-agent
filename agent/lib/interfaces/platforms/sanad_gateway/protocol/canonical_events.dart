@@ -201,6 +201,10 @@ class CanonicalEventTypes {
   static const String completeMcpOAuth = 'complete_mcp_oauth';
   static const String mcpOAuthCompleted = 'mcp_oauth_completed';
   static const String mcpOAuthCompletePreview = 'mcp.oauth.complete.preview';
+  static const String listConnectorCatalog = 'list_connector_catalog';
+  static const String connectorCatalogList = 'connector_catalog_list';
+  static const String connectConnector = 'connect_connector';
+  static const String connectorConnected = 'connector_connected';
   static const String searchSlashCommands = 'search_slash_commands';
   static const String slashCommandsList = 'slash_commands_list';
   static const String listSkills = 'list_skills';

@@ -17,9 +17,17 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 
+import 'workspace_connector_coordinator.dart';
 import 'workspace_mcp_coordinator.dart';
 import 'workspace_file_system_coordinator.dart';
 
+export 'workspace_connector_coordinator.dart'
+    show
+        ConnectorCommandErrorCodes,
+        ConnectorConnectOutcome,
+        ConnectorConnectionState,
+        ConnectorSelectionSource,
+        WorkspaceConnectorCoordinator;
 export 'workspace_mcp_coordinator.dart' show WorkspaceMcpCoordinator;
 export 'workspace_file_system_coordinator.dart'
     show WorkspaceFileSystemCoordinator;
@@ -65,6 +73,14 @@ class LocalWorkspaceRuntimeService {
       resolveWorkspacePathById: _resolveWorkspacePathById,
       readStoredWorkspaces: _readStoredWorkspaces,
     );
+    _connectorCoordinator = WorkspaceConnectorCoordinator(
+      getSanadHome: () => _sanadHome,
+      getCurrentWorkspacePath: () => _currentWorkspacePath,
+      getWorkspaceRecordById: _workspaceRecordById,
+      resolveWorkspacePathById: _resolveWorkspacePathById,
+      resolveWorkspacePath: _resolveWorkspacePath,
+      mcpCoordinator: _mcpCoordinator,
+    );
   }
 
   /// Releases the workspace resources this service owns.
@@ -94,6 +110,7 @@ class LocalWorkspaceRuntimeService {
   final bool _ownsMcpRuntimeManager;
   final bool _ownsMcpOAuthService;
   late final WorkspaceMcpCoordinator _mcpCoordinator;
+  late final WorkspaceConnectorCoordinator _connectorCoordinator;
   late final WorkspaceFileSystemCoordinator _fsCoordinator;
   final SessionDB? _sessionDb;
   SessionDB? _localDb;
@@ -314,6 +331,26 @@ class LocalWorkspaceRuntimeService {
     String? workspaceId,
   }) =>
       _mcpCoordinator.listMcpServers(workspaceId: workspaceId);
+
+  /// The daemon-owned connector catalog with this Agent's connection state.
+  Future<Map<String, dynamic>> listConnectorCatalog({String? workspaceId}) =>
+      _connectorCoordinator.listCatalog(workspaceId: workspaceId);
+
+  /// Connects one catalog entry as an ordinary connector configuration.
+  Future<ConnectorConnectOutcome> connectConnector({
+    required String entryId,
+    required String scope,
+    String? workspaceId,
+    String? clientId,
+    String? clientSecret,
+  }) =>
+      _connectorCoordinator.connect(
+        entryId: entryId,
+        scope: scope,
+        workspaceId: workspaceId,
+        clientId: clientId,
+        clientSecret: clientSecret,
+      );
 
   Future<Map<String, dynamic>> readMcpSnapshot({String? workspaceId}) =>
       _mcpCoordinator.readMcpSnapshot(workspaceId: workspaceId);

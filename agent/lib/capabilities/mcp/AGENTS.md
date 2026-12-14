@@ -28,3 +28,16 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - Rebuild workspace-sensitive MCP tools per turn through `LocalRuntimeCatalog`.
 - Inspection/testing queries must not mutate saved configuration unless an explicit mutation succeeds.
 - OAuth discovery, PKCE, registration, callback listeners, token exchange, cancellation, expiry, and refresh credentials are daemon-owned; client-visible flow snapshots contain no token material.
+
+## Connector Catalog
+- `agent/connector_catalog/*.json` is the only source of catalog entries; presence there is the approval signal, and `tool/generate_connector_catalog.dart` embeds the documents so a compiled daemon carries them. The generator runs the load parser, and `--check` keeps the embedded copy in step.
+- `capabilities/mcp/catalog/` revalidates every entry at load time. An entry declares identity, description, category, transport, authorization kind, non-secret scopes, an optional default tool selection, advisory text, and the `https` documentation URL its claim came from.
+- An entry may never declare install/setup/bootstrap steps, a repository clone, an executable, `command`, `args`, `env`, or `headers`, secret material, an unknown key or enum value, or a non-`https` endpoint. A local transport names a `command_id` the daemon pre-declares; no local command is pre-declared today, so adding one is a reviewed code change, never a catalog edit.
+- One invalid entry is skipped with one bounded diagnostic that names the rule and no content; an entry whose `schema_version` is newer than the build is skipped the same way, and a duplicate `id` is skipped. No single entry may fail the catalog.
+- Connecting an entry produces one ordinary `McpServerConfig` named by the entry id, saved through `SanadSettingsStore` in the requested scope, and authorized through the existing OAuth flow. There is no second configuration model, and no catalog code path writes inside a workspace folder.
+
+## Tool Selection
+- `capabilities/mcp/tool_selection.dart` owns glob-aware include/exclude matching and the precedence: user selection, then catalog default, then every tool. An exclude pattern always beats an include pattern, and patterns are globs with `*`/`?`, never regular expressions.
+- A connector exposes a tool only when the exact-name `disabledTools` list and the selection both allow it, in the model-facing catalog and in the executor alike.
+- An absent selection means every tool; an explicit empty selection is stored as `exclude: ['*']` so it can never widen later; a stored selection this build cannot read fails closed to "no tool".
+- A failed probe writes nothing, so an unreachable server or a refused authorization start preserves the previous selection, and an existing configuration's selection is never replaced by a catalog default.

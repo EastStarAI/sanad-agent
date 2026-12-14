@@ -32,6 +32,8 @@ description: "Regression matrix for cloud MCP configuration management with reda
 | Cloud `list_mcp_servers` | Dispatches without session registration and returns a redacted snapshot. |
 | Cloud save/delete | First request returns a preview ticket; mutation runs only after confirmation. A stale ticket after an intervening mutation fails closed. |
 | Cloud `replace_mcp_config` | `execute_command` and `protocol_event` return `remote_mcp_management_disabled` before session registration or runtime access. |
+| Cloud `list_connector_catalog` | Dispatches as a read without a confirmation ticket and returns catalog metadata with connection state only. |
+| Cloud `connect_connector` | First request returns the reviewed save preview ticket; the connector mutation runs only after confirmation. |
 | Wrong device | Non-matching `device_id` returns `wrong_device` with no MCP mutation. |
 | Correlation | Every rejection and preview preserves the original `request_id`. |
 | Secret redaction | Nested `secrets` maps are `***` / `[REDACTED]` in daemon `SecretsRedactor` and Client socket diagnostics. Snapshots use configured markers only. |

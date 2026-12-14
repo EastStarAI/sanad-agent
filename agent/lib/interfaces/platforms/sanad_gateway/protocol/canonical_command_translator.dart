@@ -41,6 +41,8 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.getMcpOAuthStatus,
     CanonicalEventTypes.cancelMcpOAuth,
     CanonicalEventTypes.completeMcpOAuth,
+    CanonicalEventTypes.listConnectorCatalog,
+    CanonicalEventTypes.connectConnector,
     CanonicalEventTypes.searchSlashCommands,
     CanonicalEventTypes.listSkills,
     CanonicalEventTypes.deviceSettingsGet,
