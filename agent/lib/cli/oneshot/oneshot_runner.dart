@@ -24,6 +24,7 @@ import '../models/model_provider_resolver.dart';
 import '../ui/cli_tool_formatter.dart';
 import '../workspace/cli_workspace_state.dart';
 import '../workspace/workspace_locator.dart';
+import 'oneshot_elicitation.dart';
 
 /// Signature for reading piped input from standard input.
 typedef StdinReader = Future<String?> Function();
@@ -889,6 +890,10 @@ class OneshotRunner {
           targetClient.permissionStream.listen((event) async {
             if (event.sessionId == null ||
                 event.sessionId == effectiveSessionId) {
+              if (event.isElicitationRequest) {
+                await handleHeadlessElicitation(event, targetClient, coordinator, effectiveSessionId, automaticallyApproveTools, !json && !quiet, err);
+                return;
+              }
               // A secret request is never auto-approved or answered here: it
               // stays pending until a Sanad Client submits the values.
               if (event.isSecretRequest) {

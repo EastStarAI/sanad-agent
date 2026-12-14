@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
+
 import 'runtime_retry_state.dart';
 
 /// Base class for all events emitted by the CLI gateway client.
@@ -213,6 +215,7 @@ sealed class CliEvent {
                     .toList()
               : const [],
           toolInput: toolInput,
+          payload: payload,
           sessionId: sessionId,
           runId: runId,
           eventId: eventId,
@@ -449,6 +452,9 @@ class CliPermissionRequestEvent extends CliEvent {
   final List<Map<String, dynamic>> questions;
   final Map<String, dynamic> toolInput;
 
+  /// Normalized payload captured at parse time, when available.
+  final Map<String, dynamic> payload;
+
   CliPermissionRequestEvent({
     required this.requestId,
     required this.toolName,
@@ -457,6 +463,7 @@ class CliPermissionRequestEvent extends CliEvent {
     this.workspacePath,
     this.questions = const [],
     this.toolInput = const {},
+    this.payload = const {},
     super.sessionId,
     super.runId,
     super.eventId,
@@ -465,6 +472,40 @@ class CliPermissionRequestEvent extends CliEvent {
 
   bool get isUserQuestion =>
       toolName == 'system_ask_user' || questions.isNotEmpty;
+
+  /// The raw protocol payload for this request, supporting both canonical
+  /// events and `device_event` envelopes.
+  Map<String, dynamic> get eventPayload {
+    if (payload.isNotEmpty) return payload;
+    final wrapped = raw['event'];
+    final candidate = wrapped is Map ? wrapped['payload'] : raw['payload'];
+    return candidate is Map
+        ? Map<String, dynamic>.from(candidate)
+        : const <String, dynamic>{};
+  }
+
+  /// Whether this request is a server-initiated MCP elicitation.
+  bool get isElicitationRequest =>
+      toolName == McpElicitation.toolName ||
+      eventPayload['elicitation'] is Map ||
+      toolInput['elicitation'] is Map;
+
+  /// Normalized elicitation payload; supports a normalized top-level
+  /// `elicitation` object or one kept in `tool_input`.
+  Map<String, dynamic> get elicitationEventPayload {
+    final current = eventPayload;
+    if (current['elicitation'] is Map) return current;
+    final nested = toolInput['elicitation'];
+    if (nested is Map) {
+      return {...current, 'elicitation': Map<String, dynamic>.from(nested)};
+    }
+    return current;
+  }
+
+  /// Parsed, validated elicitation form; `null` means the request cannot be
+  /// safely rendered and must be declined fail-closed.
+  McpElicitationRequest? get elicitationRequest =>
+      McpElicitationRequest.fromPayload(elicitationEventPayload);
 
   /// A `system_request_secret` form (Plan 84). Terminals never collect or
   /// approve it: the values are entered only in a Sanad Client.

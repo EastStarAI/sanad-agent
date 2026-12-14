@@ -148,6 +148,8 @@ class FakeInProcessTurnClient extends CliTurnClientBase {
     String? decision,
     String? answer,
     String? comment,
+    String? elicitationAction,
+    Map<String, dynamic>? elicitationContent,
     String? sessionId,
   }) async {}
 
@@ -1264,6 +1266,262 @@ void main() {
 
         final exitCode = await runFuture;
         expect(exitCode, 0);
+      },
+    );
+    test(
+      'leaves valid elicitation pending without --allow-all-tools and prints actionable notice',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-1',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': <Map<String, dynamic>>[],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        final notice = stderrBuffer.toString();
+        expect(notice, contains('Elicitation request elicit-run-1'));
+        expect(notice, contains('custom_server'));
+        expect(notice, contains('sanad session permission $sessionId'));
+        expect(notice, contains('--elicitation-action accept|decline|cancel'));
+        expect(notice, contains('--elicitation-content'));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting elicitation.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      '--allow-all-tools accepts zero-field elicitation confirmation with empty content',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-2',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': <Map<String, dynamic>>[],
+                },
+              },
+            },
+          }),
+        );
+
+        final responseMsg =
+            jsonDecode(await mockSocket.nextSentMessage())
+                as Map<String, dynamic>;
+        expect(responseMsg['command'], 'tool_permission_response');
+        final respPayload = responseMsg['payload'] as Map<String, dynamic>;
+        expect(respPayload['request_id'], 'elicit-run-2');
+        expect(respPayload['allowed'], isTrue);
+        expect(respPayload['elicitation_action'], 'accept');
+        expect(respPayload['elicitation_content'], <String, dynamic>{});
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Accepted.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      '--allow-all-tools leaves valid field elicitation pending instead of auto-accepting',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Collect details',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-3',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': 'Provide the requested details?',
+                  'fields': [
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        expect(stderrBuffer.toString(), contains('Elicitation request elicit-run-3'));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting details.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+      },
+    );
+
+    test(
+      'malformed elicitation is declined fail-closed with no raw values echoed',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Malformed confirmation',
+          '--allow-all-tools',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-run-4',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'custom_server',
+                'elicitation': {
+                  'server_name': 'custom_server',
+                  'message': '',
+                  'fields': <Map<String, dynamic>>[],
+                },
+              },
+            },
+          }),
+        );
+
+        final responseMsg =
+            jsonDecode(await mockSocket.nextSentMessage())
+                as Map<String, dynamic>;
+        final respPayload = responseMsg['payload'] as Map<String, dynamic>;
+        expect(respPayload['request_id'], 'elicit-run-4');
+        expect(respPayload['allowed'], isFalse);
+        expect(respPayload['elicitation_action'], 'decline');
+        expect(stderrBuffer.toString(), contains('malformed and was declined'));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Declined.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
       },
     );
   });

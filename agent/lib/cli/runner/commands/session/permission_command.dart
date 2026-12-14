@@ -37,6 +37,14 @@ class SessionPermissionCommand extends SessionSubcommandBase {
         help: 'Optional comment explaining the decision',
       )
       ..addOption(
+        'elicitation-action',
+        help: 'Elicitation action: "accept", "decline", or "cancel"',
+      )
+      ..addOption(
+        'elicitation-content',
+        help: 'JSON object of values for an accepted elicitation',
+      )
+      ..addOption(
         'file',
         abbr: 'f',
         help: 'Path to a JSON file containing the permission decision',
@@ -51,11 +59,11 @@ class SessionPermissionCommand extends SessionSubcommandBase {
 
   @override
   String get description =>
-      'Submit an explicit permission decision (allow/deny) for a gated tool request';
+      'Submit an explicit permission decision (allow/deny) for a gated tool request or an MCP elicitation action';
 
   @override
   String get invocation =>
-      'sanad session permission <session-id> --request-id <req-id> --allow / --deny';
+      'sanad session permission <session-id> --request-id <req-id> (--allow / --deny | --elicitation-action accept|decline|cancel)';
 
   @override
   Future<int> execute() async {
@@ -75,6 +83,8 @@ class SessionPermissionCommand extends SessionSubcommandBase {
 
     bool? allowed;
     String? decision;
+    String? elicitationAction;
+    Map<String, dynamic>? elicitationContent;
     String scope = getOption('scope') ?? 'once';
     String? comment = getOption('comment');
 
@@ -96,6 +106,65 @@ class SessionPermissionCommand extends SessionSubcommandBase {
       if (decoded.containsKey('comment')) {
         comment = decoded['comment']?.toString();
       }
+      if (decoded.containsKey('elicitation_action')) {
+        elicitationAction = decoded['elicitation_action']?.toString();
+      }
+      if (decoded.containsKey('elicitation_content')) {
+        final rawContent = decoded['elicitation_content'];
+        if (rawContent is! Map) {
+          stderrSink.writeln(
+            'Error: elicitation_content must be a JSON object.',
+          );
+          return 1;
+        }
+        elicitationContent = Map<String, dynamic>.from(rawContent);
+      }
+    }
+
+    final optionAction = getOption('elicitation-action')?.trim().toLowerCase();
+    if (optionAction != null && optionAction.isNotEmpty) {
+      elicitationAction = optionAction;
+    }
+    final rawContentOption = getOption('elicitation-content');
+    if (rawContentOption != null && rawContentOption.trim().isNotEmpty) {
+      try {
+        final decodedContent = jsonDecode(rawContentOption);
+        if (decodedContent is! Map) {
+          stderrSink.writeln(
+            'Error: --elicitation-content must be a JSON object.',
+          );
+          return 1;
+        }
+        elicitationContent = Map<String, dynamic>.from(decodedContent);
+      } catch (e) {
+        stderrSink.writeln(
+          'Error: Failed to parse --elicitation-content JSON: $e',
+        );
+        return 1;
+      }
+    }
+
+    if (elicitationAction != null) {
+      final normalizedAction = elicitationAction.trim().toLowerCase();
+      if (!const {'accept', 'decline', 'cancel'}.contains(normalizedAction)) {
+        stderrSink.writeln(
+          'Error: --elicitation-action must be accept, decline, or cancel.',
+        );
+        stderrSink.writeln('Usage: $invocation');
+        return 1;
+      }
+      elicitationAction = normalizedAction;
+      if (elicitationAction != 'accept' && elicitationContent != null) {
+        stderrSink.writeln(
+          'Error: --elicitation-content is only valid with accept.',
+        );
+        return 1;
+      }
+    } else if (elicitationContent != null) {
+      stderrSink.writeln(
+        'Error: --elicitation-content requires --elicitation-action accept.',
+      );
+      return 1;
     }
 
     if (allowed == null) {
@@ -118,6 +187,18 @@ class SessionPermissionCommand extends SessionSubcommandBase {
       }
     }
 
+    if (elicitationAction != null) {
+      final actionAllows = elicitationAction == 'accept';
+      if (allowed != null && allowed != actionAllows) {
+        stderrSink.writeln(
+          'Error: Decision conflicts with --elicitation-action.',
+        );
+        return 1;
+      }
+      allowed = actionAllows;
+      decision = actionAllows ? 'allow' : 'deny';
+    }
+
     if (allowed == null) {
       stderrSink.writeln(
         'Error: Decision must specify either --allow, --deny, or --decision allow|deny.',
@@ -137,6 +218,8 @@ class SessionPermissionCommand extends SessionSubcommandBase {
           scope: scope,
           decision: decision,
           comment: comment,
+          elicitationAction: elicitationAction,
+          elicitationContent: elicitationContent,
         );
 
         final payload = result['payload'] is Map
@@ -151,9 +234,15 @@ class SessionPermissionCommand extends SessionSubcommandBase {
               'request_id': reqId,
               'status': 'resolved',
               'outcome': outcome,
-              'decision': decision,
-              'scope': scope,
+              if (elicitationAction != null)
+                'elicitation_action': elicitationAction
+              else ...{'decision': decision, 'scope': scope},
             }),
+          );
+        } else if (elicitationAction != null) {
+          stdoutSink.writeln(
+            'Elicitation $elicitationAction submitted for session $id '
+            '(request $reqId).',
           );
         } else {
           stdoutSink.writeln(

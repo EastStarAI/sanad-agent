@@ -14,6 +14,7 @@ import '../models/delivery/models.dart';
 import '../models/gateway_event.dart';
 import '../runtime/platform_runtime_bridge.dart';
 import 'base_platform.dart';
+import 'cli_elicitation_prompt.dart';
 
 class CliPlatform extends BasePlatform {
   final _logger = Logger('CliPlatform');
@@ -156,13 +157,42 @@ class CliPlatform extends BasePlatform {
       }
 
       if (toolName == McpElicitation.toolName) {
-        print(
-          '\nThe connector requested confirmation, which this terminal cannot '
-          'render; declining.',
+        final request = McpElicitationRequest.fromPayload(payload);
+        if (request == null) {
+          print('\nElicitation request is malformed; declining.');
+          return {
+            'request_id': payload['request_id'],
+            'allowed': false,
+            'elicitation_action': McpElicitation.actionDecline,
+          };
+        }
+        final input = _CliPlatformElicitationInput();
+        if (!input.isInteractive) {
+          // This legacy in-process platform owns no daemon/gateway
+          // intervention channel, so a request it cannot prompt for is
+          // unrenderable here and must not be guessed or silently approved.
+          print(
+            '\nElicitation request ${payload['request_id']} from connector '
+            '"${request.serverName}" cannot be prompted without an interactive '
+            'terminal; declining fail-closed.',
+          );
+          return {
+            'request_id': payload['request_id'],
+            'allowed': false,
+            'elicitation_action': McpElicitation.actionDecline,
+          };
+        }
+        final response = await CliElicitationPrompt.prompt(
+          request: request,
+          input: input,
+          output: stdout,
         );
         return {
           'request_id': payload['request_id'],
-          'elicitation_action': McpElicitation.actionDecline,
+          'allowed': response.isAccepted,
+          'elicitation_action': response.action,
+          if (response.content != null)
+            'elicitation_content': response.content,
         };
       }
 
@@ -298,5 +328,64 @@ class CliPlatform extends BasePlatform {
     getIt<PlatformRuntimeBridge>().unregisterSession(_sessionId);
     await _inputSubscription?.cancel();
     await _eventController.close();
+  }
+}
+
+class _CliPlatformElicitationInput implements CliElicitationInput {
+  @override
+  bool get isInteractive => stdin.hasTerminal;
+
+  @override
+  Future<String?> readLine({
+    required String prompt,
+    required bool secret,
+  }) async {
+    stdout.write(prompt);
+    if (!secret) {
+      return stdin.readLineSync();
+    }
+    final originalEcho = stdin.echoMode;
+    try {
+      stdin.echoMode = false;
+      final value = stdin.readLineSync();
+      stdout.writeln();
+      return value;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        stdin.echoMode = originalEcho;
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<int> selectOption({
+    required String title,
+    required List<String> options,
+    int defaultIndex = 0,
+    Map<String, int>? shortcutMap,
+  }) async {
+    if (options.isEmpty) return defaultIndex;
+    stdout.writeln(title);
+    for (var index = 0; index < options.length; index++) {
+      stdout.writeln('  ${index + 1}. ${options[index]}');
+    }
+    while (true) {
+      final raw = await readLine(
+        prompt: 'Select [1-${options.length}] (default: ${defaultIndex + 1}): ',
+        secret: false,
+      );
+      if (raw == null) return defaultIndex;
+      final trimmed = raw.trim().toLowerCase();
+      if (trimmed.isEmpty) return defaultIndex;
+      final shortcut = shortcutMap?[trimmed];
+      if (shortcut != null) return shortcut;
+      final parsed = int.tryParse(trimmed);
+      if (parsed != null && parsed >= 1 && parsed <= options.length) {
+        return parsed - 1;
+      }
+      stdout.writeln('Invalid choice.');
+    }
   }
 }

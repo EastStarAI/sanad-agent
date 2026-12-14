@@ -94,6 +94,11 @@ class SessionShowCommand extends SessionSubcommandBase {
             (pending['tool_name'] == 'system_ask_user' ||
                 (pending['questions'] is List &&
                     (pending['questions'] as List).isNotEmpty));
+        final bool isElicitation =
+            pending != null &&
+            !isAskUser &&
+            (pending['tool_name'] == 'mcp_elicitation' ||
+                pending['elicitation'] is Map);
 
         // The durable execution projection is the authoritative state: the
         // daemon that owns the turn writes it. `in_flight` is only the in-memory
@@ -347,6 +352,24 @@ class SessionShowCommand extends SessionSubcommandBase {
             }
             stdoutSink.writeln(
               '  Intervention command: sanad session answer $id -r ${pending['request_id']} --answer "<answer>"',
+            );
+          } else if (isElicitation) {
+            final elicitation = pending['elicitation'];
+            if (elicitation is Map) {
+              final serverName = elicitation['server_name']?.toString().trim();
+              if (serverName != null && serverName.isNotEmpty) {
+                stdoutSink.writeln('  Connector: $serverName');
+              }
+              final message = elicitation['message']?.toString().trim();
+              if (message != null && message.isNotEmpty) {
+                stdoutSink.writeln('  Message: $message');
+              }
+            }
+            stdoutSink.writeln(
+              "  Intervention command: sanad session permission $id -r ${pending['request_id']} --elicitation-action accept --elicitation-content '<json>'",
+            );
+            stdoutSink.writeln(
+              '  Or decline/cancel: sanad session permission $id -r ${pending['request_id']} --elicitation-action decline|cancel',
             );
           } else {
             if (pending['tool_input'] != null) {
