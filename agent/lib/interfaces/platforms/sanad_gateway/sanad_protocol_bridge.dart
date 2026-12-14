@@ -32,6 +32,7 @@ import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -153,6 +154,9 @@ class SanadProtocolBridge {
             : null,
         compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
             ? getIt<CompactionBoundaryRepository>()
+            : null,
+        searchExecutor: getIt.isRegistered<SessionSearchExecutor>()
+            ? getIt<SessionSearchExecutor>()
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
@@ -449,7 +453,9 @@ class SanadProtocolBridge {
         await emitEnvelope(_sessionQueryHandler.buildThreadsEnvelope(event));
         return;
       case CanonicalEventTypes.searchSessions:
-        await emitEnvelope(_sessionQueryHandler.buildSearchEnvelope(event));
+        await emitEnvelope(
+          await _sessionQueryHandler.buildSearchEnvelopeAsync(event),
+        );
         return;
       case CanonicalEventTypes.updateSessionTitle:
         final envelope = _sessionQueryHandler.buildUpdateSessionTitleEnvelope(
