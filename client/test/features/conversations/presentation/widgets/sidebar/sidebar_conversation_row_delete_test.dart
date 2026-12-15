@@ -213,6 +213,7 @@ void main() {
 
   testWidgets('the deleted row disappears once and is never reinserted', (tester) async {
     await pumpSidebar(tester);
+    final sectionRefreshesBeforeDelete = conversationRepository.refreshSessionQueries.length;
 
     await confirmDelete(tester);
     await tester.pump();
@@ -223,6 +224,11 @@ void main() {
     expect(find.text('Second session'), findsOneWidget, reason: 'only the confirmed conversation goes');
     expect(cacheRepository.sessionsForDevice(agent.id).map((session) => session.id), <String>[secondSession.id]);
     expect(errors, isEmpty);
+    expect(
+      conversationRepository.refreshSessionQueries,
+      hasLength(sectionRefreshesBeforeDelete),
+      reason: 'the row leaves the sidebar locally; a delete never issues a session-list refresh',
+    );
 
     final rebuilds = <String>[];
     SidebarConversationRow.debugOnSessionRowBuild = (deviceId, sessionId) => rebuilds.add(sessionId);

@@ -463,11 +463,10 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
 
 /// Runs a confirmed deletion after its dialog is already closed.
 ///
-/// The confirmation never waits on this future, so the delete round-trip —
-/// including the session refresh it performs — cannot hold the dialog open.
-/// A refusal still needs a surface: it is reported through the messenger
-/// captured before the round-trip, because a successful delete also removes the
-/// row that would otherwise anchor a toast.
+/// The confirmation never waits on this future, so the delete round-trip
+/// cannot hold the dialog open. A refusal still needs a surface: it is
+/// reported through the messenger captured before the round-trip, because a
+/// successful delete also removes the row that would otherwise anchor a toast.
 Future<void> _deleteConfirmedSession({
   required SessionCubit sessionCubit,
   required DeviceConfig device,
