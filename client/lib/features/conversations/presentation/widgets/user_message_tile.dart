@@ -174,18 +174,21 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
         ? (lines.take(5).fold(0.0, (sum, line) => sum + line.height) + 6.0)
         : tp.size.height;
 
-    final markdownWidget = MarkdownBody(
-      data: widget.event.text,
-      softLineBreak: true,
-      styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(p: textStyle),
-      onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
-      builders: {
-        'code': AppInlineCodeBuilder(
-          context,
-          hasRtlText: TextUtils.containsRtl(widget.event.text),
-        ),
-        'a': UserMessageLinkBuilder(context, onOpenUrl: _handleOpenUrl),
-      },
+    final markdownWidget = LayoutBuilder(
+      builder: (markdownContext, constraints) => MarkdownBody(
+        data: widget.event.text,
+        softLineBreak: true,
+        styleSheet: MarkdownStyleHelper.getStyleSheet(markdownContext).copyWith(p: textStyle),
+        onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
+        builders: {
+          'code': AppInlineCodeBuilder(
+            markdownContext,
+            hasRtlText: TextUtils.containsRtl(widget.event.text),
+            maxWidth: constraints.maxWidth,
+          ),
+          'a': UserMessageLinkBuilder(markdownContext, onOpenUrl: _handleOpenUrl),
+        },
+      ),
     );
 
     return Align(
