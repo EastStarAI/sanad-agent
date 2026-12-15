@@ -1894,6 +1894,7 @@
   "deviceSetActive": "Set as active",
   "deviceDeviceId": "Device ID",
   "deviceAgentVersion": "Agent version",
+  "deviceAgentVersionUnknown": "Not reported",
   "deviceCurrentRoute": "Current route",
   "deviceRouteLocal": "Local",
   "deviceRouteCloud": "Cloud",

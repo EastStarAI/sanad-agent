@@ -143,6 +143,13 @@ class AgentCapabilities {
   final String protocolVersion;
   final String bridgeVersion;
 
+  /// The running Agent release version, advertised additively inside the
+  /// nested capabilities object as `agent_version`.
+  ///
+  /// Distinct from [bridgeVersion], which is a protocol sentinel. Older
+  /// Agents omit this key; Clients treat absence as unknown.
+  final String? agentVersion;
+
   final List<String> thinkingModes;
   final String thinkingModeSource;
 
@@ -227,6 +234,7 @@ class AgentCapabilities {
     required this.displayName,
     this.protocolVersion = 'v1',
     this.bridgeVersion = '1.0.0',
+    this.agentVersion,
     this.thinkingModes = const [],
     this.thinkingModeSource = 'model',
     this.supportsModelChange = true,
@@ -262,6 +270,8 @@ class AgentCapabilities {
     'bridge_version': bridgeVersion,
     if (appearance != null) 'appearance': appearance,
     'capabilities': {
+      if (agentVersion != null && agentVersion!.isNotEmpty)
+        'agent_version': agentVersion,
       'supports_model_change': supportsModelChange,
       'supports_thinking_mode_change': supportsThinkingModeChange,
       'thinking_mode_source': thinkingModeSource,

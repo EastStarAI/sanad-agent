@@ -1062,6 +1062,7 @@
   "deviceSetActive": "تعيين كنشط",
   "deviceDeviceId": "معرّف الجهاز",
   "deviceAgentVersion": "إصدار الوكيل",
+  "deviceAgentVersionUnknown": "لم يُبلَّغ عنه",
   "deviceCurrentRoute": "المسار الحالي",
   "deviceRouteLocal": "محلي",
   "deviceRouteCloud": "سحابي",
