@@ -442,6 +442,51 @@ void main() {
     expect(find.byType(UserMessageFileChip), findsOneWidget);
   });
 
+  testWidgets('inline code stays inline with user message text instead of splitting the paragraph', (tester) async {
+    const brief =
+        'This is a resume of the cancelled `live-gmail-retry` session. Keep the same goal and boundaries from\n'
+        'the original brief (`/path/to/briefs/live-gmail-retry.md`). Check what you\n'
+        'already did (evidence directory, runtime state, connector state) and continue from there — do not\n'
+        'repeat finished work.';
+    final event = CanonicalEvent(
+      id: 'msg-inline-code-flow',
+      kind: EventKind.userMessage,
+      text: brief,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 714,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-inline-code-flow'));
+    // One paragraph: both inline code chips are WidgetSpans of a single
+    // merged rich text, so no Wrap child splits the flow or centers lines
+    // against each other.
+    final paragraphs = tester.widgetList<Wrap>(find.descendant(of: body, matching: find.byType(Wrap)));
+    expect(paragraphs, hasLength(1));
+    expect(paragraphs.single.children, hasLength(1));
+    expect(
+      find.text(
+        'This is a resume of the cancelled \uFFFC session. Keep the same goal and boundaries from\n'
+        'the original brief (\uFFFC). Check what you\n'
+        'already did (evidence directory, runtime state, connector state) and continue from there — do not\n'
+        'repeat finished work.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('live-gmail-retry'), findsOneWidget);
+    expect(find.text('/path/to/briefs/live-gmail-retry.md'), findsOneWidget);
+  });
+
   testWidgets('long file reference URIs do not trigger Read more for a short message', (tester) async {
     final longDir = List.generate(12, (index) => 'very-long-directory-segment-$index').join('/');
     final text = List.generate(

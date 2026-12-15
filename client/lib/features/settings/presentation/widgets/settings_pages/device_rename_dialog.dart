@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class DeviceNameEditor extends StatelessWidget {
   const DeviceNameEditor({
@@ -29,7 +30,7 @@ class DeviceNameEditor extends StatelessWidget {
           const SizedBox(width: 4),
           IconButton(
             key: const Key('device_name_edit_button'),
-            tooltip: 'Rename device',
+            tooltip: AppLocalizations.of(context)!.renameDevice,
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.edit_outlined, size: 18),
             onPressed: () {
@@ -110,8 +111,9 @@ class _DeviceRenameDialogState extends State<DeviceRenameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: const Text('Rename device'),
+      title: Text(l10n.renameDevice),
       content: SizedBox(
         width: 420,
         child: TextField(
@@ -121,7 +123,7 @@ class _DeviceRenameDialogState extends State<DeviceRenameDialog> {
           enabled: !_saving,
           maxLength: DeviceConfig.maxNameLength,
           decoration: InputDecoration(
-            labelText: 'Device name',
+            labelText: l10n.deviceName,
             errorText: _requestError,
           ),
           onChanged: (_) => setState(() => _requestError = null),
@@ -131,7 +133,7 @@ class _DeviceRenameDialogState extends State<DeviceRenameDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           key: const Key('device_name_rename_button'),
@@ -141,7 +143,7 @@ class _DeviceRenameDialogState extends State<DeviceRenameDialog> {
                   dimension: 16,
                   child: AppProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Rename'),
+              : Text(l10n.rename),
         ),
       ],
     );

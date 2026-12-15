@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../../../utils/app_platform.dart';
 import '../../../domain/models/device_suspended_request.dart';
@@ -196,7 +198,10 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                 Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
                 const SizedBox(width: 8),
                 Text(
-                  'Clarifying Question (${_currentQuestionIndex + 1} of ${questionsList.length})',
+                  AppLocalizations.of(context)!.clarifyingQuestionHeader(
+                    _currentQuestionIndex + 1,
+                    questionsList.length,
+                  ),
                   style: AppTypography.text(context,
                     color: colorScheme.onSurface,
                     fontSize: 15,
@@ -214,7 +219,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               child: Text(
-                'Dismiss',
+                AppLocalizations.of(context)!.dismiss,
                 style: AppTypography.text(context,
                   color: colorScheme.onSurface.withValues(alpha: 0.5),
                   fontSize: 12,
@@ -249,7 +254,9 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           if (options.isNotEmpty) ...[
             _buildPermissionAction(
               context,
-              label: showNumbers ? '1  ${options[0]}' : options[0],
+              label: showNumbers
+                  ? numberedLabel(1, options[0])
+                  : options[0],
               key: const Key('predefined_option_1'),
               onTap: () => _handleAnswerSelected(widget.request, options[0]),
             ),
@@ -258,7 +265,9 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           if (options.length > 1) ...[
             _buildPermissionAction(
               context,
-              label: showNumbers ? '2  ${options[1]}' : options[1],
+              label: showNumbers
+                  ? numberedLabel(2, options[1])
+                  : options[1],
               key: const Key('predefined_option_2'),
               onTap: () => _handleAnswerSelected(widget.request, options[1]),
             ),
@@ -267,7 +276,9 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           if (options.length > 2) ...[
             _buildPermissionAction(
               context,
-              label: showNumbers ? '3  ${options[2]}' : options[2],
+              label: showNumbers
+                  ? numberedLabel(3, options[2])
+                  : options[2],
               key: const Key('predefined_option_3'),
               onTap: () => _handleAnswerSelected(widget.request, options[2]),
             ),
@@ -275,7 +286,12 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           ],
           _buildPermissionAction(
             context,
-            label: showNumbers ? '${options.length + 1}  Type custom answer...' : 'Type custom answer...',
+            label: showNumbers
+                ? numberedLabel(
+                    options.length + 1,
+                    AppLocalizations.of(context)!.clarifyingTypeCustomAnswer,
+                  )
+                : AppLocalizations.of(context)!.clarifyingTypeCustomAnswer,
             key: const Key('custom_answer_option'),
             onTap: () {
               setState(() {
@@ -287,7 +303,12 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           const SizedBox(height: 8),
           _buildPermissionAction(
             context,
-            label: showNumbers ? '${options.length + 2}  Skip this question' : 'Skip this question',
+            label: showNumbers
+                ? numberedLabel(
+                    options.length + 2,
+                    AppLocalizations.of(context)!.clarifyingSkipQuestion,
+                  )
+                : AppLocalizations.of(context)!.clarifyingSkipQuestion,
             key: const Key('skip_this_question_btn'),
             onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
           ),
@@ -310,7 +331,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
                   textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
                   style: AppTypography.text(context, fontSize: 13),
                   decoration: InputDecoration(
-                    hintText: 'Type your detailed answer here...',
+                    hintText: AppLocalizations.of(context)!.clarifyingAnswerHint,
                     hintStyle: AppTypography.text(context,
                       fontSize: 13,
                       color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
@@ -334,7 +355,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           const SizedBox(height: 12),
           _buildPermissionAction(
             context,
-            label: 'Submit Custom Answer',
+            label: AppLocalizations.of(context)!.clarifyingSubmitCustomAnswer,
             primary: true,
             key: const Key('submit_question_answer_btn'),
             onTap: _submitCustomAnswer,
@@ -342,7 +363,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           const SizedBox(height: 8),
           _buildPermissionAction(
             context,
-            label: 'Skip this question',
+            label: AppLocalizations.of(context)!.clarifyingSkipQuestion,
             key: const Key('skip_this_question_btn'),
             onTap: () => _handleAnswerSelected(widget.request, 'user skipped this question'),
           ),
@@ -350,7 +371,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
             const SizedBox(height: 8),
             _buildPermissionAction(
               context,
-              label: 'Back to options',
+              label: AppLocalizations.of(context)!.clarifyingBackToOptions,
               key: const Key('back_to_options_btn'),
               onTap: () {
                 setState(() {
@@ -364,7 +385,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           const SizedBox(height: 8),
           _buildPermissionAction(
             context,
-            label: 'Back to previous question',
+            label: AppLocalizations.of(context)!.clarifyingBackToPrevious,
             key: const Key('back_to_previous_question_btn'),
             onTap: () {
               setState(() {

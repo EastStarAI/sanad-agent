@@ -211,6 +211,11 @@ class SessionDB {
   SessionSearchResult searchSessions(SessionSearchRequest request) =>
       _sessionRepository.searchSessions(request);
 
+  /// Daemon-readiness hook: begins the projection build now, without waiting for
+  /// the first search. Off the readiness path and off the request pump.
+  bool startSearchPrewarmBeforeNeed() =>
+      _sessionRepository.startSearchPrewarmBeforeNeed();
+
   SessionState? getSessionRecord(String sessionId) =>
       _sessionRepository.getSessionRecord(sessionId);
 

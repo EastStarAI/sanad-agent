@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/workspace_browser_dialog.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_error.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_request.dart';
@@ -713,7 +714,7 @@ class _SchedulePreviewView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${l10n.scheduleNextRunPreview}: $value',
+                    labelledValue(l10n.scheduleNextRunPreview, value),
                     style: TextStyle(color: colorScheme.onSurface, fontSize: 12),
                   ),
                   if (detail != null)

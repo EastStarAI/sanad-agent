@@ -15,6 +15,30 @@ Device and Workspace definitions remain independent. A Workspace definition with
 
 Discovered MCP tools join the per-turn catalog with sensitive approval metadata. `LocalRuntimeCatalog` must call `PermissionManager` before `McpRuntimeManager.executeTool`; rejection never reaches the MCP server, while once, session, workspace, and full-access behavior remain owned by the canonical permission policy.
 
+## Storage location
+
+The Device (user-scope) connector document is `<SANAD_HOME>/mcp_config.json`.
+
+A Workspace connector document is `<SANAD_HOME>/workspaces/<workspace-id>/mcp_config.json`,
+beside the workspace `settings.json`. Both live under the resolved Agent Home with
+owner-only permissions and are written only through the Sanad Home boundary, so
+no configuration, connector metadata, token, or secret is written inside a user
+workspace folder or a repository file.
+
+The workspace id is the registered workspace UUID, so the documents follow a
+workspace whose folder moves. Those settings folders share the Home's
+`workspaces/` directory with managed remote workspace folders: they are named by
+UUID, they are not workspaces, and a managed-remote browse that reaches that
+directory must not treat them as one.
+
+An older Agent wrote the same two documents inside the project folder
+(`<workspace>/.sanad/`). On upgrade, the daemon imports them once per workspace —
+at startup for every registered workspace and again on the first read of a
+workspace registered later — followed by a marker inside the Home copy. The
+previous folder is never written, moved, or deleted, and the existing Agent
+Home copy always wins a conflicting pair. An unreadable or unparseable previous
+document is ignored with one bounded log line that names no path and no content.
+
 ## Form-first product contract
 
 The primary flow is:

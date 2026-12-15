@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
@@ -67,7 +68,9 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
                 color: theme.colorScheme.outline.withValues(alpha: 0.3),
               ),
             ),
-            child: isMobile ? _buildMobileLayout(context, theme, isRtl: isRtl) : _buildDesktopLayout(theme),
+            child: isMobile
+                ? _buildMobileLayout(context, theme, isRtl: isRtl)
+                : _buildDesktopLayout(context, theme),
           ),
         ),
       ),
@@ -87,7 +90,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
     );
   }
 
-  Widget _buildDesktopLayout(ThemeData theme) {
+  Widget _buildDesktopLayout(BuildContext context, ThemeData theme) {
     final hasWorkspace = workspace != null;
     final titleDirection = TextUtils.getTextDirection(sessionTitle);
     final workspaceDirection = hasWorkspace ? TextUtils.getTextDirection(workspace!.name) : TextDirection.ltr;
@@ -123,7 +126,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
         ],
         Flexible(
           child: Text(
-            sessionTitle ?? 'Conversation',
+            sessionTitle ?? AppLocalizations.of(context)!.conversationTitle,
             textDirection: titleDirection,
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
@@ -157,7 +160,7 @@ class ConversationAppBar extends StatelessWidget implements PreferredSizeWidget 
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                sessionTitle ?? 'Conversation',
+                sessionTitle ?? AppLocalizations.of(context)!.conversationTitle,
                 textDirection: titleDirection,
                 textAlign: TextAlign.start,
                 style: theme.textTheme.titleSmall?.copyWith(

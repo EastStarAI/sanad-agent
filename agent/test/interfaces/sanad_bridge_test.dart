@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -921,8 +922,16 @@ void main() {
             savedEnvelope?['payload']['workspace']['servers'] as List<dynamic>;
         expect(workspaceServers.single['name'], equals('github'));
 
-        final savedFile = File('$workspacePath/.sanad/mcp_config.json');
+        final savedFile = File(
+          '${tempDir.path}/workspaces/$workspaceId/mcp_config.json',
+        );
         expect(savedFile.existsSync(), isTrue);
+        expect(
+          SanadSettingsStore.mcpConfigFileForWorkspace(
+            workspacePath,
+          ).existsSync(),
+          isFalse,
+        );
 
         Map<String, dynamic>? deletedEnvelope;
         await bridge.handleCommand(
@@ -2343,9 +2352,7 @@ void main() {
           equals(WorkspacePermissionMode.fullAccess),
         );
         expect(
-          WorkspacePolicyStore.settingsFileForWorkspace(
-            forgedPath,
-          ).existsSync(),
+          SanadSettingsStore.settingsFileForWorkspace(forgedPath).existsSync(),
           isFalse,
         );
 
@@ -2430,9 +2437,7 @@ void main() {
           contains('Workspace not found.'),
         );
         expect(
-          WorkspacePolicyStore.settingsFileForWorkspace(
-            forgedPath,
-          ).existsSync(),
+          SanadSettingsStore.settingsFileForWorkspace(forgedPath).existsSync(),
           isFalse,
         );
       },

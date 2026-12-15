@@ -200,7 +200,7 @@ class ProviderUsageResetResultDto {
   factory ProviderUsageResetResultDto.fromJson(Map<String, dynamic> json) => ProviderUsageResetResultDto(
     status: json['status']?.toString() ?? 'failed',
     providerInstanceId: json['provider_instance_id']?.toString() ?? '',
-    message: json['message']?.toString() ?? 'Reset could not be completed.',
+    message: json['message']?.toString() ?? '',
     availableResets: (json['available_resets'] as num?)?.toInt(),
     snapshot: json['snapshot'] is Map<String, dynamic>
         ? ProviderUsageSnapshotDto.fromJson(json['snapshot'] as Map<String, dynamic>)

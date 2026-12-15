@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -209,8 +210,10 @@ class _DictationModelSheetState extends State<DictationModelSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${l10n.dictationUnavailableTitle} · '
-                            '${dictationReasonLabel(l10n, model.blockedReason!)}',
+                            [
+                              l10n.dictationUnavailableTitle,
+                              dictationReasonLabel(l10n, model.blockedReason!),
+                            ].join(' · '),
                             key: const Key('dictation_blocked_reason'),
                             style: bodyStyle,
                           ),
@@ -334,7 +337,7 @@ class _ModelTile extends StatelessWidget {
           Text(
             progress == null
                 ? l10n.dictationDownloading
-                : '${(progress! * 100).round()}%',
+                : percentLabel((progress! * 100).round()),
             key: const Key('dictation_download_percent'),
             style: theme.textTheme.labelSmall,
           ),

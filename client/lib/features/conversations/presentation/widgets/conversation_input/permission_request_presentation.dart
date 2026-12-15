@@ -1,4 +1,5 @@
 import '../../../domain/models/device_suspended_request.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class PermissionRequestDetail {
   final String? label;
@@ -18,6 +19,7 @@ class PermissionRequestPresentation {
 
   factory PermissionRequestPresentation.fromRequest(
     DeviceSuspendedRequest request,
+    AppLocalizations l10n,
   ) {
     final action = _normalizedAction(request);
     final toolSource = request.tool['source'];
@@ -28,7 +30,7 @@ class PermissionRequestPresentation {
 
     if (isMcp) {
       return PermissionRequestPresentation(
-        title: 'Allow Sanad to use this MCP tool?',
+        title: l10n.allowMcpToolTitle,
         details: _mcpDetails(request, action),
       );
     }

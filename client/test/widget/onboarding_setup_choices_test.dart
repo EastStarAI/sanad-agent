@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/onboarding_setup_choices.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
+    show kSupportedLocales;
 
 void main() {
   Widget buildSubject({
@@ -14,6 +17,8 @@ void main() {
     String? error,
   }) {
     return MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: kSupportedLocales,
       home: Scaffold(
         body: Center(
           child: SizedBox(

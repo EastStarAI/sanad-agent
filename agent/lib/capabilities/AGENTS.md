@@ -21,10 +21,21 @@ This contract applies to `agent/lib/capabilities/`.
 ## Catalog Boundary
 - `LocalRuntimeCatalog` owns per-turn assembly and rebuilds mutable workspace/MCP context each turn.
 - The catalog delegates tool families to focused builders under `capabilities/runtime/tool_builders/`; a builder returns tools to the catalog and never registers itself or becomes a second registry.
+- The catalog appends the three deferred-tool discovery bridges last, after the connector specs it defers, so the search description names exactly what that turn withheld.
 - Platform tools enter only as explicit turn-scoped specifications and retain platform source/target metadata.
 - Skill discovery/load and daemon-owned catalogs never move back into the client.
 - Product-managed skills share `.agents/skills/` with developer skills, enter the executable only through the selective bundled-skills manifest, and reconcile into the active `SANAD_HOME/skills` through one daemon-owned lifecycle manager. Matching bundle revisions take a no-enumeration fast path; updates/removals never overwrite user-modified or user-deleted skills.
 - Runtime prompts omit tool inventory prose and receive workspace context through the runtime context owner.
+
+## Deferred Tool Discovery
+- The model-facing tool payload is `ToolsRegistry.payloadTools` / `payloadSpecs`; every provider request, compaction measurement included, transmits that projection, and no path transmits `allTools` to a model.
+- Deferral is decided by tool source, never by name or caller: `mcp_server` (connector) and `plugin` tools are deferrable, and every other tool is core and always present. `ToolsRegistry.isDeferrableSpec` is the only owner of that rule.
+- `capabilities/discovery/` owns the bridges and the deferred catalog. `tool_search`, `tool_describe`, and `tool_call` are the three model surfaces; `ReservedToolNames` owns the names, `ToolsRegistry.registerTool` refuses any other tool that claims one, and it refuses a bridge that declares a different name than it registers.
+- `DeferredToolCatalog` is a projection over registered specs: it never registers, caches a turn, or becomes a second registry. Ranking is tokenized with a selectivity gate (a result must match the query's rarest token), a default and maximum result cap, and a name-sorted order, so identical input produces byte-identical output.
+- The listing the model receives is bounded by entry and character budgets with one truncation marker; the search description carries it, so a deferred tool is never undiscoverable while the payload stays bounded.
+- `ToolsRegistry.resolveCall` is the only resolution entry point the executor uses. A deferrable name is routed through `tool_call` with the target rewritten into its arguments, so a model that emits the deferred name executes instead of failing lookup.
+- A bridge call runs the target's own `executeResult` with the caller's `ToolContext` unchanged and catches nothing, so schema checks, `PermissionManager` approval, suspension, cancellation, and result typing are the direct-call path rather than a copy of it.
+- A bridge fails closed with a typed error for an unknown, unavailable, non-deferrable, or reserved target and refuses non-object arguments; it never retries, guesses, falls back to another tool, or reports success it did not observe.
 
 ## Replay and Identity
 - Tool restart replay defaults to unsafe and requires explicit opt-in by the tool contract.

@@ -253,7 +253,7 @@ class ScheduleRecurrenceFields extends StatelessWidget {
             initialValue: draft.atTime == null ? '' : formatScheduleClockToken(draft.atTime!),
             decoration: InputDecoration(
               labelText: l10n.scheduleTime,
-              hintText: '09:00',
+              hintText: AppLocalizations.of(context)!.timeFormatHint,
               errorText: timeError,
             ),
             onChanged: (value) {

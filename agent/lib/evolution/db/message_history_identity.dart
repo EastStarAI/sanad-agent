@@ -4,6 +4,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/models/message.dart';
+import '../search/session_search_projection.dart';
+import 'sqlite_transaction.dart';
 
 /// Authoritative history-identity helpers for `messages` rows.
 ///
@@ -218,11 +220,33 @@ class MessageHistoryIdentity {
     return overlayFromRow(Message.fromJson(json), row);
   }
 
-  /// Writes one history row, generating identity when missing.
+  /// Writes one history row, generating identity when missing, and keeps the
+  /// search projection of that row (and of its predecessor, whose terminality
+  /// the write can change) exact in the same transaction.
   ///
   /// Existing rows match by [sqliteId] or `message_id`. The physical `id`
   /// cursor is preserved on update so pagination keys stay stable.
+  ///
+  /// The row and its projection are one atomic unit even when the caller opened
+  /// no transaction: the write self-wraps in autocommit, and joins the caller's
+  /// boundary otherwise. A crash can therefore never leave a committed history
+  /// row behind a stale surface.
   static Message persist(
+    Database db,
+    String sessionId,
+    Message message, {
+    int? sqliteId,
+  }) {
+    if (!db.autocommit) {
+      return _persist(db, sessionId, message, sqliteId: sqliteId);
+    }
+    return SqliteTransaction.run(
+      db,
+      () => _persist(db, sessionId, message, sqliteId: sqliteId),
+    );
+  }
+
+  static Message _persist(
     Database db,
     String sessionId,
     Message message, {
@@ -253,6 +277,12 @@ class MessageHistoryIdentity {
         ''',
         [...values, sqliteId, sessionId],
       );
+      SearchProjectionWriter.syncRow(
+        db,
+        sessionId: sessionId,
+        rowId: sqliteId,
+        message: prepared,
+      );
       return prepared;
     }
     final existing = db.select(
@@ -264,6 +294,7 @@ class MessageHistoryIdentity {
       [sessionId, identity.messageId],
     );
     if (existing.isNotEmpty) {
+      final rowId = existing.first['id'] as int;
       db.execute(
         '''
         UPDATE messages
@@ -273,6 +304,12 @@ class MessageHistoryIdentity {
         WHERE session_id = ? AND message_id = ?
         ''',
         [...values, sessionId, identity.messageId],
+      );
+      SearchProjectionWriter.syncRow(
+        db,
+        sessionId: sessionId,
+        rowId: rowId,
+        message: prepared,
       );
       return prepared;
     }
@@ -285,6 +322,13 @@ class MessageHistoryIdentity {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [sessionId, ...values],
+    );
+    SearchProjectionWriter.syncRow(
+      db,
+      sessionId: sessionId,
+      rowId: db.lastInsertRowId,
+      message: prepared,
+      freshInsert: true,
     );
     return prepared;
   }

@@ -8,6 +8,7 @@ import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 class DesktopOnlyStatusBar extends StatelessWidget {
@@ -219,7 +220,7 @@ class _GatewayStatusButton extends StatelessWidget {
     final double menuHeight = 16.0 + 56.0 + (status.actions.isNotEmpty ? 8.0 : 0.0) + (status.actions.length * 28.0);
 
     return PopupMenuButton<GatewayConnectionAction>(
-      tooltip: 'Gateway connection status and actions',
+      tooltip: AppLocalizations.of(context)!.gatewayConnectionActions,
       onSelected: (action) => _handleAction(context, action),
       offset: Offset(0, -menuHeight), // Perfectly aligned above the status bar
       constraints: const BoxConstraints(
@@ -232,7 +233,7 @@ class _GatewayStatusButton extends StatelessWidget {
           height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: _GatewayStatusRow(
-            label: 'Local Gateway',
+            label: AppLocalizations.of(context)!.localGatewayFull,
             value: status.localGateway.displayLabel,
             connected: status.localGateway == LocalGatewayStatus.connected,
           ),
@@ -242,7 +243,7 @@ class _GatewayStatusButton extends StatelessWidget {
           height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: _GatewayStatusRow(
-            label: 'Sanad Cloud Gateway',
+            label: AppLocalizations.of(context)!.sanadCloudGateway,
             value: status.sanadGateway.displayLabel,
             connected:
                 status.sanadGateway == SanadGatewayStatus.connected ||
