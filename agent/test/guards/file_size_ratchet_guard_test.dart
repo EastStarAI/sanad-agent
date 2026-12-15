@@ -24,7 +24,7 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/engine/adapters/base_openai_adapter.dart': 1515,
   'lib/engine/agent_runner.dart': 2025,
   'lib/engine/context/context_compaction_engine.dart': 2026,
-  'lib/engine/runtime/tool_execution_coordinator.dart': 1116,
+  'lib/engine/runtime/tool_execution_coordinator.dart': 1055,
   'lib/evolution/db/compaction_boundary_repository.dart': 1173,
   'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1227,
   'lib/evolution/scheduling/schedule_model.dart': 1143,

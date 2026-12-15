@@ -616,143 +616,40 @@ class ToolExecutionCoordinator {
 
     final remainingExecuting = {...idsToRun};
     final executionResults = <String, String>{};
-    await Future.wait(
-      toolCallsToRun.map((toolCall) async {
-        _logger.info(
-          '🛠️ [Agent] Concurrent request: ${toolCall.name} (arguments: ${toolCall.arguments})',
-        );
-        final startedAt =
-            startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
-        final resolution = registry.resolveCall(toolCall);
-        if (resolution == null) {
-          final result = 'Error: Tool ${toolCall.name} not found';
-          typedResults[toolCall.id] = ToolExecutionResult.text(
-            result,
-            isError: true,
-            errorCode: ToolResultErrorCode.notFound,
-          );
-          final terminalAt = DateTime.now().toUtc();
-          final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
-          toolTiming?[toolCall.id] = (
-            startedAt: startedAt,
-            terminalAt: terminalAt,
-            runtimeMs: runtimeMs,
-          );
-          executionResults[toolCall.id] = result;
-          remainingExecuting.remove(toolCall.id);
-          checkpointCoordinator.saveCheckpoint(
-            ctx: ctx,
-            additionalToolResults: {toolCall.id: result},
-            additionalToolResultsV2: {toolCall.id: typedResults[toolCall.id]!},
-            additionalToolOutputs: {
-              toolCall.id: checkpointCoordinator.toolOutputRecord(
-                toolCall,
-                result,
-                isError: true,
-                sentToProvider: false,
-              ),
-            },
-            currentlyExecutingToolCallIds: remainingExecuting.toList(),
-          );
-          return;
-        }
-        try {
-          final rawResult = await resolution.tool.executeResult(
-            resolution.arguments,
-            context: _toolContextFor(
-              toolCall,
-              callbacks: callbacks,
-              cancellationScope: cancellationScope,
-            ),
-          );
-          final typedResult = _guardTypedResult(
-            _applyLateResultIsolation(toolCall.id, rawResult),
-          );
-          final result = typedResult.displayText;
-          final terminalAt = DateTime.now().toUtc();
-          final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
-          toolTiming?[toolCall.id] = (
-            startedAt: startedAt,
-            terminalAt: terminalAt,
-            runtimeMs: runtimeMs,
-          );
-          if (!_canPublishToolEvents(cancellationScope)) return;
-          typedResults[toolCall.id] = typedResult;
-          executionResults[toolCall.id] = result;
-          remainingExecuting.remove(toolCall.id);
-          checkpointCoordinator.saveCheckpoint(
-            ctx: ctx,
-            additionalToolResults: {toolCall.id: result},
-            additionalToolResultsV2: {toolCall.id: typedResults[toolCall.id]!},
-            additionalToolOutputs: {
-              toolCall.id: checkpointCoordinator.toolOutputRecord(
-                toolCall,
-                result,
-                isError: typedResult.isError,
-                sentToProvider: false,
-              ),
-            },
-            currentlyExecutingToolCallIds: remainingExecuting.toList(),
-          );
-        } catch (e) {
-          final result = 'Error executing tool: $e';
-          typedResults[toolCall.id] = ToolExecutionResult.text(
-            result,
-            isError: true,
-            errorCode: _errorCodeFor(e),
-          );
-          final terminalAt = DateTime.now().toUtc();
-          final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
-          toolTiming?[toolCall.id] = (
-            startedAt: startedAt,
-            terminalAt: terminalAt,
-            runtimeMs: runtimeMs,
-          );
-          if (!_canPublishToolEvents(cancellationScope)) return;
-          executionResults[toolCall.id] = result;
-          remainingExecuting.remove(toolCall.id);
-          checkpointCoordinator.saveCheckpoint(
-            ctx: ctx,
-            additionalToolResults: {toolCall.id: result},
-            additionalToolResultsV2: {toolCall.id: typedResults[toolCall.id]!},
-            additionalToolOutputs: {
-              toolCall.id: checkpointCoordinator.toolOutputRecord(
-                toolCall,
-                result,
-                isError: true,
-                sentToProvider: false,
-              ),
-            },
-            currentlyExecutingToolCallIds: remainingExecuting.toList(),
-          );
-        }
-      }),
-    );
-    if (!_canPublishToolEvents(cancellationScope)) return executionResults;
 
-    // Emit completion events in order.
-    final repoMeta = getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? getIt<PersistedRuntimeStateRepository>()
-        : null;
-    final updatedMeta =
-        repoMeta?.findActiveWorkItem(sessionId)?.continuationMetadata ??
-        const {};
-    final allResults = Map<String, dynamic>.from(
-      updatedMeta['completed_tool_results'] as Map? ?? const {},
-    );
-    final allOutputs = Map<String, dynamic>.from(
-      updatedMeta['completed_tool_outputs'] as Map? ?? const {},
-    );
-    for (final toolCall in toolCallsToRun) {
-      final result =
-          allResults[toolCall.id]?.toString() ??
-          executionResults[toolCall.id] ??
-          '';
-      final outputRecord = allOutputs[toolCall.id];
-      final isError =
-          (outputRecord is Map && outputRecord['is_error'] == true) ||
-          _resultIndicatesError(result);
-      final timing = toolTiming?[toolCall.id];
+    // Settle one sibling: persist its checkpoint, then publish its non-media
+    // completion descriptor. Media-bearing completions stay deferred until the
+    // batch-guarded typed result is durable in history.
+    Future<void> finishCall(
+      ToolCall toolCall,
+      ToolExecutionResult typedResult,
+      DateTime startedAt,
+    ) async {
+      final result = typedResult.displayText;
+      final terminalAt = DateTime.now().toUtc();
+      final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
+      toolTiming?[toolCall.id] = (
+        startedAt: startedAt,
+        terminalAt: terminalAt,
+        runtimeMs: runtimeMs,
+      );
+      typedResults[toolCall.id] = typedResult;
+      executionResults[toolCall.id] = result;
+      remainingExecuting.remove(toolCall.id);
+      checkpointCoordinator.saveCheckpoint(
+        ctx: ctx,
+        additionalToolResults: {toolCall.id: result},
+        additionalToolResultsV2: {toolCall.id: typedResult},
+        additionalToolOutputs: {
+          toolCall.id: checkpointCoordinator.toolOutputRecord(
+            toolCall,
+            result,
+            isError: typedResult.isError,
+            sentToProvider: false,
+          ),
+        },
+        currentlyExecutingToolCallIds: remainingExecuting.toList(),
+      );
       if (onToolEvent != null && !_defersMediaEvent(toolCall.name)) {
         await _maybeEmitToolEvent(
           cancellationScope,
@@ -763,19 +660,19 @@ class ToolExecutionCoordinator {
               sessionId: sessionId,
               toolName: toolCall.name,
               toolCallId: toolCall.id,
-              result: typedResults[toolCall.id],
+              result: typedResult,
             ),
-            isError: isError,
+            isError: typedResult.isError,
             isStart: false,
-            errorCode: typedResults[toolCall.id]?.errorCodeWire,
+            errorCode: typedResult.errorCodeWire,
             toolRunId: toolCall.id,
-            startedAt: timing?.startedAt,
-            terminalAt: timing?.terminalAt,
-            runtimeMs: timing?.runtimeMs,
+            startedAt: startedAt,
+            terminalAt: terminalAt,
+            runtimeMs: runtimeMs,
           ),
         );
       }
-      if (isError) {
+      if (typedResult.isError) {
         _logger.warning('❌ [Agent] Tool call ${toolCall.name} failed: $result');
       } else {
         _logger.info(
@@ -783,6 +680,59 @@ class ToolExecutionCoordinator {
         );
       }
     }
+
+    await Future.wait(
+      toolCallsToRun.map((toolCall) async {
+        _logger.info(
+          '🛠️ [Agent] Concurrent request: ${toolCall.name} (arguments: ${toolCall.arguments})',
+        );
+        final startedAt =
+            startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
+        final resolution = registry.resolveCall(toolCall);
+        if (resolution == null) {
+          await finishCall(
+            toolCall,
+            ToolExecutionResult.text(
+              'Error: Tool ${toolCall.name} not found',
+              isError: true,
+              errorCode: ToolResultErrorCode.notFound,
+            ),
+            startedAt,
+          );
+          return;
+        }
+        try {
+          final typedResult = _guardTypedResult(
+            _applyLateResultIsolation(
+              toolCall.id,
+              await resolution.tool.executeResult(
+                resolution.arguments,
+                context: _toolContextFor(
+                  toolCall,
+                  callbacks: callbacks,
+                  cancellationScope: cancellationScope,
+                ),
+              ),
+            ),
+          );
+          if (!_canPublishToolEvents(cancellationScope)) return;
+          await finishCall(toolCall, typedResult, startedAt);
+        } catch (e) {
+          if (!_canPublishToolEvents(cancellationScope)) return;
+          await finishCall(
+            toolCall,
+            _guardTypedResult(
+              ToolExecutionResult.text(
+                'Error executing tool: $e',
+                isError: true,
+                errorCode: _errorCodeFor(e),
+              ),
+            ),
+            startedAt,
+          );
+        }
+      }),
+    );
     return executionResults;
   }
 
@@ -1051,17 +1001,6 @@ class ToolExecutionCoordinator {
       terminalAt: terminalAt,
       runtimeMs: runtimeMs,
     );
-  }
-
-  static bool _resultIndicatesError(String result) {
-    if (result.startsWith('Error')) return true;
-    try {
-      final decoded = jsonDecode(result);
-      return decoded is Map &&
-          (decoded['isError'] == true || decoded['is_error'] == true);
-    } on FormatException {
-      return false;
-    }
   }
 
   /// A refused call (user denial or policy deny) never ran; every other

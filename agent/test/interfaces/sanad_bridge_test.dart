@@ -2242,6 +2242,102 @@ void main() {
         expect(toolUse['created_at'], '2026-07-02T10:01:02.000Z');
       },
     );
+
+    test(
+      'get_session_history projects a finished sibling as done and an executing sibling as running without tool results',
+      () async {
+        final sessionManager = getIt<SessionManager>();
+        final state = AgentStateDatabase.inMemory();
+        addTearDown(state.dispose);
+        final repo = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        final bridge = SanadProtocolBridge();
+        const sessionId = 'session-tool-parallel-siblings';
+        state.db.execute(
+          '''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES (?, ?, ?, ?)
+          ''',
+          [
+            sessionId,
+            'sanad-agent',
+            '2026-07-02T10:00:00Z',
+            '2026-07-02T10:00:00Z',
+          ],
+        );
+        sessionManager.db.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            model: 'sanad-agent',
+            createdAt: DateTime.parse('2026-07-02T10:00:00Z'),
+            updatedAt: DateTime.parse('2026-07-02T10:06:00Z'),
+          ),
+        );
+        sessionManager.saveSessionHistory(sessionId, [
+          Message(role: MessageRole.user, content: 'Run both tools'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'tool-call-fast-1',
+                name: 'search_grep',
+                arguments: {'pattern': 'needle'},
+              ),
+              ToolCall(
+                id: 'tool-call-slow-1',
+                name: 'web_fetch',
+                arguments: {'url': 'https://example.test'},
+              ),
+            ],
+          ),
+        ]);
+        repo.workItems.enqueueWorkItem(
+          workItemId: 'work-item-parallel-siblings',
+          sessionId: sessionId,
+          requestId: 'req-tool-parallel-siblings',
+          state: SessionWorkState.running,
+          continuationMetadata: {
+            'currently_executing_tools': ['tool-call-slow-1'],
+            'tool_started_at': {
+              'tool-call-fast-1': '2026-07-02T10:01:01.000Z',
+              'tool-call-slow-1': '2026-07-02T10:01:02.000Z',
+            },
+          },
+        );
+
+        Map<String, dynamic>? emitted;
+        await bridge.handleCommand({
+          'command': 'get_session_history',
+          'payload': {
+            'request_id': 'req-tool-parallel-siblings',
+            'session_id': sessionId,
+          },
+        }, (envelope) async => emitted = envelope);
+
+        expect(emitted, isNotNull);
+        final messages = (emitted!['payload']['messages'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(
+          messages.where((m) => m['type'] == 'tool_result'),
+          isEmpty,
+          reason: 'no sibling has a durable result row yet',
+        );
+        final toolUses = messages
+            .where((m) => m['type'] == 'tool_use')
+            .cast<Map<String, dynamic>>()
+            .toList();
+        final fast = toolUses.firstWhere(
+          (m) => m['tool_call_id'] == 'tool-call-fast-1',
+        );
+        final slow = toolUses.firstWhere(
+          (m) => m['tool_call_id'] == 'tool-call-slow-1',
+        );
+        expect(fast['status'], 'done');
+        expect(fast['started_at'], '2026-07-02T10:01:01.000Z');
+        expect(slow['status'], 'running');
+        expect(slow['started_at'], '2026-07-02T10:01:02.000Z');
+      },
+    );
   });
 
   group('Workspace Policy Commands', () {
