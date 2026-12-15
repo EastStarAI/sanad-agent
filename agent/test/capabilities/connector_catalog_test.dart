@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog.dart';
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog_entry.dart';
+import 'package:sanad_agent/capabilities/mcp/catalog/generated_connector_catalog.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_client_auth.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
@@ -24,6 +25,21 @@ Map<String, dynamic> _entry() => <String, dynamic>{
 };
 
 String _raw(Map<String, dynamic> entry) => jsonEncode(entry);
+
+const Set<String> _allowedEntryKeys = {
+  'schema_version',
+  'id',
+  'name',
+  'description',
+  'category',
+  'rank',
+  'transport',
+  'authorization',
+  'scopes',
+  'tools',
+  'post_connect',
+  'source',
+};
 
 String _rejectionCode(Object? document) {
   try {
@@ -78,6 +94,50 @@ void main() {
           'uri': 'http://127.0.0.1:27418/callback',
         }),
       );
+    });
+
+    test('accepts the localhost loopback literal and keeps it verbatim', () {
+      final document = _entry();
+      document['authorization'] = {
+        'kind': 'oauth_user_client',
+        'setup_note': 'Create an app and register the redirect.',
+        'redirect': {'host': 'localhost', 'port': 27890},
+      };
+
+      final entry = ConnectorCatalogEntry.parse(document);
+
+      expect(entry.redirectHost, 'localhost');
+      expect(entry.redirectPort, 27890);
+      expect(
+        entry.oauthRedirect!.pinnedUri.toString(),
+        'http://localhost:27890/callback',
+      );
+      expect(
+        entry.toCatalogJson()['authorization'],
+        containsPair('redirect', {
+          'host': 'localhost',
+          'port': 27890,
+          'uri': 'http://localhost:27890/callback',
+        }),
+      );
+    });
+
+    test('parses a bounded reviewed rank and projects it', () {
+      final ranked = ConnectorCatalogEntry.parse(_entry()..['rank'] = 3);
+      expect(ranked.rank, 3);
+      expect(ranked.toCatalogJson()['rank'], 3);
+
+      final unranked = ConnectorCatalogEntry.parse(_entry());
+      expect(unranked.rank, isNull);
+      expect(unranked.toCatalogJson().containsKey('rank'), isFalse);
+
+      for (final bad in <Object?>[0, 1000, -1, '1', 1.5, true]) {
+        expect(
+          _rejectionCode(_entry()..['rank'] = bad),
+          'invalid_rank',
+          reason: 'rank $bad must be rejected',
+        );
+      }
     });
 
     test('rejects a redirect another machine would have to answer', () {
@@ -673,13 +733,35 @@ void main() {
       expect(catalog.skips.single.code, 'document_too_large');
     });
 
-    test('the shipped catalog carries the reviewed seed entries', () {
+    test('the shipped catalog carries the reviewed entries', () {
       final catalog = ConnectorCatalog.builtIn();
 
       expect(catalog.skips, isEmpty);
+      expect(catalog.entries, hasLength(67));
       expect(
-        catalog.entries.map((entry) => entry.id),
-        ['azure-devops', 'deepwiki', 'figma', 'gmail', 'googledrive', 'linear'],
+        catalog.entries.map((entry) => entry.id).toSet(),
+        hasLength(67),
+        reason: 'no duplicate ids across the shipped catalog',
+      );
+      final ranked = [...catalog.entries]
+        ..sort((left, right) => left.rank!.compareTo(right.rank!));
+      expect(
+        ranked.map((entry) => entry.rank).toList(),
+        List<int>.generate(67, (index) => index + 1),
+        reason: 'every shipped entry declares a unique rank from 1 to 67',
+      );
+      expect(
+        ranked.take(5).map((entry) => entry.id),
+        ['notion', 'linear', 'atlassian', 'figma', 'todoist'],
+        reason: 'the curated most-used order leads the catalog',
+      );
+      expect(
+        catalog.entries.where((entry) => entry.id == 'n8n-official'),
+        isEmpty,
+      );
+      expect(
+        catalog.entries.where((entry) => entry.id == 'unreal-engine'),
+        isEmpty,
       );
       for (final entry in catalog.entries) {
         if (entry.id == 'figma') continue;
@@ -836,6 +918,121 @@ void main() {
         gmail.toCatalogJson()['authorization'],
         containsPair('requires_client_secret', true),
       );
+    });
+
+    test('every ported entry round-trips through the load parser', () {
+      final catalog = ConnectorCatalog.builtIn();
+      final documents = connectorCatalogDocuments;
+      expect(documents, hasLength(67));
+      final ids = <String>{};
+      for (final document in documents.values) {
+        final decoded = jsonDecode(document);
+        final entry = ConnectorCatalogEntry.parse(decoded);
+        expect(ids.add(entry.id), isTrue, reason: 'duplicate ${entry.id}');
+        expect(catalog.entryById(entry.id), isNotNull);
+        // The generated document is the exact reviewed data, so it carries no
+        // forbidden knob and only the allowed top-level fields.
+        final keys = (decoded as Map).keys.cast<String>().toSet();
+        expect(
+          keys,
+          containsAll(['schema_version', 'id', 'name', 'description']),
+        );
+        expect(keys.difference(_allowedEntryKeys), isEmpty);
+      }
+      expect(ids, hasLength(67));
+
+      // The ported Hermes set is complete apart from the two documented
+      // exclusions (per-install URL and local loopback HTTP transport).
+      for (final ported in [
+        'airtable',
+        'algolia',
+        'alltrails',
+        'amplitude',
+        'asana',
+        'atlassian',
+        'attio',
+        'aws-knowledge',
+        'betterstack',
+        'buildkite',
+        'calendly',
+        'canva',
+        'circleci',
+        'clickup',
+        'close',
+        'cloudflare',
+        'cloudinary',
+        'comfy-cloud',
+        'context7',
+        'craft',
+        'datadog',
+        'deepwiki',
+        'dropbox',
+        'figma',
+        'fireflies',
+        'gamma',
+        'gitlab',
+        'globalping',
+        'grafana',
+        'hugging-face',
+        'indeed',
+        'intercom',
+        'kiwi',
+        'klaviyo',
+        'linear',
+        'microsoft-learn',
+        'miro',
+        'mixpanel',
+        'monday',
+        'motherduck',
+        'neon',
+        'netlify',
+        'notion',
+        'paypal',
+        'plaid',
+        'postman',
+        'prisma-postgres',
+        'railway',
+        'rentahuman',
+        'robinhood',
+        'semgrep',
+        'sentry',
+        'square',
+        'strava',
+        'stripe',
+        'supabase',
+        'todoist',
+        'trivago',
+        'twelve-data',
+        'twilio-docs',
+        'vercel',
+        'webflow',
+        'wolfram',
+        'wordpress-com',
+      ]) {
+        expect(catalog.entryById(ported), isNotNull, reason: ported);
+      }
+
+      final asana = catalog.entryById('asana')!;
+      expect(asana.authorization, ConnectorAuthorizationKind.userSuppliedClient);
+      expect(asana.requiresClientSecret, isTrue);
+      expect(asana.redirectHost, 'localhost');
+      expect(asana.redirectPort, 27890);
+      expect(
+        asana.oauthRedirect!.pinnedUri.toString(),
+        'http://localhost:27890/callback',
+      );
+      expect(asana.setupNote, contains('http://localhost:27890/callback'));
+
+      final huggingFace = catalog.entryById('hugging-face')!;
+      expect(huggingFace.name, 'Hugging Face');
+
+      for (final entry in catalog.entries) {
+        for (final text in [entry.setupNote, entry.postConnect]) {
+          if (text == null) continue;
+          expect(text.toLowerCase(), isNot(contains('hermes')));
+          expect(text, isNot(contains('config.yaml')));
+        }
+      }
     });
   });
 

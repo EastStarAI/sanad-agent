@@ -4,6 +4,7 @@
   "name": "Linear",
   "description": "Search, read, and update issues, projects, and cycles in a Linear workspace.",
   "category": "project_management",
+  "rank": 2,
   "transport": {
     "kind": "streamable_http",
     "url": "https://mcp.linear.app/mcp"

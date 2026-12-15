@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "mixpanel",
+  "name": "Mixpanel",
+  "description": "Mixpanel analytics: events, funnels, retention, dashboards.",
+  "category": "data",
+  "rank": 40,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.mixpanel.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "Get-Experiment-Setup-Guidance",
+      "Get-Experiment-Results-Interpretation-Guidance",
+      "Explain-Experiment-Health-Check",
+      "Run-Experiment-Pre-Launch-Checks",
+      "Get-Feature-Flag-Setup-Guidance",
+      "Get-Feature-Flag-Lifecycle-Guidance",
+      "Display-Query",
+      "Get-Lexicon-URL",
+      "Bulk-Edit-Events",
+      "Bulk-Edit-Properties"
+    ]
+  },
+  "post_connect": "Ask Sanad about Mixpanel events, funnels, retention, or dashboards to see the tools; guidance and bulk-edit tools are excluded by default.",
+  "source": "https://docs.mixpanel.com/docs/mcp"
+}

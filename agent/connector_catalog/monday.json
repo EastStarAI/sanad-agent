@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "monday",
+  "name": "monday.com",
+  "description": "Boards, items, docs, and workflows in monday.com.",
+  "category": "project_management",
+  "rank": 13,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.monday.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "all_monday_api",
+      "get_graphql_schema",
+      "get_type_details",
+      "get_sprint_summary",
+      "create_notification"
+    ]
+  },
+  "post_connect": "Ask Sanad about monday.com boards, items, or workflows to see the tools; raw API and schema tools are excluded by default.",
+  "source": "https://developer.monday.com/apps/docs/mondaycom-mcp-integration"
+}

@@ -73,6 +73,9 @@ class ConnectorListItem {
   ConnectorToolSelection get toolSelection =>
       catalogEntry?.toolSelection ?? ConnectorToolSelection.all;
 
+  /// The curated popularity rank of this row's catalog entry, if any.
+  int? get rank => catalogEntry?.rank;
+
   /// The daemon server name used for inspect/save/remove commands.
   String get serverName =>
       catalogEntry?.id ??
@@ -196,26 +199,51 @@ List<ConnectorListItem> buildConnectorItems({
   return items;
 }
 
-/// Filters and orders rows: needs attention, connected, then not connected.
+/// Filters and orders rows: curated rank first, then needs attention,
+/// connected, and not connected, then the daemon order.
+///
+/// An entry without a declared rank keeps the existing state ordering, so the
+/// rank is an optional reviewed overlay and never forces a second bucket model.
 List<ConnectorListItem> orderConnectorItems({
   required List<ConnectorListItem> items,
   required String query,
   required ConnectorStateFilter filter,
   required ConnectorEntryState Function(String key) stateOf,
 }) {
-  final buckets = <ConnectorStateBucket, List<ConnectorListItem>>{
-    for (final bucket in ConnectorStateBucket.values)
-      bucket: <ConnectorListItem>[],
-  };
-  for (final item in items) {
+  final visible =
+      <({
+        int index,
+        ConnectorListItem item,
+        ConnectorStateBucket bucket,
+      })>[];
+  for (var index = 0; index < items.length; index++) {
+    final item = items[index];
     if (!item.matchesQuery(query)) continue;
     final state = stateOf(item.key);
     if (!connectorMatchesFilter(item, state, filter)) continue;
-    buckets[connectorStateBucket(item, state)]!.add(item);
+    visible.add((
+      index: index,
+      item: item,
+      bucket: connectorStateBucket(item, state),
+    ));
   }
-  return [
-    for (final bucket in ConnectorStateBucket.values) ...buckets[bucket]!,
-  ];
+  int compareRank(ConnectorListItem left, ConnectorListItem right) {
+    final leftRank = left.rank;
+    final rightRank = right.rank;
+    if (leftRank == null && rightRank == null) return 0;
+    if (leftRank == null) return 1;
+    if (rightRank == null) return -1;
+    return leftRank.compareTo(rightRank);
+  }
+
+  visible.sort((left, right) {
+    final byRank = compareRank(left.item, right.item);
+    if (byRank != 0) return byRank;
+    final byBucket = left.bucket.index.compareTo(right.bucket.index);
+    if (byBucket != 0) return byBucket;
+    return left.index.compareTo(right.index);
+  });
+  return [for (final entry in visible) entry.item];
 }
 
 /// Whether tools should be read for this item.

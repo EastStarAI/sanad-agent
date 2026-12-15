@@ -4,6 +4,7 @@
   "name": "Azure DevOps",
   "description": "Read work items, pull requests, and pipelines from an Azure DevOps organization.",
   "category": "developer_tools",
+  "rank": 53,
   "transport": {
     "kind": "streamable_http",
     "url": "https://mcp.dev.azure.com/"

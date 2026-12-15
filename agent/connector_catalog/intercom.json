@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "intercom",
+  "name": "Intercom",
+  "description": "Conversations, tickets, and customer data from Intercom.",
+  "category": "chat",
+  "rank": 15,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.intercom.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Intercom conversations, tickets, or customer data to see which tools this connection exposes.",
+  "source": "https://developers.intercom.com/docs/guides/mcp"
+}

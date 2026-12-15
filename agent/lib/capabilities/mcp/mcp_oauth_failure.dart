@@ -159,9 +159,18 @@ class McpOAuthRedirect {
     this.path = defaultPath,
   });
 
-  /// The only host a flow listens on: the loopback interface of the machine
-  /// the daemon runs on.
+  /// The loopback IPv4 literal a flow listens on.
   static const String loopbackHost = '127.0.0.1';
+
+  /// The alternate loopback hostname a provider may require verbatim.
+  static const String localhostHost = 'localhost';
+
+  /// Whether [host] names the loopback interface of the daemon's machine.
+  ///
+  /// Both loopback literals are accepted because a provider may match its
+  /// redirect URI exactly and treat `localhost` and `127.0.0.1` as distinct.
+  static bool isLoopbackHost(String host) =>
+      host == loopbackHost || host == localhostHost;
 
   /// The callback path every flow listens on.
   static const String defaultPath = '/callback';
@@ -180,10 +189,11 @@ class McpOAuthRedirect {
 
   /// Whether this redirect is one the daemon can bind.
   ///
-  /// Only the loopback literal is accepted, so a catalog entry can never point
-  /// a sign-in at another machine while the UI states the browser must run
-  /// beside the daemon.
-  bool get isBindable => host == loopbackHost && (port == null || _validPort);
+  /// Only a loopback literal of the machine the daemon runs on is accepted, so
+  /// a catalog entry can never point a sign-in at another machine while the UI
+  /// states the browser must run beside the daemon.
+  bool get isBindable =>
+      isLoopbackHost(host) && (port == null || _validPort);
 
   bool get _validPort => port != null && port! >= 1024 && port! <= 65535;
 

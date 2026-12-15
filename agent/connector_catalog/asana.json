@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "asana",
+  "name": "Asana",
+  "description": "Tasks, projects, and goals from your Asana workspace.",
+  "category": "project_management",
+  "rank": 47,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.asana.com/v2/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_user_client",
+    "requires_client_secret": true,
+    "setup_note": "Asana has no dynamic client registration and requires a client secret. In the Asana developer console (https://app.asana.com/0/my-apps) create an MCP app, set its OAuth redirect URL to exactly http://localhost:27890/callback, allow the workspaces you use, then paste the app's client ID and client secret.",
+    "redirect": {
+      "host": "localhost",
+      "port": 27890
+    }
+  },
+  "post_connect": "Ask Sanad to list your Asana tasks or update a project to see which tools this connection exposes.",
+  "source": "https://developers.asana.com/docs/integrating-with-asanas-mcp-server"
+}

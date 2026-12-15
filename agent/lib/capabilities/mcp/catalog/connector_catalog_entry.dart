@@ -141,6 +141,7 @@ class ConnectorCatalogEntry {
     required this.transport,
     required this.authorization,
     required this.source,
+    this.rank,
     this.url,
     this.commandId,
     this.scopes = const <String>[],
@@ -175,6 +176,9 @@ class ConnectorCatalogEntry {
 
   /// Where the endpoint and its authorization model are documented.
   final String source;
+
+  /// Reviewed popularity order; lower renders first, absent last.
+  final int? rank;
 
   /// Remote endpoint, present exactly for a remote transport.
   final String? url;
@@ -253,6 +257,7 @@ class ConnectorCatalogEntry {
   static const int _maxUrlLength = 2048;
   static const int _maxScopes = 16;
   static const int _maxRegistrationClientNameLength = 64;
+  static const int _maxRank = 999;
 
   static const Set<String> _entryKeys = <String>{
     'schema_version',
@@ -260,6 +265,7 @@ class ConnectorCatalogEntry {
     'name',
     'description',
     'category',
+    'rank',
     'transport',
     'authorization',
     'scopes',
@@ -430,6 +436,7 @@ class ConnectorCatalogEntry {
       );
     }
     final scopes = _parseScopes(json['scopes']);
+    final rank = _parseRank(json['rank']);
     final defaultToolSelection = _parseTools(json['tools']);
 
     final postConnect = _optionalText(
@@ -455,6 +462,7 @@ class ConnectorCatalogEntry {
       transport: transport.kind,
       authorization: authorization.kind,
       source: source,
+      rank: rank,
       url: transport.url,
       commandId: transport.commandId,
       scopes: scopes,
@@ -503,6 +511,7 @@ class ConnectorCatalogEntry {
     'name': name,
     'description': description,
     'category': category.wireName,
+    if (rank != null) 'rank': rank,
     'transport': {
       'kind': transport.wireName,
       if (url != null) 'url': url,
@@ -823,16 +832,28 @@ class ConnectorCatalogEntry {
         'A catalog entry redirect must declare a host and an integer port.',
       );
     }
-    if (host != McpOAuthRedirect.loopbackHost ||
+    if (!McpOAuthRedirect.isLoopbackHost(host) ||
         port < 1024 ||
         port > 65535) {
       throw const ConnectorCatalogRejection(
         'invalid_redirect',
-        'A catalog entry redirect must be the loopback address of the machine '
+        'A catalog entry redirect must name a loopback host of the machine '
         'the daemon runs on.',
       );
     }
     return McpOAuthRedirect(host: host, port: port);
+  }
+
+  /// A reviewed ordering hint: an integer rank, lower first.
+  static int? _parseRank(Object? raw) {
+    if (raw == null) return null;
+    if (raw is! int || raw < 1 || raw > _maxRank) {
+      throw const ConnectorCatalogRejection(
+        'invalid_rank',
+        'A catalog entry rank must be an integer between 1 and 999.',
+      );
+    }
+    return raw;
   }
 
   static List<String> _parseScopes(Object? raw) {

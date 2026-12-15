@@ -172,6 +172,7 @@ class ConnectorCatalogEntrySummary {
     required this.description,
     required this.category,
     required this.connectionState,
+    this.rank,
     required this.authorization,
     required this.toolSelection,
     this.transportKind,
@@ -194,6 +195,10 @@ class ConnectorCatalogEntrySummary {
 
   /// The daemon category token; entry metadata, not a UI grouping heading.
   final String category;
+
+  /// Reviewed popularity order from the catalog; lower renders first, absent
+  /// leaves the row in the existing directory order.
+  final int? rank;
   final ConnectorConnectionState connectionState;
   final ConnectorAuthorizationKind authorization;
   final ConnectorToolSelection toolSelection;
@@ -272,6 +277,7 @@ class ConnectorCatalogEntrySummary {
       name: json['name']?.toString() ?? json['id']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       category: json['category']?.toString() ?? '',
+      rank: json['rank'] is int ? json['rank'] as int : null,
       connectionState: ConnectorConnectionState.fromWire(
         json['connection_state'],
       ),

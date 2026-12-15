@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "indeed",
+  "name": "Indeed",
+  "description": "Search jobs and listings on Indeed.",
+  "category": "data",
+  "rank": 66,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.indeed.com/claude/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad to search jobs and listings on Indeed to see which tools this connection exposes.",
+  "source": "https://docs.indeed.com/indeed-mcp"
+}
