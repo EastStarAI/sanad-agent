@@ -23,6 +23,7 @@ verify_ios_sdk() {
   python3 - "$info" "$ios_sdk_requirement_file" <<'PY'
 import os
 import plistlib
+import re
 import sys
 
 
@@ -52,11 +53,9 @@ except OSError as exc:
 
 try:
     minimum_dtxcode = int(requirements["MIN_DTXCODE"])
-    minimum_sdk_prefix = requirements["MIN_DTSDK_PREFIX"]
+    minimum_sdk_major = int(requirements["MIN_IOS_SDK_MAJOR"])
 except (KeyError, ValueError):
-    fail(f"{requirement_path} must declare integer MIN_DTXCODE and MIN_DTSDK_PREFIX")
-if not minimum_sdk_prefix:
-    fail(f"{requirement_path} declares an empty MIN_DTSDK_PREFIX")
+    fail(f"{requirement_path} must declare integer MIN_DTXCODE and MIN_IOS_SDK_MAJOR")
 
 if not os.path.isfile(info_path):
     fail(f"missing app Info.plist at {info_path}")
@@ -86,13 +85,16 @@ sdk_name = str(info.get("DTSDKName") or "").strip()
 if not sdk_name:
     failures.append("DTSDKName is missing")
 else:
-    at_boundary = len(sdk_name) == len(minimum_sdk_prefix) or not sdk_name[
-        len(minimum_sdk_prefix):len(minimum_sdk_prefix) + 1
-    ].isdigit()
-    if not sdk_name.startswith(minimum_sdk_prefix) or not at_boundary:
-        failures.append(
-            f"DTSDKName '{sdk_name}' does not start with required '{minimum_sdk_prefix}'"
-        )
+    match = re.fullmatch(r"iphoneos([0-9]+)(\.[0-9]+)*", sdk_name)
+    if not match:
+        failures.append(f"DTSDKName '{sdk_name}' is not an iphoneos SDK name")
+    else:
+        sdk_major = int(match.group(1))
+        if sdk_major < minimum_sdk_major:
+            failures.append(
+                f"DTSDKName '{sdk_name}' has iOS SDK major {sdk_major}, "
+                f"below required {minimum_sdk_major}"
+            )
 
 if failures:
     for failure in failures:

@@ -522,12 +522,15 @@ GitHub-hosted `xcode-27` image. `.github/actions/select-xcode` reads
 selects the newest installed Xcode that satisfies it, exports `DEVELOPER_DIR`,
 and fails closed when the image carries no qualifying Xcode, so an image update
 cannot silently downgrade the SDK. `client/release/ios/ios_sdk_assertion.sh`
-proves the exported app's `DTXcode` is at least `2700` and its `DTSDKName`
-starts with `iphoneos27` in both `build_signed_ipa.sh` (before artifact upload)
-and `upload_ipa.sh` (before `xcrun altool`), catching an App Store Connect
-`ITMS-90725` rejection before upload. `MinimumOSVersion` remains `15.0`. The
-offline guard `client/release/ios/test_ios_sdk_guard.sh` runs in the
-`release-security` CI lane.
+proves the exported app's `DTXcode` is at least `2700` and its `DTSDKName` is an
+`iphoneos` SDK with major version at least `27` (a numeric minimum, so
+`iphoneos27.0` and later SDKs such as `iphoneos28.0` pass) in both
+`build_signed_ipa.sh` (before artifact upload) and `upload_ipa.sh` (before
+`xcrun altool`), catching an App Store Connect `ITMS-90725` rejection before
+upload. `MinimumOSVersion` remains `15.0`. The offline guards
+`client/release/ios/test_ios_sdk_guard.sh` and
+`client/release/ios/test_select_xcode_guard.sh` run in the `release-security`
+CI lane.
 
 ## Apple publisher
 

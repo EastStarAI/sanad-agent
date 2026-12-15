@@ -2,10 +2,12 @@
 #
 # Offline guards for the App Store SDK assertion in ios_sdk_assertion.sh.
 #
-# The fixtures are Info.plist shapes, including the build-28 negative proof:
-# iOS 26.5 SDK / DTXcode below 2700 must be refused with the ::error:: message.
-# The test uses only python3 plistlib, so the release-security CI lane can run it
-# on Linux with no Xcode, network, or credentials.
+# The requirement is a numeric minimum, not a prefix pin: iOS 27.0 and later
+# (including a future iOS 28.0) pass, while the build-28 negative proof
+# (`DTXcode=2600`, `DTSDKName=iphoneos26.5`) and other older, other-platform,
+# malformed, or missing values are refused with the ::error:: message. The test
+# uses only python3 plistlib, so the release-security CI lane can run it on Linux
+# with no Xcode, network, or credentials.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -79,18 +81,21 @@ expect_refusal() {
   done
 }
 
-# 1. Pin Xcode 27 / iOS 27 SDK fixtures with the unchanged deployment target.
+# 1. Numeric minimum accepts iOS 27.0 and later, including a future iOS 28.0,
+#    with the unchanged deployment target.
 expect_accept "Xcode 27.0 with iOS 27.0 SDK" \
   "$(make_app "xcode-27.0" "2700" "iphoneos27.0")"
 expect_accept "Xcode 27.2 with iOS 27.2 SDK" \
   "$(make_app "xcode-27.2" "2720" "iphoneos27.2")"
+expect_accept "Xcode 28.0 with iOS 28.0 SDK" \
+  "$(make_app "xcode-28.0" "2800" "iphoneos28.0")"
 
 # 2. Negative proof: the build-28 delivery shape (iOS 26.5 SDK, DTXcode below
 #    2700, MinimumOSVersion 15.0) is refused on both fields before upload.
 expect_refusal "build-28 iOS 26.5 SDK shape" \
-  "$(make_app "build-28" "2650" "iphoneos26.5")" \
-  "DTXcode 2650 is below required 2700" \
-  "DTSDKName 'iphoneos26.5' does not start with required 'iphoneos27'"
+  "$(make_app "build-28" "2600" "iphoneos26.5")" \
+  "DTXcode 2600 is below required 2700" \
+  "DTSDKName 'iphoneos26.5' has iOS SDK major 26, below required 27"
 
 # 3. Each SDK field is enforced independently.
 expect_refusal "new SDK with old DTXcode" \
@@ -98,9 +103,9 @@ expect_refusal "new SDK with old DTXcode" \
   "DTXcode 2650 is below required 2700"
 expect_refusal "new DTXcode with old SDK" \
   "$(make_app "old-sdk" "2700" "iphoneos26.5")" \
-  "DTSDKName 'iphoneos26.5' does not start with required 'iphoneos27'"
+  "DTSDKName 'iphoneos26.5' has iOS SDK major 26, below required 27"
 
-# 4. Missing or malformed fields fail closed, including a prefix lookalike.
+# 4. Missing, malformed, and other-platform SDK names fail closed.
 expect_refusal "missing SDK keys" \
   "$(make_app "missing" "-" "-")" \
   "DTXcode is missing" \
@@ -108,8 +113,11 @@ expect_refusal "missing SDK keys" \
 expect_refusal "non-numeric DTXcode" \
   "$(make_app "bad-dtxcode" "27x0" "iphoneos27.0")" \
   "DTXcode '27x0' is not an integer"
-expect_refusal "SDK prefix lookalike" \
-  "$(make_app "lookalike" "2700" "iphoneos270.0")" \
-  "DTSDKName 'iphoneos270.0' does not start with required 'iphoneos27'"
+expect_refusal "simulator SDK name" \
+  "$(make_app "simulator" "2700" "iphonesimulator27.0")" \
+  "DTSDKName 'iphonesimulator27.0' is not an iphoneos SDK name"
+expect_refusal "malformed SDK name" \
+  "$(make_app "malformed" "2700" "iphoneos27.x")" \
+  "DTSDKName 'iphoneos27.x' is not an iphoneos SDK name"
 
 echo "iOS SDK guard tests passed"

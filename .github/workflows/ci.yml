@@ -1224,6 +1224,7 @@ jobs:
         shell: bash
         run: |
           bash client/release/ios/test_ios_sdk_guard.sh
+          bash client/release/ios/test_select_xcode_guard.sh
       - name: Parse PowerShell release helpers
         shell: pwsh
         run: |
