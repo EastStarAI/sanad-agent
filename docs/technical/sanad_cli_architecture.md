@@ -179,7 +179,7 @@ Startup order is a contract, because every step before dispatch touches the Home
   →  bundled-skill sync  →  `.env` seeding  →  command dispatch
 ```
 
-- **The vault opens only for a command that can read or write a secret.** `SanadCommandRunner.requiresSecretVault` classifies the command line with the same parser the commands use, per subcommand: `session`, `workspace`/`ws`, `memory`, the pure queries, `schedule list`, and `skills list` never open it; every other command and subcommand — including an unrecognized or unparseable line, and a bare family name such as `schedule` — keeps opening it, so a new command can never silently lose its credentials. Two families are exempt for different reasons. `run` selects its runtime first, and each runtime opens the vault it needs: a gateway run reads no secret at all — the turn executes in the daemon, which owns every credential, and the request carries provider identities only — while `run --standalone` (or a run that finds no healthy daemon) starts the in-process runtime, which opens the vault itself (`StandaloneCliTurnClient.start`). `vault` *is* the explicit grant, so it opens the vault itself, after it has validated its arguments and only in a process that may show the dialog. No `run` path may read a secret before dispatch; one that would must open the vault itself rather than rely on the entry point.
+- **The vault opens only for a command that can read or write a secret.** `SanadCommandRunner.requiresSecretVault` classifies the command line with the same parser the commands use, per subcommand: `session`, `workspace`/`ws`, `memory`, the pure queries, `schedule list`, `skills list`, and `mcp list` never open it; every other command and subcommand — including an unrecognized or unparseable line, and a bare family name such as `schedule` — keeps opening it, so a new command can never silently lose its credentials. Two families are exempt for different reasons. `run` selects its runtime first, and each runtime opens the vault it needs: a gateway run reads no secret at all — the turn executes in the daemon, which owns every credential, and the request carries provider identities only — while `run --standalone` (or a run that finds no healthy daemon) starts the in-process runtime, which opens the vault itself (`StandaloneCliTurnClient.start`). `vault` *is* the explicit grant, so it opens the vault itself, after it has validated its arguments and only in a process that may show the dialog. No `run` path may read a secret before dispatch; one that would must open the vault itself rather than rely on the entry point.
 - **A daemon dispatch opens nothing at the entry point.** `SanadCommandRunner.entryOpensSecretVault` is `!dispatchesToDaemon(arguments) && requiresSecretVault(arguments)`, so `sanad daemon`, `sanad start`, and a supervised `--child-process` launch hand the Home to the daemon without querying the vault in the process that only starts it. The daemon owns its own open, performs it without waiting (`SecretVaults.beginOpen()`), and never prompts.
 - **A process that never opened the vault cannot write a secret to a file.** `SecretVaultPolicy.vaultSkipped` records the classification, and `SecureFileSecretStore` (the plaintext provider-secret store, including the `di.dart` fallback) refuses `write`, `remove`, and `pruneOrphans` in such a process with `plaintext_fallback_blocked`. A vault-free command that suddenly reaches a provider-secret write therefore fails loudly instead of leaving plaintext on disk. The flag is true only while no vault is open: every open clears it (`SecretVaultPolicy.markVaultOpened`), so the runtime that deferred the open — `run --standalone` — writes through the vault like any command that opened it at startup.
 - **Why the vault is not free.** The vault is the OS credential vault (macOS Keychain, Windows DPAPI, Linux Secret Service). Opening it reads each namespace owner index, and macOS answers a read of a generic-password item whose ACL does not accept the calling binary with an interactive authorization dialog instead of data. In a desktop session that dialog *is* shown for a CLI binary, and the reading thread then blocks *inside* the security framework, before the event loop can serve anything: the process prints nothing (not even the bundled-skill line), opens no socket, spawns no child, and never exits. `sample(1)` shows the blocked thread in `SecItemCopyMatching → SecKeychainItemCopyContent → SecurityServer::ClientSession::decrypt → mach_msg` while the Dart main isolate idles in `Dart_RunLoop`, and `securityd` logs `displaying keychain prompt for <binary>; ACL: … <CodeSignatureAclSubject … identifier dartvm …>`. The reported defect was therefore not "the dialog never appears": it was a dialog nobody was looking at while an automation caller, the Client, or a scheduler waited for output that could never come. A gateway command that opens the vault for no reason turns any unattended caller into that wait.
@@ -328,7 +328,7 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/model` | | View active model, list options (`/model list`), or switch (`/model <name>`) |
 | `/session` | | Inspect session details, create new (`/session new`), list, or history |
 | `/skills` | | List installed and bundled agent skills with status |
-| `/mcp` | | List configured Model Context Protocol (MCP) servers and connection status |
+| `/mcp` | | Removed; directs the operator to `sanad mcp list`, the one owner of the MCP listing |
 | `/compact` | | Trigger session context compaction (`session.compact`, Plan 53). One correlated dispatch, never resent; a timeout renders a neutral still-running notice (Task 119) |
 | `/steer <text>` | | Direct execution mid-flight; applies instructions at next step boundary |
 | `/queue <text>` | | Enqueue prompt to execute after active turn completes (`delivery_intent: queue`) |
@@ -337,6 +337,12 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/history` | | List recent command history from `SANAD_HOME/cli_history` |
 | `/thinking` | | Toggle deep reasoning stream visibility on/off |
 | `/exit`, `/quit` | `exit`, `quit` | Exit interactive REPL session cleanly (`Ctrl+D` on empty prompt) |
+
+`/mcp` no longer renders a listing. Its answer came from the gateway connection, so an absent or
+disconnected gateway produced "none configured" whatever the Home document held, while a connected one
+produced a second listing with its own status column. The REPL now prints the removal and names
+`sanad mcp list` (§14), which reads the Home document itself; the REPL never reports MCP connection
+status.
 
 ### 7.2. Live Steering & Interruption Contract
 1. **Live Steering (`/steer <text>`):**
@@ -811,3 +817,33 @@ content is joined as `"<prompt>\n\n<piped>"`, and piped content alone becomes th
   and an explicit message instead of competing for SQLite. `session …` commands have no standalone
   path, so they surface the same discovery failures directly with exit `78` (see §3).
 - Coverage: `agent/test/cli/run_command_test.dart`.
+
+---
+
+## 14. MCP Inspection (`sanad mcp list`)
+
+`sanad mcp list` is the CLI's only MCP surface, and the only owner of the MCP listing. It reads the
+selected Home's `mcp_config.json` itself, without the daemon, and prints the document path it read
+before any server row. MCP persistence, secret storage, OAuth state, transport detection, connection
+inspection, and tool discovery remain daemon-owned (see
+[MCP Server Configuration, Secrets, and Inspection](mcp_server_configuration.md)); the CLI adds no
+write path and renders no live status.
+
+- **Home selection:** `--home <path>` names the Home root that holds `mcp_config.json`; without it the
+  Home the process selected (§3) is used. The `Document:` line is the exact file the listing came
+  from. A missing document is reported as `(not present)` in that Home; it is never described as an
+  empty listing in some other directory.
+- **Read-only:** the command reads the document's bytes and parses them without opening the Agent
+  vault. It runs no secret migration, resolves no secret reference, repairs no file mode, and writes
+  nothing to `mcp_config.json` or any secret; ordinary CLI startup preparation (`.env` seeding and
+  bundled-skill sync) still applies, but MCP inspection never creates, migrates, or rewrites the MCP
+  document.
+- **Text output:** `Configured MCP Servers:`, the `Document:` line, then `NAME`, `TRANSPORT` (as
+  configured: `stdio`, `sse`, `streamableHttp`, or `auto` before detection) and `TARGET` (the executable
+  of a local command, or the endpoint of a remote server). Arguments, environment, and headers are never
+  printed, so no stored value reaches a terminal or a log.
+- **Malformed documents:** invalid JSON exits `1` and names the document; it is never reported as
+  "no servers".
+- **Unknown verbs:** `sanad mcp <unknown>` exits `64`, naming the offending verb and the real listing
+  command, instead of printing usage and exiting `0`.
+- Coverage: `agent/test/cli/mcp_command_test.dart`.

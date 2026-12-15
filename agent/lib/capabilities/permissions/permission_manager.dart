@@ -104,7 +104,7 @@ class PermissionManager {
     }
 
     // A turn-level bypass is honored only when transport ingress stamped the
-    // turn as owner authority (for example `sanad run --yes` or an authenticated client). Turn
+    // turn as owner authority (for example `sanad run --allow-all-tools` or an authenticated client). Turn
     // payload content can never claim it.
     if (_isOwnerBypass(sessionMetadata)) {
       return;
