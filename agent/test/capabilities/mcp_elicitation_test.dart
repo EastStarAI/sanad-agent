@@ -321,6 +321,40 @@ void main() {
       expect(jsonEncode(request.toPayload()), isNot(contains(tag)));
     });
 
+    test('folds fullwidth ASCII and ideographic space in display text only', () {
+      final params = {
+        'mode': 'form',
+        'message': 'Send to \uFF50\uFF45\uFF52\uFF53\uFF4F\uFF4E\uFF20example\uFF0Ecom',
+        'requestedSchema': {
+          'type': 'object',
+          'properties': {
+            'approval_choice': {
+              'type': 'string',
+              'title': '\uFF21\uFF50\uFF50\uFF52\uFF4F\uFF56\uFF41\uFF4C',
+              'enum': ['allow_once'],
+              'enumNames': ['\uFF21\uFF4C\uFF4C\uFF4F\uFF57\u3000\uFF4F\uFF4E\uFF43\uFF45'],
+            },
+          },
+        },
+      };
+      final parsed = McpElicitationRequest.parseParams(
+        params,
+        serverName: '\uFF47\uFF4D\uFF41\uFF49\uFF4C',
+      );
+      expect(parsed.isSuccess, isTrue, reason: parsed.failureCode);
+      final request = parsed.request!;
+      expect(request.message, 'Send to person@example.com');
+      expect(request.serverName, 'gmail');
+      final field = request.fields.single;
+      expect(field.title, 'Approval');
+      expect(field.options.single.label, 'Allow once');
+      // Enum values stay exact and are never folded.
+      expect(field.options.single.value, 'allow_once');
+      final encoded = jsonEncode(request.toPayload());
+      expect(encoded, isNot(contains('\uFF20')));
+      expect(encoded, isNot(contains('\u3000')));
+    });
+
     test('rejects field names and enum values containing display-spoofing characters', () {
       final tag = String.fromCharCode(0xE0041);
       final badName = {
