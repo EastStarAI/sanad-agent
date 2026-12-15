@@ -27,6 +27,7 @@ This contract applies to `client/lib/features/settings/`.
 - Keep `/agents` as a redirect to the selected device Overview; do not recreate a separate Manage Devices surface.
 - One capabilities destination owns Skills, Connectors, and Tools. `SettingsDestination.capabilities` is the only navigation entry for that content, and the Skills and connector-management destinations no longer exist as entries of their own. Their old `?section=mcp`, `?section=skills`, and `?section=tools` tokens stay supported as aliases resolved by `resolveCapabilityTab`, so a removed destination still opens the capabilities page on the tab that owns its content instead of a second entry or a dead link. `/settings/mcp/stdio` and `/settings/mcp/servers` redirect to the Connectors tab.
 - Keep workspace destinations in primary Settings navigation. Show a bounded initial set with Show all / Show less rather than another navigation hierarchy.
+- The selected device's settings group in the sidebar is headed **Device settings** through the `deviceSettings` ARB key; the heading names the group and never interpolates the device name into `{device} Settings`.
 
 ## Workspace Security
 - Workspace execution mode and host discovery are Agent-owned. `WorkspaceSecurityCard` reads and changes them only through `WorkspaceSecurityClient` (`DeviceCommandClient`, explicit device), sends only the changed axis with the revision on screen, and reloads Agent truth after any rejection.

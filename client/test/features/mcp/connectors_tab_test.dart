@@ -13,6 +13,7 @@ import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_panel.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -99,6 +100,35 @@ void main() {
   }
 
   group('directory', () {
+    testWidgets('Google Drive row resolves its real catalog id to a bundled icon', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'googledrive',
+            category: 'documentation',
+            state: 'authorization_required',
+          ),
+        ],
+      );
+      await pumpTab(tester);
+
+      final row = find.byKey(const Key('connectors_entry_googledrive'));
+      expect(row, findsOneWidget);
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.byIcon(Icons.folder_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('G')),
+        findsNothing,
+      );
+    });
+
     testWidgets('renders one unified list with source badges and search', (
       tester,
     ) async {
@@ -1203,6 +1233,87 @@ void main() {
       expect(find.byKey(const Key('connectors_remove_linear')), findsOneWidget);
     });
 
+    testWidgets('large tool lists stay bounded while settings stays reachable above tools', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'linear',
+            category: 'project_management',
+            state: 'connected',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+            postConnect: 'Ask about an issue in your workspace.',
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      client.tools = List<McpRuntimeTool>.generate(
+        81,
+        (index) => McpRuntimeTool(
+          name: 'tool_$index',
+          description: 'Description for tool $index.',
+          inputSchema: const {},
+        ),
+      );
+      await pumpTab(tester);
+
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
+      await _pumpFrames(tester);
+
+      final settings = find.byKey(
+        const Key('connectors_detail_section_settings'),
+      );
+      final tools = find.byKey(const Key('connectors_detail_section_tools'));
+      final list = find.byKey(const Key('connectors_tools_list_linear'));
+      expect(settings, findsOneWidget);
+      expect(tools, findsOneWidget);
+      expect(list, findsOneWidget);
+
+      final screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final settingsRect = tester.getRect(settings);
+      final toolsRect = tester.getRect(tools);
+      expect(
+        settingsRect.bottom,
+        lessThanOrEqualTo(screenHeight),
+        reason: 'Settings is visible without scrolling past the tool list.',
+      );
+      expect(
+        settingsRect.top,
+        lessThan(toolsRect.top),
+        reason: 'Settings renders above Tools.',
+      );
+      expect(
+        tester.getSize(list).height,
+        lessThanOrEqualTo(ConnectorToolPanel.maxListHeight),
+      );
+
+      final toggle = find.byKey(
+        const Key('connectors_tool_toggle_lineartool_0'),
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pump();
+      await tester.tap(toggle);
+      await _pumpFrames(tester);
+      expect(client.savedConfigs.single['disabledTools'], ['tool_0']);
+
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: list, matching: find.byType(Scrollable)),
+      );
+      expect(scrollable.position.maxScrollExtent, greaterThan(0));
+      final search = find.byKey(const Key('connectors_tools_search_linear'));
+      final searchTop = tester.getRect(search).top;
+      await tester.drag(list, const Offset(0, -180));
+      await tester.pump();
+      expect(scrollable.position.pixels, greaterThan(0));
+      expect(
+        tester.getRect(search).top,
+        searchTop,
+        reason: 'The search field stays fixed while the tool list scrolls.',
+      );
+    });
+
     testWidgets('remove asks for confirmation and deletes the server', (
       tester,
     ) async {
@@ -1409,6 +1520,7 @@ class _StubMcpClient extends McpRuntimeClient {
     'effective': const {'scope': 'effective', 'document': {}, 'servers': []},
   });
 
+  List<McpRuntimeTool> tools = _tools;
   bool failCatalog = false;
   bool failInspection = false;
   int catalogCalls = 0;
@@ -1465,7 +1577,7 @@ class _StubMcpClient extends McpRuntimeClient {
     return McpServerInspection(
       name: serverName,
       success: true,
-      tools: _tools,
+      tools: tools,
       scope: scope,
     );
   }

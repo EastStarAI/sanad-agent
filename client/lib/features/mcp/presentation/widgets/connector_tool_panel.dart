@@ -55,6 +55,13 @@ class ConnectorToolPanel extends StatefulWidget {
   final VoidCallback onRetry;
   final void Function(String toolName, bool enabled) onToggleTool;
 
+  /// The bounded height of the separately scrollable tool list.
+  ///
+  /// A long server tool list never pushes the rest of the dialog away: the
+  /// search field, summary, and status lines stay above this viewport and the
+  /// rows scroll inside it.
+  static const double maxListHeight = 320;
+
   @override
   State<ConnectorToolPanel> createState() => _ConnectorToolPanelState();
 }
@@ -217,18 +224,33 @@ class _ConnectorToolPanelState extends State<ConnectorToolPanel> {
                 ),
               ),
             ),
-          for (final tool in filtered)
-            _ConnectorToolRow(
-              entryId: widget.entryId,
-              tool: tool,
-              enabled: _isToolEnabled(tool.name),
-              // A failed read leaves the last known state on screen but blocks
-              // writes: the panel cannot vouch for the server right now.
-              onChanged: widget.writesEnabled &&
-                      !widget.failed &&
-                      !widget.loading
-                  ? (value) => widget.onToggleTool(tool.name, value)
-                  : null,
+          if (filtered.isNotEmpty)
+            ConstrainedBox(
+              key: Key('connectors_tools_list_${widget.entryId}'),
+              constraints: const BoxConstraints(
+                maxHeight: ConnectorToolPanel.maxListHeight,
+              ),
+              child: ListView.builder(
+                shrinkWrap: true,
+                primary: false,
+                padding: EdgeInsets.zero,
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final tool = filtered[index];
+                  return _ConnectorToolRow(
+                    entryId: widget.entryId,
+                    tool: tool,
+                    enabled: _isToolEnabled(tool.name),
+                    // A failed read leaves the last known state on screen but
+                    // blocks writes: the panel cannot vouch for the server
+                    // right now.
+                    onChanged:
+                        widget.writesEnabled && !widget.failed && !widget.loading
+                        ? (value) => widget.onToggleTool(tool.name, value)
+                        : null,
+                  );
+                },
+              ),
             ),
         ],
       ),
