@@ -512,9 +512,10 @@ connector truth of its own:
   servers** opens the management screen with import with preview, export, and one-server Advanced
   JSON, still hiding catalog entry ids so one connector has exactly one writable row. The management
   screen returns whether it mutated anything, inspects servers only on expand or explicit Test
-  instead of probing every enabled server on open or scope change, and leaves the directory
-  untouched when it closes without a change; after a real change the directory re-reads the server
-  snapshot and re-inspects only the affected server. Editing a custom server opens the same typed
+  instead of probing every enabled server on open or scope change, re-inspects only the cards the
+  user has open after a reload, and leaves the directory untouched when it closes without a change;
+  after a real change the directory re-reads the server snapshot and re-inspects only the affected
+  server. Editing a custom server opens the same typed
   edit form from its detail dialog, and its removal requires confirmation. User-facing
   custom-server surfaces say **custom server**, not MCP.
 
