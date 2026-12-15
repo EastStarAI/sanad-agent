@@ -502,6 +502,24 @@ void main() {
         'invalid_registration',
       );
       expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u202Eevil'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u0085Next'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({'client_name': 'Name\u{E0041}evil'}),
+        ),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u200B'})),
+        'invalid_registration',
+      );
+      expect(
         _rejectionCode(dynamicAuthorized(<String, Object?>{})),
         'invalid_registration',
       );
