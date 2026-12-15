@@ -129,7 +129,7 @@ class McpServerFormFields extends StatelessWidget {
           description,
           AppLocalizations.of(context)!.mcpServerDescription,
           key: const Key('mcp_form_description_input'),
-          hint: 'e.g. MCP server for persistent memory storage',
+          hint: AppLocalizations.of(context)!.mcpServerDescriptionHint,
           prefixIcon: const Icon(Icons.description_outlined),
           maxLines: 2,
         ),
@@ -147,7 +147,7 @@ class McpServerFormFields extends StatelessWidget {
     ),
     const SizedBox(height: 4),
     Text(
-      'Configure how Sanad connects to this remote MCP server.',
+      AppLocalizations.of(context)!.mcpRemoteServerHint,
       style: Theme.of(context).textTheme.bodySmall,
     ),
     const SizedBox(height: 12),

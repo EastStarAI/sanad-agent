@@ -144,7 +144,7 @@ void main() {
     );
 
     expect(
-      find.text('This device is offline. Reconnect to manage MCP servers.'),
+      find.text('This device is offline. Reconnect to manage custom servers.'),
       findsOneWidget,
     );
     final addButton = find.byKey(const ValueKey('add-mcp-server'));

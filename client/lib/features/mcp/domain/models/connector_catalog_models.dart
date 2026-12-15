@@ -5,41 +5,6 @@
 /// can render it without a second read and without any redaction step.
 library;
 
-/// The user outcome a catalog category belongs to.
-///
-/// The directory is grouped by outcome, not by transport or vendor size, so
-/// this is the one place that turns the daemon's category vocabulary into the
-/// order a non-technical user browses.
-enum ConnectorOutcomeGroup {
-  mailCalendar('mail_calendar'),
-  filesAndDocs('files_and_docs'),
-  chat('chat'),
-  workTracking('work_tracking'),
-  code('code'),
-  data('data');
-
-  const ConnectorOutcomeGroup(this.id);
-
-  /// Stable, locale-independent identity used by keys and automation.
-  final String id;
-
-  /// The outcome group a catalog category contributes to.
-  ///
-  /// Observability belongs to `code` because it answers questions about a
-  /// running system, and a category this build does not know is filed under
-  /// `data` instead of disappearing: a newer catalog entry must stay reachable
-  /// in an older Client.
-  static ConnectorOutcomeGroup fromCategory(String? category) =>
-      switch (category?.trim().toLowerCase()) {
-        'mail_calendar' => ConnectorOutcomeGroup.mailCalendar,
-        'documentation' => ConnectorOutcomeGroup.filesAndDocs,
-        'chat' => ConnectorOutcomeGroup.chat,
-        'project_management' => ConnectorOutcomeGroup.workTracking,
-        'developer_tools' || 'observability' => ConnectorOutcomeGroup.code,
-        _ => ConnectorOutcomeGroup.data,
-      };
-}
-
 /// The connection state of one catalog entry on this Agent.
 enum ConnectorConnectionState {
   /// No connector configuration uses this entry's name.
@@ -227,7 +192,7 @@ class ConnectorCatalogEntrySummary {
   final String name;
   final String description;
 
-  /// The daemon category token, projected into [outcomeGroup].
+  /// The daemon category token; entry metadata, not a UI grouping heading.
   final String category;
   final ConnectorConnectionState connectionState;
   final ConnectorAuthorizationKind authorization;
@@ -277,9 +242,6 @@ class ConnectorCatalogEntrySummary {
   /// falls through to the entry's first letter.
   final String? declaredIcon;
 
-  ConnectorOutcomeGroup get outcomeGroup =>
-      ConnectorOutcomeGroup.fromCategory(category);
-
   bool get needsClientId => authorization.needsUserSuppliedClient;
 
   /// Whether connecting must also collect a client secret.
@@ -301,15 +263,6 @@ class ConnectorCatalogEntrySummary {
       grantedScopes.isNotEmpty
       ? (values: grantedScopes, granted: true)
       : (values: scopes, granted: false);
-
-  /// Whether [query] selects this entry by name, id, or description.
-  bool matchesQuery(String query) {
-    final needle = query.trim().toLowerCase();
-    if (needle.isEmpty) return true;
-    return name.toLowerCase().contains(needle) ||
-        id.toLowerCase().contains(needle) ||
-        description.toLowerCase().contains(needle);
-  }
 
   factory ConnectorCatalogEntrySummary.fromJson(Map<String, dynamic> json) {
     final transport = json['transport'];
@@ -379,15 +332,6 @@ class ConnectorCatalogSnapshot {
 
   ConnectorCatalogEntrySummary? entryById(String id) =>
       entries.where((entry) => entry.id == id).firstOrNull;
-
-  /// The entries grouped by outcome, in the directory's fixed order.
-  Map<ConnectorOutcomeGroup, List<ConnectorCatalogEntrySummary>> grouped() {
-    final groups = <ConnectorOutcomeGroup, List<ConnectorCatalogEntrySummary>>{};
-    for (final entry in entries) {
-      groups.putIfAbsent(entry.outcomeGroup, () => []).add(entry);
-    }
-    return groups;
-  }
 
   factory ConnectorCatalogSnapshot.fromJson(Map<String, dynamic> json) =>
       ConnectorCatalogSnapshot(

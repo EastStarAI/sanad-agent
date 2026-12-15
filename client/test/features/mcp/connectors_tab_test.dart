@@ -99,52 +99,53 @@ void main() {
   }
 
   group('directory', () {
-    testWidgets('groups entries by outcome, keeps connection state, and searches', (
+    testWidgets('renders one unified list with source badges and search', (
       tester,
     ) async {
       client.catalog = _catalog(
         entries: [
           _entry(id: 'gmail', category: 'mail_calendar', state: 'not_connected'),
           _entry(id: 'deepwiki', category: 'documentation'),
-          _entry(id: 'slack', category: 'chat', state: 'not_connected'),
           _entry(id: 'linear', category: 'project_management'),
-          _entry(id: 'github', category: 'developer_tools', state: 'disabled'),
-          _entry(id: 'postgres', category: 'data', state: 'not_connected'),
         ],
+      );
+      client.serverSnapshot = _serverSnapshot(
+        serverName: 'linear',
+        extraServerName: 'my-own-server',
       );
 
       await pumpTab(tester);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
-      // Every outcome group the plan names renders, in its fixed order, and no
-      // group is invented for a category the daemon does not send.
-      for (final key in [
-        'connectors_group_mail_calendar',
-        'connectors_group_files_and_docs',
-        'connectors_group_chat',
-        'connectors_group_work_tracking',
-        'connectors_group_code',
-        'connectors_group_data',
-      ]) {
-        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      for (final id in ['gmail', 'deepwiki', 'linear', 'my-own-server']) {
+        expect(find.byKey(Key('connectors_entry_$id')), findsOneWidget, reason: id);
       }
-      final groupTops = [
-        tester.getTopLeft(find.byKey(const Key('connectors_group_mail_calendar'))).dy,
-        tester.getTopLeft(find.byKey(const Key('connectors_group_files_and_docs'))).dy,
-        tester.getTopLeft(find.byKey(const Key('connectors_group_chat'))).dy,
-        tester.getTopLeft(find.byKey(const Key('connectors_group_work_tracking'))).dy,
-        tester.getTopLeft(find.byKey(const Key('connectors_group_code'))).dy,
-        tester.getTopLeft(find.byKey(const Key('connectors_group_data'))).dy,
-      ];
-      for (var index = 1; index < groupTops.length; index++) {
-        expect(
-          groupTops[index],
-          greaterThan(groupTops[index - 1]),
-          reason: 'each outcome group renders below the previous one',
-        );
-      }
+      expect(find.byKey(const Key('connectors_list')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_state_filter_btn')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_add_custom_server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_manage_custom_servers')), findsOneWidget);
 
-      // Connection state is on the card, not implied by an action.
+      // Source badges distinguish catalog connectors from custom servers.
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_source_badge_linear')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsSourceCatalog,
+      );
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_source_badge_my-own-server')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsSourceCustom,
+      );
+
+      // Connection state is on the row, not implied by an action.
       expect(
         tester
             .widget<Text>(find.descendant(
@@ -154,22 +155,18 @@ void main() {
             .data,
         l10n.connectorsStateConnected,
       );
-      expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_github')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateDisabled,
-      );
 
       await tester.enterText(find.byKey(const Key('connectors_search')), 'wiki');
       await _pumpFrames(tester);
 
       expect(find.byKey(const Key('connectors_entry_deepwiki')), findsOneWidget);
       expect(find.byKey(const Key('connectors_entry_linear')), findsNothing);
-      expect(find.byKey(const Key('connectors_group_work_tracking')), findsNothing);
+
+      // Search also matches the configured remote URL.
+      await tester.enterText(find.byKey(const Key('connectors_search')), 'linear.test');
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_deepwiki')), findsNothing);
 
       await tester.enterText(find.byKey(const Key('connectors_search')), 'nothing-here');
       await _pumpFrames(tester);
@@ -177,6 +174,84 @@ void main() {
         find.text(l10n.connectorsSearchEmpty('nothing-here')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('an empty state filter names the active filter', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'linear', category: 'project_management'),
+        ],
+      );
+      await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await tester.tap(
+        find.byKey(const Key('connectors_filter_needs_attention')),
+      );
+      await _pumpFrames(tester);
+
+      expect(
+        find.text(l10n.connectorsFilterEmpty(l10n.connectorsFilterNeedsAttention)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('filters by state and orders needs-attention entries first', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'gmail', category: 'mail_calendar', state: 'not_connected'),
+          _entry(id: 'linear', category: 'project_management'),
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+          ),
+          _entry(id: 'github', category: 'developer_tools', state: 'disabled'),
+        ],
+      );
+      await pumpTab(tester);
+
+      List<double> tops(List<String> ids) => [
+        for (final id in ids)
+          tester.getTopLeft(find.byKey(Key('connectors_entry_$id'))).dy,
+      ];
+
+      // Needs attention first, then connected, then not connected; disabled
+      // folds into Not connected and keeps its catalog order.
+      final allTops = tops(['slack', 'linear', 'gmail', 'github']);
+      for (var index = 1; index < allTops.length; index++) {
+        expect(allTops[index], greaterThan(allTops[index - 1]));
+      }
+
+      await tester.tap(find.byKey(const Key('connectors_filter_connected')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_slack')), findsNothing);
+      expect(find.byKey(const Key('connectors_entry_gmail')), findsNothing);
+      expect(find.byKey(const Key('connectors_entry_github')), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('connectors_filter_needs_attention')),
+      );
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_slack')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('connectors_filter_not_connected')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_gmail')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_github')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsNothing);
+      expect(find.byKey(const Key('connectors_entry_slack')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('connectors_filter_all')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_slack')), findsOneWidget);
     });
 
     testWidgets('a failed catalog read is bounded and retryable', (tester) async {
@@ -201,14 +276,55 @@ void main() {
       // `WindowManagerService.minimumWindowSize` is 450 logical pixels, so this
       // is the narrowest window the product can present.
       await pumpTab(tester, size: const Size(450, 900));
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
 
-      // A narrow window renders the same card and tool rows instead of
+      // A narrow window renders the same row and detail tool rows instead of
       // overflowing: compact is a layout, not a different directory.
       expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsOneWidget);
       expect(
         find.byKey(const Key('connectors_tool_toggle_linearcreate_issue')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a compact width renders rows and detail without overflow', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+          _entry(
+            id: 'gmail',
+            category: 'mail_calendar',
+            state: 'not_connected',
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(
+        serverName: 'slack',
+        extraServerName: 'my-own-server',
+      );
+      await pumpTab(tester, size: const Size(320, 900));
+
+      // A row with an inline switch, Reconnect action, and overflow menu still
+      // fits a compact width without a layout exception.
+      expect(find.byKey(const Key('connectors_enabled_slack')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_connect_slack')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_overflow_slack')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('connectors_entry_slack')));
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('connectors_detail_dialog_slack')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -229,6 +345,123 @@ void main() {
       expect(find.text(l10n.connectorsOffline), findsOneWidget);
       expect(client.catalogCalls, 0);
       expect(client.listServersCalls, 0);
+    });
+  });
+
+  group('rows', () {
+    testWidgets('shows the tools summary, inline enable switch, and overflow', (
+      tester,
+    ) async {
+      client.serverSnapshot = _serverSnapshot(
+        serverName: 'linear',
+        disabledTools: ['create_issue'],
+      );
+      await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_state_linear')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsStateConnected,
+      );
+      // Two tools reported; create_issue is disabled in the configuration.
+      expect(find.text(l10n.connectorsToolsSummary(2, 1)), findsOneWidget);
+
+      final description = tester.widget<Text>(
+        find.text('Search, read, and update issues.'),
+      );
+      expect(description.maxLines, 1);
+      expect(description.overflow, TextOverflow.ellipsis);
+
+      final enableSwitch = find.byKey(const Key('connectors_enabled_linear'));
+      expect(tester.widget<Switch>(enableSwitch).value, isTrue);
+      expect(tester.widget<Switch>(enableSwitch).onChanged, isNotNull);
+      // Row controls are siblings of the tappable content, not nested inside
+      // its InkWell.
+      expect(
+        find.ancestor(
+          of: enableSwitch,
+          matching: find.byKey(const Key('connectors_entry_linear')),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('connectors_connect_linear')), findsNothing);
+      expect(find.byKey(const Key('connectors_overflow_linear')), findsOneWidget);
+
+      await tester.tap(enableSwitch);
+      await _pumpFrames(tester);
+
+      expect(client.savedConfigs.last['name'], 'linear');
+      expect(client.savedConfigs.last['disabled'], isTrue);
+      expect(tester.widget<Switch>(enableSwitch).value, isFalse);
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsNothing);
+    });
+
+    testWidgets('primary action follows the connection state', (tester) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'deepwiki', category: 'documentation', state: 'not_connected'),
+          _entry(id: 'linear', category: 'project_management'),
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      final deepwikiButton = find.byKey(const Key('connectors_connect_deepwiki'));
+      expect(deepwikiButton, findsOneWidget);
+      expect(
+        find.descendant(of: deepwikiButton, matching: find.text(l10n.connectorsConnect)),
+        findsOneWidget,
+      );
+
+      final slackButton = find.byKey(const Key('connectors_connect_slack'));
+      expect(slackButton, findsOneWidget);
+      expect(
+        find.descendant(of: slackButton, matching: find.text(l10n.connectorsReconnect)),
+        findsOneWidget,
+      );
+
+      expect(find.byKey(const Key('connectors_connect_linear')), findsNothing);
+    });
+
+    testWidgets('overflow menu offers show tools, sign out, and remove', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'linear',
+            category: 'project_management',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      await pumpTab(tester);
+
+      await tester.tap(find.byKey(const Key('connectors_overflow_linear')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_menu_show_tools_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_menu_sign_out_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_menu_remove_linear')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('connectors_menu_show_tools_linear')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_tools_linear')), findsOneWidget);
     });
   });
 
@@ -727,7 +960,7 @@ void main() {
       client.serverSnapshot = _serverSnapshot(serverName: 'linear');
       await pumpTab(tester);
 
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
 
       expect(find.text('Read wiki structure'), findsOneWidget);
@@ -770,7 +1003,7 @@ void main() {
       client.serverSnapshot = _serverSnapshot(serverName: 'linear');
       await pumpTab(tester);
 
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
 
       final createSwitch = find.byKey(
@@ -792,14 +1025,17 @@ void main() {
       client.serverSnapshot = _serverSnapshot(serverName: 'linear');
       await pumpTab(tester);
 
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
       expect(find.text('Create issue'), findsOneWidget);
 
-      client.failInspection = true;
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      // Close the detail, make the server unreachable, and open it again.
+      await tester.tap(find.byKey(const Key('connectors_detail_close')));
       await _pumpFrames(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsNothing);
+
+      client.failInspection = true;
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
 
       expect(find.byKey(const Key('connectors_tools_retry_linear')), findsOneWidget);
@@ -821,8 +1057,141 @@ void main() {
     });
   });
 
+  group('detail sheet', () {
+    testWidgets('shows overview, authorization, tools, and settings sections', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'linear',
+            category: 'project_management',
+            description: 'Search, read, and update issues.',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+            scopes: const ['read', 'write'],
+            grantedScopes: const ['read'],
+            setupNote: 'Create an OAuth app with the provider.',
+            redirect: const {
+              'host': '127.0.0.1',
+              'port': 27418,
+              'uri': 'http://127.0.0.1:27418/callback',
+            },
+            postConnect: 'Ask about an issue in your workspace.',
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsOneWidget);
+      for (final section in [
+        'connectors_detail_section_overview',
+        'connectors_detail_section_authorization',
+        'connectors_detail_section_tools',
+        'connectors_detail_section_settings',
+      ]) {
+        expect(find.byKey(Key(section)), findsOneWidget, reason: section);
+      }
+
+      // Overview: name, description, source, and state.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('connectors_detail_dialog_linear')),
+          matching: find.text('Linear'),
+        ),
+        findsWidgets,
+      );
+      expect(find.text('Search, read, and update issues.'), findsWidgets);
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_detail_source_linear')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsSourceCatalog,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('connectors_detail_state_linear')),
+          matching: find.text(l10n.connectorsStateConnected),
+        ),
+        findsOneWidget,
+      );
+
+      // Authorization: granted scopes, setup note, redirect, and actions.
+      expect(find.text(l10n.connectorsScopesGranted), findsOneWidget);
+      expect(find.text('read'), findsOneWidget);
+      expect(find.text('write'), findsNothing);
+      expect(find.text('Create an OAuth app with the provider.'), findsOneWidget);
+      expect(find.byKey(const Key('connectors_redirect_linear')), findsOneWidget);
+      expect(find.text('http://127.0.0.1:27418/callback'), findsOneWidget);
+      expect(find.byKey(const Key('connectors_reauthorize_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_revoke_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_post_connect_linear')), findsOneWidget);
+
+      // Tools: search, summary, and per-tool switch with access hints.
+      expect(find.byKey(const Key('connectors_tools_search_linear')), findsOneWidget);
+      expect(
+        find.text(l10n.connectorsToolsSummary(2, 2)),
+        findsWidgets,
+      );
+      expect(
+        find.byKey(const Key('connectors_tool_toggle_linearcreate_issue')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.connectorsToolRead), findsOneWidget);
+      expect(find.text(l10n.connectorsToolWrite), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('connectors_tools_search_linear')),
+        'create',
+      );
+      await _pumpFrames(tester);
+      expect(find.text('Create issue'), findsOneWidget);
+      expect(find.text('Read wiki structure'), findsNothing);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('connectors_tools_summary_linear')))
+            .data,
+        l10n.connectorsToolsSummary(1, 1),
+      );
+
+      // Settings: enable switch, sign out, and remove.
+      expect(find.byKey(const Key('connectors_detail_enabled_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_detail_sign_out_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_remove_linear')), findsOneWidget);
+    });
+
+    testWidgets('remove asks for confirmation and deletes the server', (
+      tester,
+    ) async {
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      await pumpTab(tester);
+
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('connectors_remove_linear')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_remove_confirm')), findsOneWidget);
+      expect(client.deletedServers, isEmpty);
+
+      await tester.tap(find.byKey(const Key('connectors_remove_confirm')));
+      await _pumpFrames(tester);
+
+      expect(client.deletedServers, ['linear']);
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
   group('custom servers', () {
-    testWidgets('the manual flows live in the secondary section and catalog entries stay out of it', (
+    testWidgets('share the unified list with source badges and detail', (
       tester,
     ) async {
       client.serverSnapshot = _serverSnapshot(
@@ -830,18 +1199,33 @@ void main() {
         extraServerName: 'my-own-server',
       );
       await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
-      // The directory is the first surface, so a catalog connector has exactly
-      // one card and one set of switches.
-      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
-      expect(find.byKey(const Key('add-mcp-server')), findsNothing);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_my-own-server')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.descendant(
+              of: find.byKey(const Key('connectors_source_badge_my-own-server')),
+              matching: find.byType(Text),
+            ))
+            .data,
+        l10n.connectorsSourceCustom,
+      );
+      expect(find.byKey(const Key('connectors_add_custom_server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_manage_custom_servers')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('connectors_section_custom')));
+      await tester.tap(find.byKey(const Key('connectors_entry_my-own-server')));
       await _pumpFrames(tester);
 
-      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
-      expect(find.text('my-own-server'), findsOneWidget);
-      expect(find.text('linear'), findsNothing);
+      expect(
+        find.byKey(const Key('connectors_detail_dialog_my-own-server')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.connectorsCustomServerAuthNote), findsOneWidget);
+      expect(find.byKey(const Key('connectors_detail_edit_my-own-server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_remove_my-own-server')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_tools_my-own-server')), findsOneWidget);
     });
   });
 }
@@ -861,18 +1245,31 @@ Map<String, dynamic> _entry({
   String state = 'connected',
   Map<String, dynamic>? authorization,
   Map<String, dynamic>? toolSelection,
+  String? description,
+  List<String> scopes = const <String>[],
+  List<String> grantedScopes = const <String>[],
+  String? setupNote,
+  Map<String, dynamic>? redirect,
+  String? postConnect,
 }) => {
   'id': id,
   'name': id[0].toUpperCase() + id.substring(1),
-  'description': 'Connector $id.',
+  'description': description ?? 'Connector $id.',
   'category': category,
   'transport': {'kind': 'streamable_http', 'url': 'https://$id.test/mcp'},
-  'authorization': authorization ?? const {'kind': 'none'},
+  'authorization': <String, dynamic>{
+    if (authorization != null) ...authorization else 'kind': 'none',
+    if (setupNote != null) 'setup_note': setupNote,
+    if (redirect != null) 'redirect': redirect,
+  },
   'connection_state': state,
   'connector_name': id,
   'tool_selection': toolSelection ?? const <String, dynamic>{},
   'tool_selection_source': 'all',
   'source': 'https://$id.test/docs',
+  if (scopes.isNotEmpty) 'scopes': scopes,
+  if (grantedScopes.isNotEmpty) 'granted_scopes': grantedScopes,
+  if (postConnect != null) 'post_connect': postConnect,
 };
 
 ConnectorCatalogSnapshot _catalog({
@@ -887,6 +1284,7 @@ McpRuntimeSnapshot _serverSnapshot({
   required String serverName,
   String? extraServerName,
   List<String> disabledTools = const <String>[],
+  bool enabled = true,
 }) {
   Map<String, dynamic> server(String name) => {
     'name': name,
@@ -896,6 +1294,7 @@ McpRuntimeSnapshot _serverSnapshot({
       'url': 'https://$name.test/mcp',
       'transport': 'streamableHttp',
       'authType': 'none',
+      if (!enabled) 'disabled': true,
       if (disabledTools.isNotEmpty) 'disabledTools': disabledTools,
     },
   };
@@ -917,6 +1316,12 @@ McpRuntimeSnapshot _serverSnapshot({
     },
   });
 }
+
+McpRuntimeSnapshot _emptySnapshot() => McpRuntimeSnapshot.fromJson({
+  'global': const {'scope': 'global', 'document': {'mcpServers': {}}, 'servers': []},
+  'workspace': const {'scope': 'workspace', 'document': {'mcpServers': {}}, 'servers': []},
+  'effective': const {'scope': 'effective', 'document': {'mcpServers': {}}, 'servers': []},
+});
 
 const List<McpRuntimeTool> _tools = [
   McpRuntimeTool(
@@ -1094,6 +1499,7 @@ class _StubMcpClient extends McpRuntimeClient {
     serverSnapshot = _serverSnapshot(
       serverName: config.name,
       disabledTools: config.disabledTools,
+      enabled: config.enabled,
     );
     return serverSnapshot;
   }
@@ -1106,6 +1512,7 @@ class _StubMcpClient extends McpRuntimeClient {
     String? workspaceId,
   }) async {
     deletedServers.add(serverName);
+    serverSnapshot = _emptySnapshot();
     return serverSnapshot;
   }
 }

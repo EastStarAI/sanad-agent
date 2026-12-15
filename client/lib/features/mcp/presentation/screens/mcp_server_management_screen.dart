@@ -614,7 +614,9 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        title: const Text('MCP'),
+        title: Text(
+          AppLocalizations.of(context)!.connectorsSectionCustom,
+        ),
         actions: [
           IconButton(
             onPressed: _deviceOnline && !_mutating ? _openAddServer : null,

@@ -279,14 +279,16 @@
       }
     }
   },
-  "mcpAddServer": "Add MCP server",
-  "mcpEditServer": "Edit MCP server",
+  "mcpAddServer": "Add custom server",
+  "mcpEditServer": "Edit custom server",
   "mcpAddToList": "Add server",
   "mcpServerName": "Name",
   "mcpServerDescription": "Description (optional)",
   "mcpServerDetails": "Server Details",
   "mcpServerIdentity": "Server identity and metadata.",
-  "mcpServerIdentityHint": "Enter basic details for this MCP server.",
+  "mcpServerIdentityHint": "Enter basic details for this custom server.",
+  "mcpServerDescriptionHint": "e.g. Persistent memory for your notes",
+  "mcpRemoteServerHint": "Configure how Sanad connects to this remote server.",
   "mcpTransport": "Transport",
   "mcpRemoteServer": "Remote server",
   "mcpLocalCommand": "Local command",
@@ -313,7 +315,7 @@
   "mcpTestSuccessNote": "Test the server successfully before saving.",
   "mcpRiskNote": "Only enable tools and servers you trust.",
   "mcpRiskAck": "I understand this server can access data and perform actions.",
-  "mcpRiskAckSave": "Acknowledge the MCP server risks before saving.",
+  "mcpRiskAckSave": "Acknowledge the custom server risks before saving.",
   "mcpCredentials": "Credentials",
   "mcpAuthentication": "Authentication",
   "mcpBearerToken": "Bearer token",
@@ -326,7 +328,7 @@
   "mcpConfiguredEnterReplacement": "Configured — enter replacement",
   "mcpImportConfig": "Import configuration",
   "mcpPaste": "Paste",
-  "mcpPasteHint": "Paste an MCP server object or mcpServers document. Nothing is saved until review.",
+  "mcpPasteHint": "Paste a custom server object or mcpServers document. Nothing is saved until review.",
   "mcpDraftToReview": "Draft to review",
   "mcpPreview": "Preview",
   "mcpUseDraft": "Use draft",
@@ -344,7 +346,7 @@
   "mcpSecretValue": "Secret value",
   "mcpEnterTokenString": "Enter token string",
   "mcpSelectCredentials": "Select and configure credentials for this server.",
-  "mcpAddServerTitle": "Add MCP Server",
+  "mcpAddServerTitle": "Add custom server",
   "mcpDeleteServer": "Delete Server",
   "mcpDeleteConfirm": "Delete `{name}` from this source?",
   "mcpConnectToDiscover": "Connect to discover tools.",
@@ -356,11 +358,11 @@
   "mcpExportJson": "Export JSON",
   "mcpPreviewChanges": "Preview changes",
   "mcpAutoDetect": "Auto-detect",
-  "mcpNoServers": "No MCP servers found for this source and filter.",
-  "mcpSelectDeviceFirst": "Select a device before managing MCP servers.",
-  "mcpSelectWorkspaceFirst": "Select a workspace to manage local MCP servers.",
+  "mcpNoServers": "No custom servers found for this source and filter.",
+  "mcpSelectDeviceFirst": "Select a device before managing custom servers.",
+  "mcpSelectWorkspaceFirst": "Select a workspace to manage local custom servers.",
   "mcpServerDisabled": "Server is disabled.",
-  "mcpDeviceOffline": "This device is offline. Reconnect to manage MCP servers.",
+  "mcpDeviceOffline": "This device is offline. Reconnect to manage custom servers.",
   "mcpEnabled": "Enabled",
   "mcpDisabled": "Disabled",
   "mcpEnable": "Enable",
@@ -388,7 +390,6 @@
       }
     }
   },
-  "connectorsSectionDirectory": "Directory",
   "connectorsSectionCustom": "Custom servers",
   "connectorsSearchHint": "Search connectors",
   "connectorsClearSearch": "Clear search",
@@ -403,20 +404,63 @@
   },
   "connectorsDirectoryFailed": "Connectors could not be loaded.",
   "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
-  "connectorsGroupMailCalendar": "Mail and calendar",
-  "connectorsGroupFilesDocs": "Files and docs",
-  "connectorsGroupChat": "Chat",
-  "connectorsGroupWorkTracking": "Work tracking",
-  "connectorsGroupCode": "Code",
-  "connectorsGroupData": "Data",
   "connectorsStateNotConnected": "Not connected",
   "connectorsStateConnected": "Connected",
   "connectorsStateDisabled": "Disabled",
   "connectorsStateAuthorizationRequired": "Sign-in incomplete",
+  "connectorsSourceCatalog": "Catalog",
+  "connectorsSourceCustom": "Custom",
+  "connectorsFilterAll": "All",
+  "connectorsFilterNeedsAttention": "Needs attention",
+  "connectorsFilterEmpty": "No connectors match the “{filter}” filter.",
+  "@connectorsFilterEmpty": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsAddCustomServer": "Add custom server",
+  "connectorsManageServers": "Manage custom servers",
+  "connectorsReconnect": "Reconnect",
+  "connectorsMoreActions": "More actions",
+  "connectorsSignOut": "Sign out",
+  "connectorsSignOutHint": "Signing out keeps this server's configuration.",
+  "connectorsRemoveServer": "Remove server",
+  "connectorsEditServer": "Edit server",
+  "connectorsToolsSummary": "{total, plural, =1{1 tool} other{{total} tools}} · {enabled, plural, =1{1 enabled} other{{enabled} enabled}}",
+  "@connectorsToolsSummary": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "enabled": {
+        "type": "int"
+      }
+    }
+  },
+  "connectorsToolsSearchHint": "Search tools",
+  "connectorsToolsNoMatch": "No tool matches “{query}”.",
+  "@connectorsToolsNoMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsSignInRequired": "Sign in to see this connector's tools.",
+  "connectorsToolsConnectFirst": "Connect this connector to see its tools.",
+  "connectorsSettingsUnavailable": "Connect this connector to change its settings.",
+  "connectorsDetailOverview": "Overview",
+  "connectorsDetailAuthorization": "Authorization",
+  "connectorsDetailTools": "Tools",
+  "connectorsDetailSettings": "Settings",
+  "connectorsNoAuthRequired": "This connector does not require sign-in.",
+  "connectorsAuthorizationNeeded": "Connect to sign in and authorize this connector.",
+  "connectorsCustomServerAuthNote": "This custom server uses the connection settings saved in its server form.",
   "connectorsConnect": "Connect",
   "connectorsConnecting": "Connecting…",
   "connectorsShowTools": "Show tools",
-  "connectorsHideTools": "Hide tools",
   "connectorsAuthorizing": "Finish signing in in your browser. Sanad returns here automatically.",
   "connectorsCancelAuthorization": "Cancel sign-in",
   "connectorsAuthUrlTitle": "Finish signing in with this address",
@@ -497,7 +541,6 @@
       }
     }
   },
-  "connectorsCustomSectionHint": "Catalog connectors are managed in the directory. Servers you add yourself are managed here.",
   "timeNow": "now",
   "secondsShort": "{n}s",
   "@secondsShort": {
@@ -1643,7 +1686,6 @@
   "connectorsRedirectTitle": "Register this exact redirect address",
   "connectorsRedirectSameMachine": "The browser must run on the same computer as the agent.",
   "connectorsReauthorize": "Sign in again",
-  "connectorsRevoke": "Remove sign-in",
   "connectorsRevoked": "Removed the sign-in for {name}.",
   "@connectorsRevoked": {
     "placeholders": {
