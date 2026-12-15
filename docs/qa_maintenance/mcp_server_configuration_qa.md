@@ -117,9 +117,11 @@ A re-live of the Jira round must verify:
   through `write:all:twg`, including `read:jira-work` and `write:jira-work`), not `*:agent-interface`.
 - Consent completes through DCR as `Sanad Agent` with the classic Jira/Confluence/Compass
   permissions, and the token exchange succeeds.
-- The persisted connector record and grant display carry the classic resource scopes (from the token
-  response `scope`, or from the flow's `requested_scopes` fallback when the provider reports none);
-  the Client scope chips still render from daemon data with no client change.
+- The flow snapshot reports the derived list as `requested_scopes`, and the persisted connector
+  record (`oauth.grantedScopes`) plus the Client "Permissions granted" chips carry the classic
+  resource scopes the token response returns in `scope`; when a provider reports no `scope`, the
+  existing display fallback is the catalog-declared `scopes` (Atlassian pins none), which stays
+  labelled as requested. The Client chips still render from daemon data with no client change.
 - `mcp__atlassian__search`, `mcp__atlassian__searchJiraIssuesUsingJql`, and
   `mcp__atlassian__getVisibleJiraProjects` return real Jira data (the existing `KAN-1` issue) instead
   of the 401 scope mismatch.
