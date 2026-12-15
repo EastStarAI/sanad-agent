@@ -7,9 +7,11 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import 'mcp_oauth_client_auth.dart';
 import 'mcp_oauth_failure.dart';
 import 'mcp_server_config.dart';
 
+export 'mcp_oauth_client_auth.dart';
 export 'mcp_oauth_failure.dart';
 
 enum McpOAuthStatus {
@@ -30,6 +32,7 @@ class McpOAuthGrant {
     this.clientSecret,
     required this.authorizationUrl,
     required this.tokenUrl,
+    this.authMethod = McpOAuthTokenEndpointAuthMethod.none,
     this.resourceIndicatorsSupported = false,
     this.scopes = const <String>[],
   });
@@ -41,6 +44,13 @@ class McpOAuthGrant {
   final String? clientSecret;
   final String authorizationUrl;
   final String tokenUrl;
+
+  /// How this client authenticates to the token endpoint.
+  ///
+  /// Non-secret flow metadata: the chosen registration method (or the default
+  /// for a configured or supplied client) lets the token exchange and every
+  /// later refresh repeat the same authentication.
+  final McpOAuthTokenEndpointAuthMethod authMethod;
 
   /// Whether this flow sent RFC 8707 resource indicators.
   ///
@@ -97,6 +107,8 @@ class McpOAuthService {
     McpOAuthRedirect? redirect,
     bool resourceIndicator = false,
     bool offlineAccess = false,
+    String? registrationClientName,
+    McpOAuthTokenEndpointAuthMethod? registrationTokenEndpointAuthMethod,
   }) async {
     if (config.authType != McpAuthType.oauth) {
       throw const FormatException('OAuth flow requires OAuth authentication.');
@@ -137,17 +149,28 @@ class McpOAuthService {
       );
       String? resolvedClientId;
       String? resolvedSecret;
+      late McpOAuthTokenEndpointAuthMethod authMethod;
       switch (path) {
         case McpOAuthClientPath.configured:
           resolvedClientId = config.oauthClientId!.trim();
           resolvedSecret = suppliedClientSecret;
+          authMethod =
+              config.oauthTokenEndpointAuthMethod ??
+              McpOAuthClientAuth.defaultMethod(resolvedSecret);
         case McpOAuthClientPath.userSupplied:
           resolvedClientId = suppliedClientId;
           resolvedSecret = suppliedClientSecret;
+          authMethod = McpOAuthClientAuth.defaultMethod(resolvedSecret);
         case McpOAuthClientPath.dynamicRegistration:
-          final registered = await _registerOrFail(metadata, redirectUri);
+          final registered = await _registerOrFail(
+            metadata,
+            redirectUri,
+            clientName: registrationClientName,
+            authMethodOverride: registrationTokenEndpointAuthMethod,
+          );
           resolvedClientId = registered.clientId;
           resolvedSecret = registered.clientSecret;
+          authMethod = registered.authMethod;
       }
       if (resolvedClientId == null || resolvedClientId.trim().isEmpty) {
         throw const McpOAuthException(
@@ -190,6 +213,7 @@ class McpOAuthService {
         state: state,
         clientId: resolvedClientId,
         clientSecret: resolvedSecret,
+        authMethod: authMethod,
         clientPath: path,
         resourceIndicatorsSupported: sendResource,
         requestedScopes: requestedScopes,
@@ -254,15 +278,22 @@ class McpOAuthService {
     if (!_isHttpUri(tokenEndpoint) || clientId?.trim().isEmpty != false) {
       throw const FormatException('OAuth refresh metadata is incomplete.');
     }
+    final authMethod =
+        config.oauthTokenEndpointAuthMethod ??
+        McpOAuthClientAuth.defaultMethod(clientSecret);
+    final auth = McpOAuthClientAuth.tokenRequestFields(
+      method: authMethod,
+      clientId: clientId!,
+      clientSecret: clientSecret,
+    );
     final response = await _client
         .post(
           tokenEndpoint!,
-          headers: const {'content-type': 'application/x-www-form-urlencoded'},
+          headers: auth.headers,
           body: {
+            ...auth.body,
             'grant_type': 'refresh_token',
             'refresh_token': refreshToken,
-            'client_id': clientId!,
-            'client_secret': ?clientSecret,
             // The stored decision from the flow that obtained this grant: a
             // provider that never accepted the indicator keeps not seeing it.
             if (config.oauthResourceIndicatorsSupported)
@@ -296,6 +327,7 @@ class McpOAuthService {
       clientSecret: clientSecret,
       authorizationUrl: config.oauthAuthUrl ?? '',
       tokenUrl: tokenEndpoint.toString(),
+      authMethod: authMethod,
       resourceIndicatorsSupported: config.oauthResourceIndicatorsSupported,
       scopes: _scopes(
         json['scope']?.toString().split(' ') ?? const <String>[],
@@ -377,17 +409,21 @@ class McpOAuthService {
   }
 
   Future<McpOAuthGrant> _exchange(_McpOAuthFlow flow, String code) async {
+    final auth = McpOAuthClientAuth.tokenRequestFields(
+      method: flow.authMethod,
+      clientId: flow.clientId,
+      clientSecret: flow.clientSecret,
+    );
     final response = await _client
         .post(
           flow.tokenEndpoint,
-          headers: const {'content-type': 'application/x-www-form-urlencoded'},
+          headers: auth.headers,
           body: {
+            ...auth.body,
             'grant_type': 'authorization_code',
             'code': code,
             'redirect_uri': flow.redirectUri.toString(),
-            'client_id': flow.clientId,
             'code_verifier': flow.verifier,
-            if (flow.clientSecret != null) 'client_secret': flow.clientSecret!,
             // Only a flow that decided to send the indicator repeats it here:
             // a provider that never saw it in the authorization request must
             // not receive an unknown parameter in the token exchange.
@@ -410,6 +446,7 @@ class McpOAuthService {
       expiresIn: _int(json['expires_in']),
       clientId: flow.clientId,
       clientSecret: flow.clientSecret,
+      authMethod: flow.authMethod,
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
       resourceIndicatorsSupported: flow.resourceIndicatorsSupported,
@@ -459,12 +496,19 @@ class McpOAuthService {
   }
 
   /// Dynamic registration, mapped to one typed failure.
-  Future<({String clientId, String? clientSecret})> _registerOrFail(
+  Future<McpOAuthRegistration> _registerOrFail(
     _OAuthMetadata metadata,
-    Uri redirectUri,
-  ) async {
+    Uri redirectUri, {
+    String? clientName,
+    McpOAuthTokenEndpointAuthMethod? authMethodOverride,
+  }) async {
     try {
-      return await _register(metadata, redirectUri);
+      return await _register(
+        metadata,
+        redirectUri,
+        clientName: clientName,
+        authMethodOverride: authMethodOverride,
+      );
     } on McpOAuthException {
       rethrow;
     } catch (error) {
@@ -540,6 +584,9 @@ class McpOAuthService {
       // implement resource indicators do) is stating which audience its tokens
       // are bound to. The boolean spelling is accepted for a server that
       // advertises the capability without naming one resource.
+      tokenEndpointAuthMethodsSupported: McpOAuthClientAuth.supportedMethods(
+        metadata['token_endpoint_auth_methods_supported'],
+      ),
       resourceIndicatorsSupported:
           _isHttpUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
           metadata['resource_indicators_supported'] == true,
@@ -723,26 +770,43 @@ class McpOAuthService {
     return normalize(left) == normalize(right);
   }
 
-  Future<({String clientId, String? clientSecret})> _register(
+  Future<McpOAuthRegistration> _register(
     _OAuthMetadata metadata,
-    Uri redirectUri,
-  ) async {
+    Uri redirectUri, {
+    String? clientName,
+    McpOAuthTokenEndpointAuthMethod? authMethodOverride,
+  }) async {
     final endpoint = metadata.registrationEndpoint;
     if (endpoint == null) {
       throw const FormatException(
         'OAuth client ID is required; dynamic registration is unavailable.',
       );
     }
+    final authMethod =
+        authMethodOverride ??
+        McpOAuthClientAuth.selectRegistrationMethod(
+          metadata.tokenEndpointAuthMethodsSupported,
+        );
+    if (authMethod == null) {
+      throw const McpOAuthException(
+        McpOAuthFailureCode.metadataUnavailable,
+        'The authorization server supports no client authentication method '
+        'this daemon can register.',
+      );
+    }
+    final resolvedName = clientName?.trim();
     final response = await _client
         .post(
           endpoint,
           headers: const {'content-type': 'application/json'},
           body: jsonEncode({
-            'client_name': 'Sanad Agent',
+            'client_name': resolvedName == null || resolvedName.isEmpty
+                ? 'Sanad Agent'
+                : resolvedName,
             'redirect_uris': [redirectUri.toString()],
             'grant_types': ['authorization_code', 'refresh_token'],
             'response_types': ['code'],
-            'token_endpoint_auth_method': 'none',
+            'token_endpoint_auth_method': authMethod.wireName,
           }),
         )
         .timeout(const Duration(seconds: 20));
@@ -754,9 +818,11 @@ class McpOAuthService {
     if (clientId == null || clientId.isEmpty) {
       throw const FormatException('OAuth registration omitted client_id.');
     }
+    final secret = json['client_secret']?.toString();
     return (
       clientId: clientId,
-      clientSecret: json['client_secret']?.toString(),
+      clientSecret: secret == null || secret.isEmpty ? null : secret,
+      authMethod: authMethod,
     );
   }
 
@@ -837,7 +903,15 @@ class McpOAuthService {
   }
 
   Map<String, dynamic> _jsonObject(String body, String label) {
-    final decoded = jsonDecode(body);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException {
+      // jsonDecode embeds the response source in its exception text, and a
+      // registration response carries the issued client secret: keep the
+      // failure bounded to the label so no body fragment can reach an error.
+      throw FormatException('$label must be valid JSON.');
+    }
     if (decoded is! Map) throw FormatException('$label must be a JSON object.');
     return Map<String, dynamic>.from(decoded);
   }
@@ -856,12 +930,18 @@ class _OAuthMetadata {
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     this.registrationEndpoint,
+    this.tokenEndpointAuthMethodsSupported =
+        McpOAuthClientAuth.rfc8414DefaultMethods,
     this.resourceIndicatorsSupported = false,
   });
 
   final Uri authorizationEndpoint;
   final Uri tokenEndpoint;
   final Uri? registrationEndpoint;
+
+  /// The token endpoint authentication methods the server advertises, with
+  /// the RFC 8414 default applied when the metadata omits the field.
+  final List<String> tokenEndpointAuthMethodsSupported;
 
   /// Whether the discovered metadata declares the RFC 8707 resource model.
   final bool resourceIndicatorsSupported;
@@ -877,6 +957,7 @@ class _McpOAuthFlow {
     required this.state,
     required this.clientId,
     required this.clientSecret,
+    required this.authMethod,
     required this.clientPath,
     required this.resourceIndicatorsSupported,
     required this.requestedScopes,
@@ -894,6 +975,7 @@ class _McpOAuthFlow {
   final String state;
   final String clientId;
   final String? clientSecret;
+  final McpOAuthTokenEndpointAuthMethod authMethod;
   final McpOAuthClientPath clientPath;
 
   /// The single RFC 8707 decision this flow made at discovery time.

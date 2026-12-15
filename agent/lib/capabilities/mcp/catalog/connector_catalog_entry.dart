@@ -1,3 +1,4 @@
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_client_auth.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_failure.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
@@ -150,6 +151,8 @@ class ConnectorCatalogEntry {
     this.requiresClientSecret = false,
     this.resourceIndicator = false,
     this.offlineAccess = false,
+    this.registrationClientName,
+    this.registrationTokenEndpointAuthMethod,
     this.postConnect,
   });
 
@@ -229,6 +232,13 @@ class ConnectorCatalogEntry {
   /// that one authorization request.
   final bool offlineAccess;
 
+  /// The reviewed registration client name, or `null` for the daemon default.
+  final String? registrationClientName;
+
+  /// The reviewed registration authentication method, or `null` to follow the
+  /// authorization server metadata.
+  final McpOAuthTokenEndpointAuthMethod? registrationTokenEndpointAuthMethod;
+
   /// Advisory text shown after the connector is connected.
   final String? postConnect;
 
@@ -242,6 +252,7 @@ class ConnectorCatalogEntry {
   static const int _maxSourceLength = 300;
   static const int _maxUrlLength = 2048;
   static const int _maxScopes = 16;
+  static const int _maxRegistrationClientNameLength = 64;
 
   static const Set<String> _entryKeys = <String>{
     'schema_version',
@@ -265,8 +276,13 @@ class ConnectorCatalogEntry {
     'requires_client_secret',
     'resource_indicator',
     'offline_access',
+    'registration',
   };
   static const Set<String> _redirectKeys = <String>{'host', 'port'};
+  static const Set<String> _registrationKeys = <String>{
+    'client_name',
+    'token_endpoint_auth_method',
+  };
   static const Set<String> _toolsKeys = <String>{'include', 'exclude'};
 
   /// Field names that would grant a catalog entry execution authority.
@@ -449,6 +465,9 @@ class ConnectorCatalogEntry {
       requiresClientSecret: authorization.requiresClientSecret,
       resourceIndicator: authorization.resourceIndicator,
       offlineAccess: authorization.offlineAccess,
+      registrationClientName: authorization.registrationClientName,
+      registrationTokenEndpointAuthMethod:
+          authorization.registrationTokenEndpointAuthMethod,
       postConnect: postConnect,
     );
   }
@@ -495,6 +514,15 @@ class ConnectorCatalogEntry {
       // The requirement travels, the value never does: the surface needs to
       // know whether to ask for a secret, and nothing here can carry one.
       if (requiresClientSecret) 'requires_client_secret': true,
+      if (registrationClientName != null ||
+          registrationTokenEndpointAuthMethod != null)
+        'registration': {
+          if (registrationClientName != null)
+            'client_name': registrationClientName,
+          if (registrationTokenEndpointAuthMethod != null)
+            'token_endpoint_auth_method':
+                registrationTokenEndpointAuthMethod!.wireName,
+        },
       // A provider with an exact-match requirement states the one address it
       // will accept, so the surface can show the exact value before sign-in
       // instead of after a failed attempt.
@@ -586,6 +614,8 @@ class ConnectorCatalogEntry {
     bool requiresClientSecret,
     bool resourceIndicator,
     bool offlineAccess,
+    String? registrationClientName,
+    McpOAuthTokenEndpointAuthMethod? registrationTokenEndpointAuthMethod,
   })
   _parseAuthorization(Object? raw) {
     if (raw is! Map) {
@@ -608,6 +638,10 @@ class ConnectorCatalogEntry {
       );
     }
     final redirect = _parseRedirect(json['redirect'], kind: kind);
+    final registration = _parseRegistration(
+      json['registration'],
+      kind: kind,
+    );
     return (
       kind: kind,
       setupNote: _optionalText(
@@ -631,7 +665,104 @@ class ConnectorCatalogEntry {
         'offline_access',
         scope: 'authorization',
       ),
+      registrationClientName: registration?.clientName,
+      registrationTokenEndpointAuthMethod: registration?.authMethod,
     );
+  }
+
+  /// The optional reviewed registration declaration.
+  ///
+  /// Only a dynamic-registration entry may declare it, and only a closed set of
+  /// authentication methods and a bounded client name are accepted. No
+  /// hostname is checked in code: the data states which reviewed name or method
+  /// the provider requires.
+  static ({String? clientName, McpOAuthTokenEndpointAuthMethod? authMethod})?
+  _parseRegistration(
+    Object? raw, {
+    required ConnectorAuthorizationKind kind,
+  }) {
+    if (raw == null) return null;
+    if (kind != ConnectorAuthorizationKind.dynamicRegistration) {
+      throw const ConnectorCatalogRejection(
+        'invalid_registration',
+        'Only a connector with dynamic registration can declare registration '
+        'settings.',
+      );
+    }
+    if (raw is! Map) {
+      throw const ConnectorCatalogRejection(
+        'invalid_registration',
+        'A catalog entry registration declaration must be an object.',
+      );
+    }
+    final json = <String, Object?>{};
+    for (final entry in raw.entries) {
+      json[entry.key.toString()] = entry.value;
+    }
+    _rejectForbiddenKeys(json.keys, scope: 'registration');
+    _rejectUnknownKeys(json.keys, _registrationKeys, scope: 'registration');
+    final rawName = json['client_name'];
+    final rawMethod = json['token_endpoint_auth_method'];
+    if (rawName == null && rawMethod == null) {
+      throw const ConnectorCatalogRejection(
+        'invalid_registration',
+        'A registration declaration must set a client name or an '
+        'authentication method.',
+      );
+    }
+    String? clientName;
+    if (rawName != null) {
+      if (rawName is! String) {
+        throw const ConnectorCatalogRejection(
+          'invalid_registration',
+          'A registration client name must be text.',
+        );
+      }
+      final trimmed = rawName.trim();
+      if (trimmed.isEmpty ||
+          trimmed.length > _maxRegistrationClientNameLength ||
+          _hasUnsafeRegistrationName(trimmed)) {
+        throw const ConnectorCatalogRejection(
+          'invalid_registration',
+          'A registration client name is empty, too long, or contains '
+          'control or invisible formatting characters.',
+        );
+      }
+      clientName = trimmed;
+    }
+    McpOAuthTokenEndpointAuthMethod? authMethod;
+    if (rawMethod != null) {
+      authMethod = McpOAuthTokenEndpointAuthMethod.fromWire(rawMethod);
+      if (authMethod == null) {
+        throw const ConnectorCatalogRejection(
+          'invalid_registration',
+          'A registration authentication method is not supported.',
+        );
+      }
+    }
+    return (clientName: clientName, authMethod: authMethod);
+  }
+
+  /// Whether a registration client name carries a control, bidi, tag, or
+  /// invisible formatting character.
+  ///
+  /// The name travels to a provider registration allowlist and is projected to
+  /// the surface, so ASCII controls, C1 controls, surrogates, line
+  /// separators, bidi overrides, zero-width characters, and Unicode tag
+  /// characters are refused instead of letting one name read as another.
+  static bool _hasUnsafeRegistrationName(String value) {
+    for (final rune in value.runes) {
+      if (rune <= 0x1F || (rune >= 0x7F && rune <= 0x9F)) return true;
+      if (rune >= 0xD800 && rune <= 0xDFFF) return true;
+      if (rune >= 0xE0000 && rune <= 0xE007F) return true;
+      if (rune >= 0x202A && rune <= 0x202E) return true;
+      if (rune >= 0x2066 && rune <= 0x2069) return true;
+      if (rune == 0x200E || rune == 0x200F || rune == 0x061C) return true;
+      if (rune == 0x200B || rune == 0x2060 || rune == 0xFEFF) return true;
+      if (rune == 0x2028 || rune == 0x2029) return true;
+      if (rune >= 0xFFF9 && rune <= 0xFFFB) return true;
+    }
+    return false;
   }
 
   /// An optional boolean declaration.

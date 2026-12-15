@@ -194,6 +194,10 @@ class WorkspaceMcpCoordinator {
         oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
             ? null
             : existing.oauthGrantedScopes,
+        oauthTokenEndpointAuthMethod:
+            _mentionsOAuthField(normalizedConfig, 'tokenEndpointAuthMethod')
+            ? null
+            : existing.oauthTokenEndpointAuthMethod,
         tokenExpiry: _mentionsOAuthField(normalizedConfig, 'tokenExpiry')
             ? null
             : existing.tokenExpiry,
@@ -418,6 +422,8 @@ class WorkspaceMcpCoordinator {
     McpOAuthRedirect? redirect,
     bool resourceIndicator = false,
     bool offlineAccess = false,
+    String? registrationClientName,
+    McpOAuthTokenEndpointAuthMethod? registrationTokenEndpointAuthMethod,
   }) async {
     final config = McpServerConfig.fromJson({
       'name': serverName,
@@ -432,6 +438,8 @@ class WorkspaceMcpCoordinator {
       redirect: redirect,
       resourceIndicator: resourceIndicator,
       offlineAccess: offlineAccess,
+      registrationClientName: registrationClientName,
+      registrationTokenEndpointAuthMethod: registrationTokenEndpointAuthMethod,
     );
   }
 
@@ -464,6 +472,9 @@ class WorkspaceMcpCoordinator {
       // accepted. It is non-secret: it says whether an indicator was sent, not
       // what it was.
       'resourceIndicatorsSupported': grant.resourceIndicatorsSupported,
+      // The authentication method the grant used travels as non-secret flow
+      // metadata so a refresh sends a confidential secret the same way.
+      'tokenEndpointAuthMethod': grant.authMethod.wireName,
       if (grant.expiresIn != null)
         'tokenExpiry': DateTime.now()
             .add(Duration(seconds: grant.expiresIn!))
@@ -570,6 +581,10 @@ class WorkspaceMcpCoordinator {
           oauthClientSecretRef: existing.oauthClientSecretRef,
           oauthAccessTokenRef: existing.oauthAccessTokenRef,
           oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
+          oauthTokenEndpointAuthMethod:
+              _mentionsOAuthField(draftConfig, 'tokenEndpointAuthMethod')
+              ? null
+              : existing.oauthTokenEndpointAuthMethod,
           protocolEra: draftConfig.containsKey('protocolEra')
               ? null
               : existing.protocolEra,

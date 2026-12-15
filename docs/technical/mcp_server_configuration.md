@@ -74,7 +74,7 @@ signature. The entry fields are exactly:
   vendor, and the Client folds it into a user-outcome group,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
 - `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
-  redirect?, requires_client_secret?, resource_indicator?, offline_access?}`,
+  redirect?, requires_client_secret?, resource_indicator?, offline_access?, registration?}`,
 - `scopes` — required scopes as non-secret metadata,
 - `tools` — the optional default tool selection (`include`/`exclude` patterns),
 - `post_connect` — advisory text shown after connecting,
@@ -93,6 +93,17 @@ publishes no advertisement of its own. `authorization.offline_access` is the thi
 entry whose provider issues a refresh token only for an offline grant declares it, the daemon adds
 `access_type=offline` to that entry's authorization request alone, and a non-boolean is rejected the
 same way.
+
+`authorization.registration` is an optional reviewed declaration available only to an
+`oauth_dynamic_registration` entry: `{client_name?, token_endpoint_auth_method?}`. It lets the
+reviewed data — never a hostname check in code — name the exact client name a provider's
+registration allowlist accepts and/or the token endpoint authentication method the provider
+demands. `client_name` is bounded text (at most 64 characters, with no control, bidi, tag, or
+invisible formatting characters), and `token_endpoint_auth_method` is one of `none`,
+`client_secret_post`, or `client_secret_basic`. An
+empty block, an unknown key, a value outside that closed set, or a block on a non-dynamic entry is
+rejected as `invalid_registration`. The catalog row projects the declaration as
+`authorization.registration`, and no secret or credential reference can ride in it.
 
 What a catalog entry may never contain, and what validation rejects:
 
@@ -171,6 +182,27 @@ no server. A protected-resource document whose `resource` names another identifi
 used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
 hostname; a provider is reachable when it publishes a document, not because it was named in code.
 
+**Registration method and confidential clients.** An `oauth_dynamic_registration` entry registers
+with a token endpoint authentication method taken from the authorization server's
+`token_endpoint_auth_methods_supported` metadata. The daemon prefers `none` when the server lists
+it, otherwise `client_secret_post`, then `client_secret_basic`; when the metadata omits the field,
+RFC 8414's default `client_secret_basic` applies. A reviewed entry declaration
+(`authorization.registration`) overrides the method and the registration `client_name` (`Sanad
+Agent` by default), so a provider that allowlists an exact client name or requires a confidential
+method is handled by catalog data alone. The chosen method travels in the registration request.
+When the server advertises no method this daemon can register, discovery fails in the bounded
+`metadata_unavailable` state instead of sending an unusable request.
+
+When registration returns a `client_secret`, the daemon keeps it in the Agent vault behind
+`oauth.clientSecretRef` and records the non-secret chosen method in
+`oauth.tokenEndpointAuthMethod`. The token exchange and every refresh send the secret according
+to that method: in the form body as `client_id` and `client_secret` for `client_secret_post`, or in
+one HTTP Basic `Authorization` header with RFC 6749 form-encoded client id and secret for
+`client_secret_basic` (that request omits both from the body). A `none` client sends only
+`client_id` in the body and never a secret. The secret is never logged and never enters a
+snapshot, an export, an advanced document, or a failure message. Revocation deletes it with the
+other OAuth credentials while keeping the client ID and recorded method.
+
 **Offline access.** A provider that issues a refresh token only for an offline grant declares the
 `authorization.offline_access` capability in its catalog entry, and the daemon adds
 `access_type=offline` to that entry's authorization request. The capability is an entry declaration,
@@ -236,12 +268,13 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
 tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
 
-**Seeded entries.** The shipped catalog contains five reviewed entries:
+**Seeded entries.** The shipped catalog contains six reviewed entries:
 
 | Entry | Category | Authorization | Endpoint / redirect |
 | --- | --- | --- | --- |
 | Azure DevOps (`azure-devops`) | developer_tools | user-supplied client | `https://mcp.dev.azure.com/`, `http://127.0.0.1:27418/callback` |
 | DeepWiki (`deepwiki`) | documentation | none | `https://mcp.deepwiki.com/mcp` |
+| Figma (`figma`) | documentation | dynamic registration, reviewed `client_name` and confidential method | `https://mcp.figma.com/mcp` |
 | Gmail (`gmail`) | mail_calendar | user-supplied client with secret, offline access | `https://gmailmcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27420/callback` |
 | Google Drive (`googledrive`) | documentation | user-supplied client with secret, offline access | `https://drivemcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27419/callback` |
 | Linear (`linear`) | project_management | dynamic registration | `https://mcp.linear.app/mcp` |

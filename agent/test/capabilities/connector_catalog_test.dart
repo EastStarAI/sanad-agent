@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog.dart';
 import 'package:sanad_agent/capabilities/mcp/catalog/connector_catalog_entry.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_client_auth.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
 import 'package:test/test.dart';
@@ -406,6 +407,151 @@ void main() {
       );
     });
 
+    test('accepts a reviewed registration declaration on a dynamic entry', () {
+      final entry = ConnectorCatalogEntry.parse(
+        _entry()
+          ..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'registration': {
+              'client_name': 'Claude Code',
+              'token_endpoint_auth_method': 'client_secret_post',
+            },
+          },
+      );
+
+      expect(entry.registrationClientName, 'Claude Code');
+      expect(
+        entry.registrationTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretPost,
+      );
+      final authorization =
+          entry.toCatalogJson()['authorization'] as Map<String, dynamic>;
+      expect(authorization['registration'], {
+        'client_name': 'Claude Code',
+        'token_endpoint_auth_method': 'client_secret_post',
+      });
+
+      final nameOnly = ConnectorCatalogEntry.parse(
+        _entry()
+          ..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'registration': {'client_name': 'Reviewed Name'},
+          },
+      );
+      expect(nameOnly.registrationClientName, 'Reviewed Name');
+      expect(nameOnly.registrationTokenEndpointAuthMethod, isNull);
+
+      final methodOnly = ConnectorCatalogEntry.parse(
+        _entry()
+          ..['authorization'] = {
+            'kind': 'oauth_dynamic_registration',
+            'registration': {'token_endpoint_auth_method': 'client_secret_basic'},
+          },
+      );
+      expect(methodOnly.registrationClientName, isNull);
+      expect(
+        methodOnly.registrationTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretBasic,
+      );
+    });
+
+    test('rejects a malformed, unknown, or over-bound registration '
+        'declaration', () {
+      Map<String, dynamic> dynamicAuthorized(Object? registration) =>
+          _entry()
+            ..['authorization'] = {
+              'kind': 'oauth_dynamic_registration',
+              'registration': registration,
+            };
+
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({
+            'client_name': 'Claude Code',
+            'token_endpoint_auth_method': 'none',
+            'redirect_uris': ['https://elsewhere.test/cb'],
+          }),
+        ),
+        'unknown_key',
+      );
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({
+            'client_name': 'x' * 65,
+            'token_endpoint_auth_method': 'none',
+          }),
+        ),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({'token_endpoint_auth_method': 'private_key_jwt'}),
+        ),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 42})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': '   '})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\nNext'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u202Eevil'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u0085Next'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({'client_name': 'Name\u{E0041}evil'}),
+        ),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized({'client_name': 'Name\u200B'})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(dynamicAuthorized(<String, Object?>{})),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(
+          dynamicAuthorized({'client_secret': 'shh'}),
+        ),
+        'secret_material_forbidden',
+      );
+      expect(
+        _rejectionCode(
+          _entry()
+            ..['authorization'] = {
+              'kind': 'oauth_user_client',
+              'setup_note': 'Create an app and paste its client ID.',
+              'registration': {'client_name': 'Reviewed'},
+            },
+        ),
+        'invalid_registration',
+      );
+      expect(
+        _rejectionCode(
+          _entry()
+            ..['authorization'] = {
+              'kind': 'none',
+              'registration': {'client_name': 'Reviewed'},
+            },
+        ),
+        'invalid_registration',
+      );
+    });
+
     test('accepts the offline capability as a boolean', () {
       final offline = ConnectorCatalogEntry.parse(
         _entry()..['authorization'] = {
@@ -533,8 +679,46 @@ void main() {
       expect(catalog.skips, isEmpty);
       expect(
         catalog.entries.map((entry) => entry.id),
-        ['azure-devops', 'deepwiki', 'gmail', 'googledrive', 'linear'],
+        ['azure-devops', 'deepwiki', 'figma', 'gmail', 'googledrive', 'linear'],
       );
+      for (final entry in catalog.entries) {
+        if (entry.id == 'figma') continue;
+        expect(
+          entry.registrationClientName,
+          isNull,
+          reason: 'the other entries declare no registration override',
+        );
+        expect(entry.registrationTokenEndpointAuthMethod, isNull);
+      }
+
+      final figma = catalog.entryById('figma')!;
+      expect(figma.name, 'Figma');
+      expect(figma.category, ConnectorCategory.documentation);
+      expect(
+        figma.authorization,
+        ConnectorAuthorizationKind.dynamicRegistration,
+      );
+      expect(figma.url, 'https://mcp.figma.com/mcp');
+      expect(figma.scopes, ['mcp:connect']);
+      expect(figma.registrationClientName, 'Claude Code');
+      expect(
+        figma.registrationTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretPost,
+      );
+      expect(figma.setupNote, isNotEmpty);
+      expect(figma.postConnect, isNotEmpty);
+      expect(
+        figma.source,
+        'https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/',
+      );
+      expect(
+        figma.toCatalogJson()['authorization'],
+        containsPair('registration', {
+          'client_name': 'Claude Code',
+          'token_endpoint_auth_method': 'client_secret_post',
+        }),
+      );
+
       final linear = catalog.entryById('linear')!;
       expect(linear.url, 'https://mcp.linear.app/mcp');
       expect(
