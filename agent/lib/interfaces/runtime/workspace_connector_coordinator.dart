@@ -316,10 +316,17 @@ class WorkspaceConnectorCoordinator {
     // dynamic registration. A freshly supplied client is deliberately left out
     // of the draft, because the completion stores the identity the daemon
     // authorized with instead of one the client sent back.
-    final config = entry.toServerConfig(
-      toolSelection: selection,
-      clientId: storedClientId.isEmpty ? null : storedClientId,
-    );
+    final config = entry
+        .toServerConfig(
+          toolSelection: selection,
+          clientId: storedClientId.isEmpty ? null : storedClientId,
+        )
+        .copyWith(
+          // A stored confidential client keeps the authentication method it
+          // registered with, so reauthorization sends the secret the same way
+          // the original exchange did instead of guessing from its presence.
+          oauthTokenEndpointAuthMethod: existing?.oauthTokenEndpointAuthMethod,
+        );
 
     if (entry.authorization == ConnectorAuthorizationKind.none) {
       final snapshot = await _mcpCoordinator.saveMcpServer(
