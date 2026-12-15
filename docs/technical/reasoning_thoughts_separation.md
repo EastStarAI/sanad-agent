@@ -182,9 +182,14 @@ reasoning streams are discarded.
 `AppMarkdownRenderer` boundary. Both running and completed text always use the
 final-answer `MarkdownBody` renderer with the same complete
 `MarkdownStyleSheet`, link handling, and inline-code builder. The inline-code
-builder returns a `Text.rich` holding a `WidgetSpan` chip so MarkdownBuilder
-merges it into the paragraph's single rich text; any other widget becomes a
-separate `Wrap` child and breaks text flow around the chip. The former
+builder returns a `Text.rich` so MarkdownBuilder merges it into the paragraph's
+single rich text; any other widget becomes a separate `Wrap` child and breaks
+text flow around the chip. LTR-only messages keep a `WidgetSpan` chip, while
+messages containing RTL text use a padded styled `TextSpan` with the same
+monospace code colors, because Flutter 3.47 lays multiple `WidgetSpan`
+placeholders out in source order instead of bidi visual order. Arabic-direction
+code spans follow the paragraph's RTL order, while LTR code spans are isolated
+with LRI/PDI so leading punctuation and paths stay LTR. The former
 progressive Markdown dependency has been removed, so conversation content has
 only one Markdown implementation. `AppMarkdownRenderer` does not synthesize
 newline or content-length milestone keys; timeline identity remains owned by

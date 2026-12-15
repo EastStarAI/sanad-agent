@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -485,6 +486,69 @@ void main() {
     );
     expect(find.text('live-gmail-retry'), findsOneWidget);
     expect(find.text('/path/to/briefs/live-gmail-retry.md'), findsOneWidget);
+  });
+
+  testWidgets('RTL user message keeps inline code in bidi order without WidgetSpan placeholders', (tester) async {
+    const text =
+        'الإصلاح في `main` يستخدم `--flag` ثم `/path/to/file.md` مع **مدموج**';
+    final event = CanonicalEvent(
+      id: 'msg-rtl-inline-code',
+      kind: EventKind.userMessage,
+      text: text,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(1200, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1100,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-rtl-inline-code'));
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('الإصلاح'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+
+    expect(plain, isNot(contains('\uFFFC')));
+    expect(plain, isNot(contains('**')));
+    expect(plain, contains('main'));
+    expect(plain, contains('--flag'));
+    expect(plain, contains('/path/to/file.md'));
+
+    double tokenLeft(String token) {
+      final start = plain.indexOf(token);
+      expect(start, greaterThanOrEqualTo(0), reason: 'missing "$token" in "$plain"');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + token.length),
+      );
+      expect(boxes, isNotEmpty);
+      return boxes.first.left;
+    }
+
+    // Reading order is right-to-left: words and code spans stay in logical
+    // order even though the app locale around the message is LTR.
+    expect(tokenLeft('الإصلاح'), greaterThan(tokenLeft('main')));
+    expect(tokenLeft('main'), greaterThan(tokenLeft('يستخدم')));
+    expect(tokenLeft('يستخدم'), greaterThan(tokenLeft('--flag')));
+    expect(tokenLeft('--flag'), greaterThan(tokenLeft('/path/to/file.md')));
+    expect(tokenLeft('/path/to/file.md'), greaterThan(tokenLeft('مدموج')));
+
+    // Leading punctuation stays LTR inside each isolated code span.
+    expect(tokenLeft('--flag'), lessThan(tokenLeft('flag')));
+    expect(tokenLeft('/path/to/file.md'), lessThan(tokenLeft('path')));
   });
 
   testWidgets('long file reference URIs do not trigger Read more for a short message', (tester) async {
