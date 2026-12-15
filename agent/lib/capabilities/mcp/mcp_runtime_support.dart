@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:mcp_client/mcp_client.dart';
 
 import '../../engine/runtime/run_cancellation_scope.dart';
+import '../models/local_tool_spec.dart';
 import 'mcp_server_config.dart';
 
 /// Raised when a run-scoped cancellation ends a managed MCP operation.
@@ -61,6 +62,45 @@ bool isMcpConnectionConfigChanged(
       jsonEncode(oldConfig.secretHeaders) !=
           jsonEncode(newConfig.secretHeaders);
 }
+
+/// Cached tool offerings for one connector under its configuration fingerprint.
+final class McpServerToolSpecsCacheEntry {
+  const McpServerToolSpecsCacheEntry({
+    required this.fingerprint,
+    required this.specs,
+  });
+
+  final String fingerprint;
+  final List<LocalToolSpec> specs;
+}
+
+/// Projects one connector's discovered tools into the per-turn tool specs.
+///
+/// A tool the connector selection excludes is absent from the offering, so the
+/// model-facing catalog and executor see the same set.
+List<LocalToolSpec> mcpToolSpecsForServer(
+  McpServerConfig server,
+  List<Tool> tools,
+) => [
+  for (final tool in tools)
+    if (server.isToolSelected(tool.name))
+      LocalToolSpec(
+        name: 'mcp__${server.name}__${tool.name}',
+        displayName: tool.name,
+        description: tool.description ?? '',
+        inputSchema: Map<String, dynamic>.from(tool.inputSchema),
+        source: {
+          'type': 'mcp_server',
+          'id': server.name,
+          'original_name': tool.name,
+        },
+        category: 'mcp',
+        workspaceRequired: false,
+        approval: const {'mode': 'default', 'sensitive': true},
+        execution: const {'target': 'local_runtime', 'timeout_ms': 60000},
+        serverName: server.name,
+      ),
+];
 
 /// Splits `mcp__<server>__<tool>` into its server and tool names.
 ({String serverName, String toolName}) resolveMcpToolName(

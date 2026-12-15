@@ -327,6 +327,9 @@ class LocalWorkspaceRuntimeService {
         managedRemote: managedRemote,
       );
 
+  /// The MCP runtime manager shared with the per-turn tool catalog.
+  McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
+
   Future<List<Map<String, dynamic>>> listMcpServers({
     String? workspaceId,
   }) =>
