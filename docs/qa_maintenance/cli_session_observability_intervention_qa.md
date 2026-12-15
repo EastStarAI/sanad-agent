@@ -100,8 +100,9 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 Contract owner: Section 9.5 of `docs/technical/sanad_cli_architecture.md`. A successful
 `session steer` proves the gateway acknowledged the text as a **pending steer** for the
 active turn; it never proves the instruction was applied, which happens at the next
-execution boundary. Every dispatch carries `steer_only: true`, so the daemon itself
-refuses a steer that has no live owner instead of turning it into a turn.
+execution boundary as a separate `role: user`, `input_kind: root_turn` row (never as
+text injected into a tool result). Every dispatch carries `steer_only: true`, so the
+daemon itself refuses a steer that has no live owner instead of turning it into a turn.
 
 | Scenario | CLI Command | Expected Runtime Behavior | Exit Code |
 |---|---|---|---|
@@ -149,6 +150,32 @@ text reappears in the session history instead of being silently dropped.
 
 This is a documented limitation, not a success path: a caller that must know whether the
 text took effect reads the history or the pending-steer lifecycle, never the exit code.
+
+### 7.2. Atomic Send-Now Promotion and Separate Steer Rows (Plan 566)
+
+The CLI does not expose a send-now command; the Sanad Client dispatches the single
+intent-only `session.pending_steer_send_now` command when the daemon advertises
+`pending_steer_send_now_v1`. The daemon, not the Client, owns the atomic transition.
+
+| Scenario | Trigger | Expected Observation |
+|---|---|---|
+| Capability advertised | Daemon capabilities query | `pending_steer_send_now_v1: true` is present; a Client pending row offers the pressable localized `sendNow` action and keeps Delete pending. |
+| Capability absent | Older daemon without the flag | Client renders the non-interactive `Pending` label; no `session.pending_steer_send_now`, `stop`, `steer`, draft-recovery, or resend command is sent. |
+| Thin intent | Press Send now on pending target M | Exactly one `session.pending_steer_send_now` command carries only `request_id`, `session_id`, and `message_id`; the action is disabled for that target until an authoritative result or pending change settles it. |
+| Atomic interrupt and promotion | Active scripted tool turn with two pending steers | Only the active turn stops; executing tool terminalizes `cancelled` / `user_stop`; ordinary FIFO queued messages remain; composer draft is untouched; both pending rows become separate `root_turn` / `replay_eligible: true` user rows in receipt order and run ahead of older queued work. |
+| Event ordering | Same transition | Cancelled tool terminal(s), `stopped` (only when an active turn existed), `session.pending_steer_changed` delivered updates, promoted user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, next turn. |
+| Idempotent/no-op/error outcomes | Exact retry, duplicate client intent, terminal target, unknown target, conflict, or failed transaction | Exact retry returns the stored receipt; duplicate/target-terminal returns `already_delivered`/`already_cancelled`; unknown returns `not_found`; reused `request_id` for another target returns `error` / `request_conflict`; failed commit rolls back and returns `storage_unavailable` retryable with the same `request_id`; no-op/error mutates nothing. |
+| Normal steer delivery | `sanad session steer` acknowledged while a tool batch is active | At the next valid post-tool boundary the steer appends as its own user-role root row; tool output is unchanged and contains no steer marker; a late steer after the final boundary also appends a separate user row. |
+| Legacy compatibility | Existing session with embedded tool-result steer markers | Legacy rows remain readable and non-replayable (`input_kind: steer`); no history rewrite occurs; new rows are editable/retryable latest-root targets. |
+| Restart safety | Restart daemon after promotion | Recovery never re-sends or re-promotes delivered rows; durable receipts remain keyed to the session. |
+| Confidentiality | Any failed or no-op command | Pending steer text never appears in result payloads, error messages, stdout, stderr, or logs; only identities, codes, counts, and lifecycle metadata appear. |
+
+Automated coverage: `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`,
+`agent/test/evolution/pending_steer_send_now_coordinator_test.dart`,
+`agent/test/interfaces/platforms/sanad_gateway/handlers/session_pending_steer_send_now_command_handler_test.dart`,
+`agent/test/interfaces/task36_protocol_test.dart`, `agent/test/engine/agent_runner_test.dart`,
+`client/test/unit/bloc/pending_steer_send_now_cubit_test.dart`, and
+`client/test/widget/pending_steer_event_tile_test.dart`, all daemon-free.
 
 ---
 

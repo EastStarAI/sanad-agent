@@ -34,7 +34,12 @@ description: "Regression matrix for completed-tool grouping, nested and timeline
 | History result-first race | Terminal result is retained before hydration returns matching tool-use/result rows | One completed tool keeps the persisted input and renders only the unwrapped terminal output |
 | Older-page tool boundary | Current page starts with a terminal result and the matching tool-use is fetched from the older page | The fragments merge into one completed tool with input and output; neither fragment is discarded as a duplicate |
 | Terminal fallback | A completed `shell_execute` result is temporarily present without input | The terminal renderer unwraps the result envelope; generic `isError`/`output` JSON is never shown |
-| Delivered steer hydration | History contains a durable steer and `pending_steers` contains the same delivered `request_id`; leave the session and reopen it | One user bubble remains at the durable causal position before the post-steer answer; no duplicate is appended at the tail |
+| Delivered steer hydration | History contains a durable first-class steered root row and `pending_steers` contains the same delivered `request_id`; leave the session and reopen it | One user bubble remains at the durable causal position before the post-steer answer; no duplicate is appended at the tail |
+| Legacy steer hydration | History contains an old embedded `steer_messages` tool-result marker | The legacy steer remains readable in chronological order, stays `input_kind: steer`, and exposes no Edit/Retry action; tool output is not duplicated as a separate user row |
+| Promoted send-now rows | Two pending steers are promoted via `session.pending_steer_send_now` and delivered as canonical user events | Both transient pending rows disappear; two normal user tiles appear in receipt order with replay identity and Edit/Retry enabled; delete/send-now controls disappear |
+| Send-now action presentation | Pending row on a daemon with `pending_steer_send_now_v1`, in flight, and on a daemon without the flag | With capability: localized `sendNow` action (`Send now`) is pressable, disabled while that target is in flight, and Delete pending stays available; without capability: non-interactive `Pending` label only, no command emitted |
+| Send-now preserves composer draft | Type text in the composer, then press Send now on a pending steer | Composer draft text is unchanged after the intent and after authoritative result/error reconciliation; no stop, steer, draft-recovery, or resend command is emitted |
+| Send-now error stays retryable | `session.pending_steer_send_now_result` carries `outcome: error` or is malformed | The pending row stays visible with its action re-enabled and in-flight state cleared only on the authoritative result/change event |
 | Group scroll | Open tall group, scroll away, append tools, return to bottom | Offset is preserved while opted out; follow resumes at bottom |
 | Timeline scroll | Send user row, then stream growth and delayed Activity layout; manually scroll away and return | Send restores eligibility; thinking, groups, and post-debounce Activity follow the outer timeline until manual outer-scroll opt-out |
 | Scroll isolation | Scroll inside an expanded tool/group while conversation follow is active | Inner controllers and follow state remain independent and never opt the outer conversation timeline in or out |
@@ -62,6 +67,9 @@ Run the client analyzer and these focused suites through FVM:
 - `client/test/widget/tool_group_tile_test.dart`
 - `client/test/widget/brain_activity_view_scroll_test.dart`
 - `client/test/unit/services/device_conversation_commands_test.dart`
+- `client/test/unit/stores/turn_replay_projection_test.dart`
+- `client/test/widget/pending_steer_event_tile_test.dart`
+- `client/test/unit/bloc/pending_steer_send_now_cubit_test.dart`
 - `client/test/widget/device_workspace_sidebar_structure_test.dart`
 - `client/test/tool/desktop_window_contract_test.dart`
 

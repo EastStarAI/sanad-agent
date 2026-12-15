@@ -12,8 +12,12 @@ operation. It is distinct from `session.runtime_retry`, which resumes a
 suspended provider request.
 
 The durable target is the latest **active** user message whose
-`input_kind` is `root_turn`. A steer is never a replay boundary, even when it
-appears as a user timeline event and carries its own `request_id`.
+`input_kind` is `root_turn`. First-class send-now promoted and normal steered
+rows are `role: user`, `input_kind: root_turn`, `replay_eligible: true` root
+messages, so they participate in latest-root edit/retry like any other root
+turn. Legacy embedded steer rows (`input_kind: steer` or `steer_messages`
+metadata) remain read-only and are never replay boundaries; no history rewrite
+or backfill converts legacy rows.
 
 Task 49 truncated the target turn from durable history. Task 51 replaces that
 mutation with **soft rewind**: superseded records remain stored and inactive.
@@ -118,8 +122,12 @@ An unconfirmed `unsafe|unknown` request returns `confirmation_required` without
 changing execution or history.
 
 `contains_steers` is true when the active tail of that root turn includes any
-delivered or embedded steer. Those steers are superseded with the turn and are
-not re-injected into the replacement attempt.
+legacy delivered/embedded steer metadata. Legacy steers are superseded with the
+turn and are not re-injected into the replacement attempt;
+`confirmed_drop_steers` remains a legacy-only confirmation. New promoted and
+steered user rows are separate root turns, not attached steer metadata, so
+latest-root soft rewind applies to the row selected as the latest active root
+without re-injecting dropped later rows.
 
 ## Idle boundary and history mutation
 
@@ -171,8 +179,10 @@ text, timestamps, or a local list index.
 
 Every user-originated history record carries `input_kind`:
 
-- `root_turn`: starts an execution attempt and is the only legal replay target
-- `steer`: mid-turn guidance belonging to an existing `turn_id`
+- `root_turn`: starts an execution attempt and is the only legal replay target;
+  new normal steers and send-now promoted rows are written with this value
+- `steer`: legacy mid-turn guidance belonging to an existing `turn_id`, kept
+  read-only compatible and never written for new input
 
 Classification is daemon-owned and uses persisted markers, never “last user
 event” or the mere presence of `request_id`:
@@ -184,7 +194,10 @@ event” or the mere presence of `request_id`:
    values inside that metadata so hydration does not invent indexes.
 5. Any other persisted `role=user` record is `root_turn`.
 
-Pending steers keep Cancel/Delete. They never expose Edit/Retry.
+Pending steers keep Cancel/Delete (and the capability-gated Send now action).
+They never expose Edit/Retry. Promoted/steered first-class rows receive the
+normal Edit/Retry controls once authoritative identity arrives; legacy `steer`
+rows stay excluded.
 
 ## Compatibility
 
@@ -192,4 +205,7 @@ Messages created before durable user `request_id` persistence, or whose
 `input_kind` / `message_id` / `turn_id` cannot be recovered without guessing
 from text or timestamp, are non-replayable. The daemon returns
 `identity_incomplete` or `turn_boundary_not_found` instead of matching by
-content.
+content. Legacy embedded steer markers in tool results and `steer_messages`
+metadata remain readable in history, keep `input_kind: steer`, and are excluded
+from replay; new writes never inject steer text into tool results and never
+stamp `steer: true` on new steered/send-now rows.
