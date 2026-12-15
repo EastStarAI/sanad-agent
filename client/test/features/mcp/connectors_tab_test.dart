@@ -1375,6 +1375,66 @@ void main() {
       expect(find.byKey(const Key('connectors_tools_my-own-server')), findsOneWidget);
     });
   });
+
+  group('custom server management round trip', () {
+    testWidgets('opening and closing without changes makes no extra calls', (
+      tester,
+    ) async {
+      client.serverSnapshot = _serverSnapshot(
+        serverName: 'alpha',
+        extraServerName: 'beta',
+      );
+      await pumpTab(tester);
+
+      final catalogBefore = client.catalogCalls;
+      final listBefore = client.listServersCalls;
+      final inspectBefore = client.inspectCalls;
+
+      await tester.tap(find.byKey(const Key('connectors_manage_custom_servers')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mcp_server_management_screen')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mcp_server_management_back')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(client.catalogCalls, catalogBefore);
+      expect(client.listServersCalls, listBefore);
+      expect(client.inspectCalls, inspectBefore);
+    });
+
+    testWidgets('a real save refreshes only the affected server', (
+      tester,
+    ) async {
+      client.preserveOtherServersOnSave = true;
+      client.serverSnapshot = _snapshotFromConfigs([
+        McpServerConfig(name: 'alpha', serverUrl: 'https://alpha.test/mcp'),
+        McpServerConfig(name: 'beta', serverUrl: 'https://beta.test/mcp'),
+      ]);
+      await pumpTab(tester);
+      final inspectBefore = client.inspectCalls;
+      final catalogBefore = client.catalogCalls;
+      final betaInspectsBefore = client.inspectedServers.where((name) => name == 'beta').length;
+
+      await tester.tap(find.byKey(const Key('connectors_manage_custom_servers')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mcp_server_management_screen')), findsOneWidget);
+      expect(find.text('alpha'), findsOneWidget);
+      await tester.tap(find.byType(Switch).first);
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('mcp_server_management_back')));
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(client.inspectedServers.last, 'alpha');
+      expect(client.inspectCalls, inspectBefore + 1);
+      expect(
+        client.inspectedServers.where((name) => name == 'beta').length,
+        betaInspectsBefore,
+      );
+      expect(client.catalogCalls, catalogBefore);
+    });
+  });
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {
@@ -1472,6 +1532,28 @@ McpRuntimeSnapshot _emptySnapshot() => McpRuntimeSnapshot.fromJson({
   'effective': const {'scope': 'effective', 'document': {'mcpServers': {}}, 'servers': []},
 });
 
+McpRuntimeSnapshot _snapshotFromConfigs(Iterable<McpServerConfig> configs) {
+  final servers = [
+    for (final config in configs)
+      {
+        'name': config.name,
+        'source': 'global',
+        'config': {
+          'name': config.name,
+          if (config.serverUrl.isNotEmpty) 'url': config.serverUrl,
+          'transport': config.transport.name,
+          if (!config.enabled) 'disabled': true,
+          if (config.disabledTools.isNotEmpty) 'disabledTools': config.disabledTools,
+        },
+      },
+  ];
+  return McpRuntimeSnapshot.fromJson({
+    'global': {'scope': 'global', 'document': {'mcpServers': {}}, 'servers': servers},
+    'workspace': const {'scope': 'workspace', 'document': {'mcpServers': {}}, 'servers': []},
+    'effective': {'scope': 'effective', 'document': {'mcpServers': {}}, 'servers': servers},
+  });
+}
+
 const List<McpRuntimeTool> _tools = [
   McpRuntimeTool(
     name: 'read_wiki_structure',
@@ -1523,9 +1605,12 @@ class _StubMcpClient extends McpRuntimeClient {
   List<McpRuntimeTool> tools = _tools;
   bool failCatalog = false;
   bool failInspection = false;
+  bool preserveOtherServersOnSave = false;
   int catalogCalls = 0;
   int listServersCalls = 0;
+  int inspectCalls = 0;
   int statusCalls = 0;
+  final List<String> inspectedServers = [];
   final List<({String entryId, String? clientId, String? clientSecret})>
   connectCalls = [];
   final List<
@@ -1573,6 +1658,8 @@ class _StubMcpClient extends McpRuntimeClient {
     McpServerConfig? draft,
     Map<String, dynamic> secrets = const {},
   }) async {
+    inspectCalls++;
+    inspectedServers.add(serverName);
     if (failInspection) throw StateError('server unreachable');
     return McpServerInspection(
       name: serverName,
@@ -1646,11 +1733,18 @@ class _StubMcpClient extends McpRuntimeClient {
     savedSelections.add(toolSelection);
     // The daemon re-read is authoritative: the next snapshot reflects the
     // write, exactly like the real save_mcp_server response.
-    serverSnapshot = _serverSnapshot(
-      serverName: config.name,
-      disabledTools: config.disabledTools,
-      enabled: config.enabled,
-    );
+    if (preserveOtherServersOnSave) {
+      final others = serverSnapshot.effective.servers
+          .where((entry) => entry.name != config.name)
+          .map((entry) => entry.config);
+      serverSnapshot = _snapshotFromConfigs([...others, config]);
+    } else {
+      serverSnapshot = _serverSnapshot(
+        serverName: config.name,
+        disabledTools: config.disabledTools,
+        enabled: config.enabled,
+      );
+    }
     return serverSnapshot;
   }
 

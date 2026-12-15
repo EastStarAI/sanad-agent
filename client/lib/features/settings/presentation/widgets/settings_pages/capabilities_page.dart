@@ -3,48 +3,12 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import '../../../domain/capabilities_tab.dart';
 import '../settings_widgets.dart';
 import 'capabilities_tools_tab.dart';
 import 'skills_page.dart';
 
-/// The three tabs hosted by the single capabilities destination.
-enum CapabilityTab {
-  skills('skills'),
-  connectors('connectors'),
-  tools('tools');
-
-  const CapabilityTab(this.wireValue);
-
-  /// Route token used by `?tab=` and by the legacy `?section=` aliases.
-  final String wireValue;
-
-  static CapabilityTab? fromWire(String? value) =>
-      values.where((tab) => tab.wireValue == value).firstOrNull;
-}
-
-/// Section tokens that used to name a capability destination of their own.
-///
-/// Connector management and Skills are no longer separate Settings entries, so
-/// their old `?section=` tokens keep working as aliases for the owning tab of
-/// the capabilities page instead of 404-ing or opening a second entry.
-const Map<String, CapabilityTab> _capabilitySectionAliases = <String, CapabilityTab>{
-  'mcp': CapabilityTab.connectors,
-  'connectors': CapabilityTab.connectors,
-  'skills': CapabilityTab.skills,
-  'tools': CapabilityTab.tools,
-};
-
-/// Resolves the capabilities tab a Settings route asks for.
-///
-/// Returns null when [section] names another destination, so the caller keeps
-/// its existing resolution.
-CapabilityTab? resolveCapabilityTab({String? section, String? tab}) {
-  if (section == null) return null;
-  if (section == 'capabilities') {
-    return CapabilityTab.fromWire(tab) ?? CapabilityTab.skills;
-  }
-  return _capabilitySectionAliases[section];
-}
+export '../../../domain/capabilities_tab.dart';
 
 /// One capabilities page hosting Skills, Connectors, and Tools.
 ///
@@ -91,6 +55,17 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
       vsync: this,
       initialIndex: widget.initialTab.index,
     )..addListener(_handleTabChanged);
+  }
+
+  @override
+  void didUpdateWidget(CapabilitiesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab == widget.initialTab) return;
+    // An external intent change selects its tab, but never interrupts the
+    // controller's own tab animation.
+    if (_controller.indexIsChanging) return;
+    if (_controller.index == widget.initialTab.index) return;
+    _controller.index = widget.initialTab.index;
   }
 
   @override

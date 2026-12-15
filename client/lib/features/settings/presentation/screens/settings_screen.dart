@@ -39,8 +39,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _cache = getIt<ConversationCacheRepository>();
+  late final CapabilitiesTabMemory _tabMemory;
   SettingsDestination _destination = SettingsDestination.general;
-  CapabilityTab _capabilitiesTab = CapabilityTab.skills;
+  late CapabilityTab _capabilitiesTab;
   String? _selectedDeviceId;
   String? _selectedWorkspaceId;
   bool _showAllWorkspaces = false;
@@ -53,6 +54,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _accountLifecycleCubit = AccountLifecycleCubit(
       getIt<AccountLifecycleRepository>(),
     );
+    _tabMemory = getIt<CapabilitiesTabMemory>();
+    _capabilitiesTab = _tabMemory.selected ?? CapabilityTab.skills;
   }
 
   @override
@@ -66,7 +69,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     if (_appliedRouteIntent) return;
 
-    final queryParams = GoRouterState.of(context).uri.queryParameters;
+    // Read route intent without depending on the route-registry scope: a
+    // pushed page (for example the custom-server form) must not rebuild the
+    // whole Settings tree when it opens or closes.
+    final queryParams =
+        GoRouter.maybeOf(context)?.state.uri.queryParameters ??
+        const <String, String>{};
     final section = queryParams['section'];
     final queryDeviceId = queryParams['device_id'];
     final queryWorkspaceId = queryParams['workspace_id'];
@@ -98,7 +106,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // Removed destinations keep resolving, on the capabilities tab that
         // owns their content, so no setting is reachable through two entries.
         _destination = SettingsDestination.capabilities;
-        _capabilitiesTab = tab;
+        _capabilitiesTab = namedCapabilityTab(
+          section: section,
+          tab: queryParams['tab'],
+        ) ?? _tabMemory.selected ?? tab;
+        _tabMemory.remember(_capabilitiesTab);
       } else {
         final matchedDest = SettingsDestination.values.where((d) => d.name == section).firstOrNull;
         if (matchedDest != null) {
@@ -134,6 +146,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Switches this page to one capability tab without leaving Settings.
   void _openCapabilityTab(CapabilityTab tab) {
+    _tabMemory.remember(tab);
     setState(() {
       _destination = SettingsDestination.capabilities;
       _capabilitiesTab = tab;
@@ -415,7 +428,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         initialTab: _capabilitiesTab,
         workspaceId: toolGroupWorkspace?.id,
         workspaceName: toolGroupWorkspace?.name,
-        onTabChanged: (tab) => setState(() => _capabilitiesTab = tab),
+        onTabChanged: (tab) {
+          _capabilitiesTab = tab;
+          _tabMemory.remember(tab);
+        },
       ),
       SettingsDestination.privacySecurity => SettingsSecretsPage(
         key: ValueKey('secrets-${selected.id}'),

@@ -122,7 +122,8 @@ class CapabilityToolsTab extends StatefulWidget {
   State<CapabilityToolsTab> createState() => _CapabilityToolsTabState();
 }
 
-class _CapabilityToolsTabState extends State<CapabilityToolsTab> {
+class _CapabilityToolsTabState extends State<CapabilityToolsTab>
+    with AutomaticKeepAliveClientMixin {
   McpRuntimeSnapshot? _snapshot;
   bool _connectorsLoading = false;
   bool _connectorsFailed = false;
@@ -140,6 +141,9 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab> {
   Future<void> _writeTail = Future<void>.value();
   final Set<String> _busyGroups = <String>{};
   bool _bulkRunning = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -455,6 +459,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final connectors = _connectorGroups(l10n);
     final core = _coreGroups(l10n);
