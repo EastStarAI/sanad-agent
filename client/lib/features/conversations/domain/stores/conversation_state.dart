@@ -233,11 +233,24 @@ class ConversationState {
     return false;
   }
 
-  bool _isBlockedLegacyLiveEvent(CanonicalEvent event) =>
-      event.sessionId != null &&
-      _legacyReplayBarrierSessionIds.contains(event.sessionId) &&
-      event.turnId == null &&
-      event.runId == null;
+  /// Whether [event] is a live row the replay barrier must still drop.
+  ///
+  /// The barrier exists to stop a pre-replay re-stream from resurrecting the
+  /// superseded tail of a turn, so it bounds message and turn rows only. A
+  /// session-scoped lifecycle or informational row (`context_compaction.*`,
+  /// `session.forked`, `session_route_transition`) carries neither turn nor run
+  /// identity by design, so a missing identity is not evidence of a replay
+  /// artifact there and the row must reach the timeline exactly as its hydrated
+  /// history form does.
+  bool _isBlockedLegacyLiveEvent(CanonicalEvent event) {
+    final isSessionScopedLifecycleRow =
+        event.kind == EventKind.informational || event.metadata?['compaction_event'] == true;
+    if (isSessionScopedLifecycleRow) return false;
+    return event.sessionId != null &&
+        _legacyReplayBarrierSessionIds.contains(event.sessionId) &&
+        event.turnId == null &&
+        event.runId == null;
+  }
 
   void _applyInternal(CanonicalEvent event) {
     if (_isRunningAssistantStream(event)) {

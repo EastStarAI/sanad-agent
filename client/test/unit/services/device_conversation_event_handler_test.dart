@@ -120,7 +120,8 @@ void main() {
     expect(store.isSessionProcessing('session-2'), isTrue);
   });
 
-  test('compaction lifecycle updates only its active session timeline', () async {
+  test('compaction lifecycle updates only its active session timeline behind an armed replay barrier', () async {
+    _armReplayBarrier(store);
     for (final status in ['started', 'completed', 'failed']) {
       socket.eventRouter.routeEvent(
         _envelope('context_compaction.$status', {
@@ -154,6 +155,103 @@ void main() {
       store.currentMessages.single.metadata,
       containsPair('compaction_id', 'active-compaction'),
     );
+  });
+
+  // Issue #478: the observed socket envelope is a nine-field `device_event`
+  // frame. Replaying it through the real mapper pins the divergence that made a
+  // live compaction tile disappear after an accepted turn replay.
+  test('replays the observed device_event envelope for a compaction lifecycle behind an armed replay barrier', () async {
+    _armReplayBarrier(store);
+    expect(store.currentMessages, isEmpty);
+
+    socket.eventRouter.routeEvent(
+      _deviceEventEnvelope(
+        event: 'context_compaction.started',
+        eventId: 'context_compaction:cmp-live:started',
+        payload: const {
+          'session_id': 'session-1',
+          'compaction_id': 'cmp-live',
+          'trigger': 'auto',
+          'status': 'started',
+          'started_at': '2026-11-24T20:01:47.388650Z',
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages, hasLength(1));
+    expect(store.currentMessages.single.metadata?['compaction_status'], 'started');
+
+    socket.eventRouter.routeEvent(
+      _deviceEventEnvelope(
+        event: 'context_compaction.completed',
+        eventId: 'context_compaction:cmp-live:completed',
+        payload: const {
+          'session_id': 'session-1',
+          'compaction_id': 'cmp-live',
+          'trigger': 'auto',
+          'status': 'completed',
+          'started_at': '2026-11-24T20:01:47.388650Z',
+          'completed_at': '2026-11-24T20:02:26.638210Z',
+          'duration_ms': 38864,
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(store.currentMessages, hasLength(1));
+    final row = store.currentMessages.single;
+    expect(row.id, 'compaction_cmp-live');
+    expect(row.kind, EventKind.informational);
+    expect(row.metadata?['compaction_status'], 'completed');
+    expect(row.metadata?['duration_ms'], 38864);
+  });
+
+  test('a live session.forked row reaches the timeline behind an armed replay barrier', () async {
+    _armReplayBarrier(store);
+
+    socket.eventRouter.routeEvent(
+      _deviceEventEnvelope(
+        event: 'session.forked',
+        eventId: 'fork-event-1',
+        payload: const {'session_id': 'session-1'},
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(store.currentMessages, hasLength(1));
+    expect(store.currentMessages.single.metadata?['informational_kind'], 'session_fork');
+  });
+
+  test('a genuine legacy re-stream of an assistant row is still dropped after an accepted replay', () async {
+    socket.eventRouter.routeEvent(
+      _envelope('final_answer', {
+        'content': 'live answer',
+        'session_id': 'session-1',
+        'run_id': 'run-1',
+        'turn_id': 'turn-1',
+        'model_step_id': 'step-1',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages, hasLength(1));
+
+    _armReplayBarrier(store);
+    expect(store.currentMessages, isEmpty);
+
+    socket.eventRouter.routeEvent(
+      _deviceEventEnvelope(
+        event: 'final_answer',
+        eventId: 'legacy-answer-event',
+        payload: const {
+          'session_id': 'session-1',
+          'model_step_id': 'legacy-step',
+          'content': 'legacy assistant re-stream',
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(store.currentMessages, isEmpty);
   });
 
   test('stopped removes only the active model step and preserves completed thoughts', () async {
@@ -1236,6 +1334,54 @@ Map<String, dynamic> _envelope(String event, Map<String, dynamic> payload) => {
   'event': event,
   'payload': payload,
 };
+
+/// The observed live socket frame: exactly nine top-level fields.
+///
+/// Real delivery carries transport envelope metadata next to the payload, so a
+/// test that hand-builds `{event, payload}` cannot see a mapper divergence
+/// caused by those extra top-level fields.
+Map<String, dynamic> _deviceEventEnvelope({
+  required String event,
+  required String eventId,
+  required Map<String, dynamic> payload,
+}) => {
+  'event': event,
+  'message_type': 'device_event',
+  'session_id': 'session-1',
+  'event_id': eventId,
+  'device_id': 'agent-1',
+  'hardware_id': 'hardware-1',
+  'type': 'device_event',
+  'payload': payload,
+  'delivery': 'live',
+};
+
+/// Arms the legacy replay barrier for `session-1` through the real store path:
+/// authoritative history, then an accepted turn replay that removes the matched
+/// visible tail.
+void _armReplayBarrier(DeviceConversationStore store) {
+  store.setHistory([
+    CanonicalEvent(
+      id: 'user-root',
+      kind: EventKind.userMessage,
+      text: 'root turn',
+      timestamp: DateTime.utc(2026, 9, 1),
+      sessionId: 'session-1',
+      metadata: const {
+        'request_id': 'request-root',
+        'message_id': 'message-root',
+        'turn_id': 'turn-root',
+        'input_kind': 'root_turn',
+      },
+    ),
+  ]);
+  store.applyTurnReplayAccepted(
+    sessionId: 'session-1',
+    targetRequestId: 'request-root',
+    targetTurnId: 'turn-root',
+    targetMessageId: 'message-root',
+  );
+}
 
 Map<String, dynamic> _executionEnvelope(
   String sessionId, {

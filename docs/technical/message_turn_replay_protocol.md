@@ -162,7 +162,11 @@ Clients reconcile by `message_id`, `turn_id`, `run_id`, and
 local cache before `accepted`. After `accepted`, they remove the visible tail
 from the matched root boundary, retain turn/run/message tombstones against late
 stream and tool events, and wait for the durable replacement user echo. Legacy
-late events lacking both turn and run identity are blocked for that session.
+late message or turn rows lacking both turn and run identity are blocked for
+that session; a session-scoped lifecycle or informational row
+(`context_compaction.*`, `session.forked`, `session_route_transition`) never
+carries those identities by design and is applied normally, so its live and
+hydrated forms agree (#478).
 If the local boundary is absent (for example because pagination excluded it),
 the transport requests authoritative tail hydration instead of guessing from
 text, timestamps, or a local list index.
