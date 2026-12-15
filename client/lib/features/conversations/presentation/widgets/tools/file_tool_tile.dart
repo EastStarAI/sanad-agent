@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
@@ -13,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/d
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/diff/unified_diff_parser.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/link_utils.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class FileToolTile extends StatefulWidget {
   final CanonicalEvent event;
@@ -180,14 +180,15 @@ class _FileToolTileState extends State<FileToolTile> {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Text(
                 statusText,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
@@ -853,7 +854,8 @@ class _FileToolTileState extends State<FileToolTile> {
   Widget _buildInfoRow(BuildContext context, String label, String value) {
     return SelectableText.rich(
       TextSpan(
-        style: AppTypography.text(context,
+        style: AppTypography.text(
+          context,
           fontSize: 13,
           color: Theme.of(context).colorScheme.onSurface,
         ),

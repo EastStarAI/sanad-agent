@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -119,7 +119,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(AppProgressIndicator), findsWidgets);
+      expect(find.byType(ActivityDotsIndicator), findsWidgets);
       expect(find.text('Executing tool...'), findsOneWidget);
       expect(find.byKey(const Key('view_image_error')), findsNothing);
       expect(find.byKey(const Key('view_image_thumbnail')), findsNothing);
@@ -158,8 +158,7 @@ void main() {
     'text-only system_screenshot keeps its summary and saved path visible',
     (tester) async {
       final textOnlyEvent = _screenshotEvent(
-        output:
-            'Screenshot taken successfully from monitor 1 , imagePaht: /tmp/screenshot_1.jpg ',
+        output: 'Screenshot taken successfully from monitor 1 , imagePaht: /tmp/screenshot_1.jpg ',
       );
 
       await tester.pumpWidget(

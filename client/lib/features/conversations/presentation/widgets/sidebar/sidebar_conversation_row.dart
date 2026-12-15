@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/activity/activity_pulse_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -92,11 +93,11 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
         final leadingSize = 14.0;
 
         final leadingWidget = switch (visualState) {
-          _RowVisualState.running => const SizedBox(
-            key: Key('sidebar_session_busy_indicator'),
+          _RowVisualState.running => SizedBox(
+            key: const Key('sidebar_session_busy_indicator'),
             width: 8,
             height: 8,
-            child: _BusyDot(),
+            child: _BusyDot(phaseOffset: _busyDotPhaseFor(widget.session.id)),
           ),
           _RowVisualState.question => Icon(
             Icons.help_outline,
@@ -375,6 +376,7 @@ void _showRenameDialog(BuildContext context, SessionCubit sessionCubit, DeviceCo
       builder: (context) => AlertDialog(
         title: Text(AppLocalizations.of(context)!.renameSession),
         content: TextFormField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
           initialValue: session.title,
           autofocus: true,
           decoration: InputDecoration(
@@ -795,32 +797,74 @@ class _AnimatedListDiffColumnState extends State<AnimatedListDiffColumn> with Ti
   }
 }
 
+/// Gives each row its own point in the breathing cycle so two running
+/// conversations never flash at the same moment while they still share one
+/// clock and one frame budget.
+int _busyDotPhaseFor(String sessionId) {
+  var sum = 0;
+  for (final unit in sessionId.codeUnits) {
+    sum = (sum + unit) % _kBusyDotCycleSteps;
+  }
+  return sum;
+}
+
 class _BusyDot extends StatefulWidget {
-  const _BusyDot();
+  /// Step offset inside the breathing cycle, unique per conversation.
+  final int phaseOffset;
+
+  const _BusyDot({this.phaseOffset = 0});
   @override
   State<_BusyDot> createState() => _BusyDotState();
 }
 
-class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
+/// Steps of the busy-dot breathing cycle on [ActivityPulseClock.instance]'s
+/// sixteen steps per second cadence: thirty-two steps make a two second
+/// breath, matching the original pulse's duration while each step changes
+/// alpha by only one sixteenth.
+const int _kBusyDotCycleSteps = 32;
+
+class _BusyDotState extends State<_BusyDot> {
+  bool _attached = false;
+
   @override
-  void initState() {
-    super.initState();
-    if (ActivityAnimationPolicy.allowContinuousActivityAnimation) {
-      _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
-      unawaited(_controller!.repeat(reverse: true));
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAttachment();
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _detach();
     super.dispose();
+  }
+
+  /// The dot breathes on the shared low-cadence clock while it can be seen and
+  /// motion is allowed; a hidden row or Reduce Motion leaves it static.
+  bool _animationAllowed() =>
+      ActivityAnimationPolicy.allowContinuousActivityAnimation &&
+      TickerMode.valuesOf(context).enabled &&
+      ActivityPulseClock.motionAllowed(context);
+
+  void _syncAttachment() {
+    final allowed = _animationAllowed();
+    if (allowed == _attached) return;
+    if (allowed) {
+      ActivityPulseClock.instance.retain();
+      _attached = true;
+    } else {
+      _detach();
+    }
+  }
+
+  void _detach() {
+    if (!_attached) return;
+    ActivityPulseClock.instance.release();
+    _attached = false;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation || _controller == null) {
+    if (!_attached) {
       return Container(
         key: const Key('sidebar_busy_dot_static'),
         width: 8,
@@ -832,23 +876,36 @@ class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin 
       );
     }
 
-    return FadeTransition(
-      key: const Key('sidebar_busy_dot_animated'),
-      opacity: _controller!,
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primary,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
-              blurRadius: 4,
-              spreadRadius: 1,
+    final primary = Theme.of(context).colorScheme.primary;
+    // Brightness only, sampled from a smooth cosine: each step moves alpha by
+    // a few percent on an eight pixel dot, so the breath reads as continuous
+    // even though it updates eight times per second.
+    return RepaintBoundary(
+      child: ValueListenableBuilder<int>(
+        valueListenable: ActivityPulseClock.instance.steps,
+        builder: (context, step, _) {
+          final phase = ((step + widget.phaseOffset) % _kBusyDotCycleSteps) / _kBusyDotCycleSteps;
+          // Full fade to transparent with a linear up/down ramp: every step
+          // moves alpha by the same small amount, so no single step jumps out
+          // the way the cosine's steep middle did.
+          final breathe = 1 - (2 * phase - 1).abs();
+          return Container(
+            key: const Key('sidebar_busy_dot_animated'),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: primary.withValues(alpha: breathe),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: primary.withValues(alpha: 0.5 * breathe),
+                  blurRadius: 4,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

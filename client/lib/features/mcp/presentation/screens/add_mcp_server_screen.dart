@@ -6,6 +6,8 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -328,7 +330,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                   Text(AppLocalizations.of(context)!.mcpPasteHint),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: input,
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,                    controller: input,
                     minLines: 8,
                     maxLines: 14,
                     style: AppTypography.mono(),
@@ -759,7 +761,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
 
     if (isCustomBg) {
       return ClipRect(
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: barWidget,
         ),

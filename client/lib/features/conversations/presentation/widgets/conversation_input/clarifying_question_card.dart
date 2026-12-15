@@ -13,6 +13,7 @@ import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
 import '../../utils/text_utils.dart';
 import '../multiline_submission_shortcuts.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ClarifyingQuestionCard extends StatefulWidget {
   final DeviceSuspendedRequest request;
@@ -321,6 +322,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
               builder: (context, value, _) {
                 final textDirection = TextUtils.getTextDirection(value.text);
                 return TextField(
+                  cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                   key: const Key('clarifying_question_input'),
                   controller: _clarifyingAnswerController,
                   keyboardType: TextInputType.multiline,
@@ -492,7 +494,8 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
           label,
           textDirection: textDirection,
           textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: colorScheme.onSurface,
             fontSize: 13,
             fontWeight: primary ? FontWeight.w600 : FontWeight.w500,

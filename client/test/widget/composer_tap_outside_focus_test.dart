@@ -79,8 +79,7 @@ void main() {
   ) async {
     final messages = [
       _event('user-1', EventKind.userMessage, 'opening prompt'),
-      for (var index = 0; index < 40; index += 1)
-        _event('answer-$index', EventKind.finalAnswer, 'agent answer $index'),
+      for (var index = 0; index < 40; index += 1) _event('answer-$index', EventKind.finalAnswer, 'agent answer $index'),
     ];
 
     await pumpTestApp(
@@ -108,6 +107,10 @@ void main() {
 
     final chatField = find.byKey(const Key('chat_input'));
     expect(chatField, findsOneWidget);
+    // The composer must never animate the caret opacity: Flutter defaults that
+    // to true on iOS, where EditableText then schedules a frame on every vsync
+    // for as long as the field keeps focus (flutter/flutter#59327).
+    expect(tester.widget<TextField>(chatField).cursorOpacityAnimates, isFalse);
     // The panel's node is private, so the field itself is the handle on it.
     final FocusNode chatFocusNode = tester.widget<TextField>(chatField).focusNode!;
 
