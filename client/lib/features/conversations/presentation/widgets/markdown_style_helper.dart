@@ -152,8 +152,33 @@ class AppCodeBlock extends StatelessWidget {
 class AppInlineCodeBuilder extends MarkdownElementBuilder {
   final BuildContext context;
   final bool? hasRtlText;
+  final double? maxWidth;
 
-  AppInlineCodeBuilder(this.context, {this.hasRtlText});
+  AppInlineCodeBuilder(this.context, {this.hasRtlText, this.maxWidth});
+
+  static double _measureTextWidth(String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  Widget _buildBidiSafeSpan(String text, TextStyle codeStyle, Color backgroundColor) {
+    final codeIsRtl = TextUtils.getTextDirection(text) == TextDirection.rtl;
+    final codeText = codeIsRtl
+        ? '\u00A0$text\u00A0'
+        : '\u2066\u00A0$text\u00A0\u2069';
+    return Text.rich(
+      TextSpan(
+        text: codeText,
+        style: codeStyle.copyWith(backgroundColor: backgroundColor),
+      ),
+    );
+  }
 
   @override
   Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
@@ -209,16 +234,23 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     final useBidiSafeSpan =
         hasRtlText ?? (Directionality.maybeOf(context) == TextDirection.rtl);
     if (useBidiSafeSpan) {
-      final codeIsRtl = TextUtils.getTextDirection(text) == TextDirection.rtl;
-      final codeText = codeIsRtl
-          ? '\u00A0$text\u00A0'
-          : '\u2066\u00A0$text\u00A0\u2069';
-      return Text.rich(
-        TextSpan(
-          text: codeText,
-          style: codeStyle.copyWith(backgroundColor: backgroundColor),
-        ),
-      );
+      return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
+    }
+
+    // Inline code chips are WidgetSpans laid out as a single line. A chip
+    // wider than the paragraph previously wrapped inside its own Text while
+    // MarkdownStyleHelper's paragraph strut forced a fixed line height, so
+    // the wrapped chip overlapped the following text line. Fall back to the
+    // inline TextSpan flow whenever the chip cannot fit on one line.
+    const chipInset = 15.0;
+    final estimatedChipWidth = _measureTextWidth(text, codeStyle) + chipInset;
+    final availableWidth = maxWidth;
+    final fitsOnOneLine =
+        availableWidth == null ||
+        !availableWidth.isFinite ||
+        estimatedChipWidth <= availableWidth - 4;
+    if (!fitsOnOneLine) {
+      return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
     }
 
     // Every inline builder result must stay a Text so MarkdownBuilder merges
@@ -242,6 +274,8 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
                 child: Text(
                   text,
                   textDirection: TextDirection.ltr,
+                  maxLines: 1,
+                  softWrap: false,
                   style: codeStyle,
                 ),
               ),

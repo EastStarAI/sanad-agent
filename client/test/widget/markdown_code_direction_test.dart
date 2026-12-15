@@ -175,6 +175,110 @@ void main() {
     expect(tokenLeft('المتناوب'), greaterThan(tokenLeft('العميل')));
   });
 
+  testWidgets('long inline code paths stay single-line and do not overlap following text', (tester) async {
+    const data =
+        'Role: Study agent (READ-ONLY) for `EastStarAI/sanad-agent`. Worktree '
+        '`/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/study-merge-queue` '
+        '(detached origin/main). Out-dir '
+        '`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1/study-merge-queue`. '
+        'STUDY ONLY: no edits, commits, PRs, comments, ruleset/setting/variable changes, no workflow dispatch. '
+        'Read with `gh api` / `gh pr` / `gh run` only.';
+    await tester.binding.setSurfaceSize(const Size(720, 412));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(
+              width: 690,
+              child: Padding(
+                padding: EdgeInsets.all(8),
+                child: AppMarkdownRenderer(data: data, isFinal: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const firstPath =
+        '/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/study-merge-queue';
+    const secondPath =
+        '/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1/study-merge-queue';
+    final richFinder = find.byWidgetPredicate(
+      (widget) => widget is RichText && widget.text.toPlainText().contains('detached origin/main'),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+    expect(find.text('EastStarAI/sanad-agent'), findsOneWidget);
+    expect(plain, contains('STUDY ONLY'));
+
+    double tokenTop(String token) {
+      final start = plain.indexOf(token);
+      expect(start, greaterThanOrEqualTo(0), reason: 'missing "$token" in "$plain"');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + token.length),
+      );
+      expect(boxes, isNotEmpty);
+      return boxes.first.top;
+    }
+
+    for (final (path, following) in [
+      (firstPath, '(detached origin/main)'),
+      (secondPath, 'STUDY ONLY'),
+    ]) {
+      final chipFinder = find.text(path);
+      if (chipFinder.evaluate().isNotEmpty) {
+        final chipRect = tester.getRect(chipFinder.first);
+        expect(chipRect.height, lessThan(30), reason: 'inline code chip "$path" must stay single-line');
+        expect(
+          tokenTop(following),
+          greaterThanOrEqualTo(chipRect.bottom - 0.5),
+          reason: 'following text overlaps inline code chip "$path"',
+        );
+      } else {
+        // A span wider than the paragraph falls back to the inline TextSpan
+        // flow instead of a multi-line WidgetSpan chip.
+        expect(plain, contains(path));
+      }
+    }
+  });
+
+  testWidgets('very long inline code falls back to inline text flow', (tester) async {
+    const longCode = '/very/long/path/with-several-segments/that-cannot-fit-on-one-line/even-in-a-narrow-column/study';
+    await tester.binding.setSurfaceSize(const Size(320, 300));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(
+              width: 300,
+              child: AppMarkdownRenderer(
+                data: 'Before `$longCode` after.',
+                isFinal: true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text(longCode), findsNothing);
+    final richFinder = find.byWidgetPredicate(
+      (widget) => widget is RichText && widget.text.toPlainText().contains('Before'),
+    );
+    expect(richFinder, findsOneWidget);
+    final plain = tester.renderObject<RenderParagraph>(richFinder).text.toPlainText();
+    expect(plain, contains(longCode));
+    expect(plain, contains('after'));
+  });
+
   testWidgets('Markdown header extracts language and copies only block content', (tester) async {
     const code = 'const answer = 42;';
     String? copiedText;
