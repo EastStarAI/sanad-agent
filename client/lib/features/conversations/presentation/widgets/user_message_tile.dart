@@ -179,7 +179,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
       styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(p: textStyle),
       onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
       builders: {
-        'code': AppInlineCodeBuilder(context),
+        'code': AppInlineCodeBuilder(
+          context,
+          hasRtlText: TextUtils.containsRtl(widget.event.text),
+        ),
         'a': UserMessageLinkBuilder(context, onOpenUrl: _handleOpenUrl),
       },
     );

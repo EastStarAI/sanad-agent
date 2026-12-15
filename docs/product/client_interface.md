@@ -264,8 +264,10 @@ typed with Shift+Enter stay visible as line breaks in the user message instead
 of collapsing into spaces, and `file://` file references render as inert
 icon-and-name chips (full path in the tooltip) that never navigate, while
 ordinary `http`/`https` links keep their existing style and open behavior.
-Chips, inline code spans, and links flow inline with the surrounding paragraph,
-and the collapsed "Read more" measure counts a file reference by its displayed
+Chips, inline code spans, and links flow inline with the surrounding paragraph;
+in right-to-left messages inline code renders as highlighted monospace text
+inside that flow so the surrounding sentence keeps its reading order, and the
+collapsed "Read more" measure counts a file reference by its displayed
 name rather than its raw URI. Internal agent
 paths and media credentials are never displayed.
 
