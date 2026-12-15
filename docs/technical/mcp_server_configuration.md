@@ -372,6 +372,14 @@ Notion, Linear, Atlassian (Jira), Figma, and Todoist.
 | 66 | Indeed (`indeed`) | data | dynamic registration | `https://mcp.indeed.com/claude/mcp` |
 | 67 | Comfy Cloud (`comfy-cloud`) | data | dynamic registration | `https://cloud.comfy.org/mcp` |
 
+**Porting residuals.** The catalog keeps each Hermes manifest's connection facts but deliberately drops or defers advisory data its schema does not model:
+
+- `suggest` keyword and host hints (62 manifests) are dropped; they only drive Hermes composer pills and have no Sanad catalog field.
+- `connector_slug` aliases (11 manifests differ from their `name`, such as `atlassian`/`jira` and `prisma-postgres`/`prisma`) are not modeled; the Sanad id is the kebab-cased manifest name and no alias lookup exists.
+- API-key and bearer-header alternatives (for example Cloudflare's headless bearer note) are not catalog shapes: the catalog has no API-key authorization kind and forbids `headers` and secret material, so a user who needs manual bearer or header auth configures a custom server through the MCP management surface.
+- Better Stack (`betterstack`) keeps all nine manifest `default_excluded` entries verbatim, pairing snake_case wire names with display-label literals (`search_documentation` / `Search documentation`, `execute_query` / `Execute query`, `create_cloud_connection` / `Create cloud connection`) and `*team_member*` / `*team member*` globs; unmatched patterns no-op harmlessly under Sanad's glob selection.
+- PayPal (`paypal`) and Square (`square`) keep `transport.kind: streamable_http` because their manifests declare `transport.type: http` and Hermes falls back between Streamable HTTP and SSE. Sanad supports a reviewed `transport.kind: sse` (`McpTransportType.sse`) that sends the same OAuth bearer header, so the live validation pass must confirm which transport the `/sse` paths speak; if either is legacy-SSE-only, switching that entry's `kind` to `sse` is a data-only change.
+
 **Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
 Microsoft Entra ID, Asana, Google Drive, and Gmail — the steps are: open the provider's app
 registration, create a client for an AI agent, register the exact redirect address the card shows
