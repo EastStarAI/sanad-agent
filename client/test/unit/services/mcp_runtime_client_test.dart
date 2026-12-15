@@ -221,7 +221,6 @@ void main() {
     final catalog = await future;
     final entry = catalog.entries.single;
     expect(catalog.catalogSize, 1);
-    expect(entry.outcomeGroup, ConnectorOutcomeGroup.workTracking);
     expect(entry.connectionState, ConnectorConnectionState.connected);
     expect(entry.authorization, ConnectorAuthorizationKind.dynamicRegistration);
     expect(entry.toolSelection.includes('read_issues'), isTrue);

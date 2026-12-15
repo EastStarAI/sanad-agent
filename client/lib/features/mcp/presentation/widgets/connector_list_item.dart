@@ -75,7 +75,8 @@ class ConnectorListItem {
 
   /// The daemon server name used for inspect/save/remove commands.
   String get serverName =>
-      catalogEntry?.id ?? (config?.name.trim().isNotEmpty == true ? config!.name.trim() : id);
+      catalogEntry?.id ??
+      (config?.name.trim().isNotEmpty == true ? config!.name.trim() : id);
 
   bool matchesQuery(String query) {
     final needle = query.trim().toLowerCase();
@@ -105,9 +106,7 @@ class ConnectorListItem {
   );
 
   factory ConnectorListItem.fromCustom(McpServerConfig config) {
-    final name = config.name.trim().isEmpty
-        ? config.name.trim().toLowerCase()
-        : config.name.trim();
+    final name = config.name.trim();
     final description = config.description?.trim().isNotEmpty == true
         ? config.description!.trim()
         : config.transport == McpTransportType.stdio
@@ -172,6 +171,7 @@ int connectorEnabledToolCount(ConnectorListItem item, ConnectorEntryState state)
       )
       .length;
 }
+
 
 
 /// Builds the unified list from the daemon catalog and installed configs.

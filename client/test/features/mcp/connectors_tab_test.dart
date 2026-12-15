@@ -162,10 +162,38 @@ void main() {
       expect(find.byKey(const Key('connectors_entry_deepwiki')), findsOneWidget);
       expect(find.byKey(const Key('connectors_entry_linear')), findsNothing);
 
+      // Search also matches the configured remote URL.
+      await tester.enterText(find.byKey(const Key('connectors_search')), 'linear.test');
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_entry_deepwiki')), findsNothing);
+
       await tester.enterText(find.byKey(const Key('connectors_search')), 'nothing-here');
       await _pumpFrames(tester);
       expect(
         find.text(l10n.connectorsSearchEmpty('nothing-here')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an empty state filter names the active filter', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'linear', category: 'project_management'),
+        ],
+      );
+      await pumpTab(tester);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await tester.tap(
+        find.byKey(const Key('connectors_filter_needs_attention')),
+      );
+      await _pumpFrames(tester);
+
+      expect(
+        find.text(l10n.connectorsFilterEmpty(l10n.connectorsFilterNeedsAttention)),
         findsOneWidget,
       );
     });
@@ -262,6 +290,46 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('a compact width renders rows and detail without overflow', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+            authorization: const {'kind': 'oauth_dynamic_registration'},
+          ),
+          _entry(
+            id: 'gmail',
+            category: 'mail_calendar',
+            state: 'not_connected',
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(
+        serverName: 'slack',
+        extraServerName: 'my-own-server',
+      );
+      await pumpTab(tester, size: const Size(320, 900));
+
+      // A row with an inline switch, Reconnect action, and overflow menu still
+      // fits a compact width without a layout exception.
+      expect(find.byKey(const Key('connectors_enabled_slack')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_connect_slack')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_overflow_slack')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('connectors_entry_slack')));
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('connectors_detail_dialog_slack')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('an offline device reads nothing and explains why', (tester) async {
       await pumpTab(
         tester,
@@ -312,6 +380,15 @@ void main() {
       final enableSwitch = find.byKey(const Key('connectors_enabled_linear'));
       expect(tester.widget<Switch>(enableSwitch).value, isTrue);
       expect(tester.widget<Switch>(enableSwitch).onChanged, isNotNull);
+      // Row controls are siblings of the tappable content, not nested inside
+      // its InkWell.
+      expect(
+        find.ancestor(
+          of: enableSwitch,
+          matching: find.byKey(const Key('connectors_entry_linear')),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(const Key('connectors_connect_linear')), findsNothing);
       expect(find.byKey(const Key('connectors_overflow_linear')), findsOneWidget);
 
@@ -321,6 +398,7 @@ void main() {
       expect(client.savedConfigs.last['name'], 'linear');
       expect(client.savedConfigs.last['disabled'], isTrue);
       expect(tester.widget<Switch>(enableSwitch).value, isFalse);
+      expect(find.byKey(const Key('connectors_detail_dialog_linear')), findsNothing);
     });
 
     testWidgets('primary action follows the connection state', (tester) async {

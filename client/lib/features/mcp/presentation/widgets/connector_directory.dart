@@ -5,6 +5,7 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_brand_i
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_state.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_state_widgets.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 enum _ConnectorRowAction { showTools, signOut, remove }
@@ -62,6 +63,43 @@ class ConnectorDirectory extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final searchField = TextField(
+      key: const Key('connectors_search'),
+      controller: searchController,
+      onChanged: onQueryChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: l10n.connectorsSearchHint,
+        prefixIcon: const Icon(Icons.search, size: 20),
+        suffixIcon: query.isEmpty
+            ? null
+            : IconButton(
+                key: const Key('connectors_search_clear'),
+                tooltip: l10n.connectorsClearSearch,
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () {
+                  searchController.clear();
+                  onQueryChanged('');
+                },
+              ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+    );
+    final addCustomServerButton = FilledButton.tonalIcon(
+      key: const Key('connectors_add_custom_server'),
+      onPressed: onAddCustomServer,
+      icon: const Icon(Icons.add, size: 18),
+      label: Text(l10n.connectorsAddCustomServer),
+    );
+    final manageServersButton = IconButton(
+      key: const Key('connectors_manage_custom_servers'),
+      tooltip: l10n.connectorsManageServers,
+      onPressed: onManageServers,
+      icon: const Icon(Icons.tune_outlined),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,50 +109,40 @@ class ConnectorDirectory extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const Key('connectors_search'),
-                      controller: searchController,
-                      onChanged: onQueryChanged,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: l10n.connectorsSearchHint,
-                        prefixIcon: const Icon(Icons.search, size: 20),
-                        suffixIcon: query.isEmpty
-                            ? null
-                            : IconButton(
-                                key: const Key('connectors_search_clear'),
-                                tooltip: l10n.connectorsClearSearch,
-                                icon: const Icon(Icons.close, size: 18),
-                                onPressed: () {
-                                  searchController.clear();
-                                  onQueryChanged('');
-                                },
-                              ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  if (SettingsLayout.isCompact(constraints.maxWidth)) {
+                    // Compact: the search field owns the width and the header
+                    // actions scroll on their own line instead of overflowing.
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        searchField,
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              addCustomServerButton,
+                              const SizedBox(width: 4),
+                              manageServersButton,
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonalIcon(
-                    key: const Key('connectors_add_custom_server'),
-                    onPressed: onAddCustomServer,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: Text(l10n.connectorsAddCustomServer),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    key: const Key('connectors_manage_custom_servers'),
-                    tooltip: l10n.connectorsManageServers,
-                    onPressed: onManageServers,
-                    icon: const Icon(Icons.tune_outlined),
-                  ),
-                ],
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: searchField),
+                      const SizedBox(width: 8),
+                      addCustomServerButton,
+                      const SizedBox(width: 4),
+                      manageServersButton,
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 10),
               Align(
@@ -124,34 +152,14 @@ class ConnectorDirectory extends StatelessWidget {
                   child: SegmentedButton<ConnectorStateFilter>(
                     key: const Key('connectors_state_filter_btn'),
                     segments: [
-                      ButtonSegment(
-                        value: ConnectorStateFilter.all,
-                        label: Text(
-                          l10n.connectorsFilterAll,
-                          key: const Key('connectors_filter_all'),
+                      for (final value in ConnectorStateFilter.values)
+                        ButtonSegment(
+                          value: value,
+                          label: Text(
+                            connectorFilterLabel(l10n, value),
+                            key: Key('connectors_filter_${value.id}'),
+                          ),
                         ),
-                      ),
-                      ButtonSegment(
-                        value: ConnectorStateFilter.connected,
-                        label: Text(
-                          l10n.connectorsStateConnected,
-                          key: const Key('connectors_filter_connected'),
-                        ),
-                      ),
-                      ButtonSegment(
-                        value: ConnectorStateFilter.needsAttention,
-                        label: Text(
-                          l10n.connectorsFilterNeedsAttention,
-                          key: const Key('connectors_filter_needs_attention'),
-                        ),
-                      ),
-                      ButtonSegment(
-                        value: ConnectorStateFilter.notConnected,
-                        label: Text(
-                          l10n.connectorsStateNotConnected,
-                          key: const Key('connectors_filter_not_connected'),
-                        ),
-                      ),
                     ],
                     selected: {filter},
                     showSelectedIcon: false,
@@ -205,7 +213,9 @@ class ConnectorDirectory extends StatelessWidget {
 
   String _emptyMessage(AppLocalizations l10n) {
     if (query.trim().isNotEmpty) return l10n.connectorsSearchEmpty(query.trim());
-    if (filter != ConnectorStateFilter.all) return l10n.connectorsFilterEmpty;
+    if (filter != ConnectorStateFilter.all) {
+      return l10n.connectorsFilterEmpty(connectorFilterLabel(l10n, filter));
+    }
     return l10n.connectorsDirectoryEmpty;
   }
 }
@@ -285,199 +295,107 @@ class ConnectorRowCard extends StatelessWidget {
           children: [
             InkWell(
               key: Key('connectors_entry_${item.id}'),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(12),
+              ),
               onTap: onOpenDetail,
               child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ConnectorBrandIcon(
-                          connectorId: item.catalogEntry?.id ?? item.id,
-                          name: item.name,
-                          declaredIcon: item.catalogEntry?.declaredIcon,
-                          size: 36,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    ConnectorBrandIcon(
+                      connectorId: item.catalogEntry?.id ?? item.id,
+                      name: item.name,
+                      declaredIcon: item.catalogEntry?.declaredIcon,
+                      size: 36,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      item.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  ConnectorSourceBadge(
-                                    key: Key(
-                                      'connectors_source_badge_${item.id}',
-                                    ),
-                                    source: item.source,
-                                  ),
-                                ],
-                              ),
-                              if (item.description.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  item.description,
+                              Expanded(
+                                child: Text(
+                                  item.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                              ],
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  ConnectorStateIndicator(
-                                    key: Key('connectors_state_${item.id}'),
-                                    label: stateLabel,
-                                    color: stateColor,
-                                  ),
-                                  if (showToolsSummary)
-                                    Text(
-                                      l10n.connectorsToolsSummary(
-                                        state.tools.tools.length,
-                                        connectorEnabledToolCount(item, state),
-                                      ),
-                                      key: Key('connectors_tools_summary_row_${item.id}'),
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                    ),
-                                ],
+                              ),
+                              const SizedBox(width: 8),
+                              ConnectorSourceBadge(
+                                key: Key(
+                                  'connectors_source_badge_${item.id}',
+                                ),
+                                source: item.source,
                               ),
                             ],
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        if (item.installed) ...[
-                          Semantics(
-                            excludeSemantics: true,
-                            label: item.enabled
-                                ? '${l10n.mcpDisable} ${item.name}'
-                                : '${l10n.mcpEnable} ${item.name}',
-                            toggled: item.enabled,
-                            child: Switch(
-                              key: Key('connectors_enabled_${item.id}'),
-                              value: item.enabled,
-                              onChanged: item.config == null
-                                  ? null
-                                  : onToggleEnabled,
+                          if (item.description.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              item.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            item.enabled ? l10n.mcpEnabled : l10n.mcpDisabled,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                        const Spacer(),
-                        if (showConnect) ...[
-                          FilledButton.tonal(
-                            key: Key('connectors_connect_${item.id}'),
-                            onPressed: busy ? null : onConnect,
-                            child: Text(connectLabel),
-                          ),
-                          if (hasMenu) const SizedBox(width: 4),
-                        ],
-                        if (hasMenu)
-                          PopupMenuButton<_ConnectorRowAction>(
-                            key: Key('connectors_overflow_${item.id}'),
-                            tooltip: l10n.connectorsMoreActions,
-                            onSelected: (action) => switch (action) {
-                              _ConnectorRowAction.showTools => onShowTools(),
-                              _ConnectorRowAction.signOut => onRevoke(),
-                              _ConnectorRowAction.remove => onRemove(),
-                            },
-                            itemBuilder: (context) => [
-                              if (canShowTools)
-                                PopupMenuItem(
+                          ],
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              ConnectorStateIndicator(
+                                key: Key('connectors_state_${item.id}'),
+                                label: stateLabel,
+                                color: stateColor,
+                              ),
+                              if (showToolsSummary)
+                                Text(
+                                  l10n.connectorsToolsSummary(
+                                    state.tools.tools.length,
+                                    connectorEnabledToolCount(item, state),
+                                  ),
                                   key: Key(
-                                    'connectors_menu_show_tools_${item.id}',
+                                    'connectors_tools_summary_row_${item.id}',
                                   ),
-                                  value: _ConnectorRowAction.showTools,
-                                  child: ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    dense: true,
-                                    leading: const Icon(
-                                      Icons.visibility_outlined,
-                                      size: 18,
-                                    ),
-                                    title: Text(l10n.connectorsShowTools),
-                                  ),
-                                ),
-                              if (canSignOut)
-                                PopupMenuItem(
-                                  key: Key(
-                                    'connectors_menu_sign_out_${item.id}',
-                                  ),
-                                  value: _ConnectorRowAction.signOut,
-                                  child: ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    dense: true,
-                                    leading: const Icon(
-                                      Icons.link_off,
-                                      size: 18,
-                                    ),
-                                    title: Text(l10n.connectorsSignOut),
-                                  ),
-                                ),
-                              if (canRemove)
-                                PopupMenuItem(
-                                  key: Key(
-                                    'connectors_menu_remove_${item.id}',
-                                  ),
-                                  value: _ConnectorRowAction.remove,
-                                  child: ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    dense: true,
-                                    leading: Icon(
-                                      Icons.delete_outline,
-                                      size: 18,
-                                      color: theme.colorScheme.error,
-                                    ),
-                                    title: Text(
-                                      l10n.mcpRemove,
-                                      style: TextStyle(
-                                        color: theme.colorScheme.error,
-                                      ),
-                                    ),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color:
+                                        theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                             ],
                           ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
+            if (item.installed || showConnect || hasMenu)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: _rowControls(
+                  l10n,
+                  theme,
+                  showConnect: showConnect,
+                  busy: busy,
+                  connectLabel: connectLabel,
+                  hasMenu: hasMenu,
+                  canShowTools: canShowTools,
+                  canSignOut: canSignOut,
+                  canRemove: canRemove,
+                ),
+              ),
             if (state.authorizing)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -539,6 +457,129 @@ class ConnectorRowCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _rowControls(
+    AppLocalizations l10n,
+    ThemeData theme, {
+    required bool showConnect,
+    required bool busy,
+    required String connectLabel,
+    required bool hasMenu,
+    required bool canShowTools,
+    required bool canSignOut,
+    required bool canRemove,
+  }) {
+    final left = item.installed
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                excludeSemantics: true,
+                label: item.enabled
+                    ? '${l10n.mcpDisable} ${item.name}'
+                    : '${l10n.mcpEnable} ${item.name}',
+                toggled: item.enabled,
+                child: Switch(
+                  key: Key('connectors_enabled_${item.id}'),
+                  value: item.enabled,
+                  onChanged: item.config == null ? null : onToggleEnabled,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                item.enabled ? l10n.mcpEnabled : l10n.mcpDisabled,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          )
+        : null;
+    final right = (showConnect || hasMenu)
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showConnect) ...[
+                FilledButton.tonal(
+                  key: Key('connectors_connect_${item.id}'),
+                  onPressed: busy ? null : onConnect,
+                  child: Text(connectLabel),
+                ),
+                if (hasMenu) const SizedBox(width: 4),
+              ],
+              if (hasMenu)
+                PopupMenuButton<_ConnectorRowAction>(
+                  key: Key('connectors_overflow_${item.id}'),
+                  tooltip: l10n.connectorsMoreActions,
+                  onSelected: (action) => switch (action) {
+                    _ConnectorRowAction.showTools => onShowTools(),
+                    _ConnectorRowAction.signOut => onRevoke(),
+                    _ConnectorRowAction.remove => onRemove(),
+                  },
+                  itemBuilder: (context) => [
+                    if (canShowTools)
+                      PopupMenuItem(
+                        key: Key('connectors_menu_show_tools_${item.id}'),
+                        value: _ConnectorRowAction.showTools,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          leading: const Icon(
+                            Icons.visibility_outlined,
+                            size: 18,
+                          ),
+                          title: Text(l10n.connectorsShowTools),
+                        ),
+                      ),
+                    if (canSignOut)
+                      PopupMenuItem(
+                        key: Key('connectors_menu_sign_out_${item.id}'),
+                        value: _ConnectorRowAction.signOut,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          leading: const Icon(Icons.link_off, size: 18),
+                          title: Text(l10n.connectorsSignOut),
+                        ),
+                      ),
+                    if (canRemove)
+                      PopupMenuItem(
+                        key: Key('connectors_menu_remove_${item.id}'),
+                        value: _ConnectorRowAction.remove,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          leading: Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: theme.colorScheme.error,
+                          ),
+                          title: Text(
+                            l10n.mcpRemove,
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          )
+        : null;
+    if (left == null && right == null) return const SizedBox.shrink();
+    if (left == null) {
+      return Align(alignment: AlignmentDirectional.centerEnd, child: right);
+    }
+    if (right == null) {
+      return Align(alignment: AlignmentDirectional.centerStart, child: left);
+    }
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
+      children: [left, right],
     );
   }
 }

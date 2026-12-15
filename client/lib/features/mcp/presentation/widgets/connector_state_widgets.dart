@@ -16,16 +16,15 @@ String connectorItemStateLabel(AppLocalizations l10n, ConnectorListItem item) =>
         l10n.connectorsStateAuthorizationRequired,
     };
 
-/// The localized state label of one catalog entry.
-String connectorStateLabel(
+/// The localized label of one state filter.
+String connectorFilterLabel(
   AppLocalizations l10n,
-  ConnectorConnectionState state,
-) => switch (state) {
-  ConnectorConnectionState.notConnected => l10n.connectorsStateNotConnected,
-  ConnectorConnectionState.connected => l10n.connectorsStateConnected,
-  ConnectorConnectionState.disabled => l10n.connectorsStateDisabled,
-  ConnectorConnectionState.authorizationRequired =>
-    l10n.connectorsStateAuthorizationRequired,
+  ConnectorStateFilter filter,
+) => switch (filter) {
+  ConnectorStateFilter.all => l10n.connectorsFilterAll,
+  ConnectorStateFilter.connected => l10n.connectorsStateConnected,
+  ConnectorStateFilter.needsAttention => l10n.connectorsFilterNeedsAttention,
+  ConnectorStateFilter.notConnected => l10n.connectorsStateNotConnected,
 };
 
 /// The state-dot color for one row.
@@ -97,11 +96,15 @@ class ConnectorStateIndicator extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w600,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],
