@@ -22,6 +22,7 @@ import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 
@@ -49,6 +50,7 @@ class SessionQueryHandler {
   final ThinkingSelectionResolver? _thinkingSelectionResolver;
   final ThinkingRouteSessionSync? _thinkingRouteSessionSync;
   final CompactionBoundaryRepository? _compactionBoundaries;
+  final PlatformRuntimeBridge? _runtimeBridge;
   final SessionHistoryProjector _historyProjector;
   final SessionSearchExecutor? _searchExecutor;
   final SessionRuntimeProjection _runtimeProjection;
@@ -69,6 +71,7 @@ class SessionQueryHandler {
     ThinkingRouteSessionSync? thinkingRouteSessionSync,
     CompactionBoundaryRepository? compactionBoundaries,
     SessionSearchExecutor? searchExecutor,
+    PlatformRuntimeBridge? runtimeBridge,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _broadcastFamilyEvent = broadcastFamilyEvent,
@@ -81,6 +84,7 @@ class SessionQueryHandler {
        _thinkingRouteSessionSync = thinkingRouteSessionSync,
        _compactionBoundaries = compactionBoundaries,
        _searchExecutor = searchExecutor,
+       _runtimeBridge = runtimeBridge,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -226,8 +230,9 @@ class SessionQueryHandler {
     // revision); the page read below supplies the message rows.
     final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
-    final pendingPermissionRequest = _runtimeProjection
-        .pendingPermissionRequest(sessionId);
+    final pendingPermissionRequest =
+        _runtimeBridge?.pendingPermissionRequestForSession(sessionId) ??
+        _runtimeProjection.pendingPermissionRequest(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -407,10 +412,12 @@ class SessionQueryHandler {
       final query = SessionQueryRequest.fromMap(event.payload);
       final result = _sessionManager.getSessions(query);
 
-      final pendingSessionIds = _sessionManager
-          .listSuspendedCheckpoints(status: 'awaiting_permission')
-          .map((checkpoint) => checkpoint.sessionId)
-          .toSet();
+      final pendingSessionIds = <String>{
+        ..._sessionManager
+            .listSuspendedCheckpoints(status: 'awaiting_permission')
+            .map((checkpoint) => checkpoint.sessionId),
+        ...?_runtimeBridge?.pendingPermissionSessionIds,
+      };
       final executionSnapshots = _persistedState?.executionSnapshots
           .findSnapshots(result.sessions.map((session) => session.sessionId));
 

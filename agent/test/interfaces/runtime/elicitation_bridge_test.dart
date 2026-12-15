@@ -443,5 +443,102 @@ void main() {
       });
       expect(jsonEncode([for (final r in responses) r.message.metadata?['canonical_payload']]), isNot(contains(secretValue)));
     });
+
+    test('live pending elicitation projects its payload and cancellation emits one cancelled outcome', () async {
+      final pending = bridge.requestElicitationPermission(
+        sessionId: 'session-live',
+        payload: _payload(requestId: 'elicit-live'),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final projected = bridge.pendingPermissionRequestForSession('session-live');
+      expect(projected, isNotNull);
+      expect(projected!['request_id'], 'elicit-live');
+      expect(projected['session_id'], 'session-live');
+      expect(projected['elicitation'], isMap);
+      expect(bridge.pendingPermissionSessionIds, contains('session-live'));
+
+      await bridge.cancelPendingElicitationPermissions(sessionId: 'session-live');
+      final decision = await pending;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(decision, {'elicitation_action': 'decline'});
+      expect(bridge.pendingPermissionRequestForSession('session-live'), isNull);
+      expect(bridge.pendingPermissionSessionIds, isNot(contains('session-live')));
+      final resolutions = responses
+          .where(
+            (response) =>
+                response.message.metadata?['canonical_event_type'] ==
+                CanonicalEventTypes.toolPermissionResolved,
+          )
+          .toList(growable: false);
+      expect(resolutions, hasLength(1));
+      final payload = responsePayloadFrom(resolutions.single);
+      expect(payload['outcome'], 'cancelled');
+      expect(payload['request_id'], 'elicit-live');
+
+      final late = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: 'session-live',
+          payload: const {
+            'session_id': 'session-live',
+            'request_id': 'elicit-live',
+            'elicitation_action': 'accept',
+          },
+        ),
+      );
+      expect(late.isSuccess, isFalse);
+      expect(late.errorCode, 'ALREADY_RESOLVED');
+    });
+
+    test('elicitation cancellation leaves an ordinary wait pending until all waits are cancelled', () async {
+      final ordinary = bridge.requestToolPermission(
+        sessionId: 'session-mixed',
+        payload: const {
+          'request_id': 'perm-mixed',
+          'tool_name': 'run_terminal_command',
+          'permission_class': 'elevated',
+        },
+      );
+      final elicitation = bridge.requestElicitationPermission(
+        sessionId: 'session-mixed',
+        payload: _payload(requestId: 'elicit-mixed'),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        bridge.pendingPermissionRequestForSession('session-mixed')?['request_id'],
+        'perm-mixed',
+      );
+      await bridge.cancelPendingElicitationPermissions(
+        sessionId: 'session-mixed',
+      );
+      expect(await elicitation, {'elicitation_action': 'decline'});
+      expect(
+        bridge.pendingPermissionRequestForSession('session-mixed')?['request_id'],
+        'perm-mixed',
+      );
+
+      await bridge.cancelPendingPermissionRequests(sessionId: 'session-mixed');
+      final decision = await ordinary;
+      await Future<void>.delayed(Duration.zero);
+      expect(decision, {
+        'allowed': false,
+        'decision': 'deny',
+        'scope': 'once',
+        'cancelled': true,
+      });
+      expect(bridge.pendingPermissionRequestForSession('session-mixed'), isNull);
+      final cancelledResolutions = responses
+          .where(
+            (response) =>
+                response.message.metadata?['canonical_event_type'] ==
+                    CanonicalEventTypes.toolPermissionResolved &&
+                responsePayloadFrom(response)['outcome'] == 'cancelled',
+          )
+          .toList(growable: false);
+      expect(cancelledResolutions, hasLength(2));
+    });
   });
 }

@@ -531,5 +531,22 @@ void main() {
         expect(decision.toWireResult().containsKey('content'), isFalse);
       });
     });
+
+    test('invalid enum rejection names allowed values without echoing the submitted value', () {
+      final request = _request();
+      final decision = McpElicitationDecision.validate(request, {
+        'elicitation_action': 'accept',
+        'elicitation_content': {
+          'recipient': 'person@example.com',
+          'priority': 'definitely_invalid',
+        },
+      });
+
+      expect(decision.isAccepted, isFalse);
+      expect(decision.failure?.code, 'INVALID_ENUM_OPTION');
+      final message = decision.failure!.message;
+      expect(message, contains('Allowed values: "normal", "high".'));
+      expect(message, isNot(contains('definitely_invalid')));
+    });
   });
 }

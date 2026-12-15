@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sanad_agent/cli/ui/cli_tool_formatter.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
@@ -238,6 +240,77 @@ void main() {
           fetchOutput,
           contains('web_fetch https://noon.com/cameras completed ✓ (0.45s)'),
         );
+      },
+    );
+
+    test(
+      'formatToolResult surfaces bounded identifier summary from JSON result only',
+      () async {
+        final output = CliToolFormatter.formatToolResult(
+          toolName: 'mcp__gmail__send_message',
+          result: '{"id":"19cabc1234567890","threadId":"19cabc1234567890",'
+              '"labelIds":["SENT"],"snippet":"private message body"}',
+          isError: false,
+          ansi: false,
+        );
+        expect(output, contains('id=19cabc1234567890'));
+        expect(output, contains('threadId=19cabc1234567890'));
+        expect(output, isNot(contains('private message body')));
+        expect(output, isNot(contains('labelIds')));
+
+        final wrapped = CliToolFormatter.formatToolResult(
+          toolName: 'mcp__mail__send',
+          result: {
+            'content': [
+              {
+                'type': 'text',
+                'text': jsonEncode({
+                  'messageId': 'msg-safe_1',
+                  'body': 'private body',
+                }),
+              },
+            ],
+          },
+          isError: false,
+          ansi: false,
+        );
+        expect(wrapped, contains('messageId=msg-safe_1'));
+        expect(wrapped, isNot(contains('private body')));
+
+        final unsafe = CliToolFormatter.formatToolResult(
+          toolName: 'custom_tool',
+          result: '{"id":"not safe or secret token=abc","threadId":"bad value"}',
+          isError: false,
+          ansi: false,
+        );
+        expect(unsafe, isNot(contains('id=')));
+        expect(unsafe, isNot(contains('threadId=')));
+        expect(unsafe, isNot(contains('not safe')));
+        expect(unsafe, isNot(contains('token=abc')));
+
+        final error = CliToolFormatter.formatToolResult(
+          toolName: 'custom_tool',
+          result: '{"id":"19cabc1234567890"}',
+          isError: true,
+          ansi: false,
+        );
+        expect(error, isNot(contains('id=')));
+
+        final long = CliToolFormatter.formatToolResult(
+          toolName: 'custom_tool',
+          result: jsonEncode({
+            'id': 'a' * 120,
+            'messageId': 'b' * 120,
+          }),
+          isError: false,
+          ansi: false,
+        );
+        final idIndex = long.indexOf('id=');
+        expect(idIndex, greaterThanOrEqualTo(0));
+        final summary = long.substring(idIndex).trim();
+        expect(summary.length, lessThanOrEqualTo(160));
+        expect(summary, contains('...'));
+        expect(summary, contains('messageId='));
       },
     );
 

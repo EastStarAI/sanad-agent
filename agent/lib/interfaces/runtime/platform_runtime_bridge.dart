@@ -13,6 +13,10 @@ import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'pending_permission_entry.dart';
+
+export 'pending_permission_entry.dart';
+
 typedef PermissionRequestHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
 typedef PlatformToolExecutionHandler =
@@ -20,36 +24,6 @@ typedef PlatformToolExecutionHandler =
 typedef SessionResponseEmitter =
     Future<void> Function(GatewayResponse response);
 typedef RuntimeResponseSink = void Function(GatewayResponse response);
-
-class PendingPermissionEntry {
-  final Completer<Map<String, dynamic>> completer;
-  final String sessionId;
-  final String requestId;
-  final String toolName;
-  final Map<String, dynamic> payload;
-  final McpElicitationRequest? elicitationRequest;
-
-  const PendingPermissionEntry({
-    required this.completer,
-    required this.sessionId,
-    required this.requestId,
-    required this.toolName,
-    required this.payload,
-    this.elicitationRequest,
-  });
-
-  bool get isSecretRequest => toolName == SecretToolNames.request;
-
-  bool get isElicitationRequest =>
-      toolName == McpElicitation.toolName || payload['elicitation'] is Map;
-
-  bool get isUserQuestion =>
-      !isSecretRequest &&
-      !isElicitationRequest &&
-      (toolName == 'system_ask_user' ||
-          (payload['questions'] is List &&
-              (payload['questions'] as List).isNotEmpty));
-}
 
 class PermissionDecisionOutcome {
   final bool isSuccess;
@@ -218,6 +192,94 @@ class PlatformRuntimeBridge {
     enforceTimeout: true,
   );
 
+  /// The live pending permission or elicitation payload for [sessionId], if
+  /// a waiter is still blocked in this process. Shaped like a durable
+  /// checkpoint payload so history and session list can project live waits.
+  Map<String, dynamic>? pendingPermissionRequestForSession(String sessionId) {
+    for (final pending in _pendingPermissionRequests.values) {
+      if (pending.sessionId == sessionId && !pending.cancelledByOwner) {
+        return {
+          ...pending.payload,
+          'request_id': pending.requestId,
+          'session_id': pending.sessionId,
+        };
+      }
+    }
+    return null;
+  }
+
+  /// Session ids with any live pending permission, elicitation, secret, or
+  /// clarification wait in this process.
+  Set<String> get pendingPermissionSessionIds => {
+    for (final pending in _pendingPermissionRequests.values)
+      if (!pending.cancelledByOwner) pending.sessionId,
+  };
+
+  /// Ends a cancelled MCP call's live elicitation card for [sessionId].
+  Future<void> cancelPendingElicitationPermissions({
+    required String sessionId,
+  }) => _cancelPendingPermissions(sessionId: sessionId, elicitationsOnly: true);
+
+  /// Ends all live interactive waits owned by a stopped [sessionId].
+  Future<void> cancelPendingPermissionRequests({
+    required String sessionId,
+  }) async => _cancelPendingPermissions(
+    sessionId: sessionId,
+    elicitationsOnly: false,
+  );
+
+  Future<void> _cancelPendingPermissions({
+    required String sessionId,
+    required bool elicitationsOnly,
+  }) async {
+    final matches = _pendingPermissionRequests.values
+        .where(
+          (pending) =>
+              pending.sessionId == sessionId &&
+              !pending.cancelledByOwner &&
+              (!elicitationsOnly || pending.isElicitationRequest),
+        )
+        .toList(growable: false);
+    if (matches.isEmpty) return;
+    for (final pending in matches) {
+      if (!identical(_pendingPermissionRequests[pending.requestId], pending)) {
+        continue;
+      }
+      _pendingPermissionRequests.remove(pending.requestId);
+      if (pending.completer.isCompleted) continue;
+      pending.cancelledByOwner = true;
+      final decision = _cancelledDecisionFor(pending);
+      _rememberPermissionResolution(
+        pending.requestId,
+        decision,
+        sessionId: pending.sessionId,
+      );
+      pending.completer.complete(decision);
+    }
+    _logger.info(
+      'Cancelled ${matches.length} pending interactive wait(s) for session '
+      '$sessionId',
+    );
+  }
+
+  Map<String, dynamic> _cancelledDecisionFor(PendingPermissionEntry pending) {
+    if (pending.isElicitationRequest) {
+      return {'elicitation_action': 'decline'};
+    }
+    if (pending.isSecretRequest) {
+      return {'allowed': false, SecretAcquisition.outcomeKey: 'skipped'};
+    }
+    if (pending.isUserQuestion) {
+      return {'answer': '', 'cancelled': true};
+    }
+    return {
+      'allowed': false,
+      'decision': 'deny',
+      'scope': 'once',
+      'cancelled': true,
+    };
+  }
+
   Future<Map<String, dynamic>> _requestPermission({
     required String sessionId,
     required Map<String, dynamic> payload,
@@ -241,7 +303,7 @@ class PlatformRuntimeBridge {
         payload['request_id']?.toString() ??
         _nextRequestId(requireElicitation ? 'elicitation' : 'permission');
     final completer = Completer<Map<String, dynamic>>();
-    _pendingPermissionRequests[requestId] = PendingPermissionEntry(
+    final pending = PendingPermissionEntry(
       completer: completer,
       sessionId: sessionId,
       requestId: requestId,
@@ -249,6 +311,7 @@ class PlatformRuntimeBridge {
       payload: Map<String, dynamic>.from(payload),
       elicitationRequest: elicitationRequest,
     );
+    _pendingPermissionRequests[requestId] = pending;
 
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
@@ -274,7 +337,7 @@ class PlatformRuntimeBridge {
       await _emitPermissionResolution(
         sessionId: sessionId,
         requestId: requestId,
-        outcome: 'resolved',
+        outcome: pending.cancelledByOwner ? 'cancelled' : 'resolved',
         delivery: delivery,
         origin: origin,
       );

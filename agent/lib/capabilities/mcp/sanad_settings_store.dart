@@ -197,6 +197,52 @@ class SanadSettingsStore {
     return next;
   }
 
+  /// Collects every `mcp-secret://` reference in the user connector document
+  /// and every workspace connector document under the Agent Home.
+  ///
+  /// The raw documents are scanned recursively so a reference kept in any
+  /// configuration field (or a document this build only partially parses) is
+  /// still protected from cleanup. Unreadable or malformed documents throw;
+  /// callers skip pruning rather than risk deleting a live secret.
+  Future<Set<String>> collectReferencedMcpSecretRefs() async {
+    final references = <String>{};
+    void scan(Object? node) {
+      if (node is String) {
+        if (McpSecretStore.isReference(node)) references.add(node);
+        return;
+      }
+      if (node is Map) {
+        for (final entry in node.entries) {
+          scan(entry.key);
+          scan(entry.value);
+        }
+        return;
+      }
+      if (node is List) {
+        for (final item in node) {
+          scan(item);
+        }
+      }
+    }
+
+    scan(await readUserMcpConfigDocument());
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    final workspaceFiles = boundary.readDirectoryBytesSync(
+      WorkspaceSettingsHome.documentsDirectoryName,
+    );
+    final fileName = WorkspaceSettingsHome.connectorDocumentName;
+    for (final entry in workspaceFiles.entries) {
+      if (entry.key != fileName && !entry.key.endsWith('/$fileName')) continue;
+      scan(
+        WorkspaceSettingsHome.decodeDocument(utf8.decode(entry.value)),
+      );
+    }
+    return references;
+  }
+
   Map<String, String> resolveHeaders(McpServerConfig config) {
     final result = <String, String>{
       ...config.headers,

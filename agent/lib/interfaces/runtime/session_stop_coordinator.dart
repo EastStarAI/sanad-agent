@@ -10,6 +10,7 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
@@ -413,6 +414,11 @@ class SessionStopCoordinator {
       // subscription cancellation is pending belong to the next generation and
       // must remain queued.
       stopFuture = activeRun.requestStop();
+    }
+    if (getIt.isRegistered<PlatformRuntimeBridge>()) {
+      await getIt<PlatformRuntimeBridge>().cancelPendingPermissionRequests(
+        sessionId: sessionId,
+      );
     }
     // The partial-stream projection belongs to the stopped owner. Releasing it
     // here (synchronously with the invalidation) keeps `get_session_history` /
