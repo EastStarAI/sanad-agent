@@ -399,7 +399,7 @@ The interactive REPL intercepts slash commands locally without consuming LLM tur
 | `/model` | Show active model, list options (`/model list`), or switch (`/model switch <name>`) |
 | `/session` | View session details, start new session (`/session new`), or view history |
 | `/skills` | List bundled and user-installed agent skills |
-| `/mcp` | List configured Model Context Protocol (MCP) servers and status |
+| `/mcp` | Removed; use `sanad mcp list` in a shell to list configured MCP servers |
 | `/compact` | Trigger context compaction to prune conversation history while preserving context |
 | `/steer <instruction>` | Redirect agent execution mid-turn at the next safe step boundary |
 | `/queue <instruction>` | Queue a prompt to execute immediately after the current turn finishes |

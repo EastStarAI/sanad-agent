@@ -183,7 +183,7 @@ class CliSlashCommandHandler {
       case '/skills':
         return _handleSkills(args);
       case '/mcp':
-        return _handleMcp(args);
+        return _handleMcpRemoved();
       case '/compact':
         return _handleCompact();
       case '/steer':
@@ -214,7 +214,7 @@ Available REPL Commands:
   /model [name]         View active model, switch model (/model <name>), or list (/model list)
   /session [subcommand] Inspect session, start new (/session new), list (/session list), or history (/session history)
   /skills               List installed and bundled agent skills
-  /mcp                  List configured Model Context Protocol (MCP) servers
+  /mcp                  Removed; run "sanad mcp list" to list MCP servers
   /compact              Trigger session context compaction (Plan 53)
   /steer <text>         Steer active turn execution mid-flight at next step boundary
   /queue <text>         Queue a prompt to run after the active turn completes
@@ -726,41 +726,15 @@ Shortcuts:
     return SlashCommandResult.success;
   }
 
-  Future<SlashCommandResult> _handleMcp(List<String> args) async {
-    final rows = <List<String>>[];
-
-    if (context.client != null && context.client!.isConnected) {
-      try {
-        final res = await context.client!.listMcpServers(
-          workspaceId: context.currentWorkspaceId,
-        );
-        final servers = res['servers'] ?? res['payload']?['servers'];
-        if (servers is List) {
-          for (final s in servers) {
-            if (s is Map) {
-              rows.add([
-                s['name']?.toString() ?? 'unnamed',
-                s['transport']?.toString() ?? 'stdio',
-                s['command']?.toString() ?? s['url']?.toString() ?? '-',
-                s['status']?.toString() ?? 'connected',
-              ]);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (rows.isEmpty) {
-      context.renderer.renderNotice(
-        'No external MCP servers configured. (Inspect ~/.sanad/mcp/ or configure via sanad mcp)',
-      );
-    } else {
-      context.renderer.formatTable(
-        ['NAME', 'TRANSPORT', 'TARGET', 'STATUS'],
-        rows,
-        printToStdout: true,
-      );
-    }
+  /// `/mcp` used to render a second, client-backed MCP listing that answered
+  /// "none configured" whenever the gateway was absent, whatever the Home
+  /// document held. `sanad mcp list` is the one owner of that listing, so this
+  /// path only says so.
+  SlashCommandResult _handleMcpRemoved() {
+    context.renderer.renderNotice(
+      'The /mcp command was removed. Run "sanad mcp list" in a shell to list '
+      'the MCP servers configured in this Home.',
+    );
     return SlashCommandResult.success;
   }
 
