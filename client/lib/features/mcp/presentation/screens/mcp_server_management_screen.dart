@@ -32,12 +32,20 @@ class McpServerManagementScreen extends StatefulWidget {
     this.workspaceName,
     this.embedded = false,
     this.hiddenServerNames = const <String>{},
+    this.initialSnapshot,
   });
 
   final DeviceConfig? device;
   final String? workspaceId;
   final String? workspaceName;
   final bool embedded;
+
+  /// An authoritative device snapshot the host already holds.
+  ///
+  /// The Connectors tab passes its device projection so opening management
+  /// without an active workspace shows the same daemon truth without a second
+  /// `list_mcp_servers` round trip.
+  final McpRuntimeSnapshot? initialSnapshot;
 
   /// Server names another surface already owns.
   ///
@@ -64,9 +72,8 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
   _McpTransportFilter _transportFilter = _McpTransportFilter.all;
 
   bool _isLoading = true;
-  bool _isRefreshingConnections = false;
-  bool _refreshConnectionsQueued = false;
   bool _mutating = false;
+  bool _mutated = false;
   int _connectionRefreshCycle = 0;
 
   String? _workspaceId;
@@ -81,6 +88,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     super.initState();
     if (widget.workspaceId != null) {
       _source = _McpConfigSource.workspace;
+    }
+    final initial = widget.initialSnapshot;
+    if (initial != null &&
+        widget.workspaceId == null &&
+        _workspaceRuntimeContext.activeWorkspace == null) {
+      _workspaceId = initial.workspaceId;
+      _applySnapshot(initial);
+      _isLoading = false;
+      return;
     }
     unawaited(_loadData());
   }
@@ -103,8 +119,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           workspaceId: _workspaceId,
         ),
       );
-
-      await _reconnectVisibleServers();
+      _clearConnections();
     } catch (error) {
       if (mounted) ToastUtils.showError(context, error.toString());
     } finally {
@@ -167,45 +182,24 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     };
   }
 
-  Future<void> _reconnectVisibleServers() async {
-    _refreshConnectionsQueued = true;
-    if (_isRefreshingConnections) {
-      return;
-    }
-
-    _isRefreshingConnections = true;
-    try {
-      while (_refreshConnectionsQueued) {
-        _refreshConnectionsQueued = false;
-        final cycle = ++_connectionRefreshCycle;
-        final visibleEnabledServers = _currentServers.where((server) => server.enabled).toList(growable: false);
-
-        if (mounted) {
-          setState(() {
-            _activeConnections.clear();
-            _serverTools.clear();
-            _connectionErrors.clear();
-            _isConnecting
-              ..clear()
-              ..addEntries(visibleEnabledServers.map((server) => MapEntry(server.id, true)));
-          });
-        }
-
-        await Future.wait(
-          visibleEnabledServers.map((server) => _connectToServer(server, cycle)),
-        );
-      }
-    } finally {
-      _isRefreshingConnections = false;
-    }
+  void _clearConnections() {
+    _connectionRefreshCycle++;
+    _activeConnections.clear();
+    _serverTools.clear();
+    _connectionErrors.clear();
+    _isConnecting.clear();
   }
 
-  Future<void> _connectToServer(McpServerConfig config, int cycle) async {
-    if (!config.enabled) {
+  Future<void> _connectToServer(McpServerConfig config) async {
+    if (!config.enabled || _isConnecting[config.id] == true) {
       return;
     }
-    if (cycle != _connectionRefreshCycle) {
-      return;
+    final cycle = _connectionRefreshCycle;
+    if (mounted) {
+      setState(() {
+        _isConnecting[config.id] = true;
+        _connectionErrors.remove(config.id);
+      });
     }
 
     try {
@@ -239,6 +233,24 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     }
   }
 
+  void _toggleExpanded(McpServerConfig server) {
+    final expanding = !_expandedServerIds.contains(server.id);
+    setState(() {
+      if (expanding) {
+        _expandedServerIds.add(server.id);
+      } else {
+        _expandedServerIds.remove(server.id);
+      }
+    });
+    if (expanding &&
+        server.enabled &&
+        !_activeConnections.containsKey(server.id) &&
+        _isConnecting[server.id] != true &&
+        !_connectionErrors.containsKey(server.id)) {
+      unawaited(_connectToServer(server));
+    }
+  }
+
   Future<void> _disconnectServer(String serverId) async {
     if (mounted) {
       setState(() {
@@ -260,7 +272,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     if (!mounted) {
       return;
     }
-    setState(() => _applySnapshot(snapshot));
+    setState(() {
+      _mutated = true;
+      _applySnapshot(snapshot);
+    });
   }
 
   Future<void> _toggleServerEnabled(McpServerConfig server, bool enabled) async {
@@ -327,7 +342,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       );
       await _disconnectServer(server.id);
       if (mounted) {
-        setState(() => _applySnapshot(snapshot));
+        setState(() {
+          _mutated = true;
+          _applySnapshot(snapshot);
+        });
       }
     } catch (error) {
       await _loadData();
@@ -347,7 +365,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       AppRoutes.addMcpServer,
       extra: {..._extraForSource(source), 'initialConfig': server},
     );
-    if (result != null) await _loadData();
+    if (result != null) {
+      _mutated = true;
+      await _loadData();
+    }
   }
 
   Future<void> _exportServer(McpServerConfig server) async {
@@ -392,7 +413,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         workspaceId: workspaceId,
         document: document,
       );
-      if (saved == true) await _loadData();
+      if (saved == true) {
+        _mutated = true;
+        await _loadData();
+      }
     } catch (error) {
       if (mounted) ToastUtils.showError(context, error.toString());
     }
@@ -409,6 +433,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
           extra: _extraForSource(_McpConfigSource.global),
         );
         if (result != null) {
+          _mutated = true;
           await _loadData();
         }
         return;
@@ -448,6 +473,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         extra: _extraForSource(choice),
       );
       if (result != null) {
+        _mutated = true;
         await _loadData();
       }
       return;
@@ -458,6 +484,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       extra: _extraForSource(_source),
     );
     if (result != null) {
+      _mutated = true;
       await _loadData();
     }
   }
@@ -571,9 +598,11 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                         ),
                       ],
                       selected: {_source},
-                      onSelectionChanged: (selection) async {
-                        setState(() => _source = selection.first);
-                        await _reconnectVisibleServers();
+                      onSelectionChanged: (selection) {
+                        setState(() {
+                          _source = selection.first;
+                          _clearConnections();
+                        });
                       },
                     ),
                   if (_source == _McpConfigSource.effective && _overriddenDeviceServers.isNotEmpty) ...[
@@ -604,9 +633,11 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                       ),
                     ],
                     selected: {_transportFilter},
-                    onSelectionChanged: (selection) async {
-                      setState(() => _transportFilter = selection.first);
-                      await _reconnectVisibleServers();
+                    onSelectionChanged: (selection) {
+                      setState(() {
+                        _transportFilter = selection.first;
+                        _clearConnections();
+                      });
                     },
                   ),
                 ],
@@ -628,10 +659,18 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       ],
     );
     if (widget.embedded) return body;
-    return Scaffold(
+    final canPop = Navigator.of(context).canPop();
+    final scaffold = Scaffold(
+      key: const Key('mcp_server_management_screen'),
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        leading: canPop
+            ? BackButton(
+                key: const Key('mcp_server_management_back'),
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
         title: Text(
           AppLocalizations.of(context)!.connectorsSectionCustom,
         ),
@@ -644,6 +683,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         ],
       ),
       body: body,
+    );
+    if (!canPop) return scaffold;
+    return PopScope<bool>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !mounted) return;
+        Navigator.of(context).pop(_mutated);
+      },
+      child: scaffold,
     );
   }
 
@@ -684,6 +732,9 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       isConnected: _activeConnections.containsKey(server.id),
       isConnecting: _isConnecting[server.id] == true,
       error: _connectionErrors[server.id],
+      inspected:
+          _activeConnections.containsKey(server.id) ||
+          _connectionErrors.containsKey(server.id),
       tools: _serverTools[server.id] ?? const <McpRuntimeTool>[],
       isExpanded: isExpanded,
       originLabel: _source == _McpConfigSource.effective ? _originLabel(server) : null,
@@ -691,16 +742,10 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       canEditCurrentSource: _canEditCurrentSource,
       canTestOrEdit: _deviceOnline && !_mutating,
       canMutate: _canMutate,
-      onToggleExpanded: () => setState(() {
-        if (isExpanded) {
-          _expandedServerIds.remove(server.id);
-        } else {
-          _expandedServerIds.add(server.id);
-        }
-      }),
+      onToggleExpanded: () => _toggleExpanded(server),
       onToggleEnabled: (value) => _toggleServerEnabled(server, value),
       onToggleTool: (toolName, value) => _toggleToolEnabled(server, toolName, value),
-      onTest: () => _connectToServer(server, _connectionRefreshCycle),
+      onTest: () => _connectToServer(server),
       onEdit: () => _openEditServer(server),
       onExport: () => unawaited(_exportServer(server)),
       onEditJson: () => unawaited(_editAdvancedJson(server)),
