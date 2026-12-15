@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
@@ -22,6 +23,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon_server_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_security.dart';
@@ -420,6 +422,158 @@ void main() {
         expect(alphaFull.containsKey('messages'), isTrue);
         expect(alphaFull['messages'], isEmpty);
         expect(alphaFull['summary'], isNotNull);
+      },
+    );
+
+    test(
+      'session list, history, and show surface a live pending elicitation before answer',
+      () async {
+        seedSession('session-live', title: 'Live Gmail Pending');
+        final responses = <GatewayResponse>[];
+        runtimeBridge.attachResponseSink(responses.add);
+        addTearDown(runtimeBridge.detachResponseSink);
+        final parsed = McpElicitationRequest.parseParams({
+          'mode': 'form',
+          'message': 'Send the prepared email?',
+          'requestedSchema': {
+            'type': 'object',
+            'properties': {
+              'recipient': {
+                'type': 'string',
+                'title': 'Recipient',
+                'format': 'email',
+              },
+            },
+            'required': ['recipient'],
+          },
+        }, serverName: 'gmail');
+        expect(parsed.isSuccess, isTrue, reason: parsed.failureCode);
+        final pending = runtimeBridge.requestElicitationPermission(
+          sessionId: 'session-live',
+          payload: {
+            ...parsed.request!.toPayload(workspaceId: 'workspace-1'),
+            'request_id': 'elicit-live-1',
+          },
+        );
+        addTearDown(
+          () => runtimeBridge.cancelPendingElicitationPermissions(
+            sessionId: 'session-live',
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        final livePending = runtimeBridge.pendingPermissionRequestForSession(
+          'session-live',
+        );
+        expect(livePending, isNotNull);
+        expect(livePending!['request_id'], 'elicit-live-1');
+        expect(livePending['session_id'], 'session-live');
+
+        final sessions = await client.getSessions();
+        final summary = sessions.firstWhere(
+          (entry) =>
+              entry['session_id'] == 'session-live' ||
+              entry['id'] == 'session-live',
+        );
+        final listPending =
+            summary['has_pending_permission_request'] == true ||
+            (summary['metadata'] is Map &&
+                summary['metadata']['has_pending_permission_request'] == true);
+        expect(listPending, isTrue);
+
+        final history = await client.getSessionHistory(
+          sessionId: 'session-live',
+        );
+        final historyPayload =
+            history['payload'] is Map
+                ? history['payload'] as Map<String, dynamic>
+                : history;
+        final historyPending = Map<String, dynamic>.from(
+          historyPayload['pending_permission_request'] as Map,
+        );
+        expect(historyPending['request_id'], 'elicit-live-1');
+        expect(historyPending['session_id'], 'session-live');
+        expect(historyPending['tool_name'], McpElicitation.toolName);
+        expect(historyPending['permission_class'], 'mcp_elicitation');
+        expect(
+          (historyPending['elicitation'] as Map)['server_name'],
+          'gmail',
+        );
+        expect(
+          (historyPending['elicitation'] as Map)['message'],
+          'Send the prepared email?',
+        );
+
+        final stdoutBuf = StringBuffer();
+        final stderrBuf = StringBuffer();
+        final runner = SanadCommandRunner(
+          client: client,
+          stdoutSink: stdoutBuf,
+          stderrSink: stderrBuf,
+        );
+        expect(
+          await runner.run(['session', 'show', 'session-live', '--json']),
+          0,
+        );
+        final jsonShow =
+            jsonDecode(stdoutBuf.toString()) as Map<String, dynamic>;
+        expect(jsonShow['status'], 'needs_permission');
+        expect(jsonShow['identities']['pending_request_id'], 'elicit-live-1');
+        expect(
+          (jsonShow['pending_permission_request'] as Map)['request_id'],
+          'elicit-live-1',
+        );
+
+        stdoutBuf.clear();
+        stderrBuf.clear();
+        expect(await runner.run(['session', 'show', 'session-live']), 0);
+        final textShow = stdoutBuf.toString();
+        expect(textShow, contains('Status: needs_permission'));
+        expect(textShow, contains('Pending request:'));
+        expect(textShow, contains('Request ID: elicit-live-1'));
+        expect(textShow, contains('Tool Name: mcp_elicitation'));
+        expect(textShow, contains('Connector: gmail'));
+        expect(textShow, contains('Message: Send the prepared email?'));
+
+        await runtimeBridge.cancelPendingElicitationPermissions(
+          sessionId: 'session-live',
+        );
+        expect(await pending, {'elicitation_action': 'decline'});
+        await Future<void>.delayed(Duration.zero);
+
+        final afterHistory = await client.getSessionHistory(
+          sessionId: 'session-live',
+        );
+        final afterPayload =
+            afterHistory['payload'] is Map
+                ? afterHistory['payload'] as Map<String, dynamic>
+                : afterHistory;
+        expect(afterPayload['pending_permission_request'], isNull);
+        final afterSessions = await client.getSessions();
+        final afterSummary = afterSessions.firstWhere(
+          (entry) =>
+              entry['session_id'] == 'session-live' ||
+              entry['id'] == 'session-live',
+        );
+        final afterPending =
+            afterSummary['has_pending_permission_request'] == true ||
+            (afterSummary['metadata'] is Map &&
+                afterSummary['metadata']['has_pending_permission_request'] ==
+                    true);
+        expect(afterPending, isFalse);
+        final resolved = responses
+            .where(
+              (response) =>
+                  response.message.metadata?['canonical_event_type'] ==
+                  CanonicalEventTypes.toolPermissionResolved,
+            )
+            .toList(growable: false);
+        expect(resolved, hasLength(1));
+        expect(
+          (resolved.single.message.metadata!['canonical_payload']
+              as Map)['outcome'],
+          'cancelled',
+        );
       },
     );
 

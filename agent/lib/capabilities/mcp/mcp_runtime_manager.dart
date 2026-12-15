@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
@@ -11,6 +10,7 @@ import 'no_elicitation_replay_http_client.dart';
 import 'strict_stdio_client_transport.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
+import '../../engine/runtime/run_cancellation_scope.dart';
 import '../models/local_tool_spec.dart';
 import '../permissions/workspace_policy.dart';
 import '../permissions/workspace_policy_scope.dart';
@@ -19,8 +19,12 @@ import '../tools/base_tool.dart';
 import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
 import 'mcp_oauth_service.dart';
+import 'mcp_runtime_support.dart';
 import 'mcp_server_config.dart';
+import 'mcp_stdio_environment.dart';
 import 'sanad_settings_store.dart';
+
+export 'mcp_runtime_support.dart' show McpToolCancelled;
 
 typedef McpElicitationPresenter =
     Future<Map<String, dynamic>> Function({
@@ -29,12 +33,18 @@ typedef McpElicitationPresenter =
       required Duration? timeout,
     });
 
+/// Clears whatever live UI/waiter state a cancelled MCP call left pending for
+/// [sessionId].
+typedef McpElicitationCanceller =
+    FutureOr<void> Function({required String sessionId});
+
 class McpRuntimeManager {
   McpRuntimeManager({
     SanadSettingsStore? settingsStore,
     McpOAuthService? oauthService,
     WindowsSystemPath? windowsSystemPath,
     McpElicitationPresenter? elicitationPresenter,
+    McpElicitationCanceller? onElicitationCancelled,
     Duration? elicitationTimeout,
     WorkspacePolicyStore? workspacePolicyStore,
     Duration? eraProbeTimeout,
@@ -45,6 +55,7 @@ class McpRuntimeManager {
            windowsSystemPath ?? sharedWindowsSystemPathResolver,
        _ownsOAuthService = oauthService == null,
        _elicitationPresenter = elicitationPresenter,
+       _onElicitationCancelled = onElicitationCancelled,
        _elicitationTimeout = elicitationTimeout,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
        _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout,
@@ -73,11 +84,22 @@ class McpRuntimeManager {
   /// Largest part of an underlying failure cause exposed in a surfaced error.
   static const int maxSurfacedFailureCauseLength = 240;
 
+  /// Grace after the caller-configured elicitation timeout before the manager
+  /// stops waiting on a presenter that ignores its in-band timeout.
+  ///
+  /// A presenter that honors the timeout owns the canonical `timed_out`
+  /// resolution and needs a turn of the event loop to emit it before the
+  /// manager resumes; this fallback only covers a presenter that never settles.
+  static const Duration presenterTimeoutFallbackGrace = Duration(
+    milliseconds: 100,
+  );
+
   final SanadSettingsStore _settingsStore;
   final McpOAuthService _oauthService;
   final WindowsSystemPath _windowsSystemPath;
   final bool _ownsOAuthService;
   final McpElicitationPresenter? _elicitationPresenter;
+  final McpElicitationCanceller? _onElicitationCancelled;
   final Duration? _elicitationTimeout;
   final WorkspacePolicyStore _workspacePolicyStore;
   final Duration _eraProbeTimeout;
@@ -96,6 +118,7 @@ class McpRuntimeManager {
 
   // Active persistent connection instances map: serverName -> client
   final Map<String, dynamic> _activeClients = {};
+  final Map<String, int> _connectionGenerations = {};
 
   // Config used to establish the active connections: serverName -> config
   final Map<String, McpServerConfig> _connectedConfigs = {};
@@ -189,9 +212,10 @@ class McpRuntimeManager {
     String? workspacePath,
     ToolContext? context,
   }) async {
-    final resolution = _resolveToolName(namespacedToolName);
+    final resolution = resolveMcpToolName(namespacedToolName);
     final serverName = resolution.serverName;
     final toolName = resolution.toolName;
+    final cancellationScope = context?.cancellationScope;
 
     final servers = await listServers(workspacePath: workspacePath);
     final server = servers
@@ -215,12 +239,31 @@ class McpRuntimeManager {
     }
 
     return _serializeServerExecution(serverName, () async {
+      if (!_isExecutionOpen(cancellationScope)) {
+        await _handleCancelledExecution(serverName, context);
+        throw const McpToolCancelled();
+      }
       dynamic client;
+      final connectFuture = _getOrConnectClient(server);
       try {
-        client = await _getOrConnectClient(server);
+        client = await raceMcpCancellation(connectFuture, cancellationScope);
+      } on McpToolCancelled {
+        unawaited(
+          connectFuture
+              .then((lateClient) async {
+                if (identical(_activeClients[serverName], lateClient)) {
+                  await _closeConnection(serverName);
+                } else {
+                  await disconnectClient(lateClient);
+                }
+              })
+              .catchError((_) {}),
+        );
+        await _handleCancelledExecution(serverName, context);
+        rethrow;
       } catch (connectError) {
         throw StateError(
-          _sanitizeError(
+          sanitizeMcpError(
             "Failed to connect to MCP server '$serverName': $connectError",
           ),
         );
@@ -229,13 +272,21 @@ class McpRuntimeManager {
       _elicitationRequestCounts[serverName] = 0;
       _activeElicitationContexts[serverName] = context;
       try {
-        final dynamicClient = client as dynamic;
-        final result = await _callWithinManagedTimeout(
-          serverName,
-          () => dynamicClient.callTool(toolName, arguments),
+        return await _invokeTool(
+          client: client,
+          toolName: toolName,
+          arguments: arguments,
+          serverName: serverName,
+          cancellationScope: cancellationScope,
         );
-        return _formatResult(result, toolName, serverName);
+      } on McpToolCancelled {
+        await _handleCancelledExecution(serverName, context);
+        rethrow;
       } catch (executionError) {
+        if (_isExecutionCancelled(cancellationScope)) {
+          await _handleCancelledExecution(serverName, context);
+          throw const McpToolCancelled();
+        }
         if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
           // A call that exchanged a user elicitation is never replayed
           // automatically: the user's decision belongs to this exact call,
@@ -249,23 +300,35 @@ class McpRuntimeManager {
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
         await _closeConnection(serverName);
+        final reconnectFuture = _getOrConnectClient(server);
         try {
-          final freshClient = await _getOrConnectClient(server);
+          final freshClient = await raceMcpCancellation(
+            reconnectFuture,
+            cancellationScope,
+          );
           _elicitationRequestCounts[serverName] = 0;
           _activeElicitationContexts[serverName] = context;
-          final dynamicClient = freshClient as dynamic;
-          final result = await _callWithinManagedTimeout(
-            serverName,
-            () => dynamicClient.callTool(toolName, arguments),
+          return await _invokeTool(
+            client: freshClient,
+            toolName: toolName,
+            arguments: arguments,
+            serverName: serverName,
+            cancellationScope: cancellationScope,
           );
-          return _formatResult(result, toolName, serverName);
+        } on McpToolCancelled {
+          await _handleCancelledExecution(serverName, context);
+          rethrow;
         } catch (retryError) {
+          if (_isExecutionCancelled(cancellationScope)) {
+            await _handleCancelledExecution(serverName, context);
+            throw const McpToolCancelled();
+          }
           if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
             await _closeConnection(serverName);
             throw _postElicitationFailure(toolName, serverName, retryError);
           }
           throw StateError(
-            _sanitizeError(
+            sanitizeMcpError(
               "Failed to execute tool '$toolName' on MCP server '$serverName' after retry: $retryError",
             ),
           );
@@ -278,6 +341,56 @@ class McpRuntimeManager {
     });
   }
 
+  bool _isExecutionOpen(RunCancellationScope? scope) =>
+      scope == null || scope.isPublicationOpen;
+
+  bool _isExecutionCancelled(RunCancellationScope? scope) =>
+      scope != null && !scope.isPublicationOpen;
+
+  Future<String> _invokeTool({
+    required dynamic client,
+    required String toolName,
+    required Map<String, dynamic> arguments,
+    required String serverName,
+    required RunCancellationScope? cancellationScope,
+  }) async {
+    final dynamicClient = client as dynamic;
+    final result = await raceMcpCancellation(
+      _callWithinManagedTimeout(
+        serverName,
+        () => dynamicClient.callTool(toolName, arguments),
+        cancellationScope: cancellationScope,
+      ),
+      cancellationScope,
+    );
+    if (_isExecutionCancelled(cancellationScope)) {
+      throw const McpToolCancelled();
+    }
+    return formatMcpToolResult(result, toolName, serverName);
+  }
+
+  Future<void> _handleCancelledExecution(
+    String serverName,
+    ToolContext? context,
+  ) async {
+    _logger.info('MCP tool call cancelled: server=$serverName');
+    await _notifyElicitationCancelled(context?.sessionId);
+    await _closeConnection(serverName);
+  }
+
+  Future<void> _notifyElicitationCancelled(String? sessionId) async {
+    if (sessionId == null || sessionId.isEmpty) return;
+    final callback = _onElicitationCancelled;
+    if (callback == null) return;
+    try {
+      await callback(sessionId: sessionId);
+    } catch (error) {
+      _logger.warning(
+        'MCP elicitation cancellation cleanup failed: ${error.runtimeType}',
+      );
+    }
+  }
+
   /// Runs one `tools/call` under the managed tool-call budget.
   ///
   /// The budget is paused while an elicitation presenter waits for the human,
@@ -286,12 +399,13 @@ class McpRuntimeManager {
   /// presenter wait itself inside [_resolveElicitationRequest].
   Future<dynamic> _callWithinManagedTimeout(
     String serverName,
-    Future<dynamic> Function() call,
-  ) async {
+    Future<dynamic> Function() call, {
+    RunCancellationScope? cancellationScope,
+  }) async {
     final guard = PausableTimeout(_toolCallTimeout);
     _activeCallTimeouts[serverName] = guard;
     try {
-      return await guard.run(call());
+      return await guard.run(raceMcpCancellation(call(), cancellationScope));
     } finally {
       if (identical(_activeCallTimeouts[serverName], guard)) {
         _activeCallTimeouts.remove(serverName);
@@ -308,36 +422,8 @@ class McpRuntimeManager {
   ) => StateError(
     "MCP tool '$toolName' on server '$serverName' failed after an "
     'elicitation request and was not retried automatically '
-    '(${_describeFailureCause(error)}).',
+    '(${describeMcpFailureCause(error, maxLength: maxSurfacedFailureCauseLength)}).',
   );
-
-  /// Bounded, credential-sanitized description of an underlying failure.
-  String _describeFailureCause(Object error) {
-    // Never surface a server's arbitrary `data` payload: it can echo answer
-    // values. Keep the runtime type, protocol code, and message only.
-    final raw = error is McpError
-        ? '${error.code != null ? '${error.code} ' : ''}${error.message}'
-        : error.toString();
-    final sanitized = _sanitizeError(
-      raw,
-    ).replaceAll(RegExp(r'\s+'), ' ').trim();
-    return '${error.runtimeType}: ${_boundCauseText(sanitized)}';
-  }
-
-  String _boundCauseText(String value) {
-    if (value.isEmpty) return '(no message)';
-    if (value.length <= maxSurfacedFailureCauseLength) return value;
-    final buffer = StringBuffer();
-    final limit = maxSurfacedFailureCauseLength - 3;
-    var length = 0;
-    for (final rune in value.runes) {
-      final runeLength = rune > 0xFFFF ? 2 : 1;
-      if (length + runeLength > limit) break;
-      buffer.writeCharCode(rune);
-      length += runeLength;
-    }
-    return '${buffer.toString().trimRight()}...';
-  }
 
   Future<T> _serializeServerExecution<T>(
     String serverName,
@@ -390,7 +476,7 @@ class McpRuntimeManager {
       if (result.client == null) {
         return (
           success: false,
-          error: _sanitizeError(result.error),
+          error: sanitizeMcpError(result.error),
           tools: null,
           transport: null,
           authState: _authStateForFailure(serverConfig, result.error),
@@ -415,7 +501,7 @@ class McpRuntimeManager {
       } catch (error) {
         return (
           success: false,
-          error: _sanitizeError('Failed to list tools: $error'),
+          error: sanitizeMcpError('Failed to list tools: $error'),
           tools: null,
           transport: _lastConnectedTransport,
           authState: _authStateForFailure(serverConfig, error),
@@ -426,7 +512,7 @@ class McpRuntimeManager {
     } catch (error) {
       return (
         success: false,
-        error: _sanitizeError(error.toString()),
+        error: sanitizeMcpError(error.toString()),
         tools: null,
         transport: _lastConnectedTransport,
         authState: _authStateForFailure(serverConfig, error),
@@ -447,13 +533,19 @@ class McpRuntimeManager {
       await _closeConnection(name);
     }
 
+    final generation = (_connectionGenerations[name] ?? 0) + 1;
+    _connectionGenerations[name] = generation;
     final connection = await connectToClient(server);
     if (connection.client == null) {
       throw StateError(
-        _sanitizeError(
+        sanitizeMcpError(
           connection.error ?? "Failed to connect to MCP server '$name'.",
         ),
       );
+    }
+    if (_connectionGenerations[name] != generation) {
+      await disconnectClient(connection.client!);
+      throw StateError("MCP connection to '$name' was superseded.");
     }
 
     _activeClients[name] = connection.client!;
@@ -468,7 +560,9 @@ class McpRuntimeManager {
         oldConfig.protocolEra != newConfig.protocolEra ||
         oldConfig.authType != newConfig.authType ||
         oldConfig.bearerTokenRef != newConfig.bearerTokenRef ||
-        oldConfig.oauthAccessTokenRef != newConfig.oauthAccessTokenRef) {
+        oldConfig.oauthAccessTokenRef != newConfig.oauthAccessTokenRef ||
+        oldConfig.oauthRefreshTokenRef != newConfig.oauthRefreshTokenRef ||
+        oldConfig.oauthClientSecretRef != newConfig.oauthClientSecretRef) {
       return true;
     }
     return jsonEncode(oldConfig.args) != jsonEncode(newConfig.args) ||
@@ -512,6 +606,8 @@ class McpRuntimeManager {
   }
 
   Future<void> _closeConnection(String serverName) async {
+    _connectionGenerations[serverName] =
+        (_connectionGenerations[serverName] ?? 0) + 1;
     final client = _activeClients.remove(serverName);
     _connectedConfigs.remove(serverName);
     if (client != null) {
@@ -526,38 +622,17 @@ class McpRuntimeManager {
     return jsonEncode(configs);
   }
 
-  String _formatResult(dynamic result, String toolName, String serverName) {
-    final buffer = StringBuffer();
-    for (final chunk in result.content) {
-      String? text;
-      try {
-        text = (chunk as dynamic).text?.toString();
-      } catch (_) {}
-      text ??= chunk.toString();
-      final cleanText = text.trim();
-      if (cleanText.isNotEmpty) {
-        if (buffer.isNotEmpty) {
-          buffer.writeln();
-        }
-        buffer.write(cleanText);
-      }
-    }
-
-    if (buffer.isEmpty) {
-      return jsonEncode({
-        'ok': result.isError != true,
-        'tool': toolName,
-        'server': serverName,
-      });
-    }
-    return buffer.toString().trimRight();
-  }
-
   Future<({dynamic client, String? error})> connectToClient(
     McpServerConfig config, {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
   }) async {
+    if (config.authType == McpAuthType.oauth && !config.hasConfiguredOAuth) {
+      return (
+        client: null,
+        error: "OAuth authorization is required for MCP server '${config.name}'.",
+      );
+    }
     final clientConfig = managedClientConfig(
       elicitation: _elicitationPresenter != null,
       protocolEra: config.protocolEra,
@@ -777,6 +852,11 @@ class McpRuntimeManager {
       return McpElicitation.declineResult();
     }
     final request = parsed.request!;
+    if (context != null && _isExecutionCancelled(context.cancellationScope)) {
+      _logger.warning('MCP elicitation declined: reason=cancelled');
+      await _notifyElicitationCancelled(context.sessionId);
+      return McpElicitation.declineResult();
+    }
     if (context != null &&
         request.fields.isEmpty &&
         await _isWorkspaceFullAccess(context)) {
@@ -802,9 +882,15 @@ class McpRuntimeManager {
         payload: request.toPayload(workspaceId: workspaceId),
         timeout: _elicitationTimeout,
       );
-      final response = _elicitationTimeout == null
-          ? await presenterFuture
-          : await presenterFuture.timeout(_elicitationTimeout);
+      final boundedFuture = _elicitationTimeout == null
+          ? presenterFuture
+          : presenterFuture.timeout(
+              _elicitationTimeout + presenterTimeoutFallbackGrace,
+            );
+      final response = await raceMcpCancellation(
+        boundedFuture,
+        context.cancellationScope,
+      );
       final decision = McpElicitationDecision.validate(request, response);
       if (decision.failure != null) {
         _logger.warning(
@@ -813,6 +899,10 @@ class McpRuntimeManager {
         return McpElicitation.declineResult();
       }
       return decision.toWireResult();
+    } on McpToolCancelled {
+      _logger.warning('MCP elicitation declined: reason=cancelled');
+      await _notifyElicitationCancelled(context.sessionId);
+      return McpElicitation.declineResult();
     } on TimeoutException {
       _logger.warning('MCP elicitation declined: reason=timeout');
       return McpElicitation.declineResult();
@@ -849,33 +939,6 @@ class McpRuntimeManager {
         await result;
       }
     } catch (_) {}
-  }
-
-  ({String serverName, String toolName}) _resolveToolName(
-    String namespacedToolName,
-  ) {
-    if (!namespacedToolName.startsWith('mcp__')) {
-      throw FormatException(
-        'Expected an MCP tool name, got: $namespacedToolName',
-      );
-    }
-
-    final segments = namespacedToolName.split('__');
-    if (segments.length < 3) {
-      throw FormatException('Invalid MCP tool namespace: $namespacedToolName');
-    }
-
-    return (serverName: segments[1], toolName: segments.sublist(2).join('__'));
-  }
-
-  final RegExp _credentialPattern = RegExp(
-    r'(ghp_[A-Za-z0-9_]{1,255}|sk-[A-Za-z0-9_]{1,255}|Bearer\s+\S+|token=[^\s&,;"]+|password=[^\s&,;"]+|API_KEY=[^\s&,;"]+|secret=[^\s&,;"]+)',
-    caseSensitive: false,
-  );
-
-  String _sanitizeError(dynamic error) {
-    final text = error.toString();
-    return text.replaceAll(_credentialPattern, '[REDACTED]');
   }
 
   Future<Map<String, String>> _resolvedHeaders(McpServerConfig config) async {
@@ -917,50 +980,6 @@ class McpRuntimeManager {
     return 'error';
   }
 
-  /// Operator variables a STDIO server may inherit. The child is spawned with
-  /// exactly this allowlist plus its own configured values; nothing else from
-  /// the daemon environment (credentials included) reaches it.
-  static const _safeEnvironmentKeys = {
-    'PATH',
-    'HOME',
-    'USER',
-    'LOGNAME',
-    'LANG',
-    'TERM',
-    'SHELL',
-    'TMPDIR',
-    'TZ',
-    'HTTP_PROXY',
-    'HTTPS_PROXY',
-    'NO_PROXY',
-    'ALL_PROXY',
-    'SSL_CERT_FILE',
-    'SSL_CERT_DIR',
-    'NODE_EXTRA_CA_CERTS',
-    'REQUESTS_CA_BUNDLE',
-    // Windows processes cannot start reliably without these.
-    'PATHEXT',
-    'COMSPEC',
-    'SYSTEMROOT',
-    'SYSTEMDRIVE',
-    'WINDIR',
-    'TEMP',
-    'TMP',
-    'USERNAME',
-    'USERPROFILE',
-    'HOMEDRIVE',
-    'HOMEPATH',
-    'APPDATA',
-    'LOCALAPPDATA',
-    'PROGRAMDATA',
-    'PROGRAMFILES',
-    'PROGRAMFILES(X86)',
-    'COMMONPROGRAMFILES',
-    'NUMBER_OF_PROCESSORS',
-    'PROCESSOR_ARCHITECTURE',
-    'OS',
-  };
-
   /// Builds the allowlisted environment used by MCP stdio children.
   ///
   /// Public for focused boundary tests; callers should normally connect through
@@ -968,30 +987,11 @@ class McpRuntimeManager {
   Future<Map<String, String>> buildSafeEnvironment(
     Map<String, String>? userEnv, {
     Map<String, String>? platformEnvironment,
-  }) async {
-    final source = platformEnvironment ?? Platform.environment;
-    var env = <String, String>{};
-    for (final entry in source.entries) {
-      final upper = entry.key.toUpperCase();
-      if (_safeEnvironmentKeys.contains(upper) ||
-          upper.startsWith('XDG_') ||
-          upper.startsWith('LC_')) {
-        env[entry.key] = entry.value;
-      }
-    }
-    if (_windowsSystemPath.isWindows) {
-      final path = await _windowsSystemPath.resolve(
-        inheritedPathFromEnvironment(source),
-      );
-      env = replaceEnvironmentPath(env, path);
-    }
-    if (userEnv != null) {
-      final configuredPath = inheritedPathFromEnvironment(userEnv);
-      env.addAll(userEnv);
-      if (configuredPath.isNotEmpty) {
-        env = replaceEnvironmentPath(env, configuredPath);
-      }
-    }
-    return env;
+  }) {
+    return buildMcpSafeEnvironment(
+      windowsSystemPath: _windowsSystemPath,
+      userEnv: userEnv,
+      platformEnvironment: platformEnvironment,
+    );
   }
 }

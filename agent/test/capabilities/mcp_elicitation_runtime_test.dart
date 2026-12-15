@@ -9,6 +9,10 @@ import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
 
 import '../support/memory_workspace_policy_store.dart';
@@ -30,6 +34,21 @@ Map<String, dynamic> _validParams() => {
 ToolContext _context(String sessionId) => ToolContext(
   sessionId: sessionId,
   toolCallId: 'call-1',
+  metadata: {
+    'workspace': {'id': 'workspace-1', 'path': '/repo'},
+    'workspace_id': 'workspace-1',
+  },
+);
+
+ToolContext _contextWithScope(
+  String sessionId,
+  RunCancellationScope scope,
+) => ToolContext(
+  sessionId: sessionId,
+  toolCallId: 'call-scoped',
+  runId: scope.runId,
+  generation: scope.generation,
+  cancellationScope: scope,
   metadata: {
     'workspace': {'id': 'workspace-1', 'path': '/repo'},
     'workspace_id': 'workspace-1',
@@ -114,6 +133,7 @@ class _TestableManager extends McpRuntimeManager {
   _TestableManager({
     super.settingsStore,
     super.elicitationPresenter,
+    super.onElicitationCancelled,
   });
 
   late McpServerConfig server;
@@ -852,5 +872,110 @@ void main() {
       expect(maxGmailInFlight, 1);
       expect(slack.callCount, 1);
     });
+
+    test(
+      'cancelling a pending elicitation releases the server tail for the next call',
+      () async {
+        final bridge = PlatformRuntimeBridge();
+        final responses = <GatewayResponse>[];
+        bridge.attachResponseSink(responses.add);
+        addTearDown(bridge.detachResponseSink);
+        final scopedManager = _TestableManager(
+          elicitationPresenter:
+              ({
+                required String sessionId,
+                required Map<String, dynamic> payload,
+                required Duration? timeout,
+              }) => bridge.requestElicitationPermission(
+                sessionId: sessionId,
+                payload: payload,
+                timeout: timeout,
+              ),
+          onElicitationCancelled: ({required String sessionId}) =>
+              bridge.cancelPendingElicitationPermissions(
+                sessionId: sessionId,
+              ),
+        );
+        addTearDown(scopedManager.dispose);
+        final fakeClient = _FakeClient('gmail');
+        scopedManager
+          ..server = McpServerConfig(
+            name: 'gmail',
+            enabled: true,
+            command: 'node',
+            authType: McpAuthType.none,
+            transport: McpTransportType.stdio,
+          )
+          ..client = fakeClient;
+
+        final scope = RunCancellationScope(
+          sessionId: 'session-1',
+          runId: 'run-1',
+          workItemId: 'work-1',
+          generation: 1,
+        );
+        fakeClient.onCallTool = (tool, arguments) async {
+          if (fakeClient.callCount == 1) {
+            await scopedManager.debugHandleElicitationRequest(
+              serverName: 'gmail',
+              params: _validParams(),
+              context: _contextWithScope('session-1', scope),
+            );
+            return const _FakeResult(
+              content: [_FakeText('cancelled-call-returned')],
+            );
+          }
+          return const _FakeResult(content: [_FakeText('second-call-ok')]);
+        };
+
+        final firstCall = scopedManager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'person@example.com'},
+          context: _contextWithScope('session-1', scope),
+        );
+        String? pendingRequestId;
+        for (var attempt = 0; attempt < 200 && pendingRequestId == null; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          pendingRequestId =
+              bridge.pendingPermissionRequestForSession('session-1')?['request_id']
+                  as String?;
+        }
+        expect(pendingRequestId, isNotNull);
+        expect(responses, hasLength(1));
+
+        await scope.cancel();
+        await expectLater(firstCall, throwsA(isA<McpToolCancelled>()));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(bridge.pendingPermissionRequestForSession('session-1'), isNull);
+        final resolution = responses
+            .where(
+              (response) =>
+                  response.message.metadata?['canonical_event_type'] ==
+                  CanonicalEventTypes.toolPermissionResolved,
+            )
+            .toList(growable: false);
+        expect(resolution, hasLength(1));
+        final resolutionPayload = Map<String, dynamic>.from(
+          resolution.single.message.metadata!['canonical_payload'] as Map,
+        );
+        expect(resolutionPayload['outcome'], 'cancelled');
+        expect(fakeClient.disconnected, isTrue);
+
+        final secondScope = RunCancellationScope(
+          sessionId: 'session-2',
+          runId: 'run-2',
+          workItemId: 'work-2',
+          generation: 1,
+        );
+        final secondResult = await scopedManager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'other@example.com'},
+          context: _contextWithScope('session-2', secondScope),
+        );
+        expect(secondResult, 'second-call-ok');
+        expect(fakeClient.callCount, 2);
+      },
+    );
   });
 }

@@ -16,6 +16,7 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -951,6 +952,42 @@ Use the review skill.''');
           'name': 'mcp__filesystem__read_file',
           'arguments': {'path': '/tmp/routed.md'},
         });
+      },
+    );
+
+    test(
+      'propagates run cancellation identity to deferred MCP execution',
+      () async {
+        final tools = await catalog.buildTools(
+          registry: registry,
+          request: AgentTurnRequest(
+            sessionId: 'thread-scope',
+            message: 'Search for tools',
+            workspaceId: workspaceDir.path,
+          ),
+        );
+        registry.registerTools(tools);
+        final scope = RunCancellationScope(
+          sessionId: 'thread-scope',
+          runId: 'run-scope',
+          workItemId: 'work-scope',
+          generation: 7,
+        );
+        await registry.getTool('mcp__filesystem__read_file')!.execute(
+          {'path': 'notes.txt'},
+          context: ToolContext(
+            sessionId: 'thread-scope',
+            toolCallId: 'call-scope',
+            runId: 'run-scope',
+            generation: 7,
+            cancellationScope: scope,
+          ),
+        );
+        final recorded = fakeMcpManager.lastContext;
+        expect(recorded?.toolCallId, 'call-scope');
+        expect(recorded?.runId, 'run-scope');
+        expect(recorded?.generation, 7);
+        expect(identical(recorded?.cancellationScope, scope), isTrue);
       },
     );
 

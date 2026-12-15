@@ -208,6 +208,79 @@ void main() {
     expect(await catalog.listToolSpecs(), isEmpty);
   });
 
+  test('revocation prunes unreferenced MCP secrets and keeps referenced ones', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final keepRef = await secrets.put('keep-token-value');
+    final orphanRef = await secrets.put('orphan-token-value');
+    final configFile = File('${tempDir.path}/mcp_config.json');
+    final seeded =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    (seeded['mcpServers'] as Map)['github'] = {
+      'url': 'https://api.github.test/mcp',
+      'transport': 'streamableHttp',
+      'authType': 'bearer',
+      'bearerTokenRef': keepRef,
+    };
+    await configFile.writeAsString(jsonEncode(seeded));
+
+    final revoked = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-prune', 'entry_id': 'azure-devops', 'scope': 'global'},
+    );
+
+    expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
+    expect(secrets.resolve(orphanRef), isNull);
+    expect(secrets.resolve(keepRef), 'keep-token-value');
+    expect(secrets.resolve(accessRef), isNull);
+    final persisted =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    final servers = (persisted['mcpServers'] as Map).cast<String, dynamic>();
+    expect(servers.keys, containsAll(['azure-devops', 'github']));
+    expect(
+      ((servers['github'] as Map)['bearerTokenRef']),
+      keepRef,
+    );
+    expect(
+      ((servers['azure-devops'] as Map)['oauth'] as Map)
+          .containsKey('accessTokenRef'),
+      isFalse,
+    );
+  });
+
+  test('deleting a connector prunes its MCP secrets and keeps another server secret', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final keepRef = await secrets.put('keep-delete-token');
+    final configFile = File('${tempDir.path}/mcp_config.json');
+    final seeded =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    (seeded['mcpServers'] as Map)['github'] = {
+      'url': 'https://api.github.test/mcp',
+      'transport': 'streamableHttp',
+      'authType': 'bearer',
+      'bearerTokenRef': keepRef,
+    };
+    await configFile.writeAsString(jsonEncode(seeded));
+
+    final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
+      'request_id': 'delete-azure',
+      'scope': 'global',
+      'server_name': 'azure-devops',
+    });
+
+    expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
+    expect(secrets.resolve(accessRef), isNull);
+    expect(secrets.resolve(refreshRef), isNull);
+    expect(secrets.resolve(clientSecretRef), isNull);
+    expect(secrets.resolve(keepRef), 'keep-delete-token');
+    final persisted =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    final servers = (persisted['mcpServers'] as Map).cast<String, dynamic>();
+    expect(servers.containsKey('azure-devops'), isFalse);
+    expect(servers.containsKey('github'), isTrue);
+  });
+
   test('revocation is a typed failure for a connector with no stored '
       'authorization', () async {
     registerRuntime();

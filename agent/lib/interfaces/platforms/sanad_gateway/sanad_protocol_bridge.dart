@@ -41,6 +41,7 @@ import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -155,6 +156,9 @@ class SanadProtocolBridge {
             : null,
         compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
             ? getIt<CompactionBoundaryRepository>()
+            : null,
+        runtimeBridge: getIt.isRegistered<PlatformRuntimeBridge>()
+            ? getIt<PlatformRuntimeBridge>()
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,

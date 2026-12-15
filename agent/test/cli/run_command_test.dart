@@ -1143,6 +1143,82 @@ void main() {
     );
 
     test(
+      '--json prints the pending elicitation notice on stderr without corrupting stdout JSON',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+        final runFuture = _runTargeted(runner, [
+          'run',
+          'Confirm custom action',
+          '--json',
+        ]);
+        final firstMsg = await mockSocket.nextSentMessage();
+        final sessionId =
+            (jsonDecode(firstMsg) as Map<String, dynamic>)['payload']['session_id']
+                as String;
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'tool_permission_request',
+              'payload': {
+                'request_id': 'elicit-json-1',
+                'tool_name': 'mcp_elicitation',
+                'permission_class': 'mcp_elicitation',
+                'server_name': 'gmail',
+                'elicitation': {
+                  'server_name': 'gmail',
+                  'message': 'Proceed with the prepared action?',
+                  'fields': [
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        await pumpEventQueue();
+
+        expect(mockSocket.sentMessages.length, 1);
+        final notice = stderrBuffer.toString();
+        expect(notice, contains('Elicitation request elicit-json-1'));
+        expect(notice, contains('connector "gmail"'));
+        expect(notice, contains('sanad session permission $sessionId'));
+        expect(stdoutBuffer.toString(), isNot(contains('Notice:')));
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'turn_complete',
+              'payload': {'text': 'Awaiting elicitation.'},
+            },
+          }),
+        );
+        expect(await runFuture, 0);
+        final parsed = jsonDecode(stdoutBuffer.toString().trim())
+            as Map<String, dynamic>;
+        expect(parsed['exit_code'], 0);
+        expect(parsed['text'], 'Awaiting elicitation.');
+      },
+    );
+
+    test(
       '--allow-all-tools accepts zero-field elicitation confirmation with empty content',
       () async {
         final runner = SanadCommandRunner(

@@ -374,8 +374,113 @@ class CliToolFormatter {
     if (isError && detail.isEmpty && parsedOutput.stderr.isNotEmpty) {
       detail = ' (${parsedOutput.stderr.trim().split('\n').first})';
     }
+    final identifierSummary = isError
+        ? ''
+        : _identifierSummary(parsedOutput.text);
+    final summarySuffix = identifierSummary.isEmpty
+        ? ''
+        : ' $dim$identifierSummary$reset';
 
-    return '  $dim[$reset$statusColor$bold$clean$reset$detail $statusColor$statusText$durStr$reset$dim]$reset';
+    return '  $dim[$reset$statusColor$bold$clean$reset$detail $statusColor$statusText$durStr$reset$dim]$reset$summarySuffix';
+  }
+
+  static const int _maxIdentifierValueLength = 96;
+  static const int _maxIdentifierSummaryLength = 160;
+  static const int _maxIdentifierScanChars = 65536;
+  static const int _maxIdentifierNodes = 128;
+  static final RegExp _safeIdentifierPattern = RegExp(
+    r'^[A-Za-z0-9._:-]+$',
+  );
+
+  /// A bounded, value-free identifier summary from a structured tool result.
+  ///
+  /// Only `id`, `message_id`/`messageId`, and `threadId`/`thread_id` string
+  /// fields are surfaced, and only when they contain a safe identifier token.
+  /// Arbitrary result text is never echoed into the title line.
+  static String _identifierSummary(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || trimmed.length > _maxIdentifierScanChars) return '';
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return '';
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      return '';
+    }
+    final found = <String, String>{};
+    var visited = 0;
+    void collect(dynamic node, int depth) {
+      if (visited >= _maxIdentifierNodes || depth > 4) return;
+      visited++;
+      if (node is Map) {
+        for (final entry in node.entries) {
+          final label = _canonicalIdentifierLabel(entry.key.toString());
+          if (label == null || found.containsKey(label)) continue;
+          final value = entry.value;
+          if (value is String && _safeIdentifierPattern.hasMatch(value)) {
+            found[label] = value;
+            if (found.length >= 2) return;
+          }
+        }
+        if (found.length >= 2) return;
+        for (final entry in node.entries) {
+          if (_canonicalIdentifierLabel(entry.key.toString()) != null) continue;
+          collect(entry.value, depth + 1);
+          if (found.length >= 2 || visited >= _maxIdentifierNodes) return;
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          collect(item, depth + 1);
+          if (found.length >= 2 || visited >= _maxIdentifierNodes) return;
+        }
+      } else if (node is String) {
+        final candidate = node.trim();
+        if (candidate.startsWith('{') || candidate.startsWith('[')) {
+          if (candidate.length <= _maxIdentifierScanChars) {
+            try {
+              collect(jsonDecode(candidate), depth + 1);
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    collect(decoded, 0);
+    if (found.isEmpty) return '';
+    final parts = <String>[];
+    var used = 0;
+    for (final entry in found.entries) {
+      final prefix = '${entry.key}=';
+      final remaining =
+          _maxIdentifierSummaryLength - used - (parts.isEmpty ? 0 : 1) - prefix.length;
+      if (remaining < 8) break;
+      var value = entry.value;
+      final limit = remaining < _maxIdentifierValueLength
+          ? remaining
+          : _maxIdentifierValueLength;
+      if (value.length > limit) {
+        value = '${value.substring(0, limit - 3)}...';
+      }
+      final part = '$prefix$value';
+      used += part.length + (parts.isEmpty ? 0 : 1);
+      parts.add(part);
+    }
+    return parts.join(' ');
+  }
+
+  static String? _canonicalIdentifierLabel(String key) {
+    switch (key) {
+      case 'id':
+        return 'id';
+      case 'message_id':
+      case 'messageId':
+        return 'messageId';
+      case 'thread_id':
+      case 'threadId':
+        return 'threadId';
+      default:
+        return null;
+    }
   }
 
   static void _addRemainingInputs(
