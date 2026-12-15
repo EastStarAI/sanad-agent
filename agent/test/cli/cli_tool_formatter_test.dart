@@ -296,6 +296,20 @@ void main() {
         );
         expect(error, isNot(contains('id=')));
 
+        final credentialShaped = CliToolFormatter.formatToolResult(
+          toolName: 'custom_tool',
+          result: jsonEncode({
+            'id': 'sk-proj-AbCdEf1234567890',
+            'threadId': 'ghp_AbCdEf123456789012345678901234567890',
+          }),
+          isError: false,
+          ansi: false,
+        );
+        expect(credentialShaped, isNot(contains('id=')));
+        expect(credentialShaped, isNot(contains('threadId=')));
+        expect(credentialShaped, isNot(contains('sk-proj')));
+        expect(credentialShaped, isNot(contains('ghp_')));
+
         final long = CliToolFormatter.formatToolResult(
           toolName: 'custom_tool',
           result: jsonEncode({

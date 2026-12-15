@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:mcp_client/mcp_client.dart';
 
 import '../../engine/runtime/run_cancellation_scope.dart';
+import 'mcp_server_config.dart';
 
 /// Raised when a run-scoped cancellation ends a managed MCP operation.
 class McpToolCancelled implements Exception {
@@ -30,6 +31,35 @@ Future<T> raceMcpCancellation<T>(
     future,
     scope.whenCancelled.then<T>((_) => throw const McpToolCancelled()),
   ]);
+}
+
+/// Returns true when two connector configs cannot share a live connection.
+bool isMcpConnectionConfigChanged(
+  McpServerConfig oldConfig,
+  McpServerConfig newConfig,
+) {
+  if (oldConfig.command != newConfig.command ||
+      oldConfig.serverUrl != newConfig.serverUrl ||
+      oldConfig.transport != newConfig.transport ||
+      oldConfig.protocolEra != newConfig.protocolEra ||
+      oldConfig.authType != newConfig.authType ||
+      oldConfig.bearerTokenRef != newConfig.bearerTokenRef ||
+      oldConfig.oauthAccessTokenRef != newConfig.oauthAccessTokenRef ||
+      oldConfig.oauthRefreshTokenRef != newConfig.oauthRefreshTokenRef ||
+      oldConfig.oauthClientSecretRef != newConfig.oauthClientSecretRef) {
+    return true;
+  }
+  Map<String, String> encodableSecretArgs(Map<int, String> values) => {
+    for (final entry in values.entries) entry.key.toString(): entry.value,
+  };
+  return jsonEncode(oldConfig.args) != jsonEncode(newConfig.args) ||
+      jsonEncode(encodableSecretArgs(oldConfig.secretArgs)) !=
+          jsonEncode(encodableSecretArgs(newConfig.secretArgs)) ||
+      jsonEncode(oldConfig.env) != jsonEncode(newConfig.env) ||
+      jsonEncode(oldConfig.secretEnv) != jsonEncode(newConfig.secretEnv) ||
+      jsonEncode(oldConfig.headers) != jsonEncode(newConfig.headers) ||
+      jsonEncode(oldConfig.secretHeaders) !=
+          jsonEncode(newConfig.secretHeaders);
 }
 
 /// Splits `mcp__<server>__<tool>` into its server and tool names.
