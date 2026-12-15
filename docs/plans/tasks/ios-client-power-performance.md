@@ -241,3 +241,29 @@ unpatched build, a 21% cheaper frame at the same frame rate.
 
 What was given up: a phone with any indicator on screen renders at the display
 refresh rate again. That is the trade-off accepted in this review.
+
+## Final approach: stepped activity animation on a shared clock
+
+The capped smooth ring and its companion pulse were rejected on device review as
+visible stutter. The shipped design instead makes the animation itself discrete
+so it reads as motion at a low cadence:
+
+- **Conversation activity and running-tool indicators** are three dots (20 px
+  for the standalone status indicator, 14 px inline beside 14 px row icons)
+  that pulse in sequence as a wave: 18 steps per wave, 1.125 s, linear up/down.
+  Only brightness changes; no halo or size change.
+- **Sidebar busy dot** breathes linearly from fully transparent to fully opaque
+  over 32 steps (2 s), the same duration as the original opacity pulse, with a
+  per-conversation phase offset so two running rows never flash together.
+- Both run on `ActivityPulseClock` at sixteen steps per second (62.5 ms), one
+  shared timer, repainting only through `CustomPainter` repaint listenables or
+  an eight-pixel builder. No animation controller is created.
+- The clock pauses while the application is not focused (`AppLifecycleState`
+  other than `resumed`, which on desktop means the window lost focus) and
+  resumes from the same step. Hidden routes release their hold through
+  `TickerMode`, and Reduce Motion keeps the indicators static.
+- The Windows-only static-ring exception is removed from
+  `ActivityAnimationPolicy`; every platform behaves the same way.
+
+Physical iPhone measurements above were taken at the earlier eight-step cadence;
+the final sixteen-step build needs a fresh ten-second window run before merge.

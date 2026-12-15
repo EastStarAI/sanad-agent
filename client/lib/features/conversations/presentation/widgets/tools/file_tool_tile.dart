@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
@@ -13,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/d
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/diff/unified_diff_parser.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/link_utils.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class FileToolTile extends StatefulWidget {
   final CanonicalEvent event;
@@ -180,14 +180,15 @@ class _FileToolTileState extends State<FileToolTile> {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Text(
                 statusText,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
@@ -218,7 +219,8 @@ class _FileToolTileState extends State<FileToolTile> {
               const SizedBox(width: 8),
               Text(
                 'File Operation Failed',
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                   color: errorColor,
@@ -271,7 +273,8 @@ class _FileToolTileState extends State<FileToolTile> {
           ],
           Text(
             'Directory Listing',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -547,7 +550,8 @@ class _FileToolTileState extends State<FileToolTile> {
         if (patch != null && patch.trim().isNotEmpty) ...[
           Text(
             'Changes applied:',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -564,7 +568,8 @@ class _FileToolTileState extends State<FileToolTile> {
         ] else if (mapInput['content'] != null) ...[
           Text(
             'File Content:',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -580,7 +585,8 @@ class _FileToolTileState extends State<FileToolTile> {
         ] else ...[
           Text(
             'File size: $length characters.',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
             ),
@@ -648,7 +654,8 @@ class _FileToolTileState extends State<FileToolTile> {
         if (displayPatch != null && displayPatch.trim().isNotEmpty) ...[
           Text(
             'File Changes (Diff):',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -704,7 +711,8 @@ class _FileToolTileState extends State<FileToolTile> {
         ],
         Text(
           'Matching Files (${files.length}):',
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
             fontWeight: FontWeight.bold,
@@ -714,7 +722,8 @@ class _FileToolTileState extends State<FileToolTile> {
         if (files.isEmpty)
           Text(
             'No matching files found.',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
@@ -795,7 +804,8 @@ class _FileToolTileState extends State<FileToolTile> {
         ],
         Text(
           'Matching Lines (${matches.length}):',
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
             fontWeight: FontWeight.bold,
@@ -805,7 +815,8 @@ class _FileToolTileState extends State<FileToolTile> {
         if (matches.isEmpty)
           Text(
             'No matches found.',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
@@ -844,7 +855,8 @@ class _FileToolTileState extends State<FileToolTile> {
   Widget _buildInfoRow(BuildContext context, String label, String value) {
     return SelectableText.rich(
       TextSpan(
-        style: AppTypography.text(context,
+        style: AppTypography.text(
+          context,
           fontSize: 13,
           color: Theme.of(context).colorScheme.onSurface,
         ),
@@ -876,7 +888,8 @@ class _FileToolTileState extends State<FileToolTile> {
         ],
         Text(
           'Output Result',
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.24),
             fontSize: 10,
             fontWeight: FontWeight.bold,

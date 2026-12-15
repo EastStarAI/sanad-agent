@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class GenericToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -32,7 +32,8 @@ class GenericToolTile extends StatelessWidget {
         if (input != null) ...[
           Text(
             'Input Parameters',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -62,7 +63,8 @@ class GenericToolTile extends StatelessWidget {
         if (output != null) ...[
           Text(
             'Output Result',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
               fontSize: 11,
               fontWeight: FontWeight.bold,
@@ -103,7 +105,8 @@ class GenericToolTile extends StatelessWidget {
           if (input != null) ...[
             Text(
               'Input Parameters',
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
@@ -133,14 +136,15 @@ class GenericToolTile extends StatelessWidget {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Text(
                 AppLocalizations.of(context)?.toolExecuting ?? 'Executing tool...',
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                 ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
@@ -250,12 +251,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         trigger: CompactionTriggerKind.fromWire(
           metadata['compaction_trigger'] ?? 'manual',
         ),
-        failureReason: metadata['failure_reason']?.toString() ??
-            metadata['failureReason']?.toString(),
-        failureStage: metadata['failure_stage']?.toString() ??
-            metadata['failureStage']?.toString(),
-        failureCause: metadata['failure_cause']?.toString() ??
-            metadata['failureCause']?.toString(),
+        failureReason: metadata['failure_reason']?.toString() ?? metadata['failureReason']?.toString(),
+        failureStage: metadata['failure_stage']?.toString() ?? metadata['failureStage']?.toString(),
+        failureCause: metadata['failure_cause']?.toString() ?? metadata['failureCause']?.toString(),
         contextWindowTokens: metadata['context_window_tokens'] as int?,
         effectiveInputBudgetTokens: metadata['effective_input_budget_tokens'] as int?,
         autoThresholdTokens: metadata['auto_threshold_tokens'] as int?,
@@ -285,7 +283,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             Expanded(
               child: Text(
                 widget.event.text,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -346,10 +345,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             children: [
               if (isRunning)
                 SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: AppProgressIndicator(
-                    strokeWidth: 2,
+                  width: kActivityDotsInlineSize,
+                  height: kActivityDotsInlineSize,
+                  child: ActivityDotsIndicator(
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 )
@@ -427,7 +425,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       widget.event.timestamp,
       context,
     );
-    final subTextStyle = AppTypography.text(context,
+    final subTextStyle = AppTypography.text(
+      context,
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
       fontSize: 11,
     );
@@ -576,7 +575,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return const SizedBox.shrink();
     }
 
-    final textStyle = AppTypography.text(context,
+    final textStyle = AppTypography.text(
+      context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -710,11 +710,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return Padding(
         padding: const EdgeInsets.all(2),
         child: SizedBox(
-          width: 14,
-          height: 14,
-          child: AppProgressIndicator(
+          width: kActivityDotsInlineSize,
+          height: kActivityDotsInlineSize,
+          child: ActivityDotsIndicator(
             key: const Key('tool_running_progress_indicator'),
-            strokeWidth: 2,
             color: Theme.of(context).colorScheme.primary,
           ),
         ),
@@ -731,8 +730,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         if (fileName.isNotEmpty) {
           return FileExtensionIcon(fileName: fileName, size: 18);
         }
-      } else if (cleanName == 'Ran' &&
-          !ToolPresentationHelper.wasNotRun(widget.event)) {
+      } else if (cleanName == 'Ran' && !ToolPresentationHelper.wasNotRun(widget.event)) {
         return const FileExtensionIcon(fileName: 'terminal', size: 18);
       } else if (cleanName == 'Search' || cleanName == 'Grep') {
         return const FileExtensionIcon(fileName: 'search', size: 18);
@@ -847,4 +845,3 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
   }
 }
-

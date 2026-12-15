@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class ConversationActivityTile extends StatefulWidget {
   const ConversationActivityTile({
@@ -147,10 +147,9 @@ class _ActivityRow extends StatelessWidget {
         child: Row(
           children: [
             SizedBox.square(
-              dimension: 14,
-              child: AppProgressIndicator(
+              dimension: kActivityDotsStatusSize,
+              child: ActivityDotsIndicator(
                 key: const Key('conversation_activity_progress'),
-                strokeWidth: 2,
                 color: colors.primary,
               ),
             ),
@@ -158,7 +157,8 @@ class _ActivityRow extends StatelessWidget {
             Expanded(
               child: Text.rich(
                 TextSpan(
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 13,
                     letterSpacing: 0.5,
                   ),
@@ -191,7 +191,8 @@ class _ActivityRow extends StatelessWidget {
                 child: Text(
                   elapsedText!,
                   key: const Key('conversation_activity_elapsed'),
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                     fontFeatures: const [FontFeature.tabularFigures()],

@@ -1,12 +1,12 @@
-import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 
 /// Single semantic policy owner for activity indicators and continuous motion.
 ///
-/// On Windows, continuous animations such as spinning progress indicators or
-/// repeating pulsing glows trigger heavy raster repaints (driving GPU to ~100%
-/// and spiking CPU). Therefore, on Windows the policy defaults to static (false).
-/// On other platforms (macOS, Linux, Android, iOS, Web), continuous animation is permitted.
+/// Continuous animation is permitted on every platform. Windows used to be
+/// pinned to a static ring because its raster thread spiked on continuously
+/// spinning indicators; the conversation and sidebar indicators now run on a
+/// low-cadence stepped clock instead, so that platform exception is gone and
+/// every runtime behaves the same way.
 class ActivityAnimationPolicy {
   ActivityAnimationPolicy._();
 
@@ -69,14 +69,6 @@ class ActivityAnimationPolicy {
   static bool get allowContinuousActivityAnimation {
     if (_overrideAllowContinuous != null) {
       return _overrideAllowContinuous!;
-    }
-    if (kIsWeb) return true;
-    try {
-      if (Platform.isWindows) {
-        return false;
-      }
-    } catch (_) {
-      // In web or non-dart:io environments, fallback to true.
     }
     return true;
   }

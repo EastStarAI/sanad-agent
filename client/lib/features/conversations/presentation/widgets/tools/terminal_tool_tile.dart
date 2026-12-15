@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class TerminalToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -75,7 +75,8 @@ class TerminalToolTile extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 6.0),
             child: Text(
               'Directory: $cwd',
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
               ),
@@ -136,7 +137,8 @@ class TerminalToolTile extends StatelessWidget {
                 if (stdoutText.isNotEmpty) const SizedBox(height: 8),
                 Text(
                   'STDERR:',
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     color: Colors.red.shade400,
@@ -192,7 +194,8 @@ class TerminalToolTile extends StatelessWidget {
           if (cwd.toString().isNotEmpty) ...[
             Text(
               'Directory: $cwd',
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
               ),
@@ -240,15 +243,16 @@ class TerminalToolTile extends StatelessWidget {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   'Executing terminal command...',
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                   ),

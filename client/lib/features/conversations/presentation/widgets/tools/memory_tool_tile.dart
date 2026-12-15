@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class MemoryToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -69,7 +69,8 @@ class MemoryToolTile extends StatelessWidget {
                 ),
                 child: Text(
                   action.toUpperCase(),
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     color: actionColor,
@@ -85,7 +86,8 @@ class MemoryToolTile extends StatelessWidget {
                 ),
                 child: Text(
                   targetLabel,
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
                     color: Theme.of(context).colorScheme.primary,
@@ -98,7 +100,8 @@ class MemoryToolTile extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Target Text to ${action == 'remove' ? 'Remove' : 'Replace'}:',
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -126,7 +129,8 @@ class MemoryToolTile extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               action == 'replace' ? 'New Content:' : 'Content:',
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -182,17 +186,17 @@ class MemoryToolTile extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 14,
-            height: 14,
-            child: AppProgressIndicator(
-              strokeWidth: 2,
+            width: kActivityDotsInlineSize,
+            height: kActivityDotsInlineSize,
+            child: ActivityDotsIndicator(
               color: Theme.of(context).colorScheme.primary,
             ),
           ),
           const SizedBox(width: 8),
           Text(
             'Updating persistent $target ($action)...',
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -212,7 +216,8 @@ class MemoryToolTile extends StatelessWidget {
       ),
       child: Text(
         event.toolOutput?.toString() ?? 'Failed to perform memory operation.',
-        style: AppTypography.text(context,
+        style: AppTypography.text(
+          context,
           fontSize: 12,
           color: Theme.of(context).colorScheme.error,
         ),
