@@ -359,7 +359,7 @@ returning through Back. External deletion uses the same fallback path.
 The confirmation dialog belongs to the user's intent, not to the round-trip:
 confirming closes it before the deletion is dispatched, so the row leaving the
 sidebar is the deletion's only success feedback and nothing waits on
-`SessionCubit.deleteSession` or on the session refresh it performs. The dialog
+`SessionCubit.deleteSession`. The dialog
 route's navigator and the app-shell `ScaffoldMessenger` are captured when the
 dialog is opened, so a sidebar rebuild during the deletion cannot orphan the
 dialog and a refusal still has a mounted surface: a refused deletion is

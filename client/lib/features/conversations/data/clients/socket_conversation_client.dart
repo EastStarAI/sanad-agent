@@ -510,41 +510,34 @@ class SocketConversationClient
     });
   }
 
+  /// Publishes the one bounded legacy default page.
+  ///
+  /// The default (unfiltered) query is a single first page, never a corpus
+  /// walk: no cursor is sent and no second request is issued, so cold start,
+  /// reconnect, and the legacy manual refresh stay bounded. Further rows are
+  /// available only through an explicit paginated query.
   Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(
     int generation,
   ) async {
-    final allSessions = <Session>[];
+    final page = await _commands!.getSessions(
+      query: SessionQueryRequest(limit: _legacyDefaultPageSize),
+    );
+    final sessions = <Session>[];
     final seenIds = <String>{};
-    String? cursor;
-
-    while (true) {
-      final page = await _commands!.getSessions(
-        query: SessionQueryRequest(
-          limit: _legacyDefaultPageSize,
-          cursor: cursor,
-        ),
-      );
-      for (final session in page.sessions) {
-        if (seenIds.add(session.id)) {
-          allSessions.add(session);
-        }
+    for (final session in page.sessions) {
+      if (seenIds.add(session.id)) {
+        sessions.add(session);
       }
-      if (!page.hasMore || page.nextCursor == null) {
-        final result = SessionQueryResult(
-          sessions: allSessions,
-          hasMore: false,
-        );
-        if (generation == _defaultRefreshGeneration) {
-          _resyncCoordinator.markSessionsResolved(allSessions);
-          _lastSessionsSnapshot = allSessions;
-          _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
-          _sessionsHydrationPending = false;
-          _publishDefaultSessions(allSessions);
-        }
-        return result;
-      }
-      cursor = page.nextCursor;
     }
+    final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    if (generation == _defaultRefreshGeneration) {
+      _resyncCoordinator.markSessionsResolved(sessions);
+      _lastSessionsSnapshot = sessions;
+      _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
+      _sessionsHydrationPending = false;
+      _publishDefaultSessions(sessions);
+    }
+    return result;
   }
 
   @override
@@ -855,10 +848,9 @@ class SocketConversationClient
     }
 
     if (eventName == 'session_updated' || eventName == 'session_deleted' || eventName == 'user_message') {
+      // A canonical session change is applied locally by its owner and only
+      // invalidates the shared snapshot here; it never triggers a list fetch.
       _invalidateSessionsSnapshot();
-      if (eventName == 'user_message' && isConnected && _commands != null && _lastSessionsSnapshot != null) {
-        unawaited(_fetchLegacyDefaultSessions());
-      }
     }
   }
 
