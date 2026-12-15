@@ -192,24 +192,37 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     final textColor = theme.colorScheme.codeColor;
     const fontSize = 12.0;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2.0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: borderColor, width: 0.5),
-        ),
-        child: Text(
-          text,
-          textDirection: TextDirection.ltr,
-          style: AppTypography.mono(
-            color: textColor,
-            fontSize: fontSize,
-            fontWeight: FontWeight.w500,
+    // Every inline builder result must stay a Text so MarkdownBuilder merges
+    // it into the surrounding paragraph's single rich text. Any other widget
+    // becomes a separate Wrap child, which breaks text flow around the chip
+    // and centers single-line neighbors against a multi-line sibling.
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2.0),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: backgroundColor,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: borderColor, width: 0.5),
+                ),
+                child: Text(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTypography.mono(
+                    color: textColor,
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
