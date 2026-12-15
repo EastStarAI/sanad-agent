@@ -1447,7 +1447,7 @@ void main() {
     await cubit.close();
   });
 
-  test('deleteSession delegates to client and refreshes the agent sessions', () async {
+  test('deleteSession removes the row locally without a session-list fetch', () async {
     socket.setConnected(true);
     agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
     final cubit = SessionCubit(
@@ -1456,12 +1456,30 @@ void main() {
       conversationRepository: conversationRepository,
     );
     await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.agentSessions[agent.id], [session]);
+    final fetchesBeforeDelete = client.getSessionsCalls;
 
-    client.initialSessions.removeWhere((item) => item.id == session.id);
     await cubit.deleteSession(agent: agent, session: session);
 
     expect(client.deletedSessionIds, [session.id]);
+    expect(
+      client.getSessionsCalls,
+      fetchesBeforeDelete,
+      reason: 'a delete applies locally and never re-walks the session corpus',
+    );
     expect(cubit.state.agentSessions[agent.id], isEmpty);
+
+    // The canonical event confirms the same removal idempotently.
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_deleted',
+      'device_id': agent.id,
+      'payload': {'session_id': session.id},
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.agentSessions[agent.id], isEmpty);
+    expect(client.getSessionsCalls, fetchesBeforeDelete);
 
     await cubit.close();
   });

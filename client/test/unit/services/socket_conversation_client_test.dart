@@ -29,6 +29,28 @@ void main() {
     socket.dispose();
   });
 
+  /// Hydrates the default snapshot the way a cold start does, then clears the
+  /// captured log so a test observes only the requests its own action issues.
+  Future<void> hydrateDefaultSnapshot() async {
+    final fetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    final request = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+    final requestId = (request['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestId,
+      'payload': {
+        'request_id': requestId,
+        'sessions': [
+          {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Open conversation'},
+        ],
+      },
+    });
+    await fetch;
+    socket.clearCaptured();
+  }
+
   test('sendMessage waits for the daemon user event and sends think command', () async {
     await client.sendMessage('hello', sessionId: 'session-1', workspaceId: 'workspace-1');
 
@@ -354,13 +376,19 @@ void main() {
   });
 
   test(
-    'default getSessions keeps legacy access to sessions beyond the first page limit',
+    'default getSessions stops after one bounded page and never chains a cursor',
     () async {
       final fetch = client.getSessions();
       await Future<void>.delayed(Duration.zero);
 
-      final firstRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').first;
-      final firstRequestId = (firstRequest['payload'] as Map)['request_id'] as String;
+      final firstRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+      final firstPayload = firstRequest['payload'] as Map<String, dynamic>;
+      expect(firstPayload['limit'], 100);
+      expect(firstPayload['cursor'], isNull);
+
+      // The daemon reports more rows, but the default query is bounded: the
+      // continuation must never be requested.
+      final firstRequestId = firstPayload['request_id'] as String;
       socket.eventRouter.routeEvent({
         'device_id': 'agent-1',
         'event': 'sessions_list',
@@ -379,39 +407,125 @@ void main() {
           'next_cursor': 'cursor-2',
         },
       });
-      await Future<void>.delayed(Duration.zero);
-
-      final secondRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').last;
-      final secondPayload = secondRequest['payload'] as Map<String, dynamic>;
-      expect(secondPayload['cursor'], 'cursor-2');
-      final secondRequestId = secondPayload['request_id'] as String;
-      socket.eventRouter.routeEvent({
-        'device_id': 'agent-1',
-        'event': 'sessions_list',
-        'request_id': secondRequestId,
-        'payload': {
-          'request_id': secondRequestId,
-          'sessions': [
-            {
-              'id': 'session-page2-0',
-              'device_id': 'agent-1',
-              'title': 'Page 2 - 0',
-            },
-          ],
-          'has_more': false,
-        },
-      });
 
       final result = await fetch;
+      await Future<void>.delayed(Duration.zero);
+
+      final requests = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').toList();
+      expect(requests, hasLength(1), reason: 'the default query must never chain a cursor');
+      expect(
+        requests.where((entry) => (entry['payload'] as Map).containsKey('cursor')),
+        isEmpty,
+      );
       expect(result.sessions.map((session) => session.id), [
         'session-page1-0',
         'session-page1-1',
-        'session-page2-0',
       ]);
       expect(result.hasMore, isFalse);
       expect(result.nextCursor, isNull);
     },
   );
+
+  test('a canonical user_message issues zero get_sessions', () async {
+    // The retired fetch only ran while a default snapshot existed, so hydrating
+    // one first is the exact pre-fix trigger.
+    await hydrateDefaultSnapshot();
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-1',
+      'payload': {'content': 'hello', 'session_id': 'session-1'},
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+      isEmpty,
+      reason: 'the local projection and the canonical event already applied the bump',
+    );
+  });
+
+  test('sending in an existing conversation issues zero get_sessions', () async {
+    await hydrateDefaultSnapshot();
+
+    final send = client.sendMessage('hello', sessionId: 'session-1');
+    final think = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
+    final requestId = (think['payload'] as Map)['request_id'] as String;
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'payload': {'content': 'hello', 'request_id': requestId, 'session_id': 'session-1'},
+    });
+    await send;
+
+    expect(socket.capturedCommands.where((entry) => entry['command'] == 'think'), hasLength(1));
+    expect(socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'), isEmpty);
+  });
+
+  test('a new-conversation send issues zero get_sessions', () async {
+    await hydrateDefaultSnapshot();
+
+    final creation = client.createSession(title: 'Fresh', workspaceId: 'workspace-1');
+    final create = socket.capturedCommands.where((entry) => entry['command'] == 'create_session').single;
+    final createRequestId = (create['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_created',
+      'payload': {
+        'request_id': createRequestId,
+        'session_id': 'session-new',
+        'device_id': 'agent-1',
+        'title': 'Fresh',
+        'workspace_id': 'workspace-1',
+      },
+    });
+    await creation;
+
+    final send = client.sendMessage('first message', sessionId: 'session-new');
+    final think = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
+    final thinkRequestId = (think['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-new',
+      'request_id': thinkRequestId,
+      'payload': {'content': 'first message', 'request_id': thinkRequestId, 'session_id': 'session-new'},
+    });
+    await send;
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+      isEmpty,
+      reason: 'creating and sending never walks the session corpus',
+    );
+  });
+
+  test('canonical session_created, session_updated, and session_deleted issue zero get_sessions', () async {
+    for (final eventName in ['session_created', 'session_updated', 'session_deleted']) {
+      socket.clearCaptured();
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': eventName,
+        'payload': {
+          'session_id': 'session-1',
+          'device_id': 'agent-1',
+          'title': 'Renamed',
+        },
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+        isEmpty,
+        reason: '$eventName invalidates the snapshot without fetching the corpus',
+      );
+    }
+  });
 
   test('returns cached sessions when getSessions request fails', () async {
     // 1. Hydrate cache first

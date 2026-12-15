@@ -24,7 +24,7 @@ This contract applies to `client/lib/features/conversations/data/`.
 - An authoritative first page replaces stale first-page data; appended pages merge by session identity.
 - Key session query caches by full query identity: workspace, unscoped flag, limit, and cursor.
 - Request-scoped session-list responses must not overwrite the shared default snapshot unless they represent the default unfiltered query.
-- Keep legacy all-pages and explicit paginated queries as distinct cache identities. Identical concurrent query identities may share one transport request.
+- Keep the legacy default page and explicit paginated queries as distinct cache identities. Identical concurrent query identities may share one transport request.
 - New consumers must use explicit pagination rather than depend on compatibility get-all behavior.
 
 ## Hydration and Event Parity
