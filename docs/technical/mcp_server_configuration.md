@@ -283,7 +283,12 @@ and granted scopes, and the bounded error — never a token, a verifier, or a cl
 **Revocation.** `revoke_connector_authorization` answers `connector_authorization_revoked`. It deletes
 every OAuth credential the connector held from the Agent vault, detaches the references from the
 configuration, clears the recorded scopes and token expiry, and drops the connector's live session and
-cached tools so they leave the model-facing catalog on the same change. The connector configuration
+cached tools so they leave the model-facing catalog on the same change. Invalidation is per
+connector: the turn catalog and the workspace MCP coordinator share one runtime manager, and
+revocation or deletion forgets only the affected connector's cached offering, so every other
+connected connector's tools stay served in new sessions without a daemon restart. A pooled
+connection that fails to list its tools is closed and retried once before its connector is omitted,
+and a failed connector's omission is cached for that connector alone. The connector configuration
 stays: its client ID, endpoints, enablement, disabled tools, and tool selection survive, so the entry
 reads `authorization_required` and the user signs in again instead of recreating it. The client secret
 is deleted with the other credentials while the client ID stays, so an entry that declares

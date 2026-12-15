@@ -605,16 +605,18 @@ void setupDI() {
   );
   getIt.registerLazySingleton<WebFetchService>(() => WebFetchService());
 
-  getIt.registerLazySingleton<LocalRuntimeCatalog>(
-    () => LocalRuntimeCatalog(
-      workspaceRuntimeService: getIt<LocalWorkspaceRuntimeService>(),
+  getIt.registerLazySingleton<LocalRuntimeCatalog>(() {
+    final workspaceRuntimeService = getIt<LocalWorkspaceRuntimeService>();
+    return LocalRuntimeCatalog(
+      workspaceRuntimeService: workspaceRuntimeService,
+      mcpRuntimeManager: workspaceRuntimeService.mcpRuntimeManager,
       permissionManager: getIt<PermissionManager>(),
       platformRuntimeBridge: getIt<PlatformRuntimeBridge>(),
       webSearchService: getIt<WebSearchService>(),
       webFetchService: getIt<WebFetchService>(),
       workspacePolicyStore: getIt<WorkspacePolicyStore>(),
-    ),
-  );
+    );
+  });
 
   getIt.registerLazySingleton<SanadProtocolBridge>(() => SanadProtocolBridge());
   getIt.registerLazySingleton<LocalWorkspaceRuntimeService>(

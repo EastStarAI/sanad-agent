@@ -216,10 +216,14 @@ emitted.
 ## MCP and Skills
 
 MCP settings merge user and workspace scopes. Enabled stdio, SSE, and
-streamable-HTTP servers use persistent managed sessions with configuration
-fingerprints for tool-spec caching and reconnect/retry after connection loss.
-The daemon remains the source of truth for snapshots and mutations exposed to
-clients.
+streamable-HTTP servers use persistent managed sessions with per-connector
+configuration fingerprints for tool-spec caching and reconnect/retry after
+connection loss. The turn catalog and the workspace MCP coordinator share one
+runtime manager: removing or revoking one connector invalidates only its cached
+offering, and a stale pooled connection is reconnected once before that
+connector is omitted, so every other connected connector stays in the deferred
+catalog for new sessions without a daemon restart. The daemon remains the
+source of truth for snapshots and mutations exposed to clients.
 
 MCP configuration management is local-only while the remote-management
 security review remains open. The cloud adapter rejects remote list, inspect,

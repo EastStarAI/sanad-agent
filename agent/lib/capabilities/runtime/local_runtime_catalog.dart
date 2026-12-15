@@ -111,6 +111,9 @@ class LocalRuntimeCatalog {
     String sessionId,
   ) async => const [];
 
+  /// The runtime manager whose per-turn connector offering this catalog serves.
+  McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
+
   Future<List<BaseTool>> buildTools({
     required ToolsRegistry registry,
     required AgentTurnRequest request,

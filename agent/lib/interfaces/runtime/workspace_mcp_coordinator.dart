@@ -343,6 +343,7 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
+    await _mcpRuntimeManager.forgetServer(serverName);
     await _pruneUnreferencedMcpSecrets(settingsStore);
 
     return readMcpSnapshot(workspaceId: workspaceId);
@@ -592,7 +593,7 @@ class WorkspaceMcpCoordinator {
       scope: scope,
       workspaceId: workspaceId,
     );
-    return saveMcpServer(
+    final snapshot = await saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,
       config: {
@@ -601,6 +602,8 @@ class WorkspaceMcpCoordinator {
         '_secretMutations': const {'reset_oauth': true},
       },
     );
+    await _mcpRuntimeManager.forgetServer(server.name);
+    return snapshot;
   }
 
   Future<Map<String, dynamic>> inspectMcpServer({
