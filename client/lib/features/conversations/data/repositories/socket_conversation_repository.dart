@@ -23,10 +23,23 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 class SocketConversationRepository
-    implements ConversationRepository, AttachmentSendRepository, AttachmentReplayRepository {
+    implements
+        ConversationRepository,
+        ConversationResynchronizationSource,
+        AttachmentSendRepository,
+        AttachmentReplayRepository {
   final ConversationClientRegistry _clientRegistry;
 
   SocketConversationRepository(this._clientRegistry);
+
+  @override
+  Stream<DeviceConfig> get resynchronizations {
+    final registry = _clientRegistry;
+    if (registry is ConversationResynchronizationSource) {
+      return (registry as ConversationResynchronizationSource).resynchronizations;
+    }
+    return const Stream<DeviceConfig>.empty();
+  }
 
   @override
   Stream<List<Session>> watchSessions(DeviceConfig agent) async* {
