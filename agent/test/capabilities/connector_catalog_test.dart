@@ -733,7 +733,7 @@ void main() {
       expect(catalog.skips.single.code, 'document_too_large');
     });
 
-    test('the shipped catalog carries the reviewed seed entries', () {
+    test('the shipped catalog carries the reviewed entries', () {
       final catalog = ConnectorCatalog.builtIn();
 
       expect(catalog.skips, isEmpty);
@@ -745,6 +745,11 @@ void main() {
       );
       final ranked = [...catalog.entries]
         ..sort((left, right) => left.rank!.compareTo(right.rank!));
+      expect(
+        ranked.map((entry) => entry.rank).toList(),
+        List<int>.generate(67, (index) => index + 1),
+        reason: 'every shipped entry declares a unique rank from 1 to 67',
+      );
       expect(
         ranked.take(5).map((entry) => entry.id),
         ['notion', 'linear', 'atlassian', 'figma', 'todoist'],
