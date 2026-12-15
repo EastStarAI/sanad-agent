@@ -73,6 +73,22 @@ void main() {
       final ar = _keys('lib/l10n/app_ar.arb');
       expect(ar, en);
     });
+
+    test('the device settings heading is a plain phrase in both locales', () {
+      for (final path in ['lib/l10n/app_en.arb', 'lib/l10n/app_ar.arb']) {
+        final body =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+        final heading = body['deviceSettings'];
+        expect(heading, isA<String>(), reason: path);
+        expect((heading as String).trim(), isNotEmpty, reason: path);
+        expect(heading.contains('{'), isFalse, reason: path);
+        expect(
+          body.containsKey('@deviceSettings'),
+          isFalse,
+          reason: '$path must not declare a device placeholder',
+        );
+      }
+    });
   });
 
   group('schedules screen strings', () {

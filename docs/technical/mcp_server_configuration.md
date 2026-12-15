@@ -417,15 +417,17 @@ connector truth of its own:
   a primary Connect or Reconnect action when applicable, an overflow menu (Show tools, Sign out,
   Remove where allowed), and the bounded failure line with Retry when one exists.
   Tapping the row opens the detail dialog. The Client never infers a state from a local cache.
-- **Detail dialog.** A dedicated scrollable dialog has Overview, Authorization, Tools, and Settings
+- **Detail dialog.** A dedicated scrollable dialog has Overview, Authorization, Settings, and Tools
   sections. The header shows the icon and name; Overview shows source, state, description, and
   primary/sign-in actions. Authorization
   shows the permissions the daemon reported, setup guidance, the exact redirect address, and
   reauthorization; a custom server states that it uses its own configured credentials instead of
-  catalog authorization. Tools embeds the tool panel with a search field and an `N tools · M
-  enabled` summary. Settings holds the enable switch, **Sign out** (which keeps the configuration),
-  **Edit** for custom servers, and **Remove server** behind confirmation. Custom servers have no
-  catalog sign-out; they keep tools, edit, and remove.
+  catalog authorization. Settings holds the enable switch, **Sign out** (which keeps the configuration),
+  **Edit** for custom servers, and **Remove server** behind confirmation; it stays above Tools so
+  those controls are reachable without scrolling past a long tool list. Tools embeds the tool panel
+  with a search field, an `N tools · M enabled` summary, and a bounded, separately scrollable rows
+  viewport so a large tool list never expands the dialog. Custom servers have no catalog sign-out;
+  they keep tools, edit, and remove.
 - **Scopes.** The dialog shows the permissions the daemon reported, labelled as granted when the
   provider confirmed them and as requested when it reported none, with no block when the entry
   declares no scopes. A scope name is a permission label, so nothing here is a credential.
@@ -478,9 +480,11 @@ connector truth of its own:
   the previously listed tools and their enable state; the switches stay disabled until a read
   succeeds again, so an unverifiable server cannot change what the user believes is enabled. Daemon
   error text is mapped to localized copy and never rendered verbatim.
-- **Icons resolve locally.** A connector mark is a bundled glyph keyed by entry id, then a declared
-  icon name from a fixed allowlist, then the entry's first letter. No favicon or remote image is
-  ever requested for a connector, because an endpoint can name a private host.
+- **Icons resolve locally.** A connector mark is a bundled glyph keyed by the real catalog entry id,
+  then a declared icon name from a fixed allowlist, then the entry's first letter. Every shipped
+  catalog id has an intended mapping, so the first-letter fallback is reserved for an unknown or true
+  custom server. No favicon or remote image is ever requested for a connector, because an endpoint
+  can name a private host.
 - **Custom servers stay available.** Custom servers appear beside catalog connectors in the unified
   list with their source badge. **Add custom server** opens the typed add form; **Manage custom
   servers** opens the management screen with import with preview, export, and one-server Advanced

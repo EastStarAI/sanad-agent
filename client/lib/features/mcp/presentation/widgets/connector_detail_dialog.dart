@@ -20,8 +20,12 @@ class ConnectorDetailData {
   final ConnectorEntryState state;
 }
 
-/// The dedicated connector detail surface: overview, authorization, tools, and
-/// settings in one scrollable dialog.
+/// The dedicated connector detail surface: overview, authorization, settings,
+/// and tools in one scrollable dialog.
+///
+/// Settings stays above Tools so configuration and sign-out controls are
+/// reachable without scrolling past a long tool list; Tools bounds its own list
+/// in a separately scrollable area.
 ///
 /// The host owns the daemon data and every mutation; this dialog reads the
 /// current snapshot through [read] on each [revision] and reports intent through
@@ -168,18 +172,18 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
                         ),
                         const SizedBox(height: 20),
                         _DetailSection(
+                          key: const Key('connectors_detail_section_settings'),
+                          title: l10n.connectorsDetailSettings,
+                          child: _settings(context, l10n, data),
+                        ),
+                        const SizedBox(height: 20),
+                        _DetailSection(
                           key: const Key('connectors_detail_section_tools'),
                           title: l10n.connectorsDetailTools,
                           child: Container(
                             key: _toolsAnchorKey,
                             child: _tools(context, l10n, data),
                           ),
-                        ),
-                        const SizedBox(height: 20),
-                        _DetailSection(
-                          key: const Key('connectors_detail_section_settings'),
-                          title: l10n.connectorsDetailSettings,
-                          child: _settings(context, l10n, data),
                         ),
                       ],
                     ),
