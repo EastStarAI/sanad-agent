@@ -721,11 +721,11 @@ class ConnectorCatalogEntry {
       final trimmed = rawName.trim();
       if (trimmed.isEmpty ||
           trimmed.length > _maxRegistrationClientNameLength ||
-          _controlCharacters.hasMatch(trimmed)) {
+          _hasUnsafeRegistrationName(trimmed)) {
         throw const ConnectorCatalogRejection(
           'invalid_registration',
           'A registration client name is empty, too long, or contains '
-          'control characters.',
+          'control or invisible formatting characters.',
         );
       }
       clientName = trimmed;
@@ -741,6 +741,28 @@ class ConnectorCatalogEntry {
       }
     }
     return (clientName: clientName, authMethod: authMethod);
+  }
+
+  /// Whether a registration client name carries a control, bidi, tag, or
+  /// invisible formatting character.
+  ///
+  /// The name travels to a provider registration allowlist and is projected to
+  /// the surface, so ASCII controls, C1 controls, surrogates, line
+  /// separators, bidi overrides, zero-width characters, and Unicode tag
+  /// characters are refused instead of letting one name read as another.
+  static bool _hasUnsafeRegistrationName(String value) {
+    for (final rune in value.runes) {
+      if (rune <= 0x1F || (rune >= 0x7F && rune <= 0x9F)) return true;
+      if (rune >= 0xD800 && rune <= 0xDFFF) return true;
+      if (rune >= 0xE0000 && rune <= 0xE007F) return true;
+      if (rune >= 0x202A && rune <= 0x202E) return true;
+      if (rune >= 0x2066 && rune <= 0x2069) return true;
+      if (rune == 0x200E || rune == 0x200F || rune == 0x061C) return true;
+      if (rune == 0x200B || rune == 0x2060 || rune == 0xFEFF) return true;
+      if (rune == 0x2028 || rune == 0x2029) return true;
+      if (rune >= 0xFFF9 && rune <= 0xFFFB) return true;
+    }
+    return false;
   }
 
   /// An optional boolean declaration.

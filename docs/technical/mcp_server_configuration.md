@@ -100,8 +100,9 @@ same way.
 `oauth_dynamic_registration` entry: `{client_name?, token_endpoint_auth_method?}`. It lets the
 reviewed data — never a hostname check in code — name the exact client name a provider's
 registration allowlist accepts and/or the token endpoint authentication method the provider
-demands. `client_name` is bounded text (at most 64 characters, no control characters), and
-`token_endpoint_auth_method` is one of `none`, `client_secret_post`, or `client_secret_basic`. An
+demands. `client_name` is bounded text (at most 64 characters, with no control, bidi, tag, or
+invisible formatting characters), and `token_endpoint_auth_method` is one of `none`,
+`client_secret_post`, or `client_secret_basic`. An
 empty block, an unknown key, a value outside that closed set, or a block on a non-dynamic entry is
 rejected as `invalid_registration`. The catalog row projects the declaration as
 `authorization.registration`, and no secret or credential reference can ride in it.
