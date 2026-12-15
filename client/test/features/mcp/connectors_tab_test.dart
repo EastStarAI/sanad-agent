@@ -1394,6 +1394,18 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byKey(const Key('mcp_server_management_screen')), findsOneWidget);
 
+      // System back reports the same unmutated result as the back button.
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('mcp_server_management_screen')), findsNothing);
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(client.catalogCalls, catalogBefore);
+      expect(client.listServersCalls, listBefore);
+      expect(client.inspectCalls, inspectBefore);
+
+      await tester.tap(find.byKey(const Key('connectors_manage_custom_servers')));
+      await _pumpFrames(tester);
       await tester.tap(find.byKey(const Key('mcp_server_management_back')));
       await _pumpFrames(tester);
 
@@ -1433,6 +1445,29 @@ void main() {
         betaInspectsBefore,
       );
       expect(client.catalogCalls, catalogBefore);
+    });
+
+    testWidgets('system back after a real save reports the mutation', (tester) async {
+      client.preserveOtherServersOnSave = true;
+      client.serverSnapshot = _snapshotFromConfigs([
+        McpServerConfig(name: 'alpha', serverUrl: 'https://alpha.test/mcp'),
+      ]);
+      await pumpTab(tester);
+      final listBefore = client.listServersCalls;
+      final inspectBefore = client.inspectCalls;
+
+      await tester.tap(find.byKey(const Key('connectors_manage_custom_servers')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mcp_server_management_screen')), findsOneWidget);
+      await tester.tap(find.byType(Switch).first);
+      await _pumpFrames(tester);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(client.listServersCalls, greaterThan(listBefore));
+      expect(client.inspectCalls, inspectBefore + 1);
     });
   });
 }
