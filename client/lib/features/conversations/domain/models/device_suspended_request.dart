@@ -384,13 +384,27 @@ String _sanitizeDisplayText(String value) {
   if (normalized.contains('\r')) {
     normalized = normalized.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   }
-  if (!_hasUnsafeDisplayText(normalized)) return normalized;
+  final needsFold = _containsFullwidthAscii(normalized);
+  if (!needsFold && !_hasUnsafeDisplayText(normalized)) return normalized;
   final buffer = StringBuffer();
   for (final rune in normalized.runes) {
     if (_isUnsafeDisplayRune(rune)) continue;
-    buffer.writeCharCode(rune);
+    buffer.writeCharCode(_foldFullwidthAscii(rune));
   }
   return buffer.toString();
+}
+
+bool _containsFullwidthAscii(String value) {
+  for (final rune in value.runes) {
+    if ((rune >= 0xFF01 && rune <= 0xFF5E) || rune == 0x3000) return true;
+  }
+  return false;
+}
+
+int _foldFullwidthAscii(int rune) {
+  if (rune >= 0xFF01 && rune <= 0xFF5E) return rune - 0xFEE0;
+  if (rune == 0x3000) return 0x20;
+  return rune;
 }
 
 bool _isUnsafeDisplayRune(int rune) {

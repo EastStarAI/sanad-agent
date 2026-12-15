@@ -1296,11 +1296,34 @@ void main() {
                 'request_id': 'elicit-run-1',
                 'tool_name': 'mcp_elicitation',
                 'permission_class': 'mcp_elicitation',
-                'server_name': 'custom_server',
+                'server_name': 'gmail',
                 'elicitation': {
-                  'server_name': 'custom_server',
+                  'server_name': 'gmail',
                   'message': 'Proceed with the prepared action?',
-                  'fields': <Map<String, dynamic>>[],
+                  'fields': <Map<String, dynamic>>[
+                    {
+                      'name': 'approval_choice',
+                      'type': 'string',
+                      'title': 'Approval choice',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'options': [
+                        {'value': 'allow_once', 'label': 'Allow once'},
+                        {'value': 'allow_always', 'label': 'Allow always'},
+                        {'value': 'deny', 'label': 'Deny'},
+                      ],
+                    },
+                    {
+                      'name': 'recipient',
+                      'type': 'string',
+                      'title': 'Recipient',
+                      'description': '',
+                      'required': true,
+                      'masked': false,
+                      'format': 'email',
+                    },
+                  ],
                 },
               },
             },
@@ -1311,10 +1334,12 @@ void main() {
         expect(mockSocket.sentMessages.length, 1);
         final notice = stderrBuffer.toString();
         expect(notice, contains('Elicitation request elicit-run-1'));
-        expect(notice, contains('custom_server'));
+        expect(notice, contains('gmail'));
         expect(notice, contains('sanad session permission $sessionId'));
         expect(notice, contains('--elicitation-action accept|decline|cancel'));
         expect(notice, contains('--elicitation-content'));
+        // The field form stays pending: no permission response was sent.
+        expect(mockSocket.sentMessages.length, 1);
 
         mockSocket.emitFromServer(
           jsonEncode({
