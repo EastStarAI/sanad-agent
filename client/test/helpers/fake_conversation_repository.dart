@@ -5,6 +5,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_process
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
@@ -108,6 +109,11 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   /// refreshes (first pages) are the only production caller, so this list is
   /// the per-section request log used by fetch-admission tests.
   final List<SessionQueryRequest?> refreshSessionQueries = [];
+
+  /// Queries received by [getSessions], including the delegation from
+  /// [refreshSessions], in arrival order. Every fetch a section refresh, a
+  /// Load more, or the legacy default subscription issues appears here once.
+  final List<SessionQueryRequest?> getSessionQueries = [];
 
   /// Awaited by [deleteSession] before the session leaves the fake inventory, so
   /// a test can hold the delete round-trip open or refuse it.
@@ -590,6 +596,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Future<SessionQueryResult> getSessions(DeviceConfig agent, {SessionQueryRequest? query}) async {
+    getSessionQueries.add(query);
     if (!transportReady) {
       return SessionQueryResult(sessions: const [], hasMore: false);
     }
@@ -630,7 +637,9 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     var filtered = ordered
         .where((session) {
           if (query.unscopedOnly) {
-            return session.workspaceId == null || session.workspaceId!.trim().isEmpty;
+            return session.workspaceId == null ||
+                session.workspaceId!.trim().isEmpty ||
+                isExecRootWorkspaceId(session.workspaceId);
           }
           if (query.workspaceId != null && query.workspaceId!.trim().isNotEmpty) {
             return session.workspaceId == query.workspaceId!.trim();

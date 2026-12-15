@@ -464,12 +464,10 @@ class SessionCubit extends Cubit<SessionState> {
             if (session.id == sessionId) session.copyWith(historyRevision: historyRevision) else session,
         ],
     };
-    emit(
-      state.copyWith(
-        selectedSession: selected.copyWith(historyRevision: historyRevision),
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(
+      selectedSession: selected.copyWith(historyRevision: historyRevision),
+      agentSessions: sessionsByAgent,
+    ));
   }
 
   void applySessionRoutePreferences(
@@ -527,12 +525,7 @@ class SessionCubit extends Cubit<SessionState> {
         ],
     };
     final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
-    emit(
-      state.copyWith(
-        selectedSession: updatedSelected,
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {
@@ -860,7 +853,9 @@ class SessionCubit extends Cubit<SessionState> {
       session.id,
       isCurrent: state.selectedSession?.id == session.id,
     );
-    await conversationRepository.refreshSessions(agent);
+    if (conversationCacheRepository == null) {
+      _removeLegacySessionRow(agent.id, session.id);
+    }
   }
 
   void _onSessionCreated(String deviceId, Session session) {
@@ -951,16 +946,20 @@ class SessionCubit extends Cubit<SessionState> {
 
     if (conversationCacheRepository != null) {
       conversationCacheRepository!.applySessionDeleted(deviceId, sessionId);
-      _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
-      return;
+    } else {
+      _removeLegacySessionRow(deviceId, sessionId);
     }
+    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
+  }
+
+  /// Mirrors a confirmed deletion into the legacy (no cache repository)
+  /// in-memory projection, so a delete never needs a session-list fetch.
+  void _removeLegacySessionRow(String deviceId, String sessionId) {
     final list = state.agentSessions[deviceId];
     if (list == null) return;
-
     final nextSessions = Map<String, List<Session>>.from(state.agentSessions);
     nextSessions[deviceId] = list.where((session) => session.id != sessionId).toList();
     emit(state.copyWith(agentSessions: nextSessions));
-    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
   }
 
   void _setDeviceLoading(String deviceId, bool isLoading) {
