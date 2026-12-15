@@ -18,6 +18,9 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_directo
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_state.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_reload_gate.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_snapshot_refresh.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_selection.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
@@ -49,7 +52,8 @@ class ConnectorsTabScreen extends StatefulWidget {
   State<ConnectorsTabScreen> createState() => _ConnectorsTabScreenState();
 }
 
-class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
+class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
+    with AutomaticKeepAliveClientMixin {
   /// The daemon reports approval through a loopback callback, so the Client
   /// polls the opaque flow instead of receiving a redirect itself.
   static const Duration _oauthPollInterval = Duration(seconds: 2);
@@ -73,10 +77,15 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   ConnectorStateFilter _filter = ConnectorStateFilter.all;
   List<ConnectorCatalogEntrySummary> _entries = const [];
   Map<String, McpServerConfig> _configs = const {};
+  McpRuntimeSnapshot? _snapshot;
+  final ConnectorReloadGate _reloadGate = ConnectorReloadGate();
   String _query = '';
   bool _loading = true;
   bool _failed = false;
   String? _openDetailKey;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -90,6 +99,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     if (oldWidget.device.id != widget.device.id) {
       _entries = const [];
       _configs = const {};
+      _snapshot = null;
+      _reloadGate.reset();
       _states.clear();
       _query = '';
       _filter = ConnectorStateFilter.all;
@@ -121,14 +132,17 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     if (_loading) unawaited(_load());
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => _reloadGate.run(_loadOnce);
+
+  Future<void> _loadOnce() async {
     final client = context.read<McpRuntimeClient>();
+    final device = widget.device;
     try {
       final results = await Future.wait<Object>([
-        client.listConnectorCatalog(device: widget.device),
-        client.listServers(device: widget.device),
+        client.listConnectorCatalog(device: device),
+        client.listServers(device: device),
       ]);
-      if (!mounted) return;
+      if (!mounted || widget.device.id != device.id) return;
       setState(() {
         _applyCatalog(results[0] as ConnectorCatalogSnapshot);
         _applyServerSnapshot(results[1] as McpRuntimeSnapshot);
@@ -137,7 +151,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       });
       unawaited(_loadToolsForInstalled());
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || widget.device.id != device.id) return;
       setState(() {
         _loading = false;
         _failed = true;
@@ -151,10 +165,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   }
 
   void _applyServerSnapshot(McpRuntimeSnapshot snapshot) {
-    final configs = {
-      for (final entry in snapshot.effective.servers)
-        entry.name.trim().toLowerCase(): entry.config,
-    };
+    _snapshot = snapshot;
+    final configs = connectorConfigsByKey(snapshot);
     _configs = configs;
     // The daemon snapshot is the only owner of a connector configuration, so
     // every per-entry state follows it instead of caching an enable switch.
@@ -632,7 +644,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     } else if (!disabledTools.contains(toolName)) {
       disabledTools.add(toolName);
     }
-    final selection = _selectionAfterEnabling(
+    final selection = selectionAfterEnabling(
       toolSelection: item.toolSelection,
       tools: tools,
       toolName: toolName,
@@ -665,32 +677,6 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     } finally {
       _writingEntries.remove(item.key);
     }
-  }
-
-  /// The selection to send with a tool write, or null to keep the stored one.
-  ///
-  /// Disabling a tool only adds its exact name to `disabledTools`, so a
-  /// connector keeps receiving tools it gains later. Enabling a tool the
-  /// selection excludes pins an explicit include list of exactly the tools the
-  /// user now sees enabled, because an include pattern can never be widened by
-  /// a narrower exclude.
-  ConnectorToolSelection? _selectionAfterEnabling({
-    required ConnectorToolSelection toolSelection,
-    required List<McpRuntimeTool> tools,
-    required String toolName,
-    required bool enabled,
-    required List<String> disabledTools,
-  }) {
-    if (!enabled) return null;
-    if (toolSelection.includes(toolName)) return null;
-    final enabledNames = <String>{
-      for (final tool in tools)
-        if (toolSelection.includes(tool.name) &&
-            !disabledTools.contains(tool.name))
-          tool.name,
-      toolName,
-    }.toList()..sort();
-    return ConnectorToolSelection(include: enabledNames);
   }
 
   Future<void> _reloadCatalog() async {
@@ -867,20 +853,44 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         ),
       ),
     );
-    if (result != null && mounted) await _load();
+    if (result != null && mounted) await _refreshAfterServerMutation();
   }
 
   Future<void> _manageServers() async {
     if (!widget.device.isOnline) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+    final mutated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         builder: (_) => McpServerManagementScreen(
           device: widget.device,
           hiddenServerNames: {for (final entry in _entries) entry.id},
+          initialSnapshot: _snapshot,
         ),
       ),
     );
-    if (mounted) await _load();
+    if (mutated == true && mounted) await _refreshAfterServerMutation();
+  }
+
+  Future<void> _refreshAfterServerMutation() =>
+      _reloadGate.runFollowUp(_refreshAfterServerMutationOnce);
+
+  Future<void> _refreshAfterServerMutationOnce() async {
+    final client = context.read<McpRuntimeClient>();
+    final device = widget.device;
+    try {
+      final snapshot = await client.listServers(device: device);
+      if (!mounted || widget.device.id != device.id) return;
+      final catalogAffected = prepareConnectorStatesForMutation(
+        previousConfigs: _configs,
+        snapshot: snapshot,
+        states: _states,
+        catalogKeys: {for (final entry in _entries) _keyOf(entry.id)},
+      );
+      setState(() => _applyServerSnapshot(snapshot));
+      unawaited(_loadToolsForInstalled());
+      if (catalogAffected) await _reloadCatalog();
+    } catch (_) {
+      // The previous projection stays on screen; no false failure is shown.
+    }
   }
 
   Future<void> _editCustomServer(ConnectorListItem item) async {
@@ -896,7 +906,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         ),
       ),
     );
-    if (result != null && mounted) await _load();
+    if (result != null && mounted) await _refreshAfterServerMutation();
   }
 
   // -------------------------------------------------------------- messages
@@ -907,8 +917,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return _buildDirectory(context, l10n);
+    super.build(context);
+    return _buildDirectory(context, AppLocalizations.of(context)!);
   }
 
   Widget _buildDirectory(BuildContext context, AppLocalizations l10n) {

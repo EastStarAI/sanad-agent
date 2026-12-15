@@ -23,6 +23,7 @@ import 'package:sanad_client/features/auth/data/auth_repository_impl.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
 import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
 import 'package:sanad_client/features/settings/data/device_control_client.dart';
@@ -371,6 +372,12 @@ Future<void> configureDependencies({
         commandClient: getIt<DeviceCommandClient>(),
         defaultDevice: () => getIt<IDeviceRepository>().getActiveAgent(),
       ),
+    );
+  }
+
+  if (!getIt.isRegistered<CapabilitiesTabMemory>()) {
+    getIt.registerLazySingleton<CapabilitiesTabMemory>(
+      () => CapabilitiesTabMemory(),
     );
   }
 

@@ -6,36 +6,70 @@ import 'package:sanad_client/features/settings/data/device_skills_client.dart';
 
 import '../settings_widgets.dart';
 
-class SkillsPage extends StatelessWidget {
+class SkillsPage extends StatefulWidget {
   const SkillsPage({super.key, required this.device, this.workspace});
   final DeviceConfig device;
   final DeviceWorkspace? workspace;
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<DeviceSkillEntry>>(
-    future: getIt<DeviceSkillsClient>().list(
-      device,
-      workspaceId: workspace?.id,
-    ),
-    builder: (context, snapshot) {
-      final title = workspace == null ? 'Skills' : '${workspace!.name} Skills';
-      final subtitle = workspace == null
-          ? 'User-level skills available on ${device.name}.'
-          : 'Workspace and inherited device skills. Workspace skills take precedence when names match.';
-      return PageFrame(
-        title: title,
-        subtitle: subtitle,
-        child: snapshot.connectionState != ConnectionState.done
-            ? const LinearProgressIndicator()
-            : snapshot.hasError
-            ? SettingsCard(child: Text(snapshot.error.toString()))
-            : SkillList(
-                skills: snapshot.data ?? const [],
-                workspaceScoped: workspace != null,
-              ),
+  State<SkillsPage> createState() => _SkillsPageState();
+}
+
+class _SkillsPageState extends State<SkillsPage>
+    with AutomaticKeepAliveClientMixin {
+  late Future<List<DeviceSkillEntry>> _skills;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _skills = _loadSkills();
+  }
+
+  @override
+  void didUpdateWidget(SkillsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.device.id != widget.device.id ||
+        oldWidget.workspace?.id != widget.workspace?.id) {
+      _skills = _loadSkills();
+    }
+  }
+
+  Future<List<DeviceSkillEntry>> _loadSkills() =>
+      getIt<DeviceSkillsClient>().list(
+        widget.device,
+        workspaceId: widget.workspace?.id,
       );
-    },
-  );
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return FutureBuilder<List<DeviceSkillEntry>>(
+      future: _skills,
+      builder: (context, snapshot) {
+        final title = widget.workspace == null
+            ? 'Skills'
+            : '${widget.workspace!.name} Skills';
+        final subtitle = widget.workspace == null
+            ? 'User-level skills available on ${widget.device.name}.'
+            : 'Workspace and inherited device skills. Workspace skills take precedence when names match.';
+        return PageFrame(
+          title: title,
+          subtitle: subtitle,
+          child: snapshot.connectionState != ConnectionState.done
+              ? const LinearProgressIndicator()
+              : snapshot.hasError
+              ? SettingsCard(child: Text(snapshot.error.toString()))
+              : SkillList(
+                  skills: snapshot.data ?? const [],
+                  workspaceScoped: widget.workspace != null,
+                ),
+        );
+      },
+    );
+  }
 }
 
 class SkillList extends StatelessWidget {
