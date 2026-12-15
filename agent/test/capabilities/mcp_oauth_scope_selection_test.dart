@@ -114,6 +114,19 @@ void main() {
     });
 
     test(
+      'pinned catalog scopes still win over a malformed advertised list',
+      () async {
+        final started = await startWith(
+          pinned: const <String>['mcp:connect'],
+          resourceScopes: const <Object?>['read:jira-work', 7],
+        );
+
+        expect(query(started)['scope'], 'mcp:connect');
+        expect(started['requested_scopes'], const <String>['mcp:connect']);
+      },
+    );
+
+    test(
       'no advertised scopes keeps the previous request with no scope',
       () async {
         final omitted = await startWith(includeResourceScopes: false);
@@ -163,6 +176,10 @@ void main() {
       'non-string item': const <Object?>['read:jira-work', 7],
       'empty token': const <String>[''],
       'whitespace inside token': const <String>['read jira'],
+      'malformed token after a valid one': const <String>[
+        'read:jira-work',
+        'write jira',
+      ],
       'control character': const <String>['read\njira'],
       'overlong token': <String>[List.filled(65, 'a').join()],
       'too many scopes': List<String>.generate(65, (index) => 'scope$index'),
