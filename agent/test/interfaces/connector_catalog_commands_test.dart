@@ -115,11 +115,22 @@ void main() {
 
     expect(envelope['event'], CanonicalEventTypes.connectorCatalogList);
     expect(envelope['payload']['request_id'], 'catalog-1');
-    expect(envelope['payload']['catalog_size'], 6);
+    expect(envelope['payload']['catalog_size'], 67);
+    final catalogIds = (envelope['payload']['entries'] as List)
+        .map((entry) => entry['id'])
+        .cast<String>()
+        .toList();
+    expect(catalogIds, hasLength(67));
+    expect(catalogIds.toSet(), hasLength(67));
+    expect(catalogIds.first, 'airtable');
+    expect(catalogIds.last, 'wordpress-com');
     expect(
-      (envelope['payload']['entries'] as List).map((entry) => entry['id']),
-      ['azure-devops', 'deepwiki', 'figma', 'gmail', 'googledrive', 'linear'],
+      catalogIds,
+      containsAll(['linear', 'deepwiki', 'figma', 'asana', 'notion']),
     );
+    expect(catalogIds, isNot(contains('n8n-official')));
+    expect(catalogIds, isNot(contains('unreal-engine')));
+    expect(entryNamed(envelope, 'notion')['rank'], 1);
 
     final figma = entryNamed(envelope, 'figma');
     expect(figma['connection_state'], 'not_connected');

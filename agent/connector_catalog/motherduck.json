@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "motherduck",
+  "name": "MotherDuck",
+  "description": "MotherDuck: query DuckDB cloud warehouses with SQL.",
+  "category": "data",
+  "rank": 36,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://api.motherduck.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "include": [
+      "list_columns",
+      "list_databases",
+      "list_macros",
+      "list_shares",
+      "list_tables",
+      "list_views",
+      "query",
+      "query_rw",
+      "search_catalog"
+    ]
+  },
+  "post_connect": "Ask Sanad to query a MotherDuck database or list its tables and views; nine read and query tools are enabled by default.",
+  "source": "https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-setup/"
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "notion",
+  "name": "Notion",
+  "description": "Pages and databases from your Notion workspace.",
+  "category": "documentation",
+  "rank": 1,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.notion.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask about a Notion page or database to see which tools this connection exposes.",
+  "source": "https://developers.notion.com/docs/mcp"
+}

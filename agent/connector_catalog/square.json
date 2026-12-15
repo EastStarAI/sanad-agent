@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "square",
+  "name": "Square",
+  "description": "Catalog, orders, and payments via Square's hosted MCP.",
+  "category": "data",
+  "rank": 46,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.squareup.com/sse"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Square catalog items, orders, or payments to see which tools this connection exposes.",
+  "source": "https://developer.squareup.com/docs/mcp"
+}

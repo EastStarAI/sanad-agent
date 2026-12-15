@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "dropbox",
+  "name": "Dropbox",
+  "description": "Search, read, and manage files in Dropbox.",
+  "category": "documentation",
+  "rank": 8,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.dropbox.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "GetUsageAndQuota",
+      "CreateFileRequest",
+      "GetFileRequest",
+      "ListFileRequests"
+    ]
+  },
+  "post_connect": "Ask Sanad to search or read a Dropbox file to see the tools; file-request and quota tools are excluded by default.",
+  "source": "https://help.dropbox.com/integrations/connect-dropbox-mcp-server"
+}

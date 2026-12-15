@@ -130,6 +130,32 @@ void main() {
       expect(github.includes('anything'), isTrue);
     });
 
+    test('carries the reviewed rank and a localhost redirect verbatim', () {
+      final asana = ConnectorCatalogEntrySummary.fromJson({
+        'id': 'asana',
+        'name': 'Asana',
+        'description': 'Tasks and projects.',
+        'category': 'project_management',
+        'rank': 47,
+        'connection_state': 'not_connected',
+        'authorization': {
+          'kind': 'oauth_user_client',
+          'requires_client_secret': true,
+          'setup_note': 'Create an app and register the redirect.',
+          'redirect': {
+            'host': 'localhost',
+            'port': 27890,
+            'uri': 'http://localhost:27890/callback',
+          },
+        },
+      });
+
+      expect(asana.rank, 47);
+      expect(asana.redirect!.host, 'localhost');
+      expect(asana.redirect!.uri, 'http://localhost:27890/callback');
+      expect(snapshot().entryById('linear')!.rank, isNull);
+    });
+
     test('an unknown connection state falls back to not connected', () {
       expect(
         ConnectorConnectionState.fromWire('future_state'),

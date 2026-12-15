@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "datadog",
+  "name": "Datadog",
+  "description": "Logs, monitors, dashboards, and incidents from Datadog.",
+  "category": "observability",
+  "rank": 24,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about a Datadog log search, monitor, dashboard, or incident to see which tools this connection exposes.",
+  "source": "https://docs.datadoghq.com/bits_ai/mcp_server/"
+}

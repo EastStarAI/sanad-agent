@@ -4,6 +4,7 @@
   "name": "Gmail",
   "description": "Read Gmail messages and send email from a Google account you sign in to.",
   "category": "mail_calendar",
+  "rank": 6,
   "transport": {
     "kind": "streamable_http",
     "url": "https://gmailmcp.googleapis.com/mcp/v1"

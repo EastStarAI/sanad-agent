@@ -254,6 +254,42 @@ void main() {
       expect(find.byKey(const Key('connectors_entry_slack')), findsOneWidget);
     });
 
+    testWidgets('orders curated rank first, then existing state rules', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'gmail', category: 'mail_calendar', state: 'not_connected'),
+          _entry(id: 'linear', category: 'project_management', rank: 2),
+          _entry(
+            id: 'notion',
+            category: 'documentation',
+            state: 'not_connected',
+            rank: 1,
+          ),
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+          ),
+          _entry(id: 'github', category: 'developer_tools', state: 'disabled'),
+        ],
+      );
+      await pumpTab(tester);
+
+      List<double> tops(List<String> ids) => [
+        for (final id in ids)
+          tester.getTopLeft(find.byKey(Key('connectors_entry_$id'))).dy,
+      ];
+
+      // Ranked entries lead in rank order; unranked rows keep needs-attention
+      // first, then connected, then not connected, then catalog order.
+      final allTops = tops(['notion', 'linear', 'slack', 'gmail', 'github']);
+      for (var index = 1; index < allTops.length; index++) {
+        expect(allTops[index], greaterThan(allTops[index - 1]));
+      }
+    });
+
     testWidgets('a failed catalog read is bounded and retryable', (tester) async {
       client.failCatalog = true;
       await pumpTab(tester);
@@ -1251,11 +1287,13 @@ Map<String, dynamic> _entry({
   String? setupNote,
   Map<String, dynamic>? redirect,
   String? postConnect,
+  int? rank,
 }) => {
   'id': id,
   'name': id[0].toUpperCase() + id.substring(1),
   'description': description ?? 'Connector $id.',
   'category': category,
+  if (rank != null) 'rank': rank,
   'transport': {'kind': 'streamable_http', 'url': 'https://$id.test/mcp'},
   'authorization': <String, dynamic>{
     if (authorization != null) ...authorization else 'kind': 'none',

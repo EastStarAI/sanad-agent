@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "cloudflare",
+  "name": "Cloudflare",
+  "description": "Full Cloudflare API access via the official remote MCP.",
+  "category": "developer_tools",
+  "rank": 22,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.cloudflare.com/mcp?codemode=false"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "docs",
+      "*_radar_*",
+      "*_accounts_magic_*",
+      "*_accounts_mnm_*",
+      "*_accounts_cni_*",
+      "*_accounts_teamnet_*",
+      "*_accounts_cloudforceone_*",
+      "*_accounts_dlp_*",
+      "*_accounts_devices*",
+      "*_accounts_dex_*",
+      "*_accounts_datasecurity_*",
+      "*_accounts_emailsecurity_*",
+      "*_accounts_scim_*",
+      "*_accounts_gateway*",
+      "*_accounts_zerotrust_*",
+      "*_accounts_one_*",
+      "*_accounts_brandprotection_*",
+      "*_accounts_intel_*",
+      "*_accounts_urlscanner_*",
+      "*_accounts_vuln_scanner_*",
+      "*_zones_securitycenter_*",
+      "*_accounts_securitycenter_*",
+      "*_zones_api_gateway_*",
+      "*_zones_schema_validation*",
+      "*_zones_token_validation*",
+      "*_zones_waiting_rooms*",
+      "*_accounts_addressing_*",
+      "*_accounts_shares*",
+      "*_accounts_slurper_*",
+      "*_zones_web3_*",
+      "*_accounts_flagship_*",
+      "*_zones_secondary_dns_*",
+      "*_accounts_secondary_dns_*",
+      "*_user_load_balancers*"
+    ]
+  },
+  "post_connect": "Sign in with Cloudflare and choose the account and permissions. The curated exclude list leaves roughly 1,900 API tools; use tool search to find the endpoint you need.",
+  "source": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/"
+}

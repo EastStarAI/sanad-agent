@@ -76,6 +76,9 @@ signature. The entry fields are exactly:
   (`mail_calendar`, `documentation`, `chat`, `project_management`, `developer_tools`,
   `observability`, `data`); a category names what a connector contributes, never its transport or
   vendor, and the Client keeps it as entry metadata rather than a UI grouping,
+- `rank` — optional reviewed ordering hint: an integer from 1 to 999, lower renders first; an entry
+  that omits it renders after ranked entries, and any other value is rejected as `invalid_rank`, so
+  the field can never become a second implicit ordering rule,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
 - `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
   redirect?, requires_client_secret?, resource_indicator?, offline_access?, registration?}`,
@@ -235,10 +238,13 @@ choice. A provider that advertises nothing is never handed an unknown token para
 advertises the resource model keeps the audience binding.
 
 **Pinned redirects.** A provider that matches its redirect exactly declares the one address it accepts
-in its catalog entry, as `authorization.redirect: {host, port}`. Only the loopback literal of the
-machine the daemon runs on is accepted, and the daemon binds exactly that port instead of an
-OS-assigned one. The catalog row reports `authorization.redirect.uri` (for example
-`http://127.0.0.1:27418/callback`), so the surface shows the exact value a user registers with the
+in its catalog entry, as `authorization.redirect: {host, port}`. Both loopback literals are accepted —
+`127.0.0.1` and `localhost` — because some providers treat them as distinct exact strings; the
+listener still binds loopback on the declared port instead of an OS-assigned one, and the redirect
+URI is composed from the declared host literal verbatim (so Asana's
+`http://localhost:27890/callback` stays `localhost` end to end). The catalog row reports
+`authorization.redirect.uri` (for example `http://127.0.0.1:27418/callback` or
+`http://localhost:27890/callback`), so the surface shows the exact value a user registers with the
 provider **before** signing in, and states that the browser must run on the same machine as the
 daemon. A port this machine cannot open is reported as `connector_redirect_mismatch`, whose message
 names the exact expected address; the flow writes nothing.
@@ -290,30 +296,98 @@ unavailable/opening Agent vault skips the prune without deleting anything, and l
 count or bounded reason, never a secret value or reference. Mutations serialize with cleanup so one
 save cannot prune a reference another concurrent save just wrote.
 
-**Seeded entries.** The shipped catalog contains six reviewed entries:
+**Shipped catalog inventory.** The shipped catalog contains 67 reviewed entries: all 64 usable
+entries of the curated Hermes connector set (Linear, DeepWiki, and Figma are shared with the earlier
+seeded entries) plus the existing Gmail, Google Drive, and Azure DevOps entries. Two Hermes entries
+are intentionally excluded: `n8n-official` needs a per-install server URL input the catalog schema
+cannot express, and `unreal-engine` uses a local loopback HTTP transport the catalog rejects. Every
+entry declares a reviewed `rank` (1–67) that encodes the curated popularity order; ranks 1–5 are
+Notion, Linear, Atlassian (Jira), Figma, and Todoist.
 
-| Entry | Category | Authorization | Endpoint / redirect |
-| --- | --- | --- | --- |
-| Azure DevOps (`azure-devops`) | developer_tools | user-supplied client | `https://mcp.dev.azure.com/`, `http://127.0.0.1:27418/callback` |
-| DeepWiki (`deepwiki`) | documentation | none | `https://mcp.deepwiki.com/mcp` |
-| Figma (`figma`) | documentation | dynamic registration, reviewed `client_name` and confidential method | `https://mcp.figma.com/mcp` |
-| Gmail (`gmail`) | mail_calendar | user-supplied client with secret, offline access | `https://gmailmcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27420/callback` |
-| Google Drive (`googledrive`) | documentation | user-supplied client with secret, offline access | `https://drivemcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27419/callback` |
-| Linear (`linear`) | project_management | dynamic registration | `https://mcp.linear.app/mcp` |
+| Rank | Entry | Category | Authorization | Endpoint / redirect |
+| --- | --- | --- | --- | --- |
+| 1 | Notion (`notion`) | documentation | dynamic registration | `https://mcp.notion.com/mcp` |
+| 2 | Linear (`linear`) | project_management | dynamic registration | `https://mcp.linear.app/mcp` |
+| 3 | Atlassian (`atlassian`) | project_management | dynamic registration | `https://mcp.atlassian.com/v1/mcp/authv2` |
+| 4 | Figma (`figma`) | documentation | dynamic registration (reviewed client identity) | `https://mcp.figma.com/mcp` |
+| 5 | Todoist (`todoist`) | project_management | dynamic registration | `https://ai.todoist.net/mcp` |
+| 6 | Gmail (`gmail`) | mail_calendar | user-supplied client with secret, offline access | `https://gmailmcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27420/callback` |
+| 7 | Google Drive (`googledrive`) | documentation | user-supplied client with secret, offline access | `https://drivemcp.googleapis.com/mcp/v1`, `http://127.0.0.1:27419/callback` |
+| 8 | Dropbox (`dropbox`) | documentation | dynamic registration | `https://mcp.dropbox.com/mcp` |
+| 9 | Miro (`miro`) | documentation | dynamic registration | `https://mcp.miro.com/` |
+| 10 | Canva (`canva`) | documentation | dynamic registration | `https://mcp.canva.com/mcp` |
+| 11 | Airtable (`airtable`) | data | dynamic registration | `https://mcp.airtable.com/mcp` |
+| 12 | ClickUp (`clickup`) | project_management | dynamic registration | `https://mcp.clickup.com/mcp` |
+| 13 | monday.com (`monday`) | project_management | dynamic registration | `https://mcp.monday.com/mcp` |
+| 14 | Craft (`craft`) | documentation | dynamic registration | `https://mcp.craft.do/my/mcp` |
+| 15 | Intercom (`intercom`) | chat | dynamic registration | `https://mcp.intercom.com/mcp` |
+| 16 | Calendly (`calendly`) | mail_calendar | dynamic registration | `https://mcp.calendly.com` |
+| 17 | Fireflies (`fireflies`) | mail_calendar | dynamic registration | `https://api.fireflies.ai/mcp` |
+| 18 | Stripe (`stripe`) | data | dynamic registration | `https://mcp.stripe.com` |
+| 19 | Supabase (`supabase`) | data | dynamic registration | `https://mcp.supabase.com/mcp` |
+| 20 | Vercel (`vercel`) | developer_tools | dynamic registration | `https://mcp.vercel.com` |
+| 21 | Netlify (`netlify`) | developer_tools | dynamic registration | `https://netlify-mcp.netlify.app/mcp` |
+| 22 | Cloudflare (`cloudflare`) | developer_tools | dynamic registration | `https://mcp.cloudflare.com/mcp?codemode=false` |
+| 23 | Sentry (`sentry`) | observability | dynamic registration | `https://mcp.sentry.dev/mcp` |
+| 24 | Datadog (`datadog`) | observability | dynamic registration | `https://mcp.datadoghq.com/api/unstable/mcp-server/mcp` |
+| 25 | Grafana Cloud (`grafana`) | observability | dynamic registration | `https://mcp.grafana.com/mcp` |
+| 26 | Better Stack (`betterstack`) | observability | dynamic registration | `https://mcp.betterstack.com` |
+| 27 | Globalping (`globalping`) | observability | dynamic registration | `https://mcp.globalping.dev/mcp` |
+| 28 | GitLab (`gitlab`) | developer_tools | dynamic registration | `https://gitlab.com/api/v4/mcp` |
+| 29 | Postman (`postman`) | developer_tools | dynamic registration | `https://mcp.postman.com/minimal` |
+| 30 | Buildkite (`buildkite`) | developer_tools | dynamic registration | `https://mcp.buildkite.com/mcp` |
+| 31 | CircleCI (`circleci`) | developer_tools | dynamic registration | `https://mcp.circleci.com/v1/mcp` |
+| 32 | Semgrep (`semgrep`) | developer_tools | dynamic registration | `https://mcp.semgrep.ai/mcp` |
+| 33 | Railway (`railway`) | developer_tools | dynamic registration | `https://mcp.railway.com` |
+| 34 | Neon (`neon`) | data | dynamic registration | `https://mcp.neon.tech/mcp` |
+| 35 | Prisma Postgres (`prisma-postgres`) | data | dynamic registration | `https://mcp.prisma.io/mcp` |
+| 36 | MotherDuck (`motherduck`) | data | dynamic registration | `https://api.motherduck.com/mcp` |
+| 37 | Cloudinary (`cloudinary`) | data | dynamic registration | `https://asset-management.mcp.cloudinary.com/mcp` |
+| 38 | Algolia (`algolia`) | data | dynamic registration | `https://mcp.algolia.com/mcp` |
+| 39 | Amplitude (`amplitude`) | data | dynamic registration | `https://mcp.amplitude.com/mcp` |
+| 40 | Mixpanel (`mixpanel`) | data | dynamic registration | `https://mcp.mixpanel.com/mcp` |
+| 41 | Klaviyo (`klaviyo`) | data | dynamic registration | `https://mcp.klaviyo.com/mcp?core-tools-only=true&disable-tools-with-user-generated-content=true` |
+| 42 | Close (`close`) | data | dynamic registration | `https://mcp.close.com/mcp` |
+| 43 | Attio (`attio`) | data | dynamic registration | `https://mcp.attio.com/mcp` |
+| 44 | Plaid (`plaid`) | data | dynamic registration | `https://api.dashboard.plaid.com/mcp/` |
+| 45 | PayPal (`paypal`) | data | dynamic registration | `https://mcp.paypal.com/sse` |
+| 46 | Square (`square`) | data | dynamic registration | `https://mcp.squareup.com/sse` |
+| 47 | Asana (`asana`) | project_management | user-supplied client with secret | `https://mcp.asana.com/v2/mcp`, `http://localhost:27890/callback` |
+| 48 | Twelve Data (`twelve-data`) | data | dynamic registration | `https://mcp.twelvedata.com/mcp` |
+| 49 | Hugging Face (`hugging-face`) | data | dynamic registration | `https://huggingface.co/mcp` |
+| 50 | Gamma (`gamma`) | documentation | dynamic registration | `https://mcp.gamma.app/mcp` |
+| 51 | Webflow (`webflow`) | documentation | dynamic registration | `https://mcp.webflow.com/mcp` |
+| 52 | WordPress.com (`wordpress-com`) | documentation | dynamic registration | `https://public-api.wordpress.com/wpcom/v2/mcp/v1` |
+| 53 | Azure DevOps (`azure-devops`) | developer_tools | user-supplied client | `https://mcp.dev.azure.com/`, `http://127.0.0.1:27418/callback` |
+| 54 | DeepWiki (`deepwiki`) | documentation | none | `https://mcp.deepwiki.com/mcp` |
+| 55 | Context7 (`context7`) | documentation | none | `https://mcp.context7.com/mcp` |
+| 56 | Microsoft Learn (`microsoft-learn`) | documentation | none | `https://learn.microsoft.com/api/mcp` |
+| 57 | AWS Knowledge (`aws-knowledge`) | documentation | none | `https://knowledge-mcp.global.api.aws` |
+| 58 | Twilio Docs (`twilio-docs`) | documentation | none | `https://mcp.twilio.com/docs` |
+| 59 | Wolfram\|Alpha (`wolfram`) | data | none | `https://agenttools.wolfram.com/mcp` |
+| 60 | AllTrails (`alltrails`) | data | none | `https://www.alltrails.com/mcp` |
+| 61 | Kiwi.com (`kiwi`) | data | none | `https://mcp.kiwi.com` |
+| 62 | trivago (`trivago`) | data | none | `https://mcp.trivago.com/mcp` |
+| 63 | Strava (`strava`) | data | dynamic registration | `https://mcp.strava.com/mcp` |
+| 64 | Robinhood (`robinhood`) | data | dynamic registration | `https://agent.robinhood.com/mcp/trading` |
+| 65 | RentAHuman (`rentahuman`) | data | dynamic registration | `https://rentahuman.ai/api/mcp` |
+| 66 | Indeed (`indeed`) | data | dynamic registration | `https://mcp.indeed.com/claude/mcp` |
+| 67 | Comfy Cloud (`comfy-cloud`) | data | dynamic registration | `https://cloud.comfy.org/mcp` |
 
 **Provider setup a user follows.** For an entry that needs a client they create — Azure DevOps through
-Microsoft Entra ID, Google Drive, and Gmail are the seeded examples — the steps are: open the
-provider's app registration, create a client for an AI agent, register the exact redirect address the
-card shows (`http://127.0.0.1:27418/callback` for Azure DevOps,
-`http://127.0.0.1:27419/callback` for Google Drive,
+Microsoft Entra ID, Asana, Google Drive, and Gmail — the steps are: open the provider's app
+registration, create a client for an AI agent, register the exact redirect address the card shows
+(`http://127.0.0.1:27418/callback` for Azure DevOps,
+`http://localhost:27890/callback` for Asana, `http://127.0.0.1:27419/callback` for Google Drive,
 `http://127.0.0.1:27420/callback` for Gmail, one fixed port per provider so two sign-ins never
 contend for one listener), keep the sign-in browser on the machine that runs the daemon, then paste
-the application (client) ID. Gmail asks for only the `gmail.readonly` and `gmail.send` scopes those
-two checks need. A provider that issues a client secret accepts it as a daemon mutation argument: an
-entry that declares `requires_client_secret` collects it after the ID, masked, and the value goes
-straight to the Agent vault behind an `mcp-secret://` reference. It is never rendered back, never
-written to a connector document, a snapshot, an export, an advanced-editor document, a log line, or
-a failure message.
+the application (client) ID. Asana requires the client secret as well as the ID and matches its
+`localhost` redirect literally; Gmail asks for only the `gmail.readonly` and `gmail.send` scopes
+those two checks need. A provider that issues a client secret accepts it as a daemon mutation
+argument: an entry that declares `requires_client_secret` collects it after the ID, masked, and the
+value goes straight to the Agent vault behind an `mcp-secret://` reference. It is never rendered
+back, never written to a connector document, a snapshot, an export, an advanced-editor document, a
+log line, or a failure message.
 
 ## Connector directory (Client)
 
@@ -326,10 +400,12 @@ connector truth of its own:
   appear in one flat list with a localized source badge. The list header carries **Add custom
   server** and **Manage custom servers** actions. Search filters by name, id, description, and remote
   URL; the state filters are All, Connected, Needs attention, and Not connected. Rows are ordered
-  needs attention first, then connected, then not connected. A disabled connector is installed but
-  not connected, so it folds into Not connected; Needs attention is reserved for a local failure, a
-  failed tool read, an authorization in flight, or daemon state `authorization_required`. The
-  catalog category remains entry metadata rather than a UI grouping heading.
+  by the catalog `rank` first (lower rank before higher, ranked entries before unranked), then
+  needs attention, connected, and not connected, then the daemon order. A disabled connector is
+  installed but not connected, so it folds into Not connected; Needs attention is reserved for a
+  local failure, a failed tool read, an authorization in flight, or daemon state
+  `authorization_required`. The catalog category remains entry metadata rather than a UI grouping
+  heading.
 - **Compact rows.** Each row shows the name, source badge, description, daemon state, tools summary
   (tool count and enabled count once tools are read), an inline enable switch for installed entries,
   a primary Connect or Reconnect action when applicable, an overflow menu (Show tools, Sign out,

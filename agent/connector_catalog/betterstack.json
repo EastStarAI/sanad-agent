@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "betterstack",
+  "name": "Better Stack",
+  "description": "Better Stack: logs, uptime monitors, incidents, and status pages.",
+  "category": "observability",
+  "rank": 26,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.betterstack.com"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "search_documentation",
+      "Search documentation",
+      "*instructions*",
+      "execute_query",
+      "Execute query",
+      "create_cloud_connection",
+      "Create cloud connection",
+      "*team_member*",
+      "*team member*"
+    ]
+  },
+  "post_connect": "Ask Sanad about logs, monitors, or incidents. Docs search, raw SQL queries, cloud connection creation, and team-member tools are excluded by default and can be enabled in Tools.",
+  "source": "https://betterstack.com/docs/getting-started/integrations/mcp/"
+}

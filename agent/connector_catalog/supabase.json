@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "supabase",
+  "name": "Supabase",
+  "description": "Database, auth, and storage from your Supabase projects.",
+  "category": "data",
+  "rank": 19,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.supabase.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about a Supabase project's database, auth, or storage to see which tools this connection exposes.",
+  "source": "https://supabase.com/docs/guides/ai-tools/mcp"
+}
