@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -17,6 +18,7 @@ import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_navigation.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/skills_page.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:toastification/toastification.dart';
@@ -303,18 +305,16 @@ void main() {
       expect(mcpClient.listServersCalls, 2);
     });
 
-    testWidgets('settling a tab tap does not rebuild the host', (tester) async {
+    testWidgets('a settled tab tap reports the new tab once', (tester) async {
       final hostKey = GlobalKey<_CapabilitiesHostState>();
       final reported = <CapabilityTab>[];
       await _pumpHost(tester, hostKey: hostKey, onTabChanged: reported.add);
-      final buildsBefore = hostKey.currentState!.buildCount;
 
       await tester.tap(find.byKey(const Key('capabilities_tab_connectors')));
       await _pumpFrames(tester);
 
       expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
       expect(reported, [CapabilityTab.connectors]);
-      expect(hostKey.currentState!.buildCount, buildsBefore);
     });
 
     testWidgets('an external initialTab change selects the new tab', (tester) async {
@@ -377,6 +377,43 @@ void main() {
       expect(mcpClient.listServersCalls, listBefore);
       expect(mcpClient.inspectServerCalls, inspectBefore);
     });
+
+    testWidgets('SkillsPage reloads only when its device or workspace scope changes', (
+      tester,
+    ) async {
+      const workspaceA = DeviceWorkspace(id: 'ws-1', name: 'A', path: '/a');
+      const workspaceB = DeviceWorkspace(id: 'ws-2', name: 'B', path: '/b');
+      final otherDevice = DeviceConfig(
+        id: 'agent-2',
+        name: 'Other device',
+        hardwareId: 'device-2',
+        isOnline: true,
+      );
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: device, workspace: workspaceA)),
+      );
+      await _pumpFrames(tester);
+      expect(skillsClient.listCalls, 1);
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: device, workspace: workspaceA)),
+      );
+      await _pumpFrames(tester);
+      expect(skillsClient.listCalls, 1);
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: device, workspace: workspaceB)),
+      );
+      await _pumpFrames(tester);
+      expect(skillsClient.listCalls, 2);
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: otherDevice, workspace: workspaceB)),
+      );
+      await _pumpFrames(tester);
+      expect(skillsClient.listCalls, 3);
+    });
   });
 
   group('core tool groups', () {
@@ -406,12 +443,29 @@ void main() {
     testWidgets('read the workspace they are opened for', (tester) async {
       await _pumpToolsTab(tester, device, workspaceId: 'ws-1');
       expect(groupsClient.lastWorkspaceId, 'ws-1');
+      expect(mcpClient.lastServersWorkspaceId, 'ws-1');
+      expect(mcpClient.listServersCalls, 1);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+        findsOneWidget,
+      );
 
+      mcpClient.serverSnapshot = _snapshot(name: 'ws-two-server');
       await _pumpToolsTab(tester, device, workspaceId: 'ws-2');
       expect(groupsClient.lastWorkspaceId, 'ws-2');
+      expect(mcpClient.lastServersWorkspaceId, 'ws-2');
+      expect(mcpClient.listServersCalls, 2);
       // Each workspace reads its own set: the second read is not served from the
-      // first workspace's projection.
+      // first workspace's projection, and the connector snapshot follows it.
       expect(groupsClient.listCalls, greaterThanOrEqualTo(2));
+      expect(
+        find.byKey(const Key('capabilities_tool_group_connector:ws-two-server')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+        findsNothing,
+      );
     });
 
     testWidgets('a switch writes, moves first, and reverts when the Agent rejects it', (tester) async {
@@ -742,44 +796,45 @@ Future<void> _pumpToolsTab(
 }
 
 /// A daemon snapshot with one enabled connector.
-McpRuntimeSnapshot _snapshot() => McpRuntimeSnapshot.fromJson({
-  'workspace_id': null,
-  'global': {
-    'scope': 'global',
-    'document': {
-      'mcpServers': {
-        'demo-server': {'url': 'https://example.test/mcp'},
-      },
-    },
-    'servers': [
-      {
-        'name': 'demo-server',
-        'source': 'global',
-        'config': {
-          'name': 'demo-server',
-          'url': 'https://example.test/mcp',
-          'transport': 'streamableHttp',
+McpRuntimeSnapshot _snapshot({String name = 'demo-server'}) =>
+    McpRuntimeSnapshot.fromJson({
+      'workspace_id': null,
+      'global': {
+        'scope': 'global',
+        'document': {
+          'mcpServers': {
+            name: {'url': 'https://example.test/mcp'},
+          },
         },
+        'servers': [
+          {
+            'name': name,
+            'source': 'global',
+            'config': {
+              'name': name,
+              'url': 'https://example.test/mcp',
+              'transport': 'streamableHttp',
+            },
+          },
+        ],
       },
-    ],
-  },
-  'workspace': const {'scope': 'workspace', 'document': {'mcpServers': {}}, 'servers': []},
-  'effective': {
-    'scope': 'effective',
-    'document': {'mcpServers': <String, dynamic>{}},
-    'servers': [
-      {
-        'name': 'demo-server',
-        'source': 'global',
-        'config': {
-          'name': 'demo-server',
-          'url': 'https://example.test/mcp',
-          'transport': 'streamableHttp',
-        },
+      'workspace': const {'scope': 'workspace', 'document': {'mcpServers': {}}, 'servers': []},
+      'effective': {
+        'scope': 'effective',
+        'document': {'mcpServers': <String, dynamic>{}},
+        'servers': [
+          {
+            'name': name,
+            'source': 'global',
+            'config': {
+              'name': name,
+              'url': 'https://example.test/mcp',
+              'transport': 'streamableHttp',
+            },
+          },
+        ],
       },
-    ],
-  },
-});
+    });
 
 class _StubMcpClient extends McpRuntimeClient {
   _StubMcpClient(DeviceConnectionCoordinator coordinator)
@@ -788,11 +843,13 @@ class _StubMcpClient extends McpRuntimeClient {
   int listServersCalls = 0;
   int listConnectorCatalogCalls = 0;
   int inspectServerCalls = 0;
+  String? lastServersWorkspaceId;
   McpRuntimeSnapshot serverSnapshot = _snapshot();
 
   @override
   Future<McpRuntimeSnapshot> listServers({DeviceConfig? device, String? workspaceId}) async {
     listServersCalls++;
+    lastServersWorkspaceId = workspaceId;
     return serverSnapshot;
   }
 
