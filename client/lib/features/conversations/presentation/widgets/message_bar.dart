@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 class MessageBarButton extends StatelessWidget {
@@ -65,6 +66,7 @@ class MessageBar extends StatelessWidget {
       children: [
         Expanded(
           child: TextField(
+            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
             focusNode: focusNode,
             controller: controller,
             decoration: InputDecoration.collapsed(

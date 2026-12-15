@@ -8,6 +8,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_step_scaffold.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 const _supportedProviderProtocols = [
   'openai_compatible',
@@ -105,6 +106,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                 ),
                 const SizedBox(height: 20),
                 TextFormField(
+                  cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                   key: const Key('provider_display_name_field'),
                   controller: _displayNameController,
                   decoration: InputDecoration(
@@ -144,6 +146,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                   )
                 else
                   TextFormField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                     key: const Key('provider_base_url_field'),
                     controller: _baseUrlController,
                     decoration: InputDecoration(
@@ -192,6 +195,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                 if (!isEdit && _authMethod == 'api_key') ...[
                   const SizedBox(height: 20),
                   TextFormField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                     key: const Key('provider_api_key_field'),
                     controller: _newKeyController,
                     obscureText: _obscureKey,
@@ -342,9 +346,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
                         onPressed: saving
                             ? null
                             : () => unawaited(
-                                context
-                                    .read<ProviderSetupCubit>()
-                                    .finishSetupKeepingInstance(),
+                                context.read<ProviderSetupCubit>().finishSetupKeepingInstance(),
                               ),
                         icon: const Icon(Icons.arrow_back, size: 16),
                         label: Text(l10n.providerFormBackToList),
@@ -492,6 +494,7 @@ class _ProviderInstanceFormViewState extends State<ProviderInstanceFormView> {
           if (_credentialAction == 'replace') ...[
             const SizedBox(height: 12),
             TextFormField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               key: const Key('provider_new_api_key_field'),
               controller: _newKeyController,
               obscureText: true,
