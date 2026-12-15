@@ -54,6 +54,7 @@ $RuntimeInstalled = $false
 # install. The reason is recorded beside the runtime so the daemon's dictation
 # readiness can name it until a later install or update succeeds.
 $RuntimeFailureMarker = Join-Path $BinDir "native/.runtime-install-failed"
+$RuntimeFailureDetail = "$RuntimeFailureMarker.detail"
 $RuntimeFailed = $false
 
 try {
@@ -200,6 +201,9 @@ try {
                     $RuntimeReplaced = $false
                     New-Item -ItemType Directory -Path (Join-Path $BinDir "native") -Force | Out-Null
                     Set-Content -LiteralPath $RuntimeFailureMarker -Value "runtime_install_failed"
+                    if (Test-Path -LiteralPath $RuntimeFailureDetail) {
+                        Remove-Item -LiteralPath $RuntimeFailureDetail -Force
+                    }
                     Write-Warning "Native dictation runtime installation failed ($($_.Exception.Message)); the Agent is installed and runs, and dictation stays unavailable until the next install or update re-fetches it."
                 }
             }
@@ -211,6 +215,9 @@ try {
             }
             if (Test-Path -LiteralPath $RuntimeFailureMarker) {
                 Remove-Item -LiteralPath $RuntimeFailureMarker -Force
+            }
+            if (Test-Path -LiteralPath $RuntimeFailureDetail) {
+                Remove-Item -LiteralPath $RuntimeFailureDetail -Force
             }
         }
         $PortalLogin = $Login.IsPresent

@@ -682,12 +682,35 @@ The reason is machine-readable and durable. The failing component records one
 code in `<exe dir>/native/.runtime-install-failed`
 (`release/contract/lib/src/native_runtime_install.dart` owns the name and the
 vocabulary: `runtime_download_failed`, `runtime_checksum_failed`,
-`runtime_trust_failed`, `runtime_layout_rejected`, `runtime_replace_failed`,
-`runtime_install_failed`). The daemon reads it only when the shim is absent and
-reports `native_runtime_install_failed` as its dictation readiness reason; the
-Client localizes that code and offers the same "Set up now" action. An unknown
-or prose value is ignored rather than surfaced, and a release that publishes no
-runtime clears the record so the reason stays `native_runtime_missing`.
+`runtime_trust_failed`, `runtime_layout_rejected`, `runtime_extract_failed`,
+`runtime_replace_failed`, `runtime_install_failed`). `runtime_extract_failed`
+covers a host archive tool that could not list or extract the archive (or
+produced no runtime root); `runtime_layout_rejected` is reserved for an archive
+member or extracted layout that violates the allowlist. The rejection message
+travels in a bounded single-line sidecar,
+`<exe dir>/native/.runtime-install-failed.detail`, beside the one-line cause
+marker so older readers keep working; installers delete any stale sidecar when
+they write a cause-only marker, and a successful install clears both files.
+
+The daemon reports `native_runtime_install_failed` as its dictation readiness
+reason whenever the marker exists — including when a complete runtime from an
+earlier release is still on disk, because those files still load beside the new
+executable and must not report ready. The Client localizes that code and offers
+the same "Set up now" action. An unknown or prose value is ignored rather than
+surfaced, and a release that publishes no runtime clears the record so the
+reason stays `native_runtime_missing`.
+
+On Windows the runtime directory is staged beside the installed one, so a
+completed staging does not clear a prior failure marker: the marker and detail
+stay truthful until the replacement script moves the runtime and its service
+installation succeeds; a rollback leaves the marker in place.
+
+Extraction compares host-reported relative paths against archive member names,
+so the updater normalizes host path separators to `/` before the strict layout
+check. Windows `Directory.list` reports `sherpa\onnxruntime.dll` while the
+archive lists `sherpa/onnxruntime.dll`; the member allowlist still refuses any
+archive entry containing `\`, so the normalization admits no traversal path and
+the nested sherpa subtree stages normally.
 
 **Retry path.** `prepareRuntime` is the one action: a source checkout starts
 `tool/ensure_native_stt.dart`, and a released Agent re-fetches the verified
@@ -832,11 +855,12 @@ live acceptance run on Intel hardware.
 | Test | Covers |
 |---|---|
 | `agent/test/stt/stt_native_platform_test.dart` | ABI matrix, Intel platform scope, Metal per architecture, required files, legacy alias bounds, candidate order, Mach-O/ELF/PE inspection, ELF `$ORIGIN` search-path parsing |
-| `agent/test/stt/native_runtime_readiness_test.dart` | missing/preparing readiness, the native-root marker, foreign-architecture rejection, the recorded install-failure reason, and the packaged retry path |
+| `agent/test/stt/native_runtime_readiness_test.dart` | missing/preparing readiness, the native-root marker, foreign-architecture rejection, the recorded install-failure reason, a complete stale runtime blocked by the recorded failure, and the packaged retry path |
 | `agent/test/guards/installer_runtime_rollback_test.dart` | real `scripts/install.sh`: a runtime failure, checksum mismatch, or download error still installs the Agent, restores the predecessor runtime, and records the reason; transaction rollback; verified install clears the record |
-| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it |
-| `agent/test/core/update/agent_runtime_bundle_test.dart` | verification order, layout allowlist, Windows staging, and the recorded failure cause per status |
-| `client/test/unit/services/verified_agent_bootstrap_installer_test.dart` | Client bootstrap: a runtime download/checksum/layout failure never fails the install and records the cause; a verified runtime installs |
+| `agent/test/core/update/agent_update_runtime_policy_test.dart` | Agent self-update completes with `restart_required` on a runtime download error or checksum mismatch and records the cause; a verified runtime installs and clears it; a Windows update with a nested sherpa runtime stages it, preserves the marker until replacement, and schedules the script |
+| `agent/test/core/update/agent_runtime_bundle_test.dart` | verification order, layout allowlist, Windows staging (including the nested sherpa subtree), host separator normalization, extract-vs-layout cause mapping, bounded failure detail, and staged-runtime marker preservation |
+| `agent/test/core/update/release_manifest_test.dart` | Windows replacement script moves the staged runtime and clears the marker and detail only on the success path after service installation |
+| `client/test/unit/services/verified_agent_bootstrap_installer_test.dart` | Client bootstrap: a runtime download/checksum/layout/extraction failure never fails the install and records the cause and detail; a verified runtime installs |
 | `scripts/sanad_dev/test/runtime/lifecycle/native_runtime_probe_test.dart` | architecture-qualified probe, one bounded legacy alias, unknown host pair, ready means no attempt, one attempt per checkout, an in-flight marker that is never repeated, stale-marker expiry, bounded log rotation, and a typed failure that never throws into `run` |
 | `agent/test/tool/native_runtime_package_contract_test.dart` (`development launcher preparation contract`) | the tool and the launcher agree on the machine keys, the preparing marker, and the 30-minute window; no preparation surface discards output to the null device; `setup` waits while `run` never does |
 | `agent/test/stt/native_runtime_smoke_test.dart` | real load of the built runtime (skips without one, fails when `SANAD_STT_REQUIRE_NATIVE=1`) |
