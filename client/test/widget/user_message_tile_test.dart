@@ -551,6 +551,55 @@ void main() {
     expect(tokenLeft('/path/to/file.md'), lessThan(tokenLeft('path')));
   });
 
+  testWidgets('long inline code in LTR user message stays in flow without overlapping lines', (tester) async {
+    const path = '/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/study-merge-queue';
+    final event = CanonicalEvent(
+      id: 'msg-ltr-long-code',
+      kind: EventKind.userMessage,
+      text: 'Worktree `$path` (detached origin/main).',
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(520, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 480,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-ltr-long-code'));
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('detached origin/main'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+    expect(find.text(path), findsNothing);
+    expect(plain, contains(path));
+
+    final start = plain.indexOf('(detached origin/main)');
+    expect(start, greaterThanOrEqualTo(0));
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + '(detached origin/main)'.length),
+    );
+    expect(boxes, isNotEmpty);
+    final pathStart = plain.indexOf(path);
+    final pathBoxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: pathStart, extentOffset: pathStart + path.length),
+    );
+    expect(pathBoxes, isNotEmpty);
+    expect(boxes.first.top - pathBoxes.last.bottom, greaterThanOrEqualTo(0));
+  });
+
   testWidgets('long file reference URIs do not trigger Read more for a short message', (tester) async {
     final longDir = List.generate(12, (index) => 'very-long-directory-segment-$index').join('/');
     final text = List.generate(
