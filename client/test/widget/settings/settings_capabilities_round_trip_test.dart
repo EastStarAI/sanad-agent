@@ -207,6 +207,37 @@ void main() {
     expect(tabBar.controller?.index, CapabilityTab.connectors.index);
   });
 
+  testWidgets('a settled tab tap does not rebuild the Settings screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await pumpSettings(
+      tester,
+      router: settingsRouter('/settings?section=capabilities'),
+    );
+    final settingsElement = tester.element(find.byType(SettingsScreen));
+    var rebuilds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      // The hook only fires for elements rebuilt after installation, which is
+      // the Settings screen itself when a settled tab change calls host
+      // `setState`; the initial mount happened before the hook was installed.
+      if (identical(element, settingsElement)) rebuilds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+    await tester.tap(find.byKey(const Key('capabilities_tab_connectors')));
+    await _pumpFrames(tester);
+
+    expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+    expect(rebuilds, 0);
+  });
+
   testWidgets('a route that names a tab still wins over the remembered tab', (
     tester,
   ) async {
