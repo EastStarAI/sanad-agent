@@ -84,6 +84,37 @@ void main() {
     expect(copyRect.right, closeTo(blockRect.right - 9, 0.1));
   });
 
+  testWidgets('inline code merges into one paragraph and flows with surrounding text', (tester) async {
+    const data =
+        'This is a resume of the cancelled `live-gmail-retry` session. Keep the same goal and boundaries from\n'
+        'the original brief (`/path/to/briefs/live-gmail-retry.md`). Check what you\n'
+        'already did and continue.';
+    await tester.binding.setSurfaceSize(const Size(720, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AppMarkdownRenderer(data: data, isFinal: true),
+        ),
+      ),
+    );
+
+    final paragraphs = tester.widgetList<Wrap>(find.byType(Wrap));
+    expect(paragraphs, hasLength(1));
+    expect(paragraphs.single.children, hasLength(1));
+    expect(
+      find.text(
+        'This is a resume of the cancelled \uFFFC session. Keep the same goal and boundaries from '
+        'the original brief (\uFFFC). Check what you already did and continue.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('live-gmail-retry'), findsOneWidget);
+    expect(find.text('/path/to/briefs/live-gmail-retry.md'), findsOneWidget);
+  });
+
   testWidgets('Markdown header extracts language and copies only block content', (tester) async {
     const code = 'const answer = 42;';
     String? copiedText;
