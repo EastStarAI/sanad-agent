@@ -5,6 +5,7 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 
@@ -40,6 +41,58 @@ class WorkspaceMcpCoordinator {
 
   final McpRuntimeManager _mcpRuntimeManager;
   final McpOAuthService _mcpOAuthService;
+  static final Logger _logger = Logger('WorkspaceMcpCoordinator');
+  Future<void> _mcpMutationTail = Future<void>.value();
+
+  /// Serializes configuration mutations and their post-write secret cleanup so
+  /// one save can never race another save's prune of a fresh reference.
+  Future<T> _serializeMcpMutation<T>(Future<T> Function() action) {
+    final previous = _mcpMutationTail;
+    final completer = Completer<T>();
+    final tail = Completer<void>();
+    _mcpMutationTail = tail.future;
+    unawaited(
+      previous.whenComplete(() async {
+        try {
+          completer.complete(await action());
+        } catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        } finally {
+          tail.complete();
+        }
+      }),
+    );
+    return completer.future;
+  }
+
+  /// Removes MCP-owned secrets no connector document references any more.
+  ///
+  /// Cleanup is best effort and fail-closed: an unreadable document, a
+  /// boundary violation, or an unavailable vault skips it without touching any
+  /// secret. Logs carry a count or a bounded reason only.
+  Future<void> _pruneUnreferencedMcpSecrets(
+    SanadSettingsStore settingsStore,
+  ) async {
+    try {
+      final referenced = await settingsStore.collectReferencedMcpSecretRefs();
+      final removed = await McpSecretStore(
+        homeDirectoryPath: _sanadHome,
+      ).pruneUnreferenced(referenced);
+      if (removed == null) {
+        _logger.warning(
+          'Skipped unreferenced MCP secret cleanup: Agent vault unavailable.',
+        );
+        return;
+      }
+      if (removed > 0) {
+        _logger.info('Pruned $removed unreferenced MCP secret(s).');
+      }
+    } catch (error) {
+      _logger.warning(
+        'Skipped unreferenced MCP secret cleanup (${error.runtimeType}).',
+      );
+    }
+  }
 
   McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
   McpOAuthService get mcpOAuthService => _mcpOAuthService;
@@ -144,6 +197,18 @@ class WorkspaceMcpCoordinator {
     required String scope,
     String? workspaceId,
     required Map<String, dynamic> config,
+  }) => _serializeMcpMutation(
+    () => _saveMcpServerUnlocked(
+      scope: scope,
+      workspaceId: workspaceId,
+      config: config,
+    ),
+  );
+
+  Future<Map<String, dynamic>> _saveMcpServerUnlocked({
+    required String scope,
+    String? workspaceId,
+    required Map<String, dynamic> config,
   }) async {
     final settingsStore = SanadSettingsStore(homeDirectoryPath: _sanadHome);
     final normalizedScope = _normalizeMcpScope(scope);
@@ -218,6 +283,9 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
+    if (secretMutations['reset_oauth'] == true) {
+      await _pruneUnreferencedMcpSecrets(settingsStore);
+    }
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
@@ -232,6 +300,18 @@ class WorkspaceMcpCoordinator {
   }
 
   Future<Map<String, dynamic>> deleteMcpServer({
+    required String scope,
+    String? workspaceId,
+    required String serverName,
+  }) => _serializeMcpMutation(
+    () => _deleteMcpServerUnlocked(
+      scope: scope,
+      workspaceId: workspaceId,
+      serverName: serverName,
+    ),
+  );
+
+  Future<Map<String, dynamic>> _deleteMcpServerUnlocked({
     required String scope,
     String? workspaceId,
     required String serverName,
@@ -263,6 +343,7 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
+    await _pruneUnreferencedMcpSecrets(settingsStore);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }

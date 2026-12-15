@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/cli/artifacts/run_artifacts.dart';
@@ -11,7 +13,9 @@ import 'package:sanad_agent/cli/models/cli_events.dart';
 import 'package:sanad_agent/cli/oneshot/oneshot_elicitation.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
@@ -1457,6 +1461,11 @@ void main() {
           cliErr.toString(),
           contains('does not match the requested schema'),
         );
+        expect(
+          cliErr.toString(),
+          contains('Allowed values: "allow_once", "allow_always", "deny".'),
+        );
+        expect(cliErr.toString(), isNot(contains('allow_forever')));
         var toolSettled = false;
         unawaited(
           toolFuture.then(
@@ -1798,6 +1807,80 @@ void main() {
             'content': <String, dynamic>{},
           },
         });
+      },
+    );
+
+    test(
+      'revoked OAuth refs hide deferred tools while the connector config stays',
+      () async {
+        final server = await _FakeMcpHttpServer.start(_modernDefault);
+        addTearDown(server.close);
+        final secrets = McpSecretStore(homeDirectoryPath: tempDir.path);
+        final accessRef = await secrets.put('access-token-value');
+        final refreshRef = await secrets.put('refresh-token-value');
+        final config = McpServerConfig(
+          name: 'gmail',
+          enabled: true,
+          serverUrl: server.url,
+          authType: McpAuthType.oauth,
+          transport: McpTransportType.streamableHttp,
+          oauthClientId: 'client-1',
+          oauthAccessTokenRef: accessRef,
+          oauthRefreshTokenRef: refreshRef,
+        );
+        final store = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+        await store.saveUserMcpConfigDocument(
+          store.encodeMcpServersDocument([config]),
+        );
+        final oauth = McpOAuthService(
+          client: MockClient(
+            (request) async => http.Response('not found', 404),
+          ),
+        );
+        addTearDown(oauth.dispose);
+        final mc = McpRuntimeManager(
+          settingsStore: store,
+          oauthService: oauth,
+        );
+        addTearDown(mc.dispose);
+
+        final specs = await mc.listToolSpecs();
+        expect(specs.map((spec) => spec.name), ['mcp__gmail__send_message']);
+        final toolsListCall = server.observed.singleWhere(
+          (call) => call.method == 'tools/list',
+        );
+        expect(
+          toolsListCall.headers['authorization'],
+          'Bearer access-token-value',
+        );
+        final requestsBeforeRevocation = server.observed.length;
+
+        final cleared = config.copyWith(clearOAuthCredentials: true);
+        await store.saveUserMcpConfigDocument(
+          store.encodeMcpServersDocument([cleared]),
+        );
+
+        expect(await mc.listToolSpecs(), isEmpty);
+        expect(server.observed.length, requestsBeforeRevocation);
+
+        final connection = await mc.connectToClient(
+          McpServerConfig.fromJson({
+            'name': 'gmail',
+            ...cleared.toConfigJson(),
+          }),
+        );
+        expect(connection.client, isNull);
+        expect(connection.error, contains('OAuth authorization is required'));
+
+        final persisted = await store.readUserMcpConfigDocument();
+        final saved =
+            ((persisted['mcpServers'] as Map)['gmail'] as Map)
+                .cast<String, dynamic>();
+        expect(saved['url'], server.url);
+        final oauthConfig = (saved['oauth'] as Map).cast<String, dynamic>();
+        expect(oauthConfig['clientId'], 'client-1');
+        expect(oauthConfig.containsKey('accessTokenRef'), isFalse);
+        expect(oauthConfig.containsKey('refreshTokenRef'), isFalse);
       },
     );
   });

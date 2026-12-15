@@ -861,11 +861,15 @@ class McpElicitationDecision {
       final value = content[field.name];
       final failure = _validateValue(field, value);
       if (failure != null) {
+        final allowed = failure == 'INVALID_ENUM_OPTION'
+            ? ' Allowed values: '
+                  '${field.options.map((option) => jsonEncode(option.value)).join(', ')}.'
+            : '';
         return McpElicitationDecision._(
           action: McpElicitation.actionDecline,
           failure: McpElicitationDecisionFailure(
             failure,
-            'The submitted value for "${field.name}" does not match the requested schema.',
+            'The submitted value for "${field.name}" does not match the requested schema.$allowed',
           ),
         );
       }

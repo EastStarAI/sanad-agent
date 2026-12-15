@@ -129,6 +129,35 @@ class McpSecretStore {
     };
   }
 
+  /// Removes every secret in this store's MCP namespace that no current
+  /// configuration references. Returns the removed count, or `null` when the
+  /// store cannot safely settle (the Agent vault is unavailable or opening).
+  ///
+  /// Only `mcp-secret://` references are candidates: unrelated vault entries
+  /// and malformed legacy keys stay untouched.
+  Future<int?> pruneUnreferenced(Set<String> referenced) async {
+    final vault = _vault;
+    if (vault != null) {
+      if (!vault.available) return null;
+      final stale = vault.mcp.ids
+          .where((id) => isReference(id) && !referenced.contains(id))
+          .toList(growable: false);
+      if (stale.isEmpty) return 0;
+      await vault.remove(vault.mcp, stale);
+      return stale.where((id) => vault.mcp.read(id) == null).length;
+    }
+    final secrets = _readAll();
+    final stale = secrets.keys
+        .where((key) => isReference(key) && !referenced.contains(key))
+        .toList(growable: false);
+    if (stale.isEmpty) return 0;
+    for (final key in stale) {
+      secrets.remove(key);
+    }
+    await _writeAll(secrets);
+    return stale.length;
+  }
+
   static bool isReference(String? value) =>
       value != null && value.startsWith(_prefix);
 

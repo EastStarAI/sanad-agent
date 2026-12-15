@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 
@@ -195,6 +196,99 @@ class SanadSettingsStore {
       );
     }
     return next;
+  }
+
+  /// Upper bound on any single connector document read for reference cleanup.
+  static const int maxReferencedDocumentBytes = 4 * 1024 * 1024;
+
+  /// Upper bound on workspace connector documents read for reference cleanup.
+  static const int maxReferencedDocuments = 4096;
+
+  /// Upper bound on all workspace connector document bytes read in one scan.
+  static const int maxReferencedTotalBytes = 64 * 1024 * 1024;
+
+  /// Collects every `mcp-secret://` reference in the user connector document
+  /// and every workspace connector document under the Agent Home.
+  ///
+  /// Each document is scanned recursively in its parsed form so a reference
+  /// kept in any configuration field (or a document this build only partially
+  /// parses) is still protected from cleanup. Only immediate workspace
+  /// settings folders are visited — one `mcp_config.json` each — so an
+  /// unrelated managed workspace tree is never read or re-permissioned, and
+  /// document count/size bounds fail closed. Unreadable, malformed, or
+  /// oversized documents throw; callers skip pruning rather than risk deleting
+  /// a live secret.
+  Future<Set<String>> collectReferencedMcpSecretRefs() async {
+    final references = <String>{};
+    void scan(Object? node) {
+      if (node is String) {
+        if (McpSecretStore.isReference(node)) references.add(node);
+        return;
+      }
+      if (node is Map) {
+        for (final entry in node.entries) {
+          scan(entry.key);
+          scan(entry.value);
+        }
+        return;
+      }
+      if (node is List) {
+        for (final item in node) {
+          scan(item);
+        }
+      }
+    }
+
+    final userDocument = await readUserMcpConfigDocument();
+    if (utf8.encode(jsonEncode(userDocument)).length >
+        maxReferencedDocumentBytes) {
+      throw const FormatException(
+        'The user connector document exceeds the cleanup scan bound.',
+      );
+    }
+    scan(userDocument);
+
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    final workspaceDirectoryNames = boundary.listChildDirectoryNamesSync(
+      WorkspaceSettingsHome.documentsDirectoryName,
+    );
+    if (workspaceDirectoryNames.length > maxReferencedDocuments) {
+      throw const FormatException(
+        'The workspace connector documents exceed the cleanup scan bound.',
+      );
+    }
+    final fileName = WorkspaceSettingsHome.connectorDocumentName;
+    var totalBytes = 0;
+    for (final directoryName in workspaceDirectoryNames) {
+      final relative = p.join(
+        WorkspaceSettingsHome.documentsDirectoryName,
+        directoryName,
+        fileName,
+      );
+      if (!boundary.fileExists(relative)) continue;
+      final length = boundary.secretFileLength(relative);
+      if (length == null) continue;
+      if (length > maxReferencedDocumentBytes) {
+        throw const FormatException(
+          'A workspace connector document exceeds the cleanup scan bound.',
+        );
+      }
+      totalBytes += length;
+      if (totalBytes > maxReferencedTotalBytes) {
+        throw const FormatException(
+          'The workspace connector documents exceed the cleanup scan bound.',
+        );
+      }
+      scan(
+        WorkspaceSettingsHome.decodeDocument(
+          utf8.decode(boundary.readSecretBytes(relative)),
+        ),
+      );
+    }
+    return references;
   }
 
   Map<String, String> resolveHeaders(McpServerConfig config) {

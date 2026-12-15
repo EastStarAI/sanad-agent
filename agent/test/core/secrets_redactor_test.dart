@@ -22,6 +22,14 @@ void main() {
       expect(out, contains('nvapi-***'));
     });
 
+    test('redacts GitHub tokens', () {
+      final out = redactor.redact(
+        'token ghp_AbCdEf123456789012345678901234567890 rejected',
+      );
+      expect(out.contains('ghp_AbCdEf123456789012345678901234567890'), isFalse);
+      expect(out, contains('ghp_***'));
+    });
+
     test('preserves short non-secret text', () {
       expect(redactor.redact('hello world'), equals('hello world'));
     });

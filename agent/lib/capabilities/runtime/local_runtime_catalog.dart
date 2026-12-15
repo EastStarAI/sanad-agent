@@ -82,6 +82,10 @@ class LocalRuntimeCatalog {
                 payload: payload,
                 timeout: timeout,
               ),
+          onElicitationCancelled: ({required String sessionId}) =>
+              _platformRuntimeBridge.cancelPendingElicitationPermissions(
+                sessionId: sessionId,
+              ),
         );
   }
 
@@ -234,6 +238,9 @@ class LocalRuntimeCatalog {
             final toolContext = ToolContext(
               sessionId: context?.sessionId ?? request.sessionId,
               toolCallId: context?.toolCallId,
+              runId: context?.runId,
+              generation: context?.generation,
+              cancellationScope: context?.cancellationScope,
               metadata: {
                 ...request.toMetadata(),
                 ...?context?.metadata,

@@ -884,7 +884,7 @@ class OneshotRunner {
             if (event.sessionId == null ||
                 event.sessionId == effectiveSessionId) {
               if (event.isElicitationRequest) {
-                await handleHeadlessElicitation(event, targetClient, coordinator, effectiveSessionId, automaticallyApproveTools, !json && !quiet, err);
+                await handleHeadlessElicitation(event, targetClient, coordinator, effectiveSessionId, automaticallyApproveTools, !quiet, err);
                 return;
               }
               // A secret request is never auto-approved or answered here: it
