@@ -390,7 +390,6 @@
       }
     }
   },
-  "connectorsSectionDirectory": "Directory",
   "connectorsSectionCustom": "Custom servers",
   "connectorsSearchHint": "Search connectors",
   "connectorsClearSearch": "Clear search",
@@ -405,12 +404,6 @@
   },
   "connectorsDirectoryFailed": "Connectors could not be loaded.",
   "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
-  "connectorsGroupMailCalendar": "Mail and calendar",
-  "connectorsGroupFilesDocs": "Files and docs",
-  "connectorsGroupChat": "Chat",
-  "connectorsGroupWorkTracking": "Work tracking",
-  "connectorsGroupCode": "Code",
-  "connectorsGroupData": "Data",
   "connectorsStateNotConnected": "Not connected",
   "connectorsStateConnected": "Connected",
   "connectorsStateDisabled": "Disabled",
@@ -419,7 +412,14 @@
   "connectorsSourceCustom": "Custom",
   "connectorsFilterAll": "All",
   "connectorsFilterNeedsAttention": "Needs attention",
-  "connectorsFilterEmpty": "No connector is in this state.",
+  "connectorsFilterEmpty": "No connectors match the “{filter}” filter.",
+  "@connectorsFilterEmpty": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
   "connectorsAddCustomServer": "Add custom server",
   "connectorsManageServers": "Manage custom servers",
   "connectorsReconnect": "Reconnect",
@@ -461,7 +461,6 @@
   "connectorsConnect": "Connect",
   "connectorsConnecting": "Connecting…",
   "connectorsShowTools": "Show tools",
-  "connectorsHideTools": "Hide tools",
   "connectorsAuthorizing": "Finish signing in in your browser. Sanad returns here automatically.",
   "connectorsCancelAuthorization": "Cancel sign-in",
   "connectorsAuthUrlTitle": "Finish signing in with this address",
@@ -542,7 +541,6 @@
       }
     }
   },
-  "connectorsCustomSectionHint": "Catalog connectors are managed in the directory. Servers you add yourself are managed here.",
   "timeNow": "now",
   "secondsShort": "{n}s",
   "@secondsShort": {
@@ -1688,7 +1686,6 @@
   "connectorsRedirectTitle": "Register this exact redirect address",
   "connectorsRedirectSameMachine": "The browser must run on the same computer as the agent.",
   "connectorsReauthorize": "Sign in again",
-  "connectorsRevoke": "Remove sign-in",
   "connectorsRevoked": "Removed the sign-in for {name}.",
   "@connectorsRevoked": {
     "placeholders": {

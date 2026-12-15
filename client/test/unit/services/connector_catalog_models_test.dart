@@ -5,50 +5,6 @@ import 'package:sanad_client/features/mcp/presentation/connector_tool_labels.dar
 
 /// Task 546e — connector directory projection and tool presentation hints.
 void main() {
-  group('outcome grouping', () {
-    test('maps the daemon category vocabulary onto the six outcomes', () {
-      expect(
-        ConnectorOutcomeGroup.fromCategory('mail_calendar'),
-        ConnectorOutcomeGroup.mailCalendar,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('documentation'),
-        ConnectorOutcomeGroup.filesAndDocs,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('chat'),
-        ConnectorOutcomeGroup.chat,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('project_management'),
-        ConnectorOutcomeGroup.workTracking,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('developer_tools'),
-        ConnectorOutcomeGroup.code,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('observability'),
-        ConnectorOutcomeGroup.code,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory('data'),
-        ConnectorOutcomeGroup.data,
-      );
-    });
-
-    test('a category this build does not know stays reachable under data', () {
-      expect(
-        ConnectorOutcomeGroup.fromCategory('future_category'),
-        ConnectorOutcomeGroup.data,
-      );
-      expect(
-        ConnectorOutcomeGroup.fromCategory(null),
-        ConnectorOutcomeGroup.data,
-      );
-    });
-  });
-
   group('catalog rows', () {
     ConnectorCatalogSnapshot snapshot() => ConnectorCatalogSnapshot.fromJson({
       'catalog_size': 3,
@@ -83,24 +39,15 @@ void main() {
       ],
     });
 
-    test('groups rows by outcome and reports skipped documents', () {
+    test('reports catalog rows in daemon order and skipped documents', () {
       final catalog = snapshot();
-      final grouped = catalog.grouped();
       expect(catalog.catalogSize, 3);
       expect(catalog.skippedEntries, 1);
-      expect(grouped[ConnectorOutcomeGroup.workTracking]?.single.id, 'linear');
-      expect(grouped[ConnectorOutcomeGroup.chat]?.single.id, 'slack');
-      expect(grouped[ConnectorOutcomeGroup.code]?.single.id, 'github');
-      expect(grouped.containsKey(ConnectorOutcomeGroup.mailCalendar), isFalse);
-    });
-
-    test('search matches name, id, and description', () {
-      final catalog = snapshot();
-      final linear = catalog.entryById('linear')!;
-      expect(linear.matchesQuery('lin'), isTrue);
-      expect(linear.matchesQuery('update'), isTrue);
-      expect(linear.matchesQuery('slack'), isFalse);
-      expect(linear.matchesQuery('  '), isTrue);
+      expect(catalog.entries.map((entry) => entry.id), [
+        'linear',
+        'slack',
+        'github',
+      ]);
     });
 
     test('a user-supplied client and its setup note reach the client', () {

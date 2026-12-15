@@ -474,7 +474,7 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
       disabledTools: item.config?.disabledTools.toSet() ?? const <String>{},
       loading: state.tools.loading,
       failed: state.tools.failed,
-      writesEnabled: item.enabled,
+      writesEnabled: item.enabled && item.config != null,
       onRetry: widget.onRetryTools,
       onToggleTool: widget.onToggleTool,
     );

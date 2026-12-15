@@ -71,7 +71,7 @@ signature. The entry fields are exactly:
 - `id`, `name`, `description`, `category` — identity and the closed category set
   (`mail_calendar`, `documentation`, `chat`, `project_management`, `developer_tools`,
   `observability`, `data`); a category names what a connector contributes, never its transport or
-  vendor, and the Client folds it into a user-outcome group,
+  vendor, and the Client keeps it as entry metadata rather than a UI grouping,
 - `transport` — `{kind: streamable_http|sse, url}` or `{kind: stdio, command_id}`,
 - `authorization` — `{kind: none|oauth_dynamic_registration|oauth_user_client, setup_note?,
   redirect?, requires_client_secret?, resource_indicator?, offline_access?}`,
@@ -277,11 +277,12 @@ connector truth of its own:
   catalog category remains entry metadata rather than a UI grouping heading.
 - **Compact rows.** Each row shows the name, source badge, description, daemon state, tools summary
   (tool count and enabled count once tools are read), an inline enable switch for installed entries,
-  a primary Connect or Reconnect action when applicable, an overflow menu (Show tools, Remove
-  sign-in, Remove server where allowed), and the bounded failure line with Retry when one exists.
+  a primary Connect or Reconnect action when applicable, an overflow menu (Show tools, Sign out,
+  Remove where allowed), and the bounded failure line with Retry when one exists.
   Tapping the row opens the detail dialog. The Client never infers a state from a local cache.
 - **Detail dialog.** A dedicated scrollable dialog has Overview, Authorization, Tools, and Settings
-  sections. Overview shows source, state, description, and primary/sign-in actions. Authorization
+  sections. The header shows the icon and name; Overview shows source, state, description, and
+  primary/sign-in actions. Authorization
   shows the permissions the daemon reported, setup guidance, the exact redirect address, and
   reauthorization; a custom server states that it uses its own configured credentials instead of
   catalog authorization. Tools embeds the tool panel with a search field and an `N tools · M
@@ -296,9 +297,9 @@ connector truth of its own:
   so it updates one configuration instead of creating a second — and asks for nothing, because the
   daemon already stores the client. **Sign out** asks for confirmation first, naming what is removed
   (the saved sign-in and its tools) and what stays (settings, tool choices, configuration), then
-  sends `revoke_connector_authorization`. On success the row and dialog reload daemon truth, read
-  `authorization_required`, and the connector's tools are gone; on failure the user sees one bounded
-  message and the daemon snapshot is reloaded rather than retried.
+  sends `revoke_connector_authorization`. On success the detail dialog closes and the list reloads
+  daemon truth, so the row reads `authorization_required` and the connector's tools are gone; on
+  failure the user sees one bounded message and the daemon snapshot is reloaded rather than retried.
 - **Connect.** Connecting sends `connect_connector` for the entry's id. A no-auth entry is connected
   by that command. An OAuth entry returns the started flow; the Client opens the daemon-provided
   authorization URL in the browser, polls the opaque flow id with a bounded wait, and completes
