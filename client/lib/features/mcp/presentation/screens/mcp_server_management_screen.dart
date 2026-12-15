@@ -120,6 +120,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
         ),
       );
       _clearConnections();
+      _inspectExpandedServers();
     } catch (error) {
       if (mounted) ToastUtils.showError(context, error.toString());
     } finally {
@@ -188,6 +189,17 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
     _serverTools.clear();
     _connectionErrors.clear();
     _isConnecting.clear();
+  }
+
+  /// Re-inspects only the cards the user has open, so a reload after a
+  /// mutation keeps an expanded card's tools without probing every enabled
+  /// server again.
+  void _inspectExpandedServers() {
+    if (!_deviceOnline) return;
+    for (final server in _currentServers) {
+      if (!server.enabled || !_expandedServerIds.contains(server.id)) continue;
+      unawaited(_connectToServer(server));
+    }
   }
 
   Future<void> _connectToServer(McpServerConfig config) async {
@@ -603,6 +615,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                           _source = selection.first;
                           _clearConnections();
                         });
+                        _inspectExpandedServers();
                       },
                     ),
                   if (_source == _McpConfigSource.effective && _overriddenDeviceServers.isNotEmpty) ...[
@@ -638,6 +651,7 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
                         _transportFilter = selection.first;
                         _clearConnections();
                       });
+                      _inspectExpandedServers();
                     },
                   ),
                 ],
