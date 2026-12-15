@@ -6,7 +6,7 @@
   "category": "data",
   "rank": 45,
   "transport": {
-    "kind": "streamable_http",
+    "kind": "sse",
     "url": "https://mcp.paypal.com/sse"
   },
   "authorization": {

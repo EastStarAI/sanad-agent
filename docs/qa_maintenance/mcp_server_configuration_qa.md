@@ -50,9 +50,9 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
   `rank` 1–67 (top five: Notion, Linear, Atlassian, Figma, Todoist), stays within description and
   advisory limits, and contains no Hermes or `config.yaml` instructions. The generator `--check`
   reports 67 entries and every document round-trips through the load parser.
-- Live catalog validation confirms the `/sse` transport choice for `paypal` and `square`: both
-  entries currently declare `streamable_http` from their manifests, and switching to `sse` is a
-  data-only change if the endpoints are legacy SSE. Porting residuals (`suggest` dropped,
+- The `paypal` and `square` entries declare `transport.kind: sse` for their `/sse` endpoints,
+  matching provider documentation that describes `/sse` as SSE and `/http` as Streamable HTTP;
+  no other ported entry declares a `/sse` URL as `streamable_http`. Porting residuals (`suggest` dropped,
   `connector_slug` aliases not modeled, header/API-key alternatives left to custom servers, and
   Better Stack's paired snake_case/display-label excludes) are recorded in the configuration guide.
 - The Connectors tab opens on one unified list of catalog connectors and custom servers with source
