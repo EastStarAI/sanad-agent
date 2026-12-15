@@ -329,6 +329,12 @@ class SessionManager {
     }
   }
 
+  /// Drops the cached history snapshot for [sessionId] after another owner
+  /// committed rows in its own transaction.
+  void invalidateHistorySnapshot(String sessionId) {
+    _historySnapshots.remove(sessionId);
+  }
+
   void saveSessionHistory(String sessionId, List<Message> messages) {
     final session = _db.getSessionRecord(sessionId);
     if (session != null) {

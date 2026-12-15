@@ -15,6 +15,7 @@ import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
 import 'session_execution_snapshot_repository.dart';
 import 'session_work_item_repository.dart';
+import 'tool_terminal_commit_coordinator.dart';
 
 /// Atomic owner of the durable session execution aggregate.
 ///
@@ -27,6 +28,7 @@ class SessionExecutionStateCoordinator {
   final SessionWorkItemRepository _workItems;
   final SessionExecutionSnapshotRepository _snapshots;
   final PendingInputRepository? _pendingInputs;
+  final ToolTerminalCommitCoordinator _toolTerminals;
   final StreamController<SessionExecutionSnapshot> _changes =
       StreamController<SessionExecutionSnapshot>.broadcast(sync: true);
 
@@ -40,7 +42,14 @@ class SessionExecutionStateCoordinator {
   }) : _state = state,
        _workItems = workItems,
        _snapshots = snapshots,
-       _pendingInputs = pendingInputs;
+       _pendingInputs = pendingInputs,
+       _toolTerminals = ToolTerminalCommitCoordinator(
+         state: state,
+         workItems: workItems,
+       );
+
+  /// Exposes the extracted checked cancelled-tool-terminal owner.
+  ToolTerminalCommitCoordinator get toolTerminals => _toolTerminals;
 
   QueueMutationResult promoteQueuedToPendingSteer({
     required String sessionId,
@@ -720,146 +729,34 @@ class SessionExecutionStateCoordinator {
     required int generation,
     required Map<String, Map<String, dynamic>> checkpointOutputs,
     required Map<String, Message> historyMessages,
-  }) {
-    return _state.transaction((tx) {
-      final active = _workItems.findActiveWorkItem(sessionId);
-      if (active == null ||
-          active.workItemId != workItemId ||
-          (active.state != SessionWorkState.running &&
-              active.state != SessionWorkState.resuming) ||
-          active.continuationMetadata['owner_run_id'] != runId ||
-          active.continuationMetadata['owner_generation'] != generation) {
-        return const ToolTerminalCommitResult(
-          outcome: ToolTerminalCommitOutcome.staleOwner,
-        );
-      }
+  }) => _toolTerminals.commit(
+    sessionId: sessionId,
+    workItemId: workItemId,
+    runId: runId,
+    generation: generation,
+    checkpointOutputs: checkpointOutputs,
+    historyMessages: historyMessages,
+  );
 
-      final metadata = Map<String, dynamic>.from(active.continuationMetadata);
-      final executing = List<String>.from(
-        metadata['currently_executing_tools'] as List? ?? const [],
-      ).toSet();
-      final completedResults = Map<String, dynamic>.from(
-        metadata['completed_tool_results'] as Map? ?? const {},
-      );
-      final completedOutputs = Map<String, dynamic>.from(
-        metadata['completed_tool_outputs'] as Map? ?? const {},
-      );
-      final toolStartedAt = Map<String, dynamic>.from(
-        metadata['tool_started_at'] as Map? ?? const {},
-      );
-      final executingProgress = Map<String, dynamic>.from(
-        metadata['executing_tool_progress'] as Map? ?? const {},
-      );
-      final persistedToolIds = <String>{};
-      final persistedToolArguments = <String, Map<String, dynamic>>{};
-      final rows = tx.db.select(
-        '''
-        SELECT data FROM messages
-        WHERE session_id = ?
-          AND (history_status = 'active' OR history_status IS NULL)
-        ORDER BY id ASC
-        ''',
-        [sessionId],
-      );
-      for (final row in rows) {
-        final decoded = jsonDecode(row['data'] as String);
-        if (decoded is! Map) continue;
-        final message = Message.fromJson(Map<String, dynamic>.from(decoded));
-        for (final toolCall in message.toolCalls ?? const []) {
-          persistedToolArguments[toolCall.id] = toolCall.arguments;
-        }
-        if (message.role == MessageRole.tool && message.toolCallId != null) {
-          persistedToolIds.add(message.toolCallId!);
-        }
-      }
-
-      final committedIds = <String>[];
-      for (final entry in checkpointOutputs.entries) {
-        final toolCallId = entry.key;
-        final output = Map<String, dynamic>.from(entry.value);
-        if (!executing.contains(toolCallId) ||
-            completedResults.containsKey(toolCallId) ||
-            completedOutputs.containsKey(toolCallId) ||
-            persistedToolIds.contains(toolCallId) ||
-            output['session_id'] != sessionId ||
-            output['tool_call_id'] != toolCallId ||
-            output['run_id'] != runId ||
-            output['generation'] != generation ||
-            output['status'] == 'running') {
-          continue;
-        }
-        final historyMessage = historyMessages[toolCallId];
-        if (historyMessage == null ||
-            historyMessage.role != MessageRole.tool ||
-            historyMessage.toolCallId != toolCallId) {
-          continue;
-        }
-
-        // Startup recovery constructs the terminal record from the durable
-        // process snapshot. Recover the arguments from the persisted assistant
-        // call so the provider receives one faithful tool-use/result pair.
-        final originalArguments = persistedToolArguments[toolCallId];
-        if (originalArguments != null) {
-          output['arguments'] = originalArguments;
-        }
-
-        completedResults[toolCallId] = output['result']?.toString() ?? '';
-        completedOutputs[toolCallId] = output;
-        executing.remove(toolCallId);
-        toolStartedAt.remove(toolCallId);
-        executingProgress.remove(toolCallId);
-        MessageHistoryIdentity.persist(tx.db, sessionId, historyMessage);
-        SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
-        tx.db.execute(
-          'DELETE FROM suspended_checkpoints WHERE tool_call_id = ?',
-          [toolCallId],
-        );
-        committedIds.add(toolCallId);
-      }
-
-      if (committedIds.isEmpty) {
-        return const ToolTerminalCommitResult(
-          outcome: ToolTerminalCommitOutcome.noChange,
-        );
-      }
-
-      metadata['completed_tool_results'] = completedResults;
-      metadata['completed_tool_outputs'] = completedOutputs;
-      metadata['checkpoint_kind'] = 'after_tool_result';
-      final restartTerminalizedToolIds = <String>{
-        ...List<String>.from(
-          metadata['restart_terminalized_tool_ids'] as List? ?? const [],
-        ),
-        ...committedIds,
-      };
-      metadata['restart_terminalized_tool_ids'] = restartTerminalizedToolIds
-          .toList();
-      if (executing.isEmpty) {
-        metadata.remove('currently_executing_tools');
-        metadata.remove('tool_started_at');
-        metadata.remove('executing_tool_progress');
-      } else {
-        metadata['currently_executing_tools'] = executing.toList();
-        metadata['tool_started_at'] = toolStartedAt;
-        if (executingProgress.isEmpty) {
-          metadata.remove('executing_tool_progress');
-        } else {
-          metadata['executing_tool_progress'] = executingProgress;
-        }
-      }
-      _workItems.transitionWorkItemState(
-        workItemId: workItemId,
-        fromState: active.state,
-        toState: active.state,
-        continuationMetadata: metadata,
-        transaction: tx,
-      );
-      return ToolTerminalCommitResult(
-        outcome: ToolTerminalCommitOutcome.committed,
-        committedToolCallIds: committedIds,
-      );
-    });
-  }
+  /// Commits cancelled tool terminals on a caller-owned transaction, so the
+  /// atomic send-now promotion can compose them with its own writes.
+  ToolTerminalCommitResult commitToolTerminalsInTransaction(
+    AgentStateTransaction transaction, {
+    required String sessionId,
+    required String workItemId,
+    required String runId,
+    required int generation,
+    required Map<String, Map<String, dynamic>> checkpointOutputs,
+    required Map<String, Message> historyMessages,
+  }) => _toolTerminals.commitInTransaction(
+    transaction,
+    sessionId: sessionId,
+    workItemId: workItemId,
+    runId: runId,
+    generation: generation,
+    checkpointOutputs: checkpointOutputs,
+    historyMessages: historyMessages,
+  );
 
   void _persistAssistantResult(
     AgentStateTransaction transaction, {
@@ -1102,6 +999,18 @@ class SessionExecutionStateCoordinator {
   void publishCommittedChange(SessionExecutionSnapshotChange change) {
     _publish(change);
   }
+
+  /// Recomputes the session snapshot on a caller-owned transaction and returns
+  /// the change for deferred post-commit publication.
+  SessionExecutionSnapshotChange recomputeCommittedInTransaction(
+    String sessionId,
+    AgentStateTransaction transaction, {
+    bool preserveStopping = false,
+  }) => _recomputeInTransaction(
+    sessionId,
+    transaction,
+    preserveStopping: preserveStopping,
+  );
 
   SessionExecutionSnapshotChange _recomputeInTransaction(
     String sessionId,

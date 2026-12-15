@@ -279,6 +279,8 @@ class AgentCapabilities {
         'dictation_unavailable_reason': _advertisedDictationReason,
       if (dictationRelay != null) 'dictation_relay_v1': dictationRelay,
       'voice_origin_v1': voiceOrigin,
+      // Plan 566: build-static support for atomic pending-steer send-now.
+      'pending_steer_send_now_v1': true,
       'delivery_presence_v1': true,
       'stream_sequence_v1': streamSequenceCapability,
       'supports_attachments': true,

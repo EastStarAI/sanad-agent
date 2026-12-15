@@ -39,6 +39,7 @@ import 'runtime/deferred_tool_result.dart';
 import 'runtime/llm_route_snapshot.dart';
 import 'runtime/response_continuation_coordinator.dart';
 import 'runtime/steer_coordinator.dart' as steer_lib;
+import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
 import 'runtime/thinking_field_rejection.dart';
@@ -948,11 +949,19 @@ class AgentRunner
     _steerCoordinator.steer(text);
   }
 
-  void steerEvent(String text, {String? requestId, DateTime? receivedAt}) {
+  void steerEvent(
+    String text, {
+    String? requestId,
+    DateTime? receivedAt,
+    String? messageId,
+    String? turnId,
+  }) {
     _steerCoordinator.steerEvent(
       text,
       requestId: requestId,
       receivedAt: receivedAt,
+      messageId: messageId,
+      turnId: turnId,
     );
   }
 
@@ -961,6 +970,17 @@ class AgentRunner
 
   void removeBufferedPendingSteers(Iterable<String> requestIds) =>
       _steerCoordinator.removePendingSteers(requestIds);
+
+  bool reservePendingSteerForCallback(steer_lib.PendingSteer steer) =>
+      _reservePendingSteer(steer);
+
+  void commitPendingSteerDeliveryForCallback(
+    List<steer_lib.PendingSteerPlacement> placements,
+  ) => _commitPendingSteerDelivery(placements);
+
+  void releasePendingSteerAfterDeliveryFailureForCallback(
+    steer_lib.PendingSteer steer,
+  ) => _releasePendingSteerAfterDeliveryFailure(steer);
 
   bool _reservePendingSteer(steer_lib.PendingSteer steer) {
     final requestId = steer.requestId;
@@ -1018,6 +1038,7 @@ class AgentRunner
           requestId: requestId,
           runId: runId,
           generation: generation,
+          deliveryMode: 'user_row',
         );
     if (record != null) _onPendingSteerChanged?.call(record);
   }
@@ -1109,7 +1130,7 @@ class AgentRunner
     );
     final tools = registry.payloadTools.map((t) => t.schema).toList();
 
-    _steerCoordinator.drainPreApiSteer(_RunnerSteerCallbacks(this));
+    _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
     var effectiveHistory = await _prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
@@ -1381,10 +1402,10 @@ class AgentRunner
     if (_steerCoordinator.hasPendingSteers) {
       _settleProviderRequest();
       _steerCoordinator.markLastAssistantSupersededBySteer(
-        _RunnerSteerCallbacks(this),
+        RunnerSteerCallbacks(this),
       );
       _steerCoordinator.appendPendingSteersAsUserMessages(
-        _RunnerSteerCallbacks(this),
+        RunnerSteerCallbacks(this),
       );
       return await _getNextResponse(
         runtimeSystemPrompt: runtimeSystemPrompt,
@@ -1799,7 +1820,7 @@ class AgentRunner
   steer_lib.SteerCoordinator get steerCoordinator => _steerCoordinator;
 
   @override
-  steer_lib.SteerCallbacks get steerCallbacks => _RunnerSteerCallbacks(this);
+  steer_lib.SteerCallbacks get steerCallbacks => RunnerSteerCallbacks(this);
 
   @override
   FutureOr<void> Function(Message)? get onRootMessageCommitted =>
@@ -1919,107 +1940,11 @@ class _RunnerToolCallbacks
   void applyPendingSteerToToolResults(int numToolCalls) {
     _runner._steerCoordinator.applyPendingSteerToToolResults(
       numToolCalls,
-      _RunnerSteerCallbacks(_runner),
+      RunnerSteerCallbacks(_runner),
     );
   }
 
   @override
   RouteImageSupport currentImageSupport() =>
       _runner._turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
-}
-
-/// Bridges [SteerCoordinator] history access back to the runner so the
-/// coordinator never owns a history list.
-class _RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
-  final AgentRunner _runner;
-
-  _RunnerSteerCallbacks(this._runner);
-
-  @override
-  int get currentTurnStartIndex => _runner._currentTurnStartIndex;
-
-  @override
-  int get historyLength => _runner.history.length;
-
-  @override
-  MessageRole messageRoleAt(int index) => _runner.history[index].role;
-
-  @override
-  String? messageContentAt(int index) => _runner.history[index].content;
-
-  @override
-  Map<String, dynamic>? messageMetadataAt(int index) =>
-      _runner.history[index].metadata;
-
-  @override
-  void updateMessage(
-    int index, {
-    String? content,
-    Map<String, dynamic>? metadata,
-  }) {
-    final msg = _runner.history[index];
-    var updatedToolResult = msg.toolResult;
-    var clearToolResult = false;
-    if (content != null && updatedToolResult != null) {
-      final previousText = updatedToolResult.displayText;
-      if (content.startsWith(previousText)) {
-        final suffix = content.substring(previousText.length);
-        final blocks = updatedToolResult.blocks.toList();
-        final lastTextIndex = blocks.lastIndexWhere(
-          (block) => block is ToolTextBlock,
-        );
-        final previousBlock = blocks[lastTextIndex] as ToolTextBlock;
-        blocks[lastTextIndex] = ToolTextBlock(
-          text: '${previousBlock.text}$suffix',
-        );
-        updatedToolResult = ToolExecutionResult(
-          blocks: blocks,
-          isError: updatedToolResult.isError,
-          errorCode: updatedToolResult.errorCode,
-        );
-      } else {
-        clearToolResult = true;
-      }
-    }
-    _runner.history[index] = msg.copyWith(
-      content: content ?? msg.content,
-      toolResult: clearToolResult ? null : updatedToolResult,
-      clearToolResult: clearToolResult,
-      metadata: metadata ?? msg.metadata,
-    );
-  }
-
-  @override
-  void addUserMessage(Message message) {
-    _runner.history.add(message);
-  }
-
-  @override
-  void rollbackAddedUserMessages(int count) {
-    if (count <= 0 || count > _runner.history.length) return;
-    _runner.history.removeRange(
-      _runner.history.length - count,
-      _runner.history.length,
-    );
-  }
-
-  @override
-  int lastAssistantIndex() {
-    return _runner.history.lastIndexWhere(
-      (message) => message.role == MessageRole.assistant,
-    );
-  }
-
-  @override
-  void commitPendingSteerDelivery(
-    List<steer_lib.PendingSteerPlacement> placements,
-  ) => _runner._commitPendingSteerDelivery(placements);
-
-  @override
-  bool reservePendingSteer(steer_lib.PendingSteer steer) =>
-      _runner._reservePendingSteer(steer);
-
-  @override
-  void releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) =>
-      _runner._releasePendingSteerAfterDeliveryFailure(steer);
 }

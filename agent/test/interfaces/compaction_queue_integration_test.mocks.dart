@@ -827,15 +827,25 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  void steerEvent(String? text, {String? requestId, DateTime? receivedAt}) =>
-      super.noSuchMethod(
-        Invocation.method(
-          #steerEvent,
-          [text],
-          {#requestId: requestId, #receivedAt: receivedAt},
-        ),
-        returnValueForMissingStub: null,
-      );
+  void steerEvent(
+    String? text, {
+    String? requestId,
+    DateTime? receivedAt,
+    String? messageId,
+    String? turnId,
+  }) => super.noSuchMethod(
+    Invocation.method(
+      #steerEvent,
+      [text],
+      {
+        #requestId: requestId,
+        #receivedAt: receivedAt,
+        #messageId: messageId,
+        #turnId: turnId,
+      },
+    ),
+    returnValueForMissingStub: null,
+  );
 
   @override
   bool cancelBufferedPendingSteer(String? requestId) =>

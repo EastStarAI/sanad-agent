@@ -1,10 +1,14 @@
 import 'dart:convert';
 
+import 'package:uuid/uuid.dart';
+
 import '../../models/pending_steer_record.dart';
+import '../../models/pending_steer_send_now.dart';
 import '../../models/stop_recovery_outcome.dart';
 import '../agent_state_database.dart';
 
 class PendingInputRepository {
+  static const _uuid = Uuid();
   final AgentStateDatabase _state;
 
   PendingInputRepository(this._state);
@@ -16,15 +20,17 @@ class PendingInputRepository {
     required int generation,
     required String text,
     required DateTime receivedAt,
+    String? messageId,
     AgentStateTransaction? transaction,
   }) {
     PendingSteerRecord insert(AgentStateTransaction tx) {
+      final allocatedMessageId = messageId ?? _uuid.v4();
       tx.db.execute(
         '''
         INSERT INTO session_pending_steers (
           session_id, request_id, run_id, generation, text, received_at,
-          state, revision, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?)
+          state, revision, updated_at, message_id
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?)
         ON CONFLICT(session_id, request_id) DO NOTHING
         ''',
         [
@@ -35,6 +41,7 @@ class PendingInputRepository {
           text,
           receivedAt.toUtc().toIso8601String(),
           DateTime.now().toUtc().toIso8601String(),
+          allocatedMessageId,
         ],
       );
       return find(sessionId, requestId, transaction: tx)!;
@@ -54,6 +61,21 @@ class PendingInputRepository {
       '''SELECT * FROM session_pending_steers
          WHERE session_id = ? AND request_id = ? LIMIT 1''',
       [sessionId, requestId],
+    );
+    return rows.isEmpty ? null : PendingSteerRecord.fromRow(rows.first);
+  }
+
+  /// Finds the pending-steer row addressed by its canonical `message_id`.
+  PendingSteerRecord? findByMessageId(
+    String sessionId,
+    String messageId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _state.db).select(
+      '''SELECT * FROM session_pending_steers
+         WHERE session_id = ? AND message_id = ?
+         ORDER BY received_at ASC, request_id ASC LIMIT 1''',
+      [sessionId, messageId],
     );
     return rows.isEmpty ? null : PendingSteerRecord.fromRow(rows.first);
   }
@@ -163,6 +185,7 @@ class PendingInputRepository {
     String? anchorMessageId,
     String? anchorToolCallId,
     int? historyRevision,
+    String? deliveryMode,
     AgentStateTransaction? transaction,
   }) {
     PendingSteerRecord? commit(AgentStateTransaction tx) {
@@ -178,7 +201,8 @@ class PendingInputRepository {
         '''UPDATE session_pending_steers
            SET state = 'delivered', revision = revision + 1, updated_at = ?,
                message_id = ?, turn_id = ?, anchor_message_id = ?,
-               anchor_tool_call_id = ?, history_revision = ?
+               anchor_tool_call_id = ?, history_revision = ?,
+               delivery_mode = COALESCE(?, delivery_mode)
            WHERE session_id = ? AND request_id = ?''',
         [
           now,
@@ -187,6 +211,7 @@ class PendingInputRepository {
           anchorMessageId,
           anchorToolCallId,
           historyRevision,
+          deliveryMode,
           sessionId,
           requestId,
         ],
@@ -197,6 +222,134 @@ class PendingInputRepository {
     return transaction == null
         ? _state.transaction(commit)
         : commit(transaction);
+  }
+
+  /// CAS-promotes one pending row into its durable delivered user-row state.
+  ///
+  /// Returns `null` when the row is no longer `pending` (the caller must roll
+  /// back so a concurrent promotion/cancel cannot be overwritten).
+  PendingSteerRecord? markPromoted({
+    required String sessionId,
+    required String requestId,
+    required String commandRequestId,
+    required String messageId,
+    required String turnId,
+    required int historyRevision,
+    AgentStateTransaction? transaction,
+  }) {
+    PendingSteerRecord? promote(AgentStateTransaction tx) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      tx.db.execute(
+        '''UPDATE session_pending_steers
+           SET state = 'delivered', revision = revision + 1, updated_at = ?,
+               message_id = ?, turn_id = ?, history_revision = ?,
+               delivery_mode = 'user_row', send_now_request_id = ?
+           WHERE session_id = ? AND request_id = ? AND state = 'pending' ''',
+        [
+          now,
+          messageId,
+          turnId,
+          historyRevision,
+          commandRequestId,
+          sessionId,
+          requestId,
+        ],
+      );
+      if (tx.db.updatedRows != 1) return null;
+      return find(sessionId, requestId, transaction: tx);
+    }
+
+    return transaction == null
+        ? _state.transaction(promote)
+        : promote(transaction);
+  }
+
+  PendingSteerSendNowReceipt? findSendNowReceipt(
+    String sessionId,
+    String requestId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _state.db).select(
+      '''SELECT * FROM session_pending_steer_send_now_receipts
+         WHERE session_id = ? AND request_id = ? LIMIT 1''',
+      [sessionId, requestId],
+    );
+    if (rows.isEmpty) return null;
+    return _receiptFromRow(rows.first);
+  }
+
+  PendingSteerSendNowReceipt saveSendNowReceipt({
+    required String sessionId,
+    required String requestId,
+    required String targetMessageId,
+    required String outcome,
+    String? interruptedTurnId,
+    List<String> stoppedToolCallIds = const [],
+    List<PromotedSteerEntry> promoted = const [],
+    String? errorCode,
+    String? errorMessage,
+    AgentStateTransaction? transaction,
+    DateTime? now,
+  }) {
+    PendingSteerSendNowReceipt save(AgentStateTransaction tx) {
+      final timestamp = (now ?? DateTime.now()).toUtc().toIso8601String();
+      tx.db.execute(
+        '''
+        INSERT INTO session_pending_steer_send_now_receipts (
+          session_id, request_id, target_message_id, outcome,
+          interrupted_turn_id, stopped_tool_call_ids, promoted_json,
+          error_code, error_message, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          sessionId,
+          requestId,
+          targetMessageId,
+          outcome,
+          interruptedTurnId,
+          jsonEncode(stoppedToolCallIds),
+          jsonEncode(promoted.map((entry) => entry.toJson()).toList()),
+          errorCode,
+          errorMessage,
+          timestamp,
+          timestamp,
+        ],
+      );
+      return findSendNowReceipt(sessionId, requestId, transaction: tx)!;
+    }
+
+    return transaction == null
+        ? _state.transaction(save)
+        : save(transaction);
+  }
+
+  PendingSteerSendNowReceipt _receiptFromRow(Map<String, Object?> row) {
+    final stoppedRaw = jsonDecode(row['stopped_tool_call_ids'] as String);
+    final promotedRaw = jsonDecode(row['promoted_json'] as String);
+    return PendingSteerSendNowReceipt(
+      sessionId: row['session_id'] as String,
+      requestId: row['request_id'] as String,
+      targetMessageId: row['target_message_id'] as String,
+      outcome: row['outcome'] as String,
+      interruptedTurnId: row['interrupted_turn_id'] as String?,
+      stoppedToolCallIds: stoppedRaw is List
+          ? stoppedRaw.map((entry) => entry.toString()).toList(growable: false)
+          : const [],
+      promoted: promotedRaw is List
+          ? promotedRaw
+                .whereType<Map>()
+                .map(
+                  (entry) => PromotedSteerEntry.fromJson(
+                    Map<String, dynamic>.from(entry),
+                  ),
+                )
+                .toList(growable: false)
+          : const [],
+      errorCode: row['error_code'] as String?,
+      errorMessage: row['error_message'] as String?,
+      createdAt: DateTime.parse(row['created_at'] as String).toUtc(),
+      updatedAt: DateTime.parse(row['updated_at'] as String).toUtc(),
+    );
   }
 
   PendingSteerRecord? releaseDeliveryAfterFailure({

@@ -1,0 +1,552 @@
+import 'package:sqlite3/sqlite3.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../../capabilities/permissions/command_authority.dart';
+import '../../../core/models/message.dart';
+import '../../models/pending_steer_record.dart';
+import '../../models/pending_steer_send_now.dart';
+import '../../models/session_execution_snapshot.dart';
+import '../agent_state_database.dart';
+import '../message_history_identity.dart';
+import '../session_history_revision_repository.dart';
+import 'pending_input_repository.dart';
+import 'session_execution_state_coordinator.dart';
+import 'session_work_item_repository.dart';
+
+/// Read-only result of the pre-interruption evaluation.
+///
+/// When [terminalResult] is non-null the request must be answered with that
+/// result only and must not interrupt, mutate, or publish anything else.
+class SendNowPrecheck {
+  final PendingSteerSendNowResult? terminalResult;
+  final PendingSteerRecord? target;
+
+  const SendNowPrecheck({this.terminalResult, this.target});
+
+  bool get canProceed => terminalResult == null;
+}
+
+/// One promoted turn ready for in-memory queue dispatch.
+class PromotedSteerTurn {
+  final PromotedSteerEntry entry;
+  final String workItemId;
+  final String requestId;
+  final String text;
+  final DateTime receivedAt;
+  final Message rootMessage;
+  final String? providerInstanceId;
+  final String? modelId;
+  final String? thinkingMode;
+  final String? workspaceId;
+  final Map<String, dynamic> eventMetadata;
+
+  const PromotedSteerTurn({
+    required this.entry,
+    required this.workItemId,
+    required this.requestId,
+    required this.text,
+    required this.receivedAt,
+    required this.rootMessage,
+    required this.providerInstanceId,
+    required this.modelId,
+    required this.thinkingMode,
+    required this.workspaceId,
+    required this.eventMetadata,
+  });
+}
+
+/// Result of one send-now promotion attempt.
+class SendNowPromotionCommit {
+  final PendingSteerSendNowResult result;
+  final bool exactReceiptRetry;
+  final List<String> committedToolCallIds;
+  final List<PendingSteerRecord> promotedRecords;
+  final List<PromotedSteerTurn> promotedTurns;
+  final SessionExecutionSnapshotChange? executionChange;
+
+  const SendNowPromotionCommit({
+    required this.result,
+    this.exactReceiptRetry = false,
+    this.committedToolCallIds = const [],
+    this.promotedRecords = const [],
+    this.promotedTurns = const [],
+    this.executionChange,
+  });
+
+  bool get promoted => result.outcome == PendingSteerSendNowOutcome.promoted;
+}
+
+class _PromotionConflict implements Exception {
+  const _PromotionConflict();
+}
+
+/// Transaction-aware owner of the Plan 566 atomic pending-steer promotion.
+///
+/// One SQLite transaction composes the checked cancelled tool terminals,
+/// active-work-item cancellation, FIFO queue-head promotion of every pending
+/// steer into separate root user rows, the execution snapshot recomputation,
+/// and the durable `(session_id, request_id)` receipt. Any failure rolls the
+/// whole transaction back, leaving every pending row retryable.
+class PendingSteerSendNowCoordinator {
+  static const _uuid = Uuid();
+  final AgentStateDatabase _state;
+  final PendingInputRepository _pendingInputs;
+  final SessionWorkItemRepository _workItems;
+  final SessionExecutionStateCoordinator _executionState;
+
+  PendingSteerSendNowCoordinator({
+    required AgentStateDatabase state,
+    required PendingInputRepository pendingInputs,
+    required SessionWorkItemRepository workItems,
+    required SessionExecutionStateCoordinator executionState,
+  }) : _state = state,
+       _pendingInputs = pendingInputs,
+       _workItems = workItems,
+       _executionState = executionState;
+
+  /// Evaluates receipt idempotency, session existence, and target state
+  /// without mutating anything.
+  SendNowPrecheck precheck({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) {
+    final receipt = _pendingInputs.findSendNowReceipt(sessionId, requestId);
+    if (receipt != null) {
+      if (receipt.targetMessageId != messageId) {
+        return SendNowPrecheck(
+          terminalResult: _errorResult(
+            sessionId: sessionId,
+            requestId: requestId,
+            messageId: messageId,
+            outcome: PendingSteerSendNowOutcome.error,
+            code: PendingSteerSendNowErrorCodes.requestConflict,
+            message:
+                'This request_id was already used for a different pending '
+                'steer target.',
+          ),
+        );
+      }
+      return SendNowPrecheck(terminalResult: receipt.toResult());
+    }
+    if (!_sessionExists(sessionId)) {
+      return SendNowPrecheck(
+        terminalResult: _errorResult(
+          sessionId: sessionId,
+          requestId: requestId,
+          messageId: messageId,
+          outcome: PendingSteerSendNowOutcome.error,
+          code: PendingSteerSendNowErrorCodes.sessionNotFound,
+          message: 'Session was not found.',
+        ),
+      );
+    }
+    final target = _pendingInputs.findByMessageId(sessionId, messageId);
+    if (target == null) {
+      return SendNowPrecheck(
+        terminalResult: _errorResult(
+          sessionId: sessionId,
+          requestId: requestId,
+          messageId: messageId,
+          outcome: PendingSteerSendNowOutcome.notFound,
+          code: PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+          message: 'The pending steer target was not found in this session.',
+        ),
+      );
+    }
+    final terminal = _terminalResultForState(
+      target,
+      sessionId: sessionId,
+      requestId: requestId,
+      messageId: messageId,
+    );
+    if (terminal != null) {
+      return SendNowPrecheck(terminalResult: terminal);
+    }
+    return SendNowPrecheck(target: target);
+  }
+
+  bool _sessionExists(String sessionId) {
+    final rows = _state.db.select(
+      'SELECT session_id FROM sessions WHERE session_id = ? LIMIT 1',
+      [sessionId],
+    );
+    return rows.isNotEmpty;
+  }
+
+  PendingSteerSendNowResult? _terminalResultForState(
+    PendingSteerRecord target, {
+    required String sessionId,
+    required String requestId,
+    required String messageId,
+  }) {
+    switch (target.state) {
+      case PendingSteerState.pending:
+        return null;
+      case PendingSteerState.delivering:
+      case PendingSteerState.delivered:
+        return PendingSteerSendNowResult(
+          requestId: requestId,
+          sessionId: sessionId,
+          targetMessageId: messageId,
+          outcome: PendingSteerSendNowOutcome.alreadyDelivered,
+        );
+      case PendingSteerState.cancelled:
+      case PendingSteerState.recovered:
+        return PendingSteerSendNowResult(
+          requestId: requestId,
+          sessionId: sessionId,
+          targetMessageId: messageId,
+          outcome: PendingSteerSendNowOutcome.alreadyCancelled,
+        );
+    }
+  }
+
+  /// Runs the atomic promotion transaction.
+  ///
+  /// [activeWorkItemIds] are the active (never queued) durable work items to
+  /// cancel. [checkpointOutputs]/[toolHistoryMessages] are the prepared
+  /// cancelled tool terminals for [toolWorkItemId]/[toolRunId]/
+  /// [toolGeneration].
+  SendNowPromotionCommit promote({
+    required String sessionId,
+    required String messageId,
+    required String commandRequestId,
+    required List<String> activeWorkItemIds,
+    String? interruptedTurnId,
+    String? toolWorkItemId,
+    String? toolRunId,
+    int? toolGeneration,
+    Map<String, Map<String, dynamic>> checkpointOutputs = const {},
+    Map<String, Message> toolHistoryMessages = const {},
+  }) {
+    try {
+      return _state.transaction(
+        (tx) => _promoteInTransaction(
+          tx,
+          sessionId: sessionId,
+          messageId: messageId,
+          commandRequestId: commandRequestId,
+          activeWorkItemIds: activeWorkItemIds,
+          interruptedTurnId: interruptedTurnId,
+          toolWorkItemId: toolWorkItemId,
+          toolRunId: toolRunId,
+          toolGeneration: toolGeneration,
+          checkpointOutputs: checkpointOutputs,
+          toolHistoryMessages: toolHistoryMessages,
+        ),
+      );
+    } on SqliteException catch (_) {
+      return _storageUnavailable(
+        sessionId: sessionId,
+        requestId: commandRequestId,
+        messageId: messageId,
+      );
+    } on _PromotionConflict catch (_) {
+      return _storageUnavailable(
+        sessionId: sessionId,
+        requestId: commandRequestId,
+        messageId: messageId,
+      );
+    }
+  }
+
+  SendNowPromotionCommit _storageUnavailable({
+    required String sessionId,
+    required String requestId,
+    required String messageId,
+  }) {
+    return SendNowPromotionCommit(
+      result: _errorResult(
+        sessionId: sessionId,
+        requestId: requestId,
+        messageId: messageId,
+        outcome: PendingSteerSendNowOutcome.error,
+        code: PendingSteerSendNowErrorCodes.storageUnavailable,
+        message:
+            'The pending steer promotion could not be committed. Retry with '
+            'the same request_id.',
+      ),
+    );
+  }
+
+  SendNowPromotionCommit _promoteInTransaction(
+    AgentStateTransaction tx, {
+    required String sessionId,
+    required String messageId,
+    required String commandRequestId,
+    required List<String> activeWorkItemIds,
+    required String? interruptedTurnId,
+    required String? toolWorkItemId,
+    required String? toolRunId,
+    required int? toolGeneration,
+    required Map<String, Map<String, dynamic>> checkpointOutputs,
+    required Map<String, Message> toolHistoryMessages,
+  }) {
+    final receipt = _pendingInputs.findSendNowReceipt(
+      sessionId,
+      commandRequestId,
+      transaction: tx,
+    );
+    if (receipt != null) {
+      if (receipt.targetMessageId != messageId) {
+        return SendNowPromotionCommit(
+          result: _errorResult(
+            sessionId: sessionId,
+            requestId: commandRequestId,
+            messageId: messageId,
+            outcome: PendingSteerSendNowOutcome.error,
+            code: PendingSteerSendNowErrorCodes.requestConflict,
+            message:
+                'This request_id was already used for a different pending '
+                'steer target.',
+          ),
+        );
+      }
+      return SendNowPromotionCommit(
+        result: receipt.toResult(),
+        exactReceiptRetry: true,
+      );
+    }
+
+    final sessionRows = tx.db.select(
+      '''SELECT session_id, provider_id, model, thinking_mode, workspace_id
+         FROM sessions WHERE session_id = ? LIMIT 1''',
+      [sessionId],
+    );
+    if (sessionRows.isEmpty) {
+      return SendNowPromotionCommit(
+        result: _errorResult(
+          sessionId: sessionId,
+          requestId: commandRequestId,
+          messageId: messageId,
+          outcome: PendingSteerSendNowOutcome.error,
+          code: PendingSteerSendNowErrorCodes.sessionNotFound,
+          message: 'Session was not found.',
+        ),
+      );
+    }
+    final sessionRow = sessionRows.first;
+
+    final target = _pendingInputs.findByMessageId(
+      sessionId,
+      messageId,
+      transaction: tx,
+    );
+    if (target == null) {
+      return SendNowPromotionCommit(
+        result: _errorResult(
+          sessionId: sessionId,
+          requestId: commandRequestId,
+          messageId: messageId,
+          outcome: PendingSteerSendNowOutcome.notFound,
+          code: PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+          message: 'The pending steer target was not found in this session.',
+        ),
+      );
+    }
+    final terminal = _terminalResultForState(
+      target,
+      sessionId: sessionId,
+      messageId: messageId,
+      requestId: commandRequestId,
+    );
+    if (terminal != null) {
+      return SendNowPromotionCommit(result: terminal);
+    }
+
+    var committedToolCallIds = const <String>[];
+    if (toolWorkItemId != null &&
+        toolRunId != null &&
+        toolGeneration != null &&
+        checkpointOutputs.isNotEmpty) {
+      final commit = _executionState.commitToolTerminalsInTransaction(
+        tx,
+        sessionId: sessionId,
+        workItemId: toolWorkItemId,
+        runId: toolRunId,
+        generation: toolGeneration,
+        checkpointOutputs: checkpointOutputs,
+        historyMessages: toolHistoryMessages,
+      );
+      committedToolCallIds = commit.committedToolCallIds;
+    }
+
+    _workItems.cancelActiveWorkItems(
+      sessionId,
+      activeWorkItemIds,
+      transaction: tx,
+    );
+
+    final pending = _pendingInputs
+        .findForSession(sessionId, transaction: tx)
+        .where((record) => record.state == PendingSteerState.pending)
+        .toList(growable: false);
+    if (pending.isEmpty) {
+      throw const _PromotionConflict();
+    }
+
+    _workItems.shiftQueuedWorkItemSequences(
+      sessionId,
+      pending.length,
+      transaction: tx,
+    );
+
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
+    final revisions = SessionHistoryRevisionRepository(_state);
+    final entries = <PromotedSteerEntry>[];
+    final promotedRecords = <PendingSteerRecord>[];
+    final promotedTurns = <PromotedSteerTurn>[];
+    final providerInstanceId = sessionRow['provider_id'] as String?;
+    final modelId = sessionRow['model']?.toString();
+    final thinkingMode = sessionRow['thinking_mode']?.toString();
+    final workspaceId = sessionRow['workspace_id'] as String?;
+
+    for (var index = 0; index < pending.length; index++) {
+      final row = pending[index];
+      final promotedMessageId = row.messageId ?? _uuid.v4();
+      final turnId = _uuid.v4();
+      final receivedAtIso = row.receivedAt.toUtc().toIso8601String();
+      final root = Message(
+        role: MessageRole.user,
+        content: row.text,
+        metadata: {
+          'request_id': row.requestId,
+          'received_at': receivedAtIso,
+          'message_id': promotedMessageId,
+          'turn_id': turnId,
+          'input_kind': MessageHistoryIdentity.rootTurn,
+          'history_status': MessageHistoryIdentity.active,
+        },
+      );
+      final persistedRoot = MessageHistoryIdentity.persist(
+        tx.db,
+        sessionId,
+        root,
+      );
+      SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
+      tx.db.execute(
+        '''UPDATE sessions
+           SET last_user_message_at = ?, updated_at = ?
+           WHERE session_id = ?''',
+        [receivedAtIso, nowIso, sessionId],
+      );
+      final historyRevision =
+          revisions.readInTransaction(tx, sessionId)?.value;
+      if (historyRevision == null) {
+        throw const _PromotionConflict();
+      }
+      final record = _pendingInputs.markPromoted(
+        sessionId: sessionId,
+        requestId: row.requestId,
+        commandRequestId: commandRequestId,
+        messageId: promotedMessageId,
+        turnId: turnId,
+        historyRevision: historyRevision,
+        transaction: tx,
+      );
+      if (record == null) {
+        throw const _PromotionConflict();
+      }
+
+      final eventMetadata = <String, dynamic>{
+        'root_precommitted': true,
+        CommandAuthority.payloadKey: CommandAuthority.current.value,
+        'command': 'think',
+        'payload': {
+          'request_id': row.requestId,
+          'session_id': sessionId,
+          'message': row.text,
+          'received_at': receivedAtIso,
+          'input_kind': MessageHistoryIdentity.rootTurn,
+          'message_id': promotedMessageId,
+          'turn_id': turnId,
+        },
+      };
+      final workItem = _workItems.upsertPromotedQueuedWorkItem(
+        workItemId:
+            'work_${DateTime.now().microsecondsSinceEpoch}_${_uuid.v4()}',
+        sessionId: sessionId,
+        requestId: row.requestId,
+        sequence: index,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        workspaceId: workspaceId,
+        payload: {
+          'message': row.text,
+          'eventMetadata': eventMetadata,
+          'thinkingMode': thinkingMode,
+        },
+        transaction: tx,
+      );
+
+      final entry = PromotedSteerEntry(
+        messageId: promotedMessageId,
+        turnId: turnId,
+        requestId: row.requestId,
+      );
+      entries.add(entry);
+      promotedRecords.add(record);
+      promotedTurns.add(
+        PromotedSteerTurn(
+          entry: entry,
+          workItemId: workItem.workItemId,
+          requestId: row.requestId,
+          text: row.text,
+          receivedAt: row.receivedAt,
+          rootMessage: persistedRoot,
+          providerInstanceId: providerInstanceId,
+          modelId: modelId,
+          thinkingMode: thinkingMode,
+          workspaceId: workspaceId,
+          eventMetadata: eventMetadata,
+        ),
+      );
+    }
+
+    final executionChange = _executionState.recomputeCommittedInTransaction(
+      sessionId,
+      tx,
+      preserveStopping: false,
+    );
+    final savedReceipt = _pendingInputs.saveSendNowReceipt(
+      sessionId: sessionId,
+      requestId: commandRequestId,
+      targetMessageId: messageId,
+      outcome: PendingSteerSendNowOutcome.promoted.wireName,
+      interruptedTurnId: interruptedTurnId,
+      stoppedToolCallIds: committedToolCallIds,
+      promoted: entries,
+      transaction: tx,
+      now: now,
+    );
+
+    return SendNowPromotionCommit(
+      result: savedReceipt.toResult(),
+      committedToolCallIds: committedToolCallIds,
+      promotedRecords: promotedRecords,
+      promotedTurns: promotedTurns,
+      executionChange: executionChange,
+    );
+  }
+
+  PendingSteerSendNowResult _errorResult({
+    required String sessionId,
+    required String requestId,
+    required String messageId,
+    required PendingSteerSendNowOutcome outcome,
+    required String code,
+    required String message,
+  }) {
+    return PendingSteerSendNowResult(
+      requestId: requestId,
+      sessionId: sessionId,
+      targetMessageId: messageId,
+      outcome: outcome,
+      errorCode: code,
+      errorMessage: message,
+    );
+  }
+}
+

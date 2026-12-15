@@ -176,6 +176,13 @@ class SessionQueueCoordinator {
     }
   }
 
+  /// Inserts already-committed promoted turns ahead of older queued runs.
+  void prependQueuedRuns(String sessionId, List<QueuedRun> runs) {
+    if (runs.isEmpty) return;
+    final existing = _pendingEvents[sessionId];
+    _pendingEvents[sessionId] = [...runs, ...?existing];
+  }
+
   SessionWorkItem? _insertDurableWorkItem(
     GatewayEvent event,
     AgentTurnRequest request,

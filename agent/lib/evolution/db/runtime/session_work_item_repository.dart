@@ -529,6 +529,130 @@ class SessionWorkItemRepository {
     transaction == null ? _state.transaction(cancel) : cancel(transaction);
   }
 
+  /// Cancels only active (non-queued, non-terminal) work items.
+  ///
+  /// Plan 566 atomic send-now interrupts the active turn while preserving
+  /// every FIFO queued item, so it uses this narrow transition instead of the
+  /// queued-inclusive `cancelWorkItems`.
+  void cancelActiveWorkItems(
+    String sessionId,
+    Iterable<String> workItemIds, {
+    AgentStateTransaction? transaction,
+  }) {
+    final ids = workItemIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return;
+    void cancel(AgentStateTransaction tx) {
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      tx.db.execute(
+        '''
+        UPDATE session_work_items
+        SET state = 'cancelled', updated_at = ?
+        WHERE session_id = ?
+          AND work_item_id IN ($placeholders)
+          AND state IN ('running', 'waiting', 'blocked', 'resuming')
+        ''',
+        [DateTime.now().toUtc().toIso8601String(), sessionId, ...ids],
+      );
+    }
+
+    transaction == null ? _state.transaction(cancel) : cancel(transaction);
+  }
+
+  /// Shifts every queued work item's FIFO sequence by [delta], freeing the
+  /// head range for promoted pending-steer rows.
+  void shiftQueuedWorkItemSequences(
+    String sessionId,
+    int delta, {
+    AgentStateTransaction? transaction,
+  }) {
+    if (delta == 0) return;
+    void shift(AgentStateTransaction tx) {
+      tx.db.execute(
+        '''
+        UPDATE session_work_items
+        SET sequence = sequence + ?, updated_at = ?
+        WHERE session_id = ? AND state = 'queued'
+        ''',
+        [delta, DateTime.now().toUtc().toIso8601String(), sessionId],
+      );
+    }
+
+    transaction == null ? _state.transaction(shift) : shift(transaction);
+  }
+
+  /// Inserts or revives a queued work item for an explicit `(session_id,
+  /// request_id)` at [sequence].
+  ///
+  /// Queue-to-steer promotion leaves a cancelled row with the same request id;
+  /// promoting that pending steer revives the row instead of colliding with
+  /// `UNIQUE(session_id, request_id)`. A fresh work item is inserted when no
+  /// row exists yet. Returns the durable row (its work item id is the
+  /// authoritative one for in-memory queue ownership).
+  SessionWorkItem upsertPromotedQueuedWorkItem({
+    required String workItemId,
+    required String sessionId,
+    required String requestId,
+    required int sequence,
+    String? providerInstanceId,
+    String? modelId,
+    String? workspaceId,
+    required Map<String, dynamic> payload,
+    AgentStateTransaction? transaction,
+  }) {
+    SessionWorkItem upsert(AgentStateTransaction tx) {
+      final now = DateTime.now();
+      final existingRows = tx.db.select(
+        '''SELECT * FROM session_work_items
+           WHERE session_id = ? AND request_id = ? LIMIT 1''',
+        [sessionId, requestId],
+      );
+      if (existingRows.isNotEmpty) {
+        final existingId = existingRows.first['work_item_id'] as String;
+        tx.db.execute(
+          '''
+          UPDATE session_work_items
+          SET state = 'queued', sequence = ?, provider_instance_id = ?,
+              model_id = ?, workspace_id = ?, payload_json = ?, attempt = 0,
+              continuation_metadata = '{}', updated_at = ?
+          WHERE work_item_id = ?
+          ''',
+          [
+            sequence,
+            providerInstanceId,
+            modelId,
+            workspaceId,
+            jsonEncode(payload),
+            now.toUtc().toIso8601String(),
+            existingId,
+          ],
+        );
+        final rows = tx.db.select(
+          'SELECT * FROM session_work_items WHERE work_item_id = ?',
+          [existingId],
+        );
+        return SessionWorkItem.fromRow(rows.first);
+      }
+      final item = SessionWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        requestId: requestId,
+        sequence: sequence,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        workspaceId: workspaceId,
+        payload: payload,
+        attempt: 0,
+        state: SessionWorkState.queued,
+        createdAt: now,
+        updatedAt: now,
+      );
+      insertWorkItem(item, transaction: tx);
+      return item;
+    }
+
+    return transaction == null ? _state.transaction(upsert) : upsert(transaction);
+  }
+
   bool cancelQueuedWorkItem(
     String sessionId,
     String requestId, {

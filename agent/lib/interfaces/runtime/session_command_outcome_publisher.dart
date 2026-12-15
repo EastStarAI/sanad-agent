@@ -1,5 +1,7 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 /// Shapes the canonical events a session command answers with and hands them to
@@ -101,6 +103,103 @@ class SessionCommandOutcomePublisher {
         ),
         isComplete: true,
         runId: event.runId,
+      ),
+    );
+  }
+
+  /// Emits one cancelled tool terminal for the live surface, matching the
+  /// shape the stop path has always published.
+  void toolTerminalCancelled({
+    required String sessionId,
+    required ToolTerminalRecord record,
+    String? turnId,
+    String? modelStepId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: Message(
+          role: MessageRole.tool,
+          content: record.message,
+          metadata: record.toHistoryMetadata(modelStepId: modelStepId),
+        ),
+        isComplete: true,
+        runId: record.runId,
+        turnId: turnId,
+        modelStepId: modelStepId,
+        toolCallId: record.toolCallId,
+        toolName: record.toolName,
+        isToolResult: true,
+        isToolError: record.isError,
+        isToolCancelled: record.isTerminalCancelled,
+      ),
+    );
+  }
+
+  /// Emits the reused `stopped` acknowledgement.
+  void stopped({
+    required String sessionId,
+    String? runId,
+    String? turnId,
+    String? modelStepId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Execution stopped.',
+          metadata: {
+            'canonical_event_type': 'stopped',
+            'canonical_payload': {
+              'session_id': sessionId,
+              'run_id': ?runId,
+              'turn_id': ?turnId,
+              'model_step_id': ?modelStepId,
+            },
+          },
+        ),
+        isComplete: true,
+        runId: runId,
+        turnId: turnId,
+        modelStepId: modelStepId,
+      ),
+    );
+  }
+
+  /// Emits one canonical user-message row for a promoted root user message.
+  void promotedUserMessage({
+    required String sessionId,
+    required Message message,
+    required String turnId,
+    String? runId,
+    String? requestId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: message,
+        isComplete: true,
+        runId: runId,
+        turnId: turnId,
+        requestId: requestId,
+      ),
+    );
+  }
+
+  /// Emits the authoritative `session.pending_steer_send_now_result` event.
+  void pendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _emit(
+      GatewayResponse(
+        sessionId: result.sessionId,
+        message: Message(
+          role: MessageRole.system,
+          metadata: {
+            'canonical_event_type': 'session.pending_steer_send_now_result',
+            'canonical_payload': result.toPayload(),
+          },
+        ),
+        isComplete: true,
       ),
     );
   }

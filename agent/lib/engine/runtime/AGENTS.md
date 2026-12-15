@@ -58,9 +58,10 @@ This contract applies to `agent/lib/engine/runtime/`.
 ## Steering
 - `SteerCoordinator` reserves and tracks steer text by raw request id and receipt order.
 - Only durably reserved steer enters history.
-- Tool-batch steer is inserted after the complete batch and before the next model invocation.
-- Late terminal-response steer supersedes pre-steer terminal content and continues within the same active run.
-- Failed persistence rolls back volatile mutation and releases reservation without losing text.
+- Tool-batch steer is appended as separate `role: user` row(s) after the complete tool batch and before the next model invocation; tool-result content is never mutated or injected with steer markers/text.
+- Late terminal-response steer appends separate user row(s) without `steer: true`, supersedes pre-steer terminal content, and continues within the same active run.
+- Legacy embedded tool-result markers and `steer_messages` metadata remain read-only compatible; new writes carry `message_id`/`turn_id` in separate user rows.
+- Failed persistence rolls back volatile mutation and appended rows, then releases reservation without losing text.
 - Never log pending steer text or internal model-only steer markers.
 
 ## Usage and Model Steps

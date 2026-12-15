@@ -118,7 +118,8 @@ void main() {
         'request-atomic',
       )!;
       expect(record.state, PendingSteerState.delivering);
-      expect(record.messageId, isNull);
+      expect(record.messageId, isNotNull);
+      expect(record.messageId, isNotEmpty);
       expect(record.historyRevision, isNull);
     },
   );

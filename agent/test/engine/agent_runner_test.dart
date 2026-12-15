@@ -2567,23 +2567,28 @@ void main() {
           'Change direction',
           requestId: 'steer-tool-1',
           receivedAt: DateTime.parse('2026-07-02T10:00:00Z'),
+          messageId: 'steer-message-tool-1',
+          turnId: 'steer-turn-tool-1',
         );
         delayedTool.release.complete();
         await responseFuture;
 
         expect(adapter.histories, hasLength(2));
-        final deliveredToolMessage = adapter.histories.last.lastWhere(
+        final secondCallHistory = adapter.histories.last;
+        final deliveredToolMessage = secondCallHistory.lastWhere(
           (message) => message.role == MessageRole.tool,
         );
-        expect(deliveredToolMessage.content, contains(steerMarkerOpen));
-        expect(deliveredToolMessage.content, contains('Change direction'));
-        final steerMessages =
-            deliveredToolMessage.metadata?['steer_messages'] as List;
-        expect(steerMessages.single['request_id'], 'steer-tool-1');
-        expect(
-          deliveredToolMessage.metadata?['steer_original_content'],
-          'delayed tool result',
-        );
+        expect(deliveredToolMessage.content, 'delayed tool result');
+        expect(deliveredToolMessage.content, isNot(contains(steerMarkerOpen)));
+        expect(deliveredToolMessage.metadata?['steer_messages'], isNull);
+        expect(deliveredToolMessage.metadata?['steer_original_content'], isNull);
+        final steerRow = secondCallHistory.last;
+        expect(steerRow.role, MessageRole.user);
+        expect(steerRow.content, 'Change direction');
+        expect(steerRow.metadata?['request_id'], 'steer-tool-1');
+        expect(steerRow.metadata?['message_id'], 'steer-message-tool-1');
+        expect(steerRow.metadata?['turn_id'], 'steer-turn-tool-1');
+        expect(steerRow.metadata?['steer'], isNull);
       },
     );
 
@@ -2605,6 +2610,8 @@ void main() {
           'Revise the answer',
           requestId: 'steer-late-1',
           receivedAt: DateTime.parse('2026-07-02T10:05:00Z'),
+          messageId: 'steer-message-late-1',
+          turnId: 'steer-turn-late-1',
         );
         adapter.releaseFirstResponse.complete();
         final chunks = await chunksFuture;
@@ -2617,10 +2624,14 @@ void main() {
             secondCallHistory[secondCallHistory.length - 2];
         expect(supersededAssistant.role, MessageRole.assistant);
         expect(supersededAssistant.metadata?['superseded_by_steer'], isTrue);
-        expect(secondCallHistory.last.role, MessageRole.user);
-        expect(secondCallHistory.last.content, 'Revise the answer');
-        expect(secondCallHistory.last.metadata?['steer'], isTrue);
-        expect(secondCallHistory.last.metadata?['request_id'], 'steer-late-1');
+        final steerRow = secondCallHistory.last;
+        expect(steerRow.role, MessageRole.user);
+        expect(steerRow.content, 'Revise the answer');
+        expect(steerRow.metadata?['steer'], isNull);
+        expect(steerRow.metadata?['request_id'], 'steer-late-1');
+        expect(steerRow.metadata?['message_id'], 'steer-message-late-1');
+        expect(steerRow.metadata?['turn_id'], 'steer-turn-late-1');
+        expect(supersededAssistant.metadata?['steer_messages'], isNull);
       },
     );
 

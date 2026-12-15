@@ -7,6 +7,7 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
 - `SanadProtocolBridge` dispatches and translates only; focused handlers own domain command/query workflows.
 - `protocol/canonical_command_translator.dart` owns the accepted command set and the canonical event each accepted command produces; `SanadProtocolBridge.handleCommand` only dispatches the event it returns. A new command is added to exactly one translator table or branch, never as another literal case in the bridge, and the translator never renames a command: an accepted command's canonical event type is its own wire name.
 - `SessionControlCommandHandler` owns the device-directed pending-steer cancel, queued-message delete, and stop-recovery acknowledgment/claim commands. The bridge routes those four canonical events to it and never mutates the orchestrator for them itself.
+- `SessionPendingSteerSendNowCommandHandler` owns `session.pending_steer_send_now`: it validates only the closed `{request_id, session_id, message_id}` intent, emits typed `invalid_request` / `pending_steer_unsupported` rejections when it cannot delegate, and otherwise calls the runtime owner without emitting a second result. The runtime publishes the authoritative `session.pending_steer_send_now_result` after commit.
 - Local and cloud Sanad platforms share translators, envelopes, handlers, session channels, and canonical behavior.
 - Handler dependencies are explicit constructor inputs. Handlers must not resolve runtime owners through `getIt`.
 - Optional runtime owners remain nullable composition inputs and are resolved lazily by the bridge.
@@ -42,8 +43,9 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
 - The orchestrator alone classifies automatic input as immediate, queued, or steer from durable state plus current active run.
 - Sanad local and cloud transports consume orchestrator-authored user echoes; clients must not synthesize acceptance or queue rows.
 - A queued echo preserves raw request id and queued marker; promoted execution uses the same id without the marker.
-- Steering targets the active runner, preserves command/target/run identities, and reconstructs tool-boundary placement from structured metadata.
-- Late steering after the final tool boundary continues within the same active run and resets pre-continuation terminal accumulation.
+- Steering targets the active runner, preserves command/target/run identities, and appends new writes as separate `role: user`, `input_kind: root_turn`, `replay_eligible: true` rows at the valid post-tool boundary; tool results are never mutated and legacy embedded markers remain read-only compatible.
+- Late steering after the final tool boundary appends a separate user row within the same active run, resets pre-continuation terminal accumulation, and does not stamp `steer: true`.
+- `session.pending_steer_send_now` is a session-scoped atomic intent owned by the runtime; `pending_steer_send_now_v1` gates the Client action. Publish authoritative result outcomes only after commit, never log pending text, and keep turned-off-capability Clients on the non-interactive pending label with no fallback composition.
 
 ## Session and History
 - `create_session` bootstraps without execution and preserves an explicit supplied title.
