@@ -35,6 +35,7 @@ class McpRuntimeManager {
     McpElicitationPresenter? elicitationPresenter,
     Duration? elicitationTimeout,
     WorkspacePolicyStore? workspacePolicyStore,
+    Duration? eraProbeTimeout,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
        _oauthService = oauthService ?? McpOAuthService(),
        _windowsSystemPath =
@@ -42,7 +43,19 @@ class McpRuntimeManager {
        _ownsOAuthService = oauthService == null,
        _elicitationPresenter = elicitationPresenter,
        _elicitationTimeout = elicitationTimeout,
-       _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore();
+       _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout;
+
+  /// Largest wait for the `server/discover` era probe on one managed
+  /// connection.
+  ///
+  /// `mcp_client` defaults this to 5 s on HTTP and 30 s on its own stdio
+  /// transport; our strict stdio transport falls to the 5 s HTTP default.
+  /// Two seconds leaves room for a responsive server (a local process start or
+  /// one HTTP round trip) while bounding what a legacy server that ignores a
+  /// pre-`initialize` request adds to every connection. Override per server
+  /// with `McpServerConfig.protocolEra` when a server misbehaves.
+  static const Duration managedEraProbeTimeout = Duration(seconds: 2);
 
   final SanadSettingsStore _settingsStore;
   final McpOAuthService _oauthService;
@@ -51,6 +64,7 @@ class McpRuntimeManager {
   final McpElicitationPresenter? _elicitationPresenter;
   final Duration? _elicitationTimeout;
   final WorkspacePolicyStore _workspacePolicyStore;
+  final Duration _eraProbeTimeout;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
   static final Logger _logger = Logger('McpRuntimeManager');
 
@@ -499,6 +513,7 @@ class McpRuntimeManager {
   }) async {
     final clientConfig = managedClientConfig(
       elicitation: _elicitationPresenter != null,
+      protocolEra: config.protocolEra,
     );
     Future<Map<String, dynamic>> Function(Map<String, dynamic>)? onElicitationRequest;
     if (_elicitationPresenter != null) {
@@ -520,6 +535,7 @@ class McpRuntimeManager {
         );
         final result = await Results.catchingAsync(() async {
           final client = McpClient.createClient(clientConfig);
+          client.eraProbeTimeout = _eraProbeTimeout;
           applyManagedClientPolicy(
             client,
             onElicitationRequest: onElicitationRequest,
@@ -570,21 +586,33 @@ class McpRuntimeManager {
               headers: headers,
             );
       try {
-        final result = await McpClient.createAndConnect(
-          config: clientConfig,
-          transportConfig: transportConfig,
-        ).timeout(const Duration(seconds: 20));
+        // The client is built here rather than through `createAndConnect`
+        // because the era-probe bound is a client field that must be set
+        // before the connection negotiates.
+        final client = McpClient.createClient(clientConfig);
+        client.eraProbeTimeout = _eraProbeTimeout;
+        applyManagedClientPolicy(
+          client,
+          onElicitationRequest: onElicitationRequest,
+        );
+        final result = await Results.catchingAsync(() async {
+          await client.connectWithRetry(
+            () => _openRemoteTransport(
+              transportConfig,
+              serverUrl: config.serverUrl,
+              headers: headers,
+            ),
+            maxRetries: clientConfig.maxRetries,
+            delay: clientConfig.retryDelay,
+            era: clientConfig.era,
+          );
+          return client;
+        }).timeout(const Duration(seconds: 20));
         final connection = result.fold<Client?>((client) => client, (error) {
           lastError = error.toString();
           return null;
         });
         if (connection != null) {
-          // Applied after connect: the policy is read at call time, and
-          // `createAndConnect` owns client construction.
-          applyManagedClientPolicy(
-            connection,
-            onElicitationRequest: onElicitationRequest,
-          );
           _lastConnectedTransport = candidate;
           return (client: connection, error: null);
         }
@@ -599,24 +627,51 @@ class McpRuntimeManager {
 
   /// The one client configuration every managed connection is built from.
   ///
-  /// The 2.x handshake is preserved on purpose: the 3.x `server/discover` era
-  /// probe sends a request before `initialize` and waits for an answer (up to
-  /// 5s here) on every connection, including servers that only answer after
-  /// `initialize`. Adopting the probe is a separate, observable change; it is
-  /// also the seam a 2026-07-28 stateless connector would need.
+  /// The default era is [ProtocolEra.auto]: the client probes with
+  /// `server/discover` (bounded by [managedEraProbeTimeout]) and keeps the
+  /// 2026-07-28 stateless era when the server advertises it, otherwise it
+  /// falls back to the `initialize` handshake. A per-server `protocolEra`
+  /// override forces [ProtocolEra.legacy] or [ProtocolEra.modern] when a
+  /// server misbehaves during negotiation.
   ///
   /// Elicitation is advertised only when a presenter is installed, because a
   /// capability the daemon cannot honour end to end must never be declared.
-  static McpClientConfig managedClientConfig({bool elicitation = false}) =>
-      McpClient.simpleConfig(
-        name: 'Sanad Agent',
-        version: '1.0.0',
-      ).copyWith(
-        era: ProtocolEra.legacy,
-        capabilities: elicitation
-            ? const ClientCapabilities(elicitation: true, elicitationForm: true)
-            : const ClientCapabilities(),
-      );
+  static McpClientConfig managedClientConfig({
+    bool elicitation = false,
+    McpProtocolEra protocolEra = McpProtocolEra.auto,
+  }) => McpClient.simpleConfig(
+    name: 'Sanad Agent',
+    version: '1.0.0',
+  ).copyWith(
+    era: _wireProtocolEra(protocolEra),
+    capabilities: elicitation
+        ? const ClientCapabilities(elicitation: true, elicitationForm: true)
+        : const ClientCapabilities(),
+  );
+
+  static ProtocolEra _wireProtocolEra(McpProtocolEra era) => switch (era) {
+    McpProtocolEra.auto => ProtocolEra.auto,
+    McpProtocolEra.legacy => ProtocolEra.legacy,
+    McpProtocolEra.modern => ProtocolEra.modern,
+  };
+
+  Future<ClientTransport> _openRemoteTransport(
+    TransportConfig transportConfig, {
+    required String serverUrl,
+    required Map<String, String> headers,
+  }) => switch (transportConfig) {
+    SseTransportConfig() => SseClientTransport.create(
+      serverUrl: serverUrl,
+      headers: headers,
+    ),
+    StreamableHttpTransportConfig() => StreamableHttpClientTransport.create(
+      baseUrl: serverUrl,
+      headers: headers,
+    ),
+    StdioTransportConfig() => throw UnsupportedError(
+      'A remote connection cannot open a stdio transport.',
+    ),
+  };
 
   /// Client behavior that the constructor configuration does not carry.
   ///

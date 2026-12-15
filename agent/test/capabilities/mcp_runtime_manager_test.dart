@@ -237,17 +237,30 @@ void main() {
       },
     );
 
-    test('a managed connection keeps the 2.x handshake and call semantics', () {
+    test('a managed connection negotiates the era and keeps call semantics', () {
       final config = McpRuntimeManager.managedClientConfig();
-      // 3.x defaults to `auto`, which probes with `server/discover` before the
-      // `initialize` handshake; the pin is what keeps the 2.x sequence.
-      expect(config.era, ProtocolEra.legacy);
+      // Default `auto`: probe with `server/discover` first and fall back to
+      // the `initialize` handshake for legacy servers.
+      expect(config.era, ProtocolEra.auto);
       final client = McpClient.createClient(config);
       // 3.x validates `structuredContent` by default while a Sanad call reads
       // only the text content, so the managed policy turns the check off.
       expect(client.validateToolOutput, isTrue);
       McpRuntimeManager.applyManagedClientPolicy(client);
       expect(client.validateToolOutput, isFalse);
+
+      expect(
+        McpRuntimeManager.managedClientConfig(
+          protocolEra: McpProtocolEra.legacy,
+        ).era,
+        ProtocolEra.legacy,
+      );
+      expect(
+        McpRuntimeManager.managedClientConfig(
+          protocolEra: McpProtocolEra.modern,
+        ).era,
+        ProtocolEra.modern,
+      );
     });
 
     test(
