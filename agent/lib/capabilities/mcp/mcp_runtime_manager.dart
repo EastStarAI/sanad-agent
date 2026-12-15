@@ -284,22 +284,23 @@ class McpRuntimeManager {
         throw const McpToolCancelled();
       }
       dynamic client;
-      final connectFuture = _getOrConnectClient(server);
+      final connectFuture = _getOrConnectClient(
+        server,
+        cancellationScope: cancellationScope,
+      );
       try {
         client = await raceMcpCancellation(connectFuture, cancellationScope);
       } on McpToolCancelled {
-        unawaited(
-          connectFuture
-              .then((lateClient) async {
-                if (identical(_activeClients[serverName], lateClient)) {
-                  await _closeConnection(serverName);
-                } else {
-                  await disconnectClient(lateClient);
-                }
-              })
-              .catchError((_) {}),
+        // The connection attempt checks the same scope before storing its
+        // client, so a late completion disconnects itself instead of closing a
+        // connection another session may already be using. Only an attempt
+        // that stored its client before cancellation can still be live, and
+        // it stays a valid reusable connection.
+        await _handleCancelledExecution(
+          serverName,
+          context,
+          closeConnection: false,
         );
-        await _handleCancelledExecution(serverName, context);
         rethrow;
       } catch (connectError) {
         throw StateError(
@@ -340,7 +341,10 @@ class McpRuntimeManager {
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
         await _closeConnection(serverName);
-        final reconnectFuture = _getOrConnectClient(server);
+        final reconnectFuture = _getOrConnectClient(
+          server,
+          cancellationScope: cancellationScope,
+        );
         try {
           final freshClient = await raceMcpCancellation(
             reconnectFuture,
@@ -411,11 +415,14 @@ class McpRuntimeManager {
 
   Future<void> _handleCancelledExecution(
     String serverName,
-    ToolContext? context,
-  ) async {
+    ToolContext? context, {
+    bool closeConnection = true,
+  }) async {
     _logger.info('MCP tool call cancelled: server=$serverName');
     await _notifyElicitationCancelled(context?.sessionId);
-    await _closeConnection(serverName);
+    if (closeConnection) {
+      await _closeConnection(serverName);
+    }
   }
 
   Future<void> _notifyElicitationCancelled(String? sessionId) async {
@@ -560,21 +567,27 @@ class McpRuntimeManager {
     }
   }
 
-  Future<dynamic> _getOrConnectClient(McpServerConfig server) async {
+  Future<dynamic> _getOrConnectClient(
+    McpServerConfig server, {
+    RunCancellationScope? cancellationScope,
+  }) async {
     final name = server.name;
     final existingClient = _activeClients[name];
     final existingConfig = _connectedConfigs[name];
 
     if (existingClient != null && existingConfig != null) {
-      if (!_isConfigChanged(existingConfig, server)) {
+      if (!isMcpConnectionConfigChanged(existingConfig, server)) {
         return existingClient;
       }
       // Config changed (e.g. env vars, arguments, command or URL). Close old process first.
       await _closeConnection(name);
     }
 
-    final generation = (_connectionGenerations[name] ?? 0) + 1;
-    _connectionGenerations[name] = generation;
+    // The epoch changes only when a connection is closed or replaced, so two
+    // concurrent cold-start attempts for the same config do not invalidate each
+    // other while a late cancelled attempt still cannot overwrite a newer live
+    // connection.
+    final generation = _connectionGenerations[name] ?? 0;
     final connection = await connectToClient(server);
     if (connection.client == null) {
       throw StateError(
@@ -583,41 +596,28 @@ class McpRuntimeManager {
         ),
       );
     }
-    if (_connectionGenerations[name] != generation) {
-      await disconnectClient(connection.client!);
+    final newClient = connection.client!;
+    if (_isExecutionCancelled(cancellationScope)) {
+      await disconnectClient(newClient);
+      throw const McpToolCancelled();
+    }
+    if ((_connectionGenerations[name] ?? 0) != generation) {
+      await disconnectClient(newClient);
       throw StateError("MCP connection to '$name' was superseded.");
     }
-
-    _activeClients[name] = connection.client!;
-    _connectedConfigs[name] = server;
-    return connection.client!;
-  }
-
-  bool _isConfigChanged(McpServerConfig oldConfig, McpServerConfig newConfig) {
-    if (oldConfig.command != newConfig.command ||
-        oldConfig.serverUrl != newConfig.serverUrl ||
-        oldConfig.transport != newConfig.transport ||
-        oldConfig.protocolEra != newConfig.protocolEra ||
-        oldConfig.authType != newConfig.authType ||
-        oldConfig.bearerTokenRef != newConfig.bearerTokenRef ||
-        oldConfig.oauthAccessTokenRef != newConfig.oauthAccessTokenRef ||
-        oldConfig.oauthRefreshTokenRef != newConfig.oauthRefreshTokenRef ||
-        oldConfig.oauthClientSecretRef != newConfig.oauthClientSecretRef) {
-      return true;
+    final concurrentClient = _activeClients[name];
+    final concurrentConfig = _connectedConfigs[name];
+    if (concurrentClient != null &&
+        concurrentConfig != null &&
+        !isMcpConnectionConfigChanged(concurrentConfig, server)) {
+      await disconnectClient(newClient);
+      return concurrentClient;
     }
-    return jsonEncode(oldConfig.args) != jsonEncode(newConfig.args) ||
-        jsonEncode(_encodableSecretArgs(oldConfig.secretArgs)) !=
-            jsonEncode(_encodableSecretArgs(newConfig.secretArgs)) ||
-        jsonEncode(oldConfig.env) != jsonEncode(newConfig.env) ||
-        jsonEncode(oldConfig.secretEnv) != jsonEncode(newConfig.secretEnv) ||
-        jsonEncode(oldConfig.headers) != jsonEncode(newConfig.headers) ||
-        jsonEncode(oldConfig.secretHeaders) !=
-            jsonEncode(newConfig.secretHeaders);
-  }
 
-  Map<String, String> _encodableSecretArgs(Map<int, String> values) => {
-    for (final entry in values.entries) entry.key.toString(): entry.value,
-  };
+    _activeClients[name] = newClient;
+    _connectedConfigs[name] = server;
+    return newClient;
+  }
 
   Future<void> dispose() async {
     final serverNames = _activeClients.keys.toList(growable: false);

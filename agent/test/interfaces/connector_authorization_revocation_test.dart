@@ -281,6 +281,88 @@ void main() {
     expect(servers.containsKey('github'), isTrue);
   });
 
+  test('revocation keeps workspace connector references and never scans a managed workspace tree', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final orphanRef = await secrets.put('orphan-workspace-test');
+    final workspaceRef = await secrets.put('workspace-doc-token');
+    final workspaceDoc =
+        File(
+          '${tempDir.path}/workspaces/ws-settings/mcp_config.json',
+        )..createSync(recursive: true);
+    await workspaceDoc.writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'docs': {
+            'url': 'https://docs.test/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'bearer',
+            'bearerTokenRef': workspaceRef,
+          },
+        },
+      }),
+    );
+    final managedWorkspace = Directory(
+      '${tempDir.path}/workspaces/managed-project',
+    )..createSync(recursive: true);
+    final notes = File('${managedWorkspace.path}/notes.txt')
+      ..writeAsStringSync('managed workspace content');
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', ['644', notes.path]);
+      Link('${managedWorkspace.path}/linked.txt').createSync(workspaceDoc.path);
+    }
+    final notesModeBefore = notes.statSync().mode & 0x1ff;
+
+    final revoked = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-scan', 'entry_id': 'azure-devops', 'scope': 'global'},
+    );
+
+    expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
+    expect(secrets.resolve(orphanRef), isNull);
+    expect(secrets.resolve(workspaceRef), 'workspace-doc-token');
+    if (!Platform.isWindows) {
+      expect(notes.statSync().mode & 0x1ff, notesModeBefore);
+      expect(Link('${managedWorkspace.path}/linked.txt').existsSync(), isTrue);
+    }
+  });
+
+  test('cleanup fails closed on a malformed or oversized workspace connector document', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final orphanRef = await secrets.put('orphan-document-test');
+    final malformed = File(
+      '${tempDir.path}/workspaces/ws-bad/mcp_config.json',
+    )..createSync(recursive: true);
+    await malformed.writeAsString('{not valid json');
+
+    final revoked = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-bad-doc', 'entry_id': 'azure-devops', 'scope': 'global'},
+    );
+
+    expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
+    expect(secrets.resolve(accessRef), isNull);
+    expect(secrets.resolve(orphanRef), 'orphan-document-test');
+
+    malformed.deleteSync();
+    final oversized = File(
+      '${tempDir.path}/workspaces/ws-big/mcp_config.json',
+    )..createSync(recursive: true);
+    await oversized.writeAsString(
+      'x' * (SanadSettingsStore.maxReferencedDocumentBytes + 1),
+    );
+
+    final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
+      'request_id': 'delete-big-doc',
+      'scope': 'global',
+      'server_name': 'azure-devops',
+    });
+
+    expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
+    expect(secrets.resolve(orphanRef), 'orphan-document-test');
+  });
+
   test('revocation is a typed failure for a connector with no stored '
       'authorization', () async {
     registerRuntime();

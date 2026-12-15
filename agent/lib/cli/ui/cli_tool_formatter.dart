@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../core/secrets_redactor.dart';
+
 /// Utilities for formatting tool presentations, permission cards, running indicators,
 /// and execution results in the Sanad CLI terminal interface to match the Flutter Desktop Client.
 class CliToolFormatter {
@@ -391,12 +393,15 @@ class CliToolFormatter {
   static final RegExp _safeIdentifierPattern = RegExp(
     r'^[A-Za-z0-9._:-]+$',
   );
+  static const SecretsRedactor _secretsRedactor = SecretsRedactor();
 
   /// A bounded, value-free identifier summary from a structured tool result.
   ///
   /// Only `id`, `message_id`/`messageId`, and `threadId`/`thread_id` string
-  /// fields are surfaced, and only when they contain a safe identifier token.
-  /// Arbitrary result text is never echoed into the title line.
+  /// fields are surfaced, and only when they contain a safe identifier token
+  /// that the shared redactor leaves unchanged. Credential-shaped values are
+  /// dropped rather than printed. Arbitrary result text is never echoed into
+  /// the title line.
   static String _identifierSummary(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || trimmed.length > _maxIdentifierScanChars) return '';
@@ -417,7 +422,9 @@ class CliToolFormatter {
           final label = _canonicalIdentifierLabel(entry.key.toString());
           if (label == null || found.containsKey(label)) continue;
           final value = entry.value;
-          if (value is String && _safeIdentifierPattern.hasMatch(value)) {
+          if (value is String &&
+              _safeIdentifierPattern.hasMatch(value) &&
+              _secretsRedactor.redact(value) == value) {
             found[label] = value;
             if (found.length >= 2) return;
           }

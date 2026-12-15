@@ -17,6 +17,9 @@ class SecretsRedactor {
   static final RegExp _keyPrefix = RegExp(
     r'\b(sk|nvapi|pk|rk|cr)-[A-Za-z0-9_\-]{12,}\b',
   );
+  static final RegExp _githubToken = RegExp(
+    r'\b(gh[pousr]|github_pat)_[A-Za-z0-9_]{12,}\b',
+  );
   static final RegExp _authHeader = RegExp(
     r'(authorization|x-api-key|x-amz-security-token)\s*[:=]\s*[A-Za-z0-9_\-\.=:]+',
     caseSensitive: false,
@@ -43,6 +46,7 @@ class SecretsRedactor {
   ///
   /// Recognized patterns:
   /// - `sk-…`, `nvapi-…`, and similar `prefix-…` long-lived API keys.
+  /// - GitHub tokens (`ghp_…`, `github_pat_…`).
   /// - `Bearer <token>` authorization headers.
   /// - `x-api-key: <value>` and `api_key`/`apikey` assignments.
   /// - `Authorization: <scheme> <token>` headers.
@@ -52,6 +56,7 @@ class SecretsRedactor {
     var out = input;
     out = out.replaceAll(_bearer, 'Bearer ***');
     out = out.replaceAllMapped(_keyPrefix, (m) => '${m[1]}-***');
+    out = out.replaceAllMapped(_githubToken, (m) => '${m[1]}_***');
     out = out.replaceAllMapped(_authHeader, (m) => '${m[1]}: ***');
     out = out.replaceAllMapped(_assignment, (m) => '${m[1]}: ***');
     out = out.replaceAllMapped(_jsonField, (m) => '"${m[1]}": "***"');

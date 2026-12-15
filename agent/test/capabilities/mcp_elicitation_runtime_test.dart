@@ -129,6 +129,45 @@ class _MultiServerManager extends McpRuntimeManager {
   Future<void> disconnectClient(dynamic client) async {}
 }
 
+class _ControlledConnectManager extends McpRuntimeManager {
+  _ControlledConnectManager({required this.server});
+
+  final McpServerConfig server;
+  final List<Completer<dynamic>> pendingConnects = [];
+  final Completer<void> _firstConnect = Completer<void>();
+  final Completer<void> _twoConnects = Completer<void>();
+
+  Future<void> get firstConnectStarted => _firstConnect.future;
+  Future<void> get twoConnectsStarted => _twoConnects.future;
+
+  @override
+  Future<List<McpServerConfig>> listServers({String? workspacePath}) async => [
+    server,
+  ];
+
+  @override
+  Future<({dynamic client, String? error})> connectToClient(
+    McpServerConfig config, {
+    Map<String, String>? resolvedHeaders,
+    Map<String, String>? resolvedEnvironment,
+  }) async {
+    final completer = Completer<dynamic>();
+    pendingConnects.add(completer);
+    if (pendingConnects.length == 1 && !_firstConnect.isCompleted) {
+      _firstConnect.complete();
+    }
+    if (pendingConnects.length == 2 && !_twoConnects.isCompleted) {
+      _twoConnects.complete();
+    }
+    return (client: await completer.future, error: null);
+  }
+
+  @override
+  Future<void> disconnectClient(dynamic client) async {
+    if (client is _FakeClient) client.disconnected = true;
+  }
+}
+
 class _TestableManager extends McpRuntimeManager {
   _TestableManager({
     super.settingsStore,
@@ -975,6 +1014,104 @@ void main() {
         );
         expect(secondResult, 'second-call-ok');
         expect(fakeClient.callCount, 2);
+      },
+    );
+
+    test('concurrent cold connection attempts share one connection', () async {
+      final server = McpServerConfig(
+        name: 'gmail',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      final manager = _ControlledConnectManager(server: server);
+      addTearDown(manager.dispose);
+      final firstClient = _FakeClient('gmail');
+      final secondClient = _FakeClient('gmail');
+
+      final first = manager.listToolSpecs();
+      final second = manager.listToolSpecs();
+      await manager.twoConnectsStarted;
+      manager.pendingConnects[0].complete(firstClient);
+      await Future<void>.delayed(Duration.zero);
+      manager.pendingConnects[1].complete(secondClient);
+
+      final results = await Future.wait([first, second]);
+      for (final specs in results) {
+        expect(specs.map((spec) => spec.name), ['mcp__gmail__send_email']);
+      }
+      expect(
+        [firstClient, secondClient].where((client) => !client.disconnected),
+        hasLength(1),
+      );
+    });
+
+    test(
+      'a connection cancelled before it settles never overwrites a newer connection',
+      () async {
+        final server = McpServerConfig(
+          name: 'gmail',
+          enabled: true,
+          command: 'node',
+          authType: McpAuthType.none,
+          transport: McpTransportType.stdio,
+        );
+        final manager = _ControlledConnectManager(server: server);
+        addTearDown(manager.dispose);
+        final cancelledClient = _FakeClient('gmail')
+          ..onCallTool = (tool, args) async =>
+              const _FakeResult(content: [_FakeText('late-cancelled-ok')]);
+        final liveClient = _FakeClient('gmail')
+          ..onCallTool = (tool, args) async =>
+              const _FakeResult(content: [_FakeText('newer-connection-ok')]);
+        final cancelledScope = RunCancellationScope(
+          sessionId: 'session-cancel',
+          runId: 'run-cancel',
+          workItemId: 'work-cancel',
+          generation: 1,
+        );
+
+        final cancelledCall = manager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'person@example.com'},
+          context: _contextWithScope('session-cancel', cancelledScope),
+        );
+        await manager.firstConnectStarted;
+        await cancelledScope.cancel();
+        await expectLater(cancelledCall, throwsA(isA<McpToolCancelled>()));
+
+        final liveScope = RunCancellationScope(
+          sessionId: 'session-live',
+          runId: 'run-live',
+          workItemId: 'work-live',
+          generation: 1,
+        );
+        final liveCall = manager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'other@example.com'},
+          context: _contextWithScope('session-live', liveScope),
+        );
+        await manager.twoConnectsStarted;
+        manager.pendingConnects[1].complete(liveClient);
+        expect(await liveCall, 'newer-connection-ok');
+
+        manager.pendingConnects[0].complete(cancelledClient);
+        await Future<void>.delayed(Duration.zero);
+        expect(cancelledClient.disconnected, isTrue);
+
+        final thirdScope = RunCancellationScope(
+          sessionId: 'session-third',
+          runId: 'run-third',
+          workItemId: 'work-third',
+          generation: 1,
+        );
+        final thirdResult = await manager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'third@example.com'},
+          context: _contextWithScope('session-third', thirdScope),
+        );
+        expect(thirdResult, 'newer-connection-ok');
       },
     );
   });

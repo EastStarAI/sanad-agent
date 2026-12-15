@@ -701,7 +701,7 @@ When a build also projects the durable cause (a `runtime_notice.cause` or a snap
 
 ### 9.8. Bounded Tool-Result Identifier Summary
 
-For a non-error successful structured JSON tool result, `CliToolFormatter.formatToolResult` appends a bounded, value-free summary after the tool title bracket. Only safe identifier fields (`id`, `message_id`/`messageId`, `threadId`/`thread_id`) matching `^[A-Za-z0-9._:-]+$` are surfaced; arbitrary result text, error results, unsafe values, and non-JSON output are omitted without changing the title line. Parsing is capped (64 KiB scan, 128 visited nodes, depth 4, up to 2 labels, 96-character values, 160-character summary) so a large server payload cannot bloat or stall CLI output and no connector-specific logic is involved. Coverage: `agent/test/cli/cli_tool_formatter_test.dart`.
+For a non-error successful structured JSON tool result, `CliToolFormatter.formatToolResult` appends a bounded, value-free summary after the tool title bracket. Only safe identifier fields (`id`, `message_id`/`messageId`, `threadId`/`thread_id`) matching `^[A-Za-z0-9._:-]+$` and unchanged by the canonical `SecretsRedactor` are surfaced; arbitrary result text, error results, unsafe values, credential-shaped identifiers, and non-JSON output are omitted without changing the title line. Parsing is capped (64 KiB scan, 128 visited nodes, depth 4, up to 2 labels, 96-character values, 160-character summary) so a large server payload cannot bloat or stall CLI output and no connector-specific logic is involved. Coverage: `agent/test/cli/cli_tool_formatter_test.dart`.
 
 ---
 
