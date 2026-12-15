@@ -431,7 +431,6 @@ class WorkspaceConnectorCoordinator {
       workspaceId: workspaceId,
       serverName: entry.id,
     );
-    await _mcpCoordinator.mcpRuntimeManager.forgetServer(entry.id);
     return ConnectorRevocationOutcome(
       entryId: entry.id,
       connectionState: entry.authorization == ConnectorAuthorizationKind.none

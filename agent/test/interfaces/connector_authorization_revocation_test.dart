@@ -490,6 +490,41 @@ void main() {
     expect(envelope['event'], 'error');
     expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
   });
+
+  test('revocation and deletion forget the connector on the runtime manager', () async {
+    final manager = _RecordingForgetManager(
+      settingsStore: SanadSettingsStore(homeDirectoryPath: tempDir.path),
+    );
+    addTearDown(manager.dispose);
+    final oauthService = McpOAuthService(
+      client: MockClient((request) async => http.Response('not found', 404)),
+    );
+    addTearDown(oauthService.dispose);
+    getIt.registerSingleton<LocalWorkspaceRuntimeService>(
+      LocalWorkspaceRuntimeService(
+        sanadHomePath: tempDir.path,
+        currentWorkingDirectory: tempDir.path,
+        mcpOAuthService: oauthService,
+        mcpRuntimeManager: manager,
+      ),
+    );
+    await seedConnectedConnector();
+
+    final revoked = await send(
+      CanonicalEventTypes.revokeConnectorAuthorization,
+      {'request_id': 'revoke-forget', 'entry_id': 'azure-devops', 'scope': 'global'},
+    );
+    expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
+    expect(manager.forgotten, ['azure-devops']);
+
+    final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
+      'request_id': 'delete-forget',
+      'scope': 'global',
+      'server_name': 'azure-devops',
+    });
+    expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
+    expect(manager.forgotten, ['azure-devops', 'azure-devops']);
+  });
 }
 
 /// A runtime manager whose connector can only connect while it holds an OAuth
@@ -530,4 +565,16 @@ class _FakeMcpClient {
       inputSchema: {'type': 'object'},
     ),
   ];
+}
+
+class _RecordingForgetManager extends McpRuntimeManager {
+  _RecordingForgetManager({required super.settingsStore});
+
+  final List<String> forgotten = [];
+
+  @override
+  Future<void> forgetServer(String serverName) async {
+    forgotten.add(serverName);
+    await super.forgetServer(serverName);
+  }
 }

@@ -126,11 +126,10 @@ class McpRuntimeManager {
   // Last concrete transport selected by a bounded inspection.
   McpTransportType? _lastConnectedTransport;
 
-  // Cached tool specs: workspacePath (or 'global') -> specs list
-  final Map<String, List<LocalToolSpec>> _specsCache = {};
-
-  // Fingerprint of effective servers when cached: workspacePath (or 'global') -> fingerprint
-  final Map<String, String> _specsCacheFingerprints = {};
+  // Cached tool specs per workspace and connector, keyed by that connector's
+  // own configuration fingerprint so one connector's change or failure never
+  // withdraws another connected connector's offering.
+  final Map<String, Map<String, McpServerToolSpecsCacheEntry>> _specsCache = {};
 
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
     return _settingsStore.readEffectiveMcpServers(workspacePath: workspacePath);
@@ -140,15 +139,6 @@ class McpRuntimeManager {
     final workspaceKey = workspacePath ?? 'global';
     final servers = await listServers(workspacePath: workspacePath);
     final enabledServers = servers.where((s) => s.enabled).toList();
-
-    // Generate a fingerprint of the enabled configurations
-    final currentFingerprint = _calculateFingerprint(enabledServers);
-
-    if (_specsCache.containsKey(workspaceKey) &&
-        _specsCacheFingerprints[workspaceKey] == currentFingerprint) {
-      // 0ms Latency Cache Hit!
-      return _specsCache[workspaceKey]!;
-    }
 
     // Clean up connections for servers that are no longer enabled or present
     final enabledNames = enabledServers
@@ -161,49 +151,55 @@ class McpRuntimeManager {
       await _closeConnection(name);
     }
 
+    final cache = _specsCache.putIfAbsent(workspaceKey, () => {});
+    cache.removeWhere((name, _) => !enabledNames.contains(name));
     final specs = <LocalToolSpec>[];
     for (final server in enabledServers) {
+      final cacheKey = server.name.trim().toLowerCase();
+      final fingerprint = _calculateFingerprint([server]);
+      final cached = cache[cacheKey];
+      if (cached != null && cached.fingerprint == fingerprint) {
+        specs.addAll(cached.specs);
+        continue;
+      }
       try {
-        final client = await _getOrConnectClient(server);
-        final toolsDynamic = await (client as dynamic).listTools();
-        final List<Tool> tools = (toolsDynamic as List).cast<Tool>().toList(
-          growable: false,
+        final tools = await _listServerTools(server);
+        final serverSpecs = mcpToolSpecsForServer(server, tools);
+        cache[cacheKey] = McpServerToolSpecsCacheEntry(
+          fingerprint: fingerprint,
+          specs: List<LocalToolSpec>.unmodifiable(serverSpecs),
         );
-
-        for (final tool in tools) {
-          if (!server.isToolSelected(tool.name)) {
-            continue;
-          }
-          specs.add(
-            LocalToolSpec(
-              name: 'mcp__${server.name}__${tool.name}',
-              displayName: tool.name,
-              description: tool.description ?? '',
-              inputSchema: Map<String, dynamic>.from(tool.inputSchema),
-              source: {
-                'type': 'mcp_server',
-                'id': server.name,
-                'original_name': tool.name,
-              },
-              category: 'mcp',
-              workspaceRequired: false,
-              approval: const {'mode': 'default', 'sensitive': true},
-              execution: const {'target': 'local_runtime', 'timeout_ms': 60000},
-              serverName: server.name,
-            ),
-          );
-        }
+        specs.addAll(serverSpecs);
       } catch (error) {
-        // If query fails, mark the connection as dead, close it, and continue to not block others.
+        // If query fails, mark the connection as dead, close it, and continue
+        // to not block others. The failure is cached for this connector only,
+        // so one connector's outage never withdraws another's tools.
         await _closeConnection(server.name);
+        cache[cacheKey] = McpServerToolSpecsCacheEntry(
+          fingerprint: fingerprint,
+          specs: const [],
+        );
       }
     }
 
-    // Cache the resolved specs and update the fingerprint
-    _specsCache[workspaceKey] = List<LocalToolSpec>.unmodifiable(specs);
-    _specsCacheFingerprints[workspaceKey] = currentFingerprint;
+    return List<LocalToolSpec>.unmodifiable(specs);
+  }
 
-    return specs;
+  Future<List<Tool>> _listServerTools(McpServerConfig server) async {
+    var client = await _getOrConnectClient(server);
+    try {
+      final toolsDynamic = await (client as dynamic).listTools();
+      return (toolsDynamic as List).cast<Tool>().toList(growable: false);
+    } catch (_) {
+      // A pooled connection can go stale without its configuration changing,
+      // for example when an OAuth access token expires in its headers. Close
+      // it and make one fresh attempt before treating the connector as
+      // unavailable, so its tools are not withdrawn by a rebuild.
+      await _closeConnection(server.name);
+      client = await _getOrConnectClient(server);
+      final toolsDynamic = await (client as dynamic).listTools();
+      return (toolsDynamic as List).cast<Tool>().toList(growable: false);
+    }
   }
 
   Future<String> executeTool(
@@ -585,7 +581,6 @@ class McpRuntimeManager {
       await _closeConnection(serverName);
     }
     _specsCache.clear();
-    _specsCacheFingerprints.clear();
     _refreshedOAuthExpiry.clear();
     if (_ownsOAuthService) {
       await _oauthService.dispose();
@@ -594,14 +589,15 @@ class McpRuntimeManager {
 
   /// Drops the live session and the cached tool specs for one server.
   ///
-  /// Revocation uses this so the tools a connector contributed leave the
-  /// model-facing catalog immediately instead of after the next fingerprint
-  /// change; every cache is keyed by workspace, so clearing it wholesale is
-  /// both simpler and safe.
+  /// Revocation and deletion use this so the tools a connector contributed
+  /// leave the model-facing catalog immediately; every other connector's cached
+  /// offering stays intact.
   Future<void> forgetServer(String serverName) async {
-    _specsCache.clear();
-    _specsCacheFingerprints.clear();
-    await _closeConnection(serverName.trim().toLowerCase());
+    final key = serverName.trim().toLowerCase();
+    for (final workspace in _specsCache.values) {
+      workspace.remove(key);
+    }
+    await _closeConnection(key);
     await _closeConnection(serverName);
   }
 
