@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/conversation_r
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_sidebar_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -39,6 +40,8 @@ class ConversationCacheRepository {
   final Map<String, DateTime> _lastDeviceSidebarRefreshStartedAt = {};
   final Map<String, StreamSubscription<List<Session>>> _sessionPublications = {};
   final Map<String, DeviceConfig> _latestDevices = {};
+  final Set<String> _unscopedAdmissionSeen = {};
+  StreamSubscription<DeviceConfig>? _resynchronizationsSubscription;
 
   ConversationCacheRepository({
     required ConversationCacheStore cache,
@@ -47,7 +50,14 @@ class ConversationCacheRepository {
     this.debounceDuration = Duration.zero,
   }) : _cache = cache,
        _transport = transport,
-       _flushPersistence = flushPersistence;
+       _flushPersistence = flushPersistence {
+    final source = _transport;
+    if (source is ConversationResynchronizationSource) {
+      _resynchronizationsSubscription = (source as ConversationResynchronizationSource).resynchronizations.listen(
+        _onDeviceResynchronized,
+      );
+    }
+  }
 
   static String _sectionKey(String deviceId, String? workspaceId) => '$deviceId:${workspaceId ?? ''}';
 
@@ -197,12 +207,42 @@ class ConversationCacheRepository {
     ]);
   }
 
-  /// Cancels the session-list publication subscriptions.
+  /// A proven-ready registry resynchronization (transport reconnect or Online
+  /// re-announce) revalidates the always-visible no-workspace section with one
+  /// bounded scoped first page. Before the section's first admission a
+  /// resynchronization is ignored so cold start still issues exactly one
+  /// unscoped request; an in-flight refresh coalesces a later event.
+  void _onDeviceResynchronized(DeviceConfig device) {
+    _latestDevices[device.id] = device;
+    if (!_unscopedAdmissionSeen.contains(device.id)) return;
+    unawaited(_refreshSection(device, workspaceId: null, force: true));
+    // A scoped section refresh invalidates the client's default-list snapshot
+    // and can suppress the reconnect publication that used to recover stale
+    // workspace resources; keep that existing recovery on the same trigger.
+    final context = _cache.snapshot.contexts[device.id];
+    final hasStaleWorkspaceResources =
+        context != null &&
+        (context.workspaces.state == ConversationResourceState.staleError ||
+            context.workspaceConversationPages.values.any(
+              (page) => page.state == ConversationResourceState.staleError,
+            ));
+    if (hasStaleWorkspaceResources) {
+      unawaited(refreshStaleResources(device));
+    }
+  }
+
+  /// Cancels the session-list publication and resynchronization subscriptions.
   void dispose() {
+    final resynchronizationsSubscription = _resynchronizationsSubscription;
+    if (resynchronizationsSubscription != null) {
+      unawaited(resynchronizationsSubscription.cancel());
+    }
+    _resynchronizationsSubscription = null;
     for (final subscription in _sessionPublications.values) {
       unawaited(subscription.cancel());
     }
     _sessionPublications.clear();
+    _unscopedAdmissionSeen.clear();
     _latestDevices.clear();
   }
 
@@ -238,6 +278,9 @@ class ConversationCacheRepository {
       }
     }
 
+    if (workspaceId == null) {
+      _unscopedAdmissionSeen.add(device.id);
+    }
     _lastSectionRefreshStartedAt[key] = DateTime.now();
     final future = _runRefreshSection(device, workspaceId: workspaceId, key: key);
     _sectionRefreshInFlight[key] = future;
@@ -744,6 +787,7 @@ class ConversationCacheRepository {
     _sectionRefreshInFlight.removeWhere((k, _) => k.startsWith(prefix));
     _loadMoreInFlight.removeWhere((k, _) => k.startsWith(prefix));
     _lastSectionRefreshStartedAt.removeWhere((k, _) => k.startsWith(prefix));
+    _unscopedAdmissionSeen.remove(deviceId);
     _cache.clearDevice(deviceId);
   }
 

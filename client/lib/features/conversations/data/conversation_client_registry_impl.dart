@@ -18,6 +18,10 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   final Map<String, Timer> _localFallbackTimers = {};
   final Duration localReconnectGracePeriod;
   StreamSubscription? _connectionSubscription;
+  final StreamController<DeviceConfig> _resynchronizationsController = StreamController<DeviceConfig>.broadcast();
+
+  @override
+  Stream<DeviceConfig> get resynchronizations => _resynchronizationsController.stream;
 
   ConversationClientRegistryImpl(
     this._connectionCoordinator,
@@ -57,12 +61,19 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   }
 
   void _synchronize(SocketConversationClient client) {
+    _notifyResynchronized(client);
     unawaited(
       client.synchronizeAfterReconnect().catchError((Object error) {
         // Reconnect reconciliation is best-effort; retained snapshots
         // remain visible until the next successful synchronization.
       }),
     );
+  }
+
+  void _notifyResynchronized(SocketConversationClient client) {
+    if (!_resynchronizationsController.isClosed) {
+      _resynchronizationsController.add(client.config);
+    }
   }
 
   /// A device turning Online in inventory is its re-announce on the Gateway.
@@ -186,5 +197,6 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       unawaited(subscription.cancel());
     }
     clear();
+    unawaited(_resynchronizationsController.close());
   }
 }

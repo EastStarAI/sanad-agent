@@ -217,11 +217,19 @@ abstract class ConversationClient {
   Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId);
 }
 
+/// Optional capability exposed by a registry that announces when a managed
+/// device client has been re-synchronized after the transport for that device
+/// is proven ready (reconnect) or after the device re-announces Online.
+abstract interface class ConversationResynchronizationSource {
+  Stream<DeviceConfig> get resynchronizations;
+}
+
 abstract class ConversationClientRegistry {
   ConversationClient getOrCreateConversationClientForAgent(DeviceConfig config);
 }
 
-abstract class ManagedConversationClientRegistry implements ConversationClientRegistry {
+abstract class ManagedConversationClientRegistry
+    implements ConversationClientRegistry, ConversationResynchronizationSource {
   void retainClientsFor(List<DeviceConfig> agents);
   void clear();
   void dispose();
