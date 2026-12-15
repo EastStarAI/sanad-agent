@@ -33,14 +33,21 @@ enum McpProtocolEra {
   legacy,
   modern;
 
-  static McpProtocolEra parse(Object? raw) {
-    if (raw is! String) return McpProtocolEra.auto;
+  /// Parses a stored value leniently; an unreadable value means [auto].
+  static McpProtocolEra parse(Object? raw) => tryParse(raw) ?? auto;
+
+  /// Parses an exact configured value, or null when it is outside the set.
+  static McpProtocolEra? tryParse(Object? raw) {
+    if (raw is! String) return null;
     final normalized = raw.trim().toLowerCase();
     for (final value in McpProtocolEra.values) {
       if (value.name == normalized) return value;
     }
-    return McpProtocolEra.auto;
+    return null;
   }
+
+  /// Whether [raw] is one of the documented override spellings.
+  static bool isValid(Object? raw) => tryParse(raw) != null;
 }
 
 class McpServerConfig {

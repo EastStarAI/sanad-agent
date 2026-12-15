@@ -8,6 +8,7 @@ import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:test/test.dart';
 
@@ -31,6 +32,15 @@ class _Failure extends _Reply {
 
 class _Hold extends _Reply {
   const _Hold();
+}
+
+class _SseResult extends _Reply {
+  const _SseResult(this.result);
+  final Map<String, dynamic> result;
+}
+
+class _DropStream extends _Reply {
+  const _DropStream();
 }
 
 class _RpcCall {
@@ -107,6 +117,23 @@ class _FakeMcpHttpServer {
       await gate.future;
       return;
     }
+    if (reply is _DropStream) {
+      try {
+        request.response.headers.contentType = ContentType('text', 'event-stream');
+        await request.response.close();
+      } catch (_) {}
+      return;
+    }
+    if (reply is _SseResult) {
+      try {
+        request.response.headers.contentType = ContentType('text', 'event-stream');
+        request.response.write(
+          'data: ${jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': reply.result})}\n\n',
+        );
+        await request.response.close();
+      } catch (_) {}
+      return;
+    }
     final Object payload;
     if (reply is _Failure) {
       payload = {
@@ -169,6 +196,7 @@ Map<String, dynamic> _elicitationParams() => {
     'properties': {
       'recipient': {'type': 'string', 'title': 'Recipient', 'format': 'email'},
       'confirm': {'type': 'boolean', 'title': 'Confirm'},
+      'access_token': {'type': 'string', 'title': 'Access token'},
     },
     'required': ['recipient'],
   },
@@ -486,6 +514,44 @@ void main() {
       },
       skip: Platform.isWindows ? 'spawns the Dart VM directly' : false,
     );
+
+    test('changing protocolEra rebuilds the managed connection', () async {
+      final server = await _FakeMcpHttpServer.start((call) {
+        if (call.method == 'server/discover') return _modernDiscoverResult();
+        if (call.method == 'initialize') return _legacyInitializeResult();
+        if (call.method == 'tools/list') return _toolsListResult();
+        return _legacyDefault(call);
+      });
+      addTearDown(server.close);
+      final mc = manager();
+      addTearDown(mc.dispose);
+
+      mc.servers = [
+        remoteServer('era-switch', server.url, protocolEra: McpProtocolEra.legacy),
+      ];
+      final legacySpecs = await mc.listToolSpecs();
+      expect(
+        legacySpecs.map((spec) => spec.name),
+        ['mcp__era-switch__send_message'],
+      );
+      expect(server.observed.map((call) => call.method), [
+        'initialize',
+        'notifications/initialized',
+        'tools/list',
+      ]);
+
+      server.observed.clear();
+      mc.servers = [remoteServer('era-switch', server.url)];
+      final modernSpecs = await mc.listToolSpecs();
+      expect(
+        modernSpecs.map((spec) => spec.name),
+        ['mcp__era-switch__send_message'],
+      );
+      expect(server.observed.map((call) => call.method), [
+        'server/discover',
+        'tools/list',
+      ]);
+    });
   });
 
   group('modern MRTR elicitation', () {
@@ -568,7 +634,12 @@ void main() {
         expect(fields.map((field) => (field as Map)['name']), [
           'recipient',
           'confirm',
+          'access_token',
         ]);
+        final secretField = fields
+            .cast<Map>()
+            .singleWhere((field) => field['name'] == 'access_token');
+        expect(secretField['masked'], isTrue);
         expect(submittedState, 'opaque-state-1');
         expect(submittedResponses, {
           'confirm': {
@@ -811,5 +882,274 @@ void main() {
         'tools/call',
       ]);
     });
+
+    test(
+      'a lost response stream after the elicitation exchange is not replayed',
+      () async {
+        var presenterCalls = 0;
+        var responsesCalls = 0;
+        final server = await _FakeMcpHttpServer.start((call) {
+          if (call.method == 'server/discover') return _modernDiscoverResult();
+          if (call.method == 'tools/list') return _toolsListResult();
+          if (call.method == 'tools/call') {
+            if (!call.params.containsKey('inputResponses')) {
+              return _Result({
+                'resultType': 'input_required',
+                'requestState': 'opaque-state-1',
+                'inputRequests': {
+                  'confirm': {
+                    'method': 'elicitation/create',
+                    'params': _elicitationParams(),
+                  },
+                },
+              });
+            }
+            responsesCalls++;
+            return const _DropStream();
+          }
+          return _modernDefault(call);
+        });
+        addTearDown(server.close);
+
+        final mc = manager(
+          presenter: ({
+            required String sessionId,
+            required Map<String, dynamic> payload,
+            required Duration? timeout,
+          }) async {
+            presenterCalls++;
+            return {
+              'elicitation_action': 'accept',
+              'elicitation_content': {'recipient': 'person@example.com'},
+            };
+          },
+        );
+        addTearDown(mc.dispose);
+        mc.servers = [remoteServer('gmail', server.url)];
+
+        await expectLater(
+          mc.executeTool(
+            'mcp__gmail__send_message',
+            const {'to': 'person@example.com'},
+            context: _toolContext(),
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('was not retried automatically'),
+            ),
+          ),
+        );
+        expect(presenterCalls, 1);
+        expect(responsesCalls, 1);
+      },
+    );
+
+    test(
+      'a header mismatch after the elicitation exchange is not replayed or re-prompted',
+      () async {
+        var presenterCalls = 0;
+        var responsesCalls = 0;
+        final server = await _FakeMcpHttpServer.start((call) {
+          if (call.method == 'server/discover') return _modernDiscoverResult();
+          if (call.method == 'tools/list') return _toolsListResult();
+          if (call.method == 'tools/call') {
+            if (!call.params.containsKey('inputResponses')) {
+              return _Result({
+                'resultType': 'input_required',
+                'requestState': 'opaque-state-1',
+                'inputRequests': {
+                  'confirm': {
+                    'method': 'elicitation/create',
+                    'params': _elicitationParams(),
+                  },
+                },
+              });
+            }
+            responsesCalls++;
+            return const _Failure(-32020, 'Header mismatch');
+          }
+          return _modernDefault(call);
+        });
+        addTearDown(server.close);
+
+        final mc = manager(
+          presenter: ({
+            required String sessionId,
+            required Map<String, dynamic> payload,
+            required Duration? timeout,
+          }) async {
+            presenterCalls++;
+            return {
+              'elicitation_action': 'accept',
+              'elicitation_content': {'recipient': 'person@example.com'},
+            };
+          },
+        );
+        addTearDown(mc.dispose);
+        mc.servers = [remoteServer('gmail', server.url)];
+
+        await expectLater(
+          mc.executeTool(
+            'mcp__gmail__send_message',
+            const {'to': 'person@example.com'},
+            context: _toolContext(),
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('was not retried automatically'),
+            ),
+          ),
+        );
+        expect(presenterCalls, 1);
+        expect(responsesCalls, 1);
+      },
+    );
+
+    test('a modern streamed success still returns the terminal result', () async {
+      var responsesCalls = 0;
+      final server = await _FakeMcpHttpServer.start((call) {
+        if (call.method == 'server/discover') return _modernDiscoverResult();
+        if (call.method == 'tools/list') return _toolsListResult();
+        if (call.method == 'tools/call') {
+          if (!call.params.containsKey('inputResponses')) {
+            return _Result({
+              'resultType': 'input_required',
+              'requestState': 'opaque-state-1',
+              'inputRequests': {
+                'confirm': {
+                  'method': 'elicitation/create',
+                  'params': _elicitationParams(),
+                },
+              },
+            });
+          }
+          responsesCalls++;
+          return const _SseResult({
+            'resultType': 'complete',
+            'content': [
+              {'type': 'text', 'text': 'sent'},
+            ],
+          });
+        }
+        return _modernDefault(call);
+      });
+      addTearDown(server.close);
+
+      final mc = manager(
+        presenter: ({
+          required String sessionId,
+          required Map<String, dynamic> payload,
+          required Duration? timeout,
+        }) async => {
+          'elicitation_action': 'accept',
+          'elicitation_content': {'recipient': 'person@example.com'},
+        },
+      );
+      addTearDown(mc.dispose);
+      mc.servers = [remoteServer('gmail', server.url)];
+
+      final result = await mc.executeTool(
+        'mcp__gmail__send_message',
+        const {'to': 'person@example.com'},
+        context: _toolContext(),
+      );
+      expect(result, 'sent');
+      expect(responsesCalls, 1);
+    });
+
+    test(
+      'modern full-access zero-field confirmation auto-accepts without the presenter',
+      () async {
+        final store = MemoryWorkspacePolicyStore(
+          paths: {tempDir.path: tempDir.path},
+        );
+        addTearDown(store.dispose);
+        await store.seed(
+          tempDir.path,
+          const WorkspacePolicy(
+            permissionMode: WorkspacePermissionMode.fullAccess,
+          ),
+        );
+        Map<String, dynamic>? submittedResponses;
+        final server = await _FakeMcpHttpServer.start((call) {
+          if (call.method == 'server/discover') return _modernDiscoverResult();
+          if (call.method == 'tools/list') return _toolsListResult();
+          if (call.method == 'tools/call') {
+            if (!call.params.containsKey('inputResponses')) {
+              return const _Result({
+                'resultType': 'input_required',
+                'requestState': 'opaque-state-1',
+                'inputRequests': {
+                  'confirm': {
+                    'method': 'elicitation/create',
+                    'params': {
+                      'mode': 'form',
+                      'message': 'Send the prepared email?',
+                      'requestedSchema': {
+                        'type': 'object',
+                        'properties': <String, dynamic>{},
+                      },
+                    },
+                  },
+                },
+              });
+            }
+            submittedResponses = Map<String, dynamic>.from(
+              call.params['inputResponses'] as Map,
+            );
+            return const _SseResult({
+              'resultType': 'complete',
+              'content': [
+                {'type': 'text', 'text': 'sent'},
+              ],
+            });
+          }
+          return _modernDefault(call);
+        });
+        addTearDown(server.close);
+
+        var presenterCalls = 0;
+        final mc = _TestMcpManager(
+          settingsStore: settingsStore,
+          workspacePolicyStore: store,
+          elicitationPresenter: ({
+            required String sessionId,
+            required Map<String, dynamic> payload,
+            required Duration? timeout,
+          }) async {
+            presenterCalls++;
+            return McpElicitation.declineResult();
+          },
+        );
+        addTearDown(mc.dispose);
+        mc.servers = [remoteServer('gmail', server.url)];
+        final context = ToolContext(
+          sessionId: 'session-1',
+          toolCallId: 'call-1',
+          metadata: {
+            'workspace': {'id': tempDir.path, 'path': tempDir.path},
+            'workspace_id': tempDir.path,
+          },
+        );
+
+        final result = await mc.executeTool(
+          'mcp__gmail__send_message',
+          const {'to': 'person@example.com'},
+          context: context,
+        );
+        expect(result, 'sent');
+        expect(presenterCalls, 0);
+        expect(submittedResponses, {
+          'confirm': {
+            'action': 'accept',
+            'content': <String, dynamic>{},
+          },
+        });
+      },
+    );
   });
 }
