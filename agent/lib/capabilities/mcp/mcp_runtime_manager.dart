@@ -16,6 +16,7 @@ import '../permissions/workspace_policy.dart';
 import '../permissions/workspace_policy_scope.dart';
 import '../permissions/workspace_policy_store.dart';
 import '../tools/base_tool.dart';
+import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
 import 'mcp_oauth_service.dart';
 import 'mcp_server_config.dart';
@@ -37,6 +38,7 @@ class McpRuntimeManager {
     Duration? elicitationTimeout,
     WorkspacePolicyStore? workspacePolicyStore,
     Duration? eraProbeTimeout,
+    Duration? toolCallTimeout,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
        _oauthService = oauthService ?? McpOAuthService(),
        _windowsSystemPath =
@@ -45,7 +47,8 @@ class McpRuntimeManager {
        _elicitationPresenter = elicitationPresenter,
        _elicitationTimeout = elicitationTimeout,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
-       _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout;
+       _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout,
+       _toolCallTimeout = toolCallTimeout ?? managedToolCallTimeout;
 
   /// Largest wait for the `server/discover` era probe on one managed
   /// connection.
@@ -58,6 +61,18 @@ class McpRuntimeManager {
   /// with `McpServerConfig.protocolEra` when a server misbehaves.
   static const Duration managedEraProbeTimeout = Duration(seconds: 2);
 
+  /// Longest a managed tool call may run without an elicitation wait.
+  ///
+  /// This bounds transport and server work only: while a presenter is waiting
+  /// for the human's answer the countdown is suspended, so an approval or
+  /// elicitation form is never bounded by this guard. The elicitation's own
+  /// optional caller-configured timeout remains owned by
+  /// [elicitationTimeout].
+  static const Duration managedToolCallTimeout = Duration(seconds: 60);
+
+  /// Largest part of an underlying failure cause exposed in a surfaced error.
+  static const int maxSurfacedFailureCauseLength = 240;
+
   final SanadSettingsStore _settingsStore;
   final McpOAuthService _oauthService;
   final WindowsSystemPath _windowsSystemPath;
@@ -66,6 +81,7 @@ class McpRuntimeManager {
   final Duration? _elicitationTimeout;
   final WorkspacePolicyStore _workspacePolicyStore;
   final Duration _eraProbeTimeout;
+  final Duration _toolCallTimeout;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
   static final Logger _logger = Logger('McpRuntimeManager');
 
@@ -74,6 +90,7 @@ class McpRuntimeManager {
   final Map<String, Future<void>> _serverExecutionTails = {};
   final Map<String, ToolContext?> _activeElicitationContexts = {};
   final Map<String, int> _elicitationRequestCounts = {};
+  final Map<String, PausableTimeout> _activeCallTimeouts = {};
 
   bool get supportsElicitation => _elicitationPresenter != null;
 
@@ -213,21 +230,21 @@ class McpRuntimeManager {
       _activeElicitationContexts[serverName] = context;
       try {
         final dynamicClient = client as dynamic;
-        final result = await dynamicClient
-            .callTool(toolName, arguments)
-            .timeout(const Duration(seconds: 60));
+        final result = await _callWithinManagedTimeout(
+          serverName,
+          () => dynamicClient.callTool(toolName, arguments),
+        );
         return _formatResult(result, toolName, serverName);
       } catch (executionError) {
         if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
           // A call that exchanged a user elicitation is never replayed
           // automatically: the user's decision belongs to this exact call,
           // and a non-idempotent action (such as sending a message) must not
-          // run twice without a new explicit request.
+          // run twice without a new explicit request. Keep the bounded,
+          // sanitized underlying cause so a timeout, protocol error, transport
+          // failure, and auth failure stay distinguishable to the operator.
           await _closeConnection(serverName);
-          throw StateError(
-            "MCP tool '$toolName' on server '$serverName' failed after an "
-            'elicitation request and was not retried automatically.',
-          );
+          throw _postElicitationFailure(toolName, serverName, executionError);
         }
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
@@ -237,11 +254,16 @@ class McpRuntimeManager {
           _elicitationRequestCounts[serverName] = 0;
           _activeElicitationContexts[serverName] = context;
           final dynamicClient = freshClient as dynamic;
-          final result = await dynamicClient
-              .callTool(toolName, arguments)
-              .timeout(const Duration(seconds: 60));
+          final result = await _callWithinManagedTimeout(
+            serverName,
+            () => dynamicClient.callTool(toolName, arguments),
+          );
           return _formatResult(result, toolName, serverName);
         } catch (retryError) {
+          if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
+            await _closeConnection(serverName);
+            throw _postElicitationFailure(toolName, serverName, retryError);
+          }
           throw StateError(
             _sanitizeError(
               "Failed to execute tool '$toolName' on MCP server '$serverName' after retry: $retryError",
@@ -251,8 +273,70 @@ class McpRuntimeManager {
       } finally {
         _activeElicitationContexts.remove(serverName);
         _elicitationRequestCounts.remove(serverName);
+        _activeCallTimeouts.remove(serverName);
       }
     });
+  }
+
+  /// Runs one `tools/call` under the managed tool-call budget.
+  ///
+  /// The budget is paused while an elicitation presenter waits for the human,
+  /// so a long confirmation wait never consumes or expires the tool's own
+  /// network allowance. An explicit `elicitationTimeout` still bounds the
+  /// presenter wait itself inside [_resolveElicitationRequest].
+  Future<dynamic> _callWithinManagedTimeout(
+    String serverName,
+    Future<dynamic> Function() call,
+  ) async {
+    final guard = PausableTimeout(_toolCallTimeout);
+    _activeCallTimeouts[serverName] = guard;
+    try {
+      return await guard.run(call());
+    } finally {
+      if (identical(_activeCallTimeouts[serverName], guard)) {
+        _activeCallTimeouts.remove(serverName);
+      }
+    }
+  }
+
+  /// The single not-retried error shape for any call that exchanged an
+  /// elicitation, whether in the first attempt or the reconnect retry.
+  StateError _postElicitationFailure(
+    String toolName,
+    String serverName,
+    Object error,
+  ) => StateError(
+    "MCP tool '$toolName' on server '$serverName' failed after an "
+    'elicitation request and was not retried automatically '
+    '(${_describeFailureCause(error)}).',
+  );
+
+  /// Bounded, credential-sanitized description of an underlying failure.
+  String _describeFailureCause(Object error) {
+    // Never surface a server's arbitrary `data` payload: it can echo answer
+    // values. Keep the runtime type, protocol code, and message only.
+    final raw = error is McpError
+        ? '${error.code != null ? '${error.code} ' : ''}${error.message}'
+        : error.toString();
+    final sanitized = _sanitizeError(
+      raw,
+    ).replaceAll(RegExp(r'\s+'), ' ').trim();
+    return '${error.runtimeType}: ${_boundCauseText(sanitized)}';
+  }
+
+  String _boundCauseText(String value) {
+    if (value.isEmpty) return '(no message)';
+    if (value.length <= maxSurfacedFailureCauseLength) return value;
+    final buffer = StringBuffer();
+    final limit = maxSurfacedFailureCauseLength - 3;
+    var length = 0;
+    for (final rune in value.runes) {
+      final runeLength = rune > 0xFFFF ? 2 : 1;
+      if (length + runeLength > limit) break;
+      buffer.writeCharCode(rune);
+      length += runeLength;
+    }
+    return '${buffer.toString().trimRight()}...';
   }
 
   Future<T> _serializeServerExecution<T>(
@@ -710,6 +794,8 @@ class McpRuntimeManager {
     final workspaceId = workspace is Map
         ? workspace['id']?.toString()
         : context.metadata['workspace_id']?.toString();
+    final callTimeout = _activeCallTimeouts[serverName];
+    callTimeout?.pause();
     try {
       final presenterFuture = presenter(
         sessionId: context.sessionId,
@@ -735,6 +821,8 @@ class McpRuntimeManager {
         'MCP elicitation declined: reason=transport_${error.runtimeType}',
       );
       return McpElicitation.declineResult();
+    } finally {
+      callTimeout?.resume();
     }
   }
 

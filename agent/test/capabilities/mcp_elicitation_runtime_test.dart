@@ -728,6 +728,44 @@ void main() {
       expect(setupPresenterCalls, 1);
     });
 
+    test('a retry that exchanges an elicitation and fails is not retried again', () async {
+      manager.client.onCallTool = (tool, args) async {
+        if (client.callCount == 1) {
+          throw Exception('socket dropped before elicitation');
+        }
+        final answer = await manager.debugHandleElicitationRequest(
+          serverName: 'gmail',
+          params: _validParams(),
+          context: _context('session-1'),
+        );
+        expect(answer['action'], 'accept');
+        throw Exception('backend failed after retry elicitation');
+      };
+
+      await expectLater(
+        manager.executeTool(
+          'mcp__gmail__send_email',
+          const {'to': 'person@example.com'},
+          context: _context('session-1'),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('was not retried automatically'),
+              contains('Exception'),
+              contains('backend failed after retry elicitation'),
+            ),
+          ),
+        ),
+      );
+
+      expect(client.callCount, 2);
+      expect(manager.connectCount, 2);
+      expect(setupPresenterCalls, 1);
+    });
+
     test('a declined call that returns an error result is not retried', () async {
       manager.client.onCallTool = (tool, args) async {
         return const _FakeResult(

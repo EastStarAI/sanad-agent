@@ -44,19 +44,35 @@ abstract final class McpElicitation {
   }
 
   /// Strips display-spoofing characters from server-supplied text while
-  /// keeping ordinary whitespace, newlines, and tabs.
+  /// keeping ordinary whitespace, newlines, and tabs. Fullwidth ASCII forms
+  /// are folded to their ordinary counterparts so an address using U+FF20
+  /// FULLWIDTH COMMERCIAL AT still reads with an ordinary `@`.
   static String sanitizeDisplayText(String value) {
     var normalized = value;
     if (normalized.contains('\r')) {
       normalized = normalized.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     }
-    if (!hasUnsafeDisplayText(normalized)) return normalized;
+    final needsFold = _containsFullwidthAscii(normalized);
+    if (!needsFold && !hasUnsafeDisplayText(normalized)) return normalized;
     final buffer = StringBuffer();
     for (final rune in normalized.runes) {
       if (_isUnsafeDisplayRune(rune)) continue;
-      buffer.writeCharCode(rune);
+      buffer.writeCharCode(_foldFullwidthAscii(rune));
     }
     return buffer.toString();
+  }
+
+  static bool _containsFullwidthAscii(String value) {
+    for (final rune in value.runes) {
+      if ((rune >= 0xFF01 && rune <= 0xFF5E) || rune == 0x3000) return true;
+    }
+    return false;
+  }
+
+  static int _foldFullwidthAscii(int rune) {
+    if (rune >= 0xFF01 && rune <= 0xFF5E) return rune - 0xFEE0;
+    if (rune == 0x3000) return 0x20;
+    return rune;
   }
 
   static bool _isUnsafeDisplayRune(int rune) {

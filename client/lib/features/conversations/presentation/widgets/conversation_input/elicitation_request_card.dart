@@ -465,33 +465,54 @@ class _ElicitationRequestCardState extends State<ElicitationRequestCard> {
             ),
           )
         else if (isEnumDropdown)
-          InputDecorator(
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.15),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: widget.borderColor),
-              ),
+          Container(
+            key: Key('elicitation_enum_${field.name}'),
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 224),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: widget.borderColor),
             ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                key: Key('elicitation_enum_${field.name}'),
-                value: _enumValues[field.name],
-                isExpanded: true,
-                hint: Text(l10n.elicitationRequestEnumPlaceholder),
-                items: [
-                  for (final option in field.options)
-                    DropdownMenuItem<String>(
-                      value: option.value,
-                      child: Text(option.label),
-                    ),
-                ],
-                onChanged: _submitting
-                    ? null
-                    : (value) => setState(() => _enumValues[field.name] = value),
+            child: Material(
+              type: MaterialType.transparency,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: RadioGroup<String>(
+                  groupValue: _enumValues[field.name],
+                  onChanged: _submitting
+                      ? (_) {}
+                      : (value) => setState(() => _enumValues[field.name] = value),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var index = 0; index < field.options.length; index++)
+                        RadioListTile<String>(
+                          key: Key('elicitation_enum_option_${field.name}_$index'),
+                          value: field.options[index].value,
+                          enabled: !_submitting,
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          selected:
+                              _enumValues[field.name] == field.options[index].value,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          title: Text(
+                            field.options[index].label,
+                            style: AppTypography.text(
+                              context,
+                              color: colorScheme.onSurface,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           )
