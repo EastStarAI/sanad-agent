@@ -140,6 +140,8 @@ void main() {
       ]);
 
       await pumpTab(tester);
+      await tester.tap(find.byKey(const Key('connectors_entry_azure-devops')));
+      await _pumpFrames(tester);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
       expect(
@@ -173,6 +175,8 @@ void main() {
       ]);
 
       await pumpTab(tester);
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
+      await _pumpFrames(tester);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
       expect(find.text(l10n.connectorsScopesRequested), findsOneWidget);
@@ -188,6 +192,8 @@ void main() {
       ]);
 
       await pumpTab(tester);
+      await tester.tap(find.byKey(const Key('connectors_entry_deepwiki')));
+      await _pumpFrames(tester);
 
       expect(find.byKey(const Key('connectors_scopes_deepwiki')), findsNothing);
     });
@@ -211,6 +217,8 @@ void main() {
       ]);
 
       await pumpTab(tester);
+      await tester.tap(find.byKey(const Key('connectors_entry_azure-devops')));
+      await _pumpFrames(tester);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
       expect(find.byKey(const Key('connectors_redirect_azure-devops')), findsOneWidget);
@@ -256,7 +264,7 @@ void main() {
       };
 
       await pumpTab(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_azure-devops')));
+      await tester.tap(find.byKey(const Key('connectors_entry_azure-devops')));
       await _pumpFrames(tester);
       await tester.tap(find.byKey(const Key('connectors_reauthorize_azure-devops')));
       await _pumpFrames(tester);
@@ -313,7 +321,7 @@ void main() {
       };
 
       await pumpTab(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_azure-devops')));
+      await tester.tap(find.byKey(const Key('connectors_entry_azure-devops')));
       await _pumpFrames(tester);
 
       await tester.tap(find.byKey(const Key('connectors_revoke_azure-devops')));
@@ -358,7 +366,7 @@ void main() {
       client.serverSnapshot = _serverSnapshot('linear');
 
       await pumpTab(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
       await tester.tap(find.byKey(const Key('connectors_revoke_linear')));
       await _pumpFrames(tester);
@@ -382,7 +390,7 @@ void main() {
       client.failRevoke = true;
 
       await pumpTab(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_linear')));
+      await tester.tap(find.byKey(const Key('connectors_entry_linear')));
       await _pumpFrames(tester);
       await tester.tap(find.byKey(const Key('connectors_revoke_linear')));
       await _pumpFrames(tester);
@@ -466,13 +474,13 @@ void main() {
       );
 
       await pumpTab(tester);
-      await tester.tap(find.byKey(const Key('connectors_toggle_tools_azure-devops')));
+      await tester.tap(find.byKey(const Key('connectors_entry_azure-devops')));
       await _pumpFrames(tester);
       await tester.tap(find.byKey(const Key('connectors_reauthorize_azure-devops')));
       await _pumpFrames(tester);
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.text(l10n.connectorsErrorRedirectMismatch), findsOneWidget);
+      expect(find.text(l10n.connectorsErrorRedirectMismatch), findsWidgets);
       expect(find.text('Could not open the sign-in redirect.'), findsNothing);
     });
   });

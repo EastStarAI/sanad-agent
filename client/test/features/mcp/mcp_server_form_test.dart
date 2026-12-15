@@ -102,7 +102,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Edit MCP server'), findsOneWidget);
+    expect(find.text('Edit custom server'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Bearer token configured'),
       160,

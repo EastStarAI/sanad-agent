@@ -230,14 +230,16 @@
       }
     }
   },
-  "mcpAddServer": "إضافة خادم MCP",
-  "mcpEditServer": "تعديل خادم MCP",
+  "mcpAddServer": "إضافة خادم مخصّص",
+  "mcpEditServer": "تعديل خادم مخصّص",
   "mcpAddToList": "إضافة خادم",
   "mcpServerName": "الاسم",
   "mcpServerDescription": "الوصف (اختياري)",
   "mcpServerDetails": "تفاصيل الخادم",
   "mcpServerIdentity": "هوية الخادم وبياناته.",
-  "mcpServerIdentityHint": "أدخل التفاصيل الأساسية لخادم MCP هذا.",
+  "mcpServerIdentityHint": "أدخل التفاصيل الأساسية لهذا الخادم المخصّص.",
+  "mcpServerDescriptionHint": "مثال: ذاكرة دائمة لملاحظاتك",
+  "mcpRemoteServerHint": "اضبط طريقة اتصال سند بهذا الخادم البعيد.",
   "mcpTransport": "نوع النقل",
   "mcpRemoteServer": "خادم عن بُعد",
   "mcpLocalCommand": "أمر محلي",
@@ -263,7 +265,7 @@
   "mcpTestSuccessNote": "اختبر الخادم بنجاح قبل الحفظ.",
   "mcpRiskNote": "فعّل الأدوات والخوادم التي تثق بها فقط.",
   "mcpRiskAck": "أفهم أن هذا الخادم يمكنه الوصول إلى البيانات وتنفيذ إجراءات.",
-  "mcpRiskAckSave": "أقر بمخاطر خادم MCP قبل الحفظ.",
+  "mcpRiskAckSave": "أقر بمخاطر الخادم المخصّص قبل الحفظ.",
   "mcpCredentials": "بيانات الاعتماد",
   "mcpAuthentication": "المصادقة",
   "mcpBearerToken": "رمز Bearer",
@@ -276,7 +278,7 @@
   "mcpConfiguredEnterReplacement": "مضبوط — أدخل بديلًا",
   "mcpImportConfig": "استيراد الإعداد",
   "mcpPaste": "لصق",
-  "mcpPasteHint": "ألصق كائن خادم MCP أو مستند mcpServers. لا يُحفظ شيء قبل المراجعة.",
+  "mcpPasteHint": "ألصق كائن خادم مخصّص أو مستند mcpServers. لا يُحفظ شيء قبل المراجعة.",
   "mcpDraftToReview": "مسودة للمراجعة",
   "mcpPreview": "معاينة",
   "mcpUseDraft": "استخدام المسودة",
@@ -294,7 +296,7 @@
   "mcpSecretValue": "قيمة السر",
   "mcpEnterTokenString": "أدخل نص الرمز",
   "mcpSelectCredentials": "اختر واضبط بيانات الاعتماد لهذا الخادم.",
-  "mcpAddServerTitle": "إضافة خادم MCP",
+  "mcpAddServerTitle": "إضافة خادم مخصّص",
   "mcpDeleteServer": "حذف الخادم",
   "mcpDeleteConfirm": "حذف `{name}` من هذا المصدر؟",
   "mcpConnectToDiscover": "اتصل لاكتشاف الأدوات.",
@@ -306,11 +308,11 @@
   "mcpExportJson": "تصدير JSON",
   "mcpPreviewChanges": "معاينة التغييرات",
   "mcpAutoDetect": "كشف تلقائي",
-  "mcpNoServers": "لا توجد خوادم MCP لهذا المصدر والمرشح.",
-  "mcpSelectDeviceFirst": "اختر جهازًا قبل إدارة خوادم MCP.",
-  "mcpSelectWorkspaceFirst": "اختر مساحة عمل لإدارة خوادم MCP المحلية.",
+  "mcpNoServers": "لا توجد خوادم مخصّصة لهذا المصدر والمرشح.",
+  "mcpSelectDeviceFirst": "اختر جهازًا قبل إدارة الخوادم المخصّصة.",
+  "mcpSelectWorkspaceFirst": "اختر مساحة عمل لإدارة الخوادم المخصّصة المحلية.",
   "mcpServerDisabled": "الخادم معطّل.",
-  "mcpDeviceOffline": "هذا الجهاز غير متصل. أعد الاتصال لإدارة خوادم MCP.",
+  "mcpDeviceOffline": "هذا الجهاز غير متصل. أعد الاتصال لإدارة الخوادم المخصّصة.",
   "mcpEnabled": "مفعّل",
   "mcpDisabled": "معطّل",
   "mcpEnable": "تفعيل",
@@ -387,6 +389,49 @@
   "connectorsStateConnected": "مربوط",
   "connectorsStateDisabled": "معطّل",
   "connectorsStateAuthorizationRequired": "تسجيل الدخول غير مكتمل",
+  "connectorsSourceCatalog": "الدليل",
+  "connectorsSourceCustom": "مخصّص",
+  "connectorsFilterAll": "الكل",
+  "connectorsFilterNeedsAttention": "تحتاج انتباه",
+  "connectorsFilterEmpty": "لا يوجد موصل في هذه الحالة.",
+  "connectorsAddCustomServer": "إضافة خادم مخصّص",
+  "connectorsManageServers": "إدارة الخوادم المخصّصة",
+  "connectorsReconnect": "إعادة الربط",
+  "connectorsMoreActions": "إجراءات أخرى",
+  "connectorsSignOut": "تسجيل الخروج",
+  "connectorsSignOutHint": "يبقي تسجيل الخروج تهيئة هذا الخادم.",
+  "connectorsRemoveServer": "إزالة الخادم",
+  "connectorsEditServer": "تعديل الخادم",
+  "connectorsToolsSummary": "{total, plural, zero{لا أدوات} one{أداة واحدة} two{أداتان} few{{total} أدوات} many{{total} أداة} other{{total} أداة}} · {enabled, plural, zero{لا مفعّلة} one{مفعّلة واحدة} two{مفعّلتان} few{{enabled} مفعّلة} many{{enabled} مفعّلة} other{{enabled} مفعّلة}}",
+  "@connectorsToolsSummary": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "enabled": {
+        "type": "int"
+      }
+    }
+  },
+  "connectorsToolsSearchHint": "ابحث في الأدوات",
+  "connectorsToolsNoMatch": "لا توجد أداة تطابق «{query}».",
+  "@connectorsToolsNoMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsToolsSignInRequired": "سجّل الدخول لعرض أدوات هذا الموصل.",
+  "connectorsToolsConnectFirst": "اربط هذا الموصل لعرض أدواته.",
+  "connectorsSettingsUnavailable": "اربط هذا الموصل لتغيير إعداداته.",
+  "connectorsDetailOverview": "نظرة عامة",
+  "connectorsDetailAuthorization": "التخويل",
+  "connectorsDetailTools": "الأدوات",
+  "connectorsDetailSettings": "الإعدادات",
+  "connectorsNoAuthRequired": "لا يحتاج هذا الموصل إلى تسجيل دخول.",
+  "connectorsAuthorizationNeeded": "اربط لتسجيل الدخول وتخويل هذا الموصل.",
+  "connectorsCustomServerAuthNote": "يستخدم هذا الخادم المخصّص إعدادات الاتصال المحفوظة في نموذجه.",
   "connectorsConnect": "ربط",
   "connectorsConnecting": "جارٍ الربط…",
   "connectorsShowTools": "عرض الأدوات",

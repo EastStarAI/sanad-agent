@@ -156,14 +156,11 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_connectors')));
       await _pumpFrames(tester);
-      // The Connectors tab opens on the catalog directory; the manual flows are
-      // its secondary custom-server section.
+      // The Connectors tab opens on the unified list of catalog connectors and
+      // custom servers, with the add action on the list header.
       expect(find.byKey(const Key('connectors_tab_directory')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_add_custom_server')), findsOneWidget);
       expect(find.byKey(const Key('add-mcp-server')), findsNothing);
-
-      await tester.tap(find.byKey(const Key('connectors_section_custom')));
-      await _pumpFrames(tester);
-      expect(find.byKey(const Key('add-mcp-server')), findsOneWidget);
       expect(find.text('demo-server'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('capabilities_tab_tools')));

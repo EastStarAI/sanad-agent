@@ -431,8 +431,10 @@ Settings distinguish:
 
 - account Client sessions and connected Agent devices, including current session, authoritative presence, Last active, and confirmed revoke;
 - application preferences, such as appearance;
-- device-level provider, MCP, skill, and runtime configuration;
+- device-level provider, connector, custom-server, skill, and runtime configuration;
 - workspace-specific context, capabilities, and permissions.
+
+In **Settings → Capabilities → Connectors**, reviewed connectors and custom servers appear in one device-scoped list with source badges, search, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Each compact row shows its description, state, tools summary, enable switch, primary Connect/Reconnect action, and overflow menu. Selecting a row opens a detail dialog with Overview, Authorization, Tools, and Settings sections; Tools has its own search and visible/enabled count. The list header provides **Add custom server** and **Manage custom servers**.
 
 Workspace configuration can override a user-level capability with the same
 name. Inherited entries remain identifiable so the user can see their origin.

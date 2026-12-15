@@ -10,37 +10,25 @@ import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_authorization_section.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_detail_dialog.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_directory.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_state.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
-/// Which secondary surface of the Connectors tab is showing.
-enum ConnectorsSection {
-  /// The catalog directory: browse, connect, and adjust a connector's tools.
-  directory('directory'),
-
-  /// Hand-configured servers: add, edit, import, and one-server Advanced JSON.
-  custom('custom');
-
-  const ConnectorsSection(this.id);
-
-  /// Stable, locale-independent identity used by keys and automation.
-  final String id;
-}
-
-/// The Connectors tab: the catalog directory plus the custom-server section.
+/// The Connectors tab: one unified list of catalog connectors and custom
+/// servers, with state filters, compact rows, and a dedicated detail dialog.
 ///
 /// The daemon owns the catalog, the configuration, and every mutation. This
-/// screen owns only the presentation of that state: which entry is expanded,
-/// which read is in flight, and the bounded failure a user sees. It never reads
-/// connector files, never builds a connector from local state, and never sends a
-/// command without an explicit target device.
-///
-/// The custom-server section renders the existing management screen unchanged,
-/// except that catalog connectors are hidden there: the directory is their only
-/// writable surface, so one connector never shows two switches for one setting.
+/// screen owns only the presentation of that state: which row opens the detail,
+/// which read or write is in flight, and the bounded failure a user sees. It
+/// never reads connector files, never builds a connector from local state, and
+/// never sends a command without an explicit target device.
 class ConnectorsTabScreen extends StatefulWidget {
   const ConnectorsTabScreen({
     super.key,
@@ -73,6 +61,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   final TextEditingController _searchController = TextEditingController();
   final Map<String, ConnectorEntryState> _states = {};
   final Set<String> _cancelledAuthorizations = {};
+  final ValueNotifier<int> _detailRevision = ValueNotifier<int>(0);
 
   /// Entries with a tool or enablement write in flight.
   ///
@@ -81,12 +70,13 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// is ignored and its switch stays disabled until the first write lands.
   final Set<String> _writingEntries = {};
 
-  ConnectorsSection _section = ConnectorsSection.directory;
+  ConnectorStateFilter _filter = ConnectorStateFilter.all;
   List<ConnectorCatalogEntrySummary> _entries = const [];
   Map<String, McpServerConfig> _configs = const {};
   String _query = '';
   bool _loading = true;
   bool _failed = false;
+  String? _openDetailKey;
 
   @override
   void initState() {
@@ -102,6 +92,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       _configs = const {};
       _states.clear();
       _query = '';
+      _filter = ConnectorStateFilter.all;
       _searchController.clear();
       _startForDevice();
       return;
@@ -120,6 +111,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _detailRevision.dispose();
     super.dispose();
   }
 
@@ -143,6 +135,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         _loading = false;
         _failed = false;
       });
+      unawaited(_loadToolsForInstalled());
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -154,6 +147,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   void _applyCatalog(ConnectorCatalogSnapshot catalog) {
     _entries = catalog.entries;
+    _bumpDetailRevision();
   }
 
   void _applyServerSnapshot(McpRuntimeSnapshot snapshot) {
@@ -181,17 +175,55 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     _states
       ..clear()
       ..addAll(states);
+    _bumpDetailRevision();
   }
 
-  ConnectorEntryState _state(String entryId) =>
-      _states[entryId] ?? ConnectorEntryState.idle;
+  void _bumpDetailRevision() {
+    if (mounted) _detailRevision.value++;
+  }
+
+  String _keyOf(String id) => id.trim().toLowerCase();
+
+  ConnectorEntryState _state(String key) =>
+      _states[_keyOf(key)] ?? ConnectorEntryState.idle;
 
   void _updateState(
-    String entryId,
+    String key,
     ConnectorEntryState Function(ConnectorEntryState state) update,
   ) {
     if (!mounted) return;
-    setState(() => _states[entryId] = update(_state(entryId)));
+    final normalized = _keyOf(key);
+    setState(() => _states[normalized] = update(_state(normalized)));
+    _bumpDetailRevision();
+  }
+
+  List<ConnectorListItem> _allItems() =>
+      buildConnectorItems(entries: _entries, configs: _configs);
+
+  ConnectorListItem? _itemByKey(String key) {
+    final normalized = _keyOf(key);
+    for (final item in _allItems()) {
+      if (item.key == normalized) return item;
+    }
+    return null;
+  }
+
+  List<ConnectorListItem> _orderedItems() => orderConnectorItems(
+    items: _allItems(),
+    query: _query,
+    filter: _filter,
+    stateOf: _state,
+  );
+
+  Future<void> _loadToolsForInstalled() async {
+    final items = _allItems().where(shouldLoadConnectorTools).toList(growable: false);
+    await Future.wait([
+      for (final item in items)
+        if (!_state(item.key).tools.loading &&
+            !(_state(item.key).tools.loaded &&
+                !_state(item.key).tools.failed))
+          _loadTools(item),
+    ]);
   }
 
   Future<void> _retry() async {
@@ -217,7 +249,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   // ---------------------------------------------------------------- connect
 
-  /// Connects or reauthorizes one entry.
+  /// Connects or reauthorizes one catalog connector.
   ///
   /// The application ID is asked for once per connector: an entry that already
   /// has a configuration keeps the client the daemon stored, so reauthorizing
@@ -230,8 +262,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// secret prompt is driven by the requirement and by whether the Agent already
   /// holds one, never by the connection state: a revocation deletes the secret
   /// while keeping the client ID, so an installed entry can need it again.
-  Future<void> _connect(ConnectorCatalogEntrySummary entry) async {
-    if (_state(entry.id).connecting || _state(entry.id).authorizing) return;
+  Future<void> _connect(ConnectorListItem item) async {
+    final entry = item.catalogEntry;
+    if (entry == null) return;
+    if (_state(item.key).connecting || _state(item.key).authorizing) return;
     String? clientId;
     String? clientSecret;
     if (entry.needsClientId && !entry.connectionState.isInstalled) {
@@ -243,9 +277,9 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       if (clientSecret == null || clientSecret.isEmpty) return;
     }
     if (!mounted) return;
-    _cancelledAuthorizations.remove(entry.id);
+    _cancelledAuthorizations.remove(item.key);
     _updateState(
-      entry.id,
+      item.key,
       (state) => state.copyWith(connecting: true, clearFailure: true),
     );
     try {
@@ -258,29 +292,29 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       if (!mounted) return;
       if (result.connectionState ==
           ConnectorConnectionState.authorizationRequired) {
-        await _authorize(entry, result);
+        await _authorize(item, result);
         return;
       }
-      await _afterConnect(entry);
+      await _afterConnect(item);
     } on DeviceCommandException catch (error) {
-      _failConnect(entry, _connectFailureMessage(error.code));
+      _failConnect(item, _l10n.connectFailureMessage(error.code));
     } catch (_) {
-      _failConnect(entry, _connectFailedMessage);
+      _failConnect(item, _l10n.connectorsConnectFailed);
     } finally {
       _updateState(
-        entry.id,
+        item.key,
         (state) => state.copyWith(connecting: false, authorizing: false),
       );
     }
   }
 
   Future<void> _authorize(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     ConnectorConnectResult result,
   ) async {
     final flow = McpOAuthFlow.fromJson(result.oauth ?? const {});
     _updateState(
-      entry.id,
+      item.key,
       (state) => state.copyWith(
         connecting: false,
         authorizing: true,
@@ -296,13 +330,13 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       // is handed to the user instead and the daemon flow stays pending for
       // its own timeout.
       if (!mounted) return;
-      await _authorizeFromAddress(entry, result, flow, authorizationUrl);
+      await _authorizeFromAddress(item, result, flow, authorizationUrl);
       return;
     }
 
-    final current = await _pollAuthorization(entry, flow);
-    if (!mounted || _cancelledAuthorizations.remove(entry.id)) return;
-    await _resolveAuthorization(entry, result, current);
+    final current = await _pollAuthorization(item, flow);
+    if (!mounted || _cancelledAuthorizations.remove(item.key)) return;
+    await _resolveAuthorization(item, result, current);
   }
 
   /// Opens the authorization address in the host's browser.
@@ -329,11 +363,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// that same flow. Cancelling ends the daemon flow, so no pending
   /// authorization outlives the prompt.
   Future<void> _authorizeFromAddress(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     ConnectorConnectResult result,
     McpOAuthFlow flow,
     Uri authorizationUrl,
   ) async {
+    final entry = item.catalogEntry!;
     final client = context.read<McpRuntimeClient>();
     final settled = await showDialog<McpOAuthFlow>(
       context: context,
@@ -349,10 +384,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     );
     if (!mounted) return;
     if (settled == null) {
-      await _abandonAuthorization(entry, flow);
+      await _abandonAuthorization(item, flow);
       return;
     }
-    await _resolveAuthorization(entry, result, settled);
+    await _resolveAuthorization(item, result, settled);
   }
 
   /// Ends an authorization the user closed from the address prompt.
@@ -361,10 +396,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// browser handler, so cancelling it also cancels the daemon flow instead of
   /// leaving a listener and a pending state nothing here can resolve.
   Future<void> _abandonAuthorization(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     McpOAuthFlow flow,
   ) async {
-    _updateState(entry.id, (state) => state.copyWith(authorizing: false));
+    _updateState(item.key, (state) => state.copyWith(authorizing: false));
     try {
       await context.read<McpRuntimeClient>().cancelOAuth(
         device: widget.device,
@@ -379,7 +414,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// Reads the daemon flow until it settles, the user cancels, or the bounded
   /// wait ends. The caller consumes the cancellation marker.
   Future<McpOAuthFlow> _pollAuthorization(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     McpOAuthFlow flow,
   ) async {
     final client = context.read<McpRuntimeClient>();
@@ -387,11 +422,11 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     var polls = 0;
     while (mounted &&
         !current.isTerminal &&
-        !_cancelledAuthorizations.contains(entry.id) &&
+        !_cancelledAuthorizations.contains(item.key) &&
         polls < _maxAuthorizationPolls) {
       polls++;
       await Future<void>.delayed(_oauthPollInterval);
-      if (!mounted || _cancelledAuthorizations.contains(entry.id)) break;
+      if (!mounted || _cancelledAuthorizations.contains(item.key)) break;
       current = await client.oauthStatus(
         device: widget.device,
         flowId: current.flowId,
@@ -402,12 +437,13 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
 
   /// Completes a settled flow, or reports its bounded failure.
   Future<void> _resolveAuthorization(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     ConnectorConnectResult result,
     McpOAuthFlow flow,
   ) async {
+    final entry = item.catalogEntry!;
     if (flow.status != McpOAuthStatus.approved) {
-      _failConnect(entry, _authorizationFailureMessage(flow.errorCode));
+      _failConnect(item, _l10n.authorizationFailureMessage(flow.errorCode));
       return;
     }
     try {
@@ -424,33 +460,34 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         // tools it was allowed before consent instead of widening to all of them.
         toolSelection: result.toolSelection.isAll ? null : result.toolSelection,
       );
-      await _afterConnect(entry);
+      await _afterConnect(item);
     } catch (_) {
-      _failConnect(entry, _connectFailedMessage);
+      _failConnect(item, _l10n.connectorsConnectFailed);
     }
   }
 
-  Future<void> _cancelAuthorization(
-    ConnectorCatalogEntrySummary entry,
-  ) async {
-    _cancelledAuthorizations.add(entry.id);
-    _updateState(entry.id, (state) => state.copyWith(authorizing: false));
+  Future<void> _cancelAuthorization(ConnectorListItem item) async {
+    _cancelledAuthorizations.add(item.key);
+    _updateState(item.key, (state) => state.copyWith(authorizing: false));
   }
 
-  Future<void> _afterConnect(ConnectorCatalogEntrySummary entry) async {
+  Future<void> _afterConnect(ConnectorListItem item) async {
     await _load();
     if (!mounted) return;
-    _updateState(
-      entry.id,
-      (state) => state.copyWith(expanded: true, clearFailure: true),
-    );
-    await _loadTools(entry);
+    _updateState(item.key, (state) => state.copyWith(clearFailure: true));
+    final current = _itemByKey(item.key);
+    if (current == null) return;
+    if (_openDetailKey == item.key) {
+      if (shouldLoadConnectorTools(current)) unawaited(_loadTools(current));
+      return;
+    }
+    unawaited(_showDetail(item.key));
   }
 
-  void _failConnect(ConnectorCatalogEntrySummary entry, String message) {
+  void _failConnect(ConnectorListItem item, String message) {
     if (!mounted) return;
     _updateState(
-      entry.id,
+      item.key,
       (state) => state.copyWith(
         connecting: false,
         authorizing: false,
@@ -482,78 +519,85 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   ///
   /// The daemon owns the removal; the surface reloads daemon truth afterwards,
   /// so the entry reads disconnected and its tools are gone on the same turn.
-  Future<void> _revoke(ConnectorCatalogEntrySummary entry) async {
-    if (_writingEntries.contains(entry.id)) return;
+  /// Returns whether the revocation was applied.
+  Future<bool> _revoke(ConnectorListItem item) async {
+    final entry = item.catalogEntry;
+    if (entry == null) return false;
+    if (_writingEntries.contains(item.key)) return false;
     final confirmed = await confirmConnectorRevocation(
       context: context,
       entry: entry,
     );
-    if (!confirmed || !mounted) return;
-    _writingEntries.add(entry.id);
+    if (!confirmed || !mounted) return false;
+    _writingEntries.add(item.key);
     try {
       await context.read<McpRuntimeClient>().revokeConnectorAuthorization(
         device: widget.device,
         entryId: entry.id,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       final l10n = AppLocalizations.of(context)!;
-      // The entry collapses: its tools are gone with the session, and the
-      // card asks to sign in again instead of showing an empty tool list.
       _updateState(
-        entry.id,
+        item.key,
         (state) => state.copyWith(
           tools: ConnectorToolsView.idle,
-          expanded: false,
           clearFailure: true,
         ),
       );
       await _load();
-      if (!mounted) return;
+      if (!mounted) return false;
       ToastUtils.showSuccess(context, l10n.connectorsRevoked(entry.name));
+      return true;
     } on DeviceCommandException catch (error) {
-      if (!mounted) return;
-      ToastUtils.showError(context, _revokeFailureMessage(error.code));
+      if (!mounted) return false;
+      ToastUtils.showError(context, _l10n.revokeFailureMessage(error.code));
       await _reloadTruth();
       await _reloadCatalog();
+      return false;
     } catch (_) {
-      if (!mounted) return;
-      ToastUtils.showError(context, _revokeFailedMessage);
+      if (!mounted) return false;
+      ToastUtils.showError(context, _l10n.connectorsRevokeFailed);
       await _reloadTruth();
       await _reloadCatalog();
+      return false;
     } finally {
-      _writingEntries.remove(entry.id);
+      _writingEntries.remove(item.key);
     }
   }
 
   // ------------------------------------------------------------------ tools
 
-  Future<void> _toggleExpanded(ConnectorCatalogEntrySummary entry) async {
-    final expanded = _state(entry.id).expanded;
-    _updateState(entry.id, (state) => state.copyWith(expanded: !expanded));
-    if (!expanded) await _loadTools(entry);
-  }
-
-  Future<void> _loadTools(ConnectorCatalogEntrySummary entry) async {
-    final previous = _state(entry.id).tools.tools;
+  Future<void> _loadTools(ConnectorListItem item) async {
+    if (_state(item.key).tools.loading) return;
+    final previousView = _state(item.key).tools;
+    final previous = previousView.tools;
     _updateState(
-      entry.id,
+      item.key,
       (state) => state.copyWith(
-        tools: ConnectorToolsView(tools: previous, loading: true),
+        tools: ConnectorToolsView(
+          tools: previous,
+          loading: true,
+          loaded: previousView.loaded,
+        ),
       ),
     );
     try {
       final inspection = await context.read<McpRuntimeClient>().inspectServer(
         device: widget.device,
-        serverName: entry.id,
+        serverName: item.serverName,
         scope: McpConfigScope.effective,
       );
       if (!mounted) return;
       _updateState(
-        entry.id,
+        item.key,
         (state) => state.copyWith(
           tools: inspection.success
-              ? ConnectorToolsView(tools: inspection.tools)
-              : ConnectorToolsView(tools: previous, failed: true),
+              ? ConnectorToolsView(tools: inspection.tools, loaded: true)
+              : ConnectorToolsView(
+                  tools: previous,
+                  failed: true,
+                  loaded: state.tools.loaded,
+                ),
         ),
       );
     } catch (_) {
@@ -561,23 +605,27 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       // panel disables its switches until a retry succeeds.
       if (!mounted) return;
       _updateState(
-        entry.id,
+        item.key,
         (state) => state.copyWith(
-          tools: ConnectorToolsView(tools: previous, failed: true),
+          tools: ConnectorToolsView(
+            tools: previous,
+            failed: true,
+            loaded: state.tools.loaded,
+          ),
         ),
       );
     }
   }
 
   Future<void> _toggleTool(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     String toolName,
     bool enabled,
   ) async {
-    if (_writingEntries.contains(entry.id)) return;
-    final config = _configs[entry.id.toLowerCase()];
+    if (_writingEntries.contains(item.key)) return;
+    final config = _configs[item.key] ?? item.config;
     if (config == null) return;
-    final tools = _state(entry.id).tools.tools;
+    final tools = _state(item.key).tools.tools;
     final disabledTools = <String>[...config.disabledTools];
     if (enabled) {
       disabledTools.remove(toolName);
@@ -585,8 +633,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       disabledTools.add(toolName);
     }
     final selection = _selectionAfterEnabling(
-      entry: entry,
-      config: config,
+      toolSelection: item.toolSelection,
       tools: tools,
       toolName: toolName,
       enabled: enabled,
@@ -594,7 +641,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
     );
 
     final client = context.read<McpRuntimeClient>();
-    _writingEntries.add(entry.id);
+    _writingEntries.add(item.key);
     try {
       final snapshot = await client.saveServer(
         device: widget.device,
@@ -612,11 +659,11 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      ToastUtils.showError(context, _toolSaveFailedMessage);
+      ToastUtils.showError(context, _l10n.connectorsToolSaveFailed);
       await _reloadTruth();
       await _reloadCatalog();
     } finally {
-      _writingEntries.remove(entry.id);
+      _writingEntries.remove(item.key);
     }
   }
 
@@ -628,18 +675,17 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   /// user now sees enabled, because an include pattern can never be widened by
   /// a narrower exclude.
   ConnectorToolSelection? _selectionAfterEnabling({
-    required ConnectorCatalogEntrySummary entry,
-    required McpServerConfig config,
+    required ConnectorToolSelection toolSelection,
     required List<McpRuntimeTool> tools,
     required String toolName,
     required bool enabled,
     required List<String> disabledTools,
   }) {
     if (!enabled) return null;
-    if (entry.toolSelection.includes(toolName)) return null;
+    if (toolSelection.includes(toolName)) return null;
     final enabledNames = <String>{
       for (final tool in tools)
-        if (entry.toolSelection.includes(tool.name) &&
+        if (toolSelection.includes(tool.name) &&
             !disabledTools.contains(tool.name))
           tool.name,
       toolName,
@@ -660,13 +706,13 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
   }
 
   Future<void> _toggleEnabled(
-    ConnectorCatalogEntrySummary entry,
+    ConnectorListItem item,
     bool enabled,
   ) async {
-    if (_writingEntries.contains(entry.id)) return;
-    final config = _configs[entry.id.toLowerCase()];
+    if (_writingEntries.contains(item.key)) return;
+    final config = _configs[item.key] ?? item.config;
     if (config == null) return;
-    _writingEntries.add(entry.id);
+    _writingEntries.add(item.key);
     try {
       final snapshot = await context.read<McpRuntimeClient>().saveServer(
         device: widget.device,
@@ -678,21 +724,24 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
       await _reloadCatalog();
     } catch (_) {
       if (!mounted) return;
-      ToastUtils.showError(context, _connectorSaveFailedMessage);
+      ToastUtils.showError(context, _l10n.connectorsConnectorSaveFailed);
       await _reloadTruth();
       await _reloadCatalog();
     } finally {
-      _writingEntries.remove(entry.id);
+      _writingEntries.remove(item.key);
     }
   }
 
-  Future<void> _remove(ConnectorCatalogEntrySummary entry) async {
+  /// Removes one connector configuration after an explicit confirmation.
+  ///
+  /// Returns whether the server was removed.
+  Future<bool> _remove(ConnectorListItem item) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.mcpDeleteServer),
-        content: Text(l10n.mcpDeleteConfirm(entry.name)),
+        content: Text(l10n.mcpDeleteConfirm(item.name)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -706,139 +755,160 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
     try {
       final snapshot = await context.read<McpRuntimeClient>().deleteServer(
         device: widget.device,
         scope: McpConfigScope.global,
-        serverName: entry.id,
+        serverName: item.serverName,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _applyServerSnapshot(snapshot);
-        _states.remove(entry.id);
+        _states.remove(item.key);
+        _bumpDetailRevision();
       });
       await _reloadCatalog();
-      if (!mounted) return;
-      ToastUtils.showSuccess(context, l10n.connectorsRemoved(entry.name));
+      if (!mounted) return false;
+      ToastUtils.showSuccess(context, l10n.connectorsRemoved(item.name));
+      return true;
     } catch (_) {
-      if (!mounted) return;
-      ToastUtils.showError(context, _removeFailedMessage);
+      if (!mounted) return false;
+      ToastUtils.showError(context, _l10n.connectorsRemoveFailed);
       await _reloadTruth();
       await _reloadCatalog();
+      return false;
     }
+  }
+
+  // ------------------------------------------------------------- navigation
+
+  Future<void> _showDetail(String key, {bool focusTools = false}) async {
+    if (!mounted || _openDetailKey != null) return;
+    final initial = _itemByKey(key);
+    if (initial == null) return;
+    _openDetailKey = initial.key;
+    try {
+      if (shouldLoadConnectorTools(initial)) unawaited(_loadTools(initial));
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => ConnectorDetailDialog(
+          key: Key('connectors_detail_${initial.key}'),
+          entryId: initial.id,
+          read: () {
+            final current = _itemByKey(initial.key);
+            if (current == null) return null;
+            return ConnectorDetailData(
+              item: current,
+              state: _state(initial.key),
+            );
+          },
+          revision: _detailRevision,
+          focusTools: focusTools,
+          onConnect: () {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_connect(current));
+          },
+          onReauthorize: () {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_connect(current));
+          },
+          onRevoke: () {
+            final current = _itemByKey(initial.key);
+            return current == null ? Future.value(false) : _revoke(current);
+          },
+          onRetryConnect: () {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_connect(current));
+          },
+          onCancelAuthorization: () {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_cancelAuthorization(current));
+          },
+          onToggleEnabled: (enabled) {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_toggleEnabled(current, enabled));
+          },
+          onToggleTool: (toolName, enabled) {
+            final current = _itemByKey(initial.key);
+            if (current != null) {
+              unawaited(_toggleTool(current, toolName, enabled));
+            }
+          },
+          onRetryTools: () {
+            final current = _itemByKey(initial.key);
+            if (current != null) unawaited(_loadTools(current));
+          },
+          onRemove: () {
+            final current = _itemByKey(initial.key);
+            return current == null ? Future.value(false) : _remove(current);
+          },
+          onEditCustom: initial.isCustom
+              ? () {
+                  final current = _itemByKey(initial.key);
+                  if (current != null) unawaited(_editCustomServer(current));
+                }
+              : null,
+        ),
+      );
+    } finally {
+      _openDetailKey = null;
+    }
+  }
+
+  Future<void> _addCustomServer() async {
+    if (!widget.device.isOnline) return;
+    final result = await Navigator.of(context).push<dynamic>(
+      MaterialPageRoute<dynamic>(
+        builder: (_) => AddMcpServerScreen(
+          device: widget.device,
+          scopeLabel: 'Device',
+          scope: McpConfigScope.global,
+        ),
+      ),
+    );
+    if (result != null && mounted) await _load();
+  }
+
+  Future<void> _manageServers() async {
+    if (!widget.device.isOnline) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => McpServerManagementScreen(
+          device: widget.device,
+          hiddenServerNames: {for (final entry in _entries) entry.id},
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  Future<void> _editCustomServer(ConnectorListItem item) async {
+    final config = item.config;
+    if (config == null) return;
+    final result = await Navigator.of(context).push<dynamic>(
+      MaterialPageRoute<dynamic>(
+        builder: (_) => AddMcpServerScreen(
+          device: widget.device,
+          scopeLabel: 'Device',
+          scope: McpConfigScope.global,
+          initialConfig: config,
+        ),
+      ),
+    );
+    if (result != null && mounted) await _load();
   }
 
   // -------------------------------------------------------------- messages
 
-  String _connectFailureMessage(String? code) {
-    final l10n = AppLocalizations.of(context)!;
-    return switch (code) {
-      'connector_not_found' => l10n.connectorsErrorNotFound,
-      'connector_client_required' => l10n.connectorsErrorClientRequired,
-      'connector_client_invalid' => l10n.connectorsErrorClientInvalid,
-      'connector_client_secret_required' =>
-        l10n.connectorsErrorClientSecretRequired,
-      'connector_registration_unavailable' =>
-        l10n.connectorsErrorRegistrationUnavailable,
-      'connector_redirect_mismatch' => l10n.connectorsErrorRedirectMismatch,
-      'connector_scope_denied' => l10n.connectorsErrorScopeDenied,
-      'connector_authorization_expired' =>
-        l10n.connectorsErrorAuthorizationExpired,
-      'connector_authorization_revoked' =>
-        l10n.connectorsErrorAuthorizationRevoked,
-      'connector_authorization_missing' =>
-        l10n.connectorsErrorAuthorizationMissing,
-      'connector_authorization_unavailable' =>
-        l10n.connectorsErrorAuthorizationUnavailable,
-      'connector_scope_required' => l10n.connectorsErrorScopeRequired,
-      _ => l10n.connectorsConnectFailed,
-    };
-  }
-
-  /// The localized meaning of one bounded flow failure.
-  String _authorizationFailureMessage(String? code) {
-    final l10n = AppLocalizations.of(context)!;
-    return switch (code) {
-      'scope_denied' => l10n.connectorsErrorScopeDenied,
-      'redirect_mismatch' => l10n.connectorsErrorRedirectMismatch,
-      'flow_expired' => l10n.connectorsErrorAuthorizationExpired,
-      'authorization_revoked' => l10n.connectorsErrorAuthorizationRevoked,
-      'registration_unavailable' => l10n.connectorsErrorRegistrationUnavailable,
-      'invalid_client' => l10n.connectorsErrorClientInvalid,
-      _ => l10n.connectorsConnectFailed,
-    };
-  }
-
-  String _revokeFailureMessage(String? code) {
-    final l10n = AppLocalizations.of(context)!;
-    return switch (code) {
-      'connector_authorization_missing' =>
-        l10n.connectorsErrorAuthorizationMissing,
-      _ => l10n.connectorsRevokeFailed,
-    };
-  }
-
-  String get _revokeFailedMessage =>
-      AppLocalizations.of(context)!.connectorsRevokeFailed;
-
-  String get _connectFailedMessage =>
-      AppLocalizations.of(context)!.connectorsConnectFailed;
-
-  String get _toolSaveFailedMessage =>
-      AppLocalizations.of(context)!.connectorsToolSaveFailed;
-
-  String get _connectorSaveFailedMessage =>
-      AppLocalizations.of(context)!.connectorsConnectorSaveFailed;
-
-  String get _removeFailedMessage =>
-      AppLocalizations.of(context)!.connectorsRemoveFailed;
+  AppLocalizations get _l10n => AppLocalizations.of(context)!;
 
   // ------------------------------------------------------------------ build
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SegmentedButton<ConnectorsSection>(
-              key: const Key('connectors_section_btn'),
-              segments: [
-                ButtonSegment(
-                  value: ConnectorsSection.directory,
-                  icon: const Icon(Icons.apps_outlined, size: 18),
-                  label: Text(
-                    l10n.connectorsSectionDirectory,
-                    key: const Key('connectors_section_directory'),
-                  ),
-                ),
-                ButtonSegment(
-                  value: ConnectorsSection.custom,
-                  icon: const Icon(Icons.dns_outlined, size: 18),
-                  label: Text(
-                    l10n.connectorsSectionCustom,
-                    key: const Key('connectors_section_custom'),
-                  ),
-                ),
-              ],
-              selected: {_section},
-              onSelectionChanged: (selection) =>
-                  setState(() => _section = selection.first),
-            ),
-          ),
-        ),
-        Expanded(
-          child: _section == ConnectorsSection.directory
-              ? _buildDirectory(context, l10n)
-              : _buildCustomServers(context, l10n),
-        ),
-      ],
-    );
+    return _buildDirectory(context, l10n);
   }
 
   Widget _buildDirectory(BuildContext context, AppLocalizations l10n) {
@@ -867,56 +937,27 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen> {
         ),
       );
     }
-    final filtered = _entries
-        .where((entry) => entry.matchesQuery(_query))
-        .toList(growable: false);
     return ConnectorDirectory(
       key: const Key('connectors_tab_directory'),
-      entries: filtered,
+      items: _orderedItems(),
       states: _states,
       query: _query,
       searchController: _searchController,
+      filter: _filter,
       onQueryChanged: (value) => setState(() => _query = value),
-      onConnect: (entry) => unawaited(_connect(entry)),
-      onToggleExpanded: (entry) => unawaited(_toggleExpanded(entry)),
-      onRetryConnect: (entry) => unawaited(_connect(entry)),
-      onCancelAuthorization: (entry) =>
-          unawaited(_cancelAuthorization(entry)),
-      onRetryTools: (entry) => unawaited(_loadTools(entry)),
-      onToggleTool: (entry, tool, enabled) =>
-          unawaited(_toggleTool(entry, tool, enabled)),
-      onToggleEnabled: (entry, enabled) =>
-          unawaited(_toggleEnabled(entry, enabled)),
-      onRemove: (entry) => unawaited(_remove(entry)),
-      onReauthorize: (entry) => unawaited(_connect(entry)),
-      onRevoke: (entry) => unawaited(_revoke(entry)),
-    );
-  }
-
-  Widget _buildCustomServers(BuildContext context, AppLocalizations l10n) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-          child: Text(
-            l10n.connectorsCustomSectionHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Expanded(
-          child: McpServerManagementScreen(
-            key: const Key('connectors_custom_servers'),
-            device: widget.device,
-            embedded: true,
-            hiddenServerNames: {
-              for (final entry in _entries) entry.id,
-            },
-          ),
-        ),
-      ],
+      onFilterChanged: (value) => setState(() => _filter = value),
+      onAddCustomServer: () => unawaited(_addCustomServer()),
+      onManageServers: () => unawaited(_manageServers()),
+      onOpenDetail: (item) => unawaited(_showDetail(item.key)),
+      onShowTools: (item) => unawaited(_showDetail(item.key, focusTools: true)),
+      onConnect: (item) => unawaited(_connect(item)),
+      onRetryConnect: (item) => unawaited(_connect(item)),
+      onCancelAuthorization: (item) =>
+          unawaited(_cancelAuthorization(item)),
+      onToggleEnabled: (item, enabled) =>
+          unawaited(_toggleEnabled(item, enabled)),
+      onRevoke: (item) => unawaited(_revoke(item)),
+      onRemove: (item) => unawaited(_remove(item)),
     );
   }
 

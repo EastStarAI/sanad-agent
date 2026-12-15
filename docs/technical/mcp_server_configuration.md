@@ -298,42 +298,58 @@ a failure message.
 ## Connector directory (Client)
 
 The Connectors tab of the capabilities page is the product surface over those two commands. It is a
-directory first and a configuration screen second, and it owns no connector truth of its own:
+unified directory of reviewed catalog entries and hand-configured custom servers, and it owns no
+connector truth of its own:
 
-- **Grouping by outcome.** Rows are grouped as mail and calendar, files and docs, chat, work
-  tracking, code, and data, in that fixed order, derived from the entry `category`. `observability`
-  folds into code, and a category a Client build does not recognize folds into data instead of
-  disappearing, so a newer catalog stays reachable in an older Client.
-- **Search and state.** One search field filters by name, id, and description. Each card states the
-  connection state the daemon reported (`not_connected`, `connected`, `disabled`,
-  `authorization_required`); the Client never infers a state from a local cache.
-- **Scopes.** The card shows the permissions the daemon reported, labelled as granted when the provider
-  confirmed them and as requested when it reported none, with no block when the entry declares no
-  scopes. A scope name is a permission label, so nothing here is a credential.
-- **Sign-in controls.** A connected entry that needs consent offers **Sign in again**, which runs the
-  same `connect_connector` command for the same entry id — so it updates one configuration instead of
-  creating a second — and asks for nothing, because the daemon already stores the client. **Remove
-  sign-in** asks for confirmation first, naming what is removed (the saved sign-in and its tools) and
-  what stays (settings, tool choices, configuration), then sends
-  `revoke_connector_authorization`. On success the card collapses, reads `authorization_required`, and
-  the connector's tools are gone; on failure the user sees one bounded message and the daemon snapshot
-  is reloaded rather than retried.
+- **Unified list.** Rows combine `list_connector_catalog` with the installed configurations from
+  `list_mcp_servers`: catalog entries and custom servers (installed names that are not catalog ids)
+  appear in one flat list with a localized source badge. The list header carries **Add custom
+  server** and **Manage custom servers** actions. Search filters by name, id, description, and remote
+  URL; the state filters are All, Connected, Needs attention, and Not connected. Rows are ordered
+  needs attention first, then connected, then not connected. A disabled connector is installed but
+  not connected, so it folds into Not connected; Needs attention is reserved for a local failure, a
+  failed tool read, an authorization in flight, or daemon state `authorization_required`. The
+  catalog category remains entry metadata rather than a UI grouping heading.
+- **Compact rows.** Each row shows the name, source badge, description, daemon state, tools summary
+  (tool count and enabled count once tools are read), an inline enable switch for installed entries,
+  a primary Connect or Reconnect action when applicable, an overflow menu (Show tools, Remove
+  sign-in, Remove server where allowed), and the bounded failure line with Retry when one exists.
+  Tapping the row opens the detail dialog. The Client never infers a state from a local cache.
+- **Detail dialog.** A dedicated scrollable dialog has Overview, Authorization, Tools, and Settings
+  sections. Overview shows source, state, description, and primary/sign-in actions. Authorization
+  shows the permissions the daemon reported, setup guidance, the exact redirect address, and
+  reauthorization; a custom server states that it uses its own configured credentials instead of
+  catalog authorization. Tools embeds the tool panel with a search field and an `N tools · M
+  enabled` summary. Settings holds the enable switch, **Sign out** (which keeps the configuration),
+  **Edit** for custom servers, and **Remove server** behind confirmation. Custom servers have no
+  catalog sign-out; they keep tools, edit, and remove.
+- **Scopes.** The dialog shows the permissions the daemon reported, labelled as granted when the
+  provider confirmed them and as requested when it reported none, with no block when the entry
+  declares no scopes. A scope name is a permission label, so nothing here is a credential.
+- **Sign-in controls.** A connected entry that needs consent offers **Sign in again** (or
+  **Reconnect** from a row), which runs the same `connect_connector` command for the same entry id —
+  so it updates one configuration instead of creating a second — and asks for nothing, because the
+  daemon already stores the client. **Sign out** asks for confirmation first, naming what is removed
+  (the saved sign-in and its tools) and what stays (settings, tool choices, configuration), then
+  sends `revoke_connector_authorization`. On success the row and dialog reload daemon truth, read
+  `authorization_required`, and the connector's tools are gone; on failure the user sees one bounded
+  message and the daemon snapshot is reloaded rather than retried.
 - **Connect.** Connecting sends `connect_connector` for the entry's id. A no-auth entry is connected
   by that command. An OAuth entry returns the started flow; the Client opens the daemon-provided
   authorization URL in the browser, polls the opaque flow id with a bounded wait, and completes
   through `complete_mcp_oauth` with the daemon-provided configuration, so an approval started in the
-  browser lands back in the running Client and the card refreshes without a manual reload. The
-  completion also carries the tool selection the daemon resolved beside that configuration, because
-  the ordinary configuration model holds no selection: a completed entry keeps the tools it was
-  allowed before consent instead of widening to every tool the server offers. A failed
-  or refused start writes nothing and keeps the previous configuration, and Retry reuses the same
-  entry id, so a retry updates one configuration instead of creating a second one. A
-  `oauth_user_client` entry asks for the public application ID; an entry that also declares
-  `requires_client_secret` asks for the secret after the ID, in a masked field, and cancelling either
-  prompt sends no command, so no partial connector state and no half-collected identity exist. The
-  secret prompt is driven by the entry requirement and by `client_secret_configured`, never by the
-  connection state: a revocation deletes the secret and keeps the client ID, so the next connect asks
-  for the secret again and the daemon reuses the stored client ID it retained.
+  browser lands back in the running Client and the row and detail refresh without a manual reload.
+  The completion also carries the tool selection the daemon resolved beside that configuration,
+  because the ordinary configuration model holds no selection: a completed entry keeps the tools it
+  was allowed before consent instead of widening to every tool the server offers. A failed or
+  refused start writes nothing and keeps the previous configuration, and Retry reuses the same entry
+  id, so a retry updates one configuration instead of creating a second one. A `oauth_user_client`
+  entry asks for the public application ID; an entry that also declares `requires_client_secret`
+  asks for the secret after the ID, in a masked field, and cancelling either prompt sends no command,
+  so no partial connector state and no half-collected identity exist. The secret prompt is driven by
+  the entry requirement and by `client_secret_configured`, never by the connection state: a
+  revocation deletes the secret and keeps the client ID, so the next connect asks for the secret
+  again and the daemon reuses the stored client ID it retained.
 - **No browser handler.** Opening the address can fail: no installed handler answers it, the platform
   launcher returns false, or it throws. The Client never aborts in that case, because a host without
   an `https` handler would otherwise be unable to connect anything. It keeps the pending daemon flow
@@ -344,12 +360,13 @@ directory first and a configuration screen second, and it owns no connector trut
   running Client exactly as the polling path does. The address is shown on that surface only: it is
   never logged, never stored in a snapshot or entry state, and never placed in a failure message. A
   host that does have a handler keeps the unchanged launch-and-poll behaviour and sees no prompt.
-- **Tool panel.** Expanding a connected entry lists the tools the server actually reports, each with
-  a plain-language label beside its real name, its declared description, one switch, and an
-  access hint. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a
-  connector keeps receiving tools it gains later. Enabling a tool the stored selection excludes
-  pins an explicit `include` list of exactly the tools the user then sees enabled, because an
-  include pattern can never be widened by a narrower exclude.
+- **Tool panel.** The detail dialog's Tools section lists the tools the server actually reports,
+  each with a plain-language label beside its real name, its declared description, one switch, and
+  an access hint. Its search field filters those tools locally and shows the visible and enabled
+  counts. Disabling a tool adds its exact name to the configuration's `disabledTools`, so a connector
+  keeps receiving tools it gains later. Enabling a tool the stored selection excludes pins an
+  explicit `include` list of exactly the tools the user then sees enabled, because an include
+  pattern can never be widened by a narrower exclude.
 - **Access hint.** The daemon catalog carries no per-tool classification and the MCP client model
   drops tool annotations, so the panel derives a read/write hint from the tool name's leading verb
   and treats every unrecognized verb as a write. The hint is presentation only: it never decides
@@ -361,9 +378,12 @@ directory first and a configuration screen second, and it owns no connector trut
 - **Icons resolve locally.** A connector mark is a bundled glyph keyed by entry id, then a declared
   icon name from a fixed allowlist, then the entry's first letter. No favicon or remote image is
   ever requested for a connector, because an endpoint can name a private host.
-- **Custom servers stay available.** The tab's secondary Custom servers section renders the existing
-  management screen unchanged (add, edit, import with preview, one-server Advanced JSON) and hides
-  entries the catalog owns. One connector therefore has exactly one writable card, in the directory.
+- **Custom servers stay available.** Custom servers appear beside catalog connectors in the unified
+  list with their source badge. **Add custom server** opens the typed add form; **Manage custom
+  servers** opens the management screen with import with preview, export, and one-server Advanced
+  JSON, still hiding catalog entry ids so one connector has exactly one writable row. Editing a
+  custom server opens the same typed edit form from its detail dialog, and its removal requires
+  confirmation. User-facing custom-server surfaces say **custom server**, not MCP.
 
 Cloud and local management keep sharing one command client with an explicit target device: the
 directory sends `list_connector_catalog` and `connect_connector` through the same

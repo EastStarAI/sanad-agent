@@ -158,7 +158,7 @@ class ConnectorAuthorizationActions extends StatelessWidget {
           key: Key('connectors_revoke_${entry.id}'),
           onPressed: busy ? null : onRevoke,
           icon: const Icon(Icons.link_off, size: 18),
-          label: Text(l10n.connectorsRevoke),
+          label: Text(l10n.connectorsSignOut),
         ),
       ],
     );
