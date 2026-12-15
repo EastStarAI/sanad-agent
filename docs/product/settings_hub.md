@@ -53,7 +53,7 @@ A secret lives in one device's Home vault, so this destination is device-scoped 
 Capabilities is one device-scoped page with three tabs. It replaces the separate MCP Servers and Skills destinations, so each of those settings now has exactly one entry.
 
 - **Skills** renders the existing device skills list unchanged: user-level skills discovered by the agent, with origin and active or shadowed state. It keeps its own read, and it is the tab the page opens on.
-- **Connectors** renders the existing connector management surface unchanged: the card-first server list, scope segments, transport filter, typed add and edit form, import with preview, and one-server Advanced JSON. It keeps its own drafts, connection probes, and OAuth polling. The connector directory arrives in a later change; the custom-server configuration stays reachable inside this tab.
+- **Connectors** is a unified device-scoped list of reviewed connectors and custom servers. The header offers **Add custom server** and **Manage custom servers**; search and state filters (All, Connected, Needs attention, Not connected) narrow the list, and needs-attention entries render first. Each compact row shows source, description, state, tools summary, enable switch, primary Connect/Reconnect action, and an overflow menu. Tapping a row opens a dedicated detail dialog with Overview, Authorization, Tools, and Settings sections; custom-server management still provides the typed add and edit form, import with preview, export, and one-server Advanced JSON. The tab owns its reads and OAuth polling, and custom-server surfaces use the term **custom server** rather than MCP.
 - **Tools** lists the tool groups this device already supports: one group per connector with the enable state that connector owns, and the core groups the runtime contributes. Connector groups are presented read-only here because the single writable control for a connector stays in the Connectors tab; a group's detail names that tab and offers a shortcut to it. Core groups are marked view-only until group switches land, so this surface never implies a control it does not have.
 
 The tab selection is not persisted across launches. A removed destination keeps working: `?section=mcp`, `?section=skills`, and `?section=tools` open Capabilities on the tab that owns that content, `?section=capabilities&tab=<tab>` opens a named tab, and the legacy `/settings/mcp/*` routes redirect to the Connectors tab instead of rendering a second entry.
@@ -62,7 +62,7 @@ On compact widths the tab strip scrolls horizontally and a tool-group detail is 
 
 ## Scope presentation
 
-- Device Connectors lists and edits only device-level servers.
+- Device Connectors lists and edits only device-level connectors and custom servers; its detail dialog keeps authorization, tools, and configuration for one row in one place.
 - Device Skills lists only user-level skills discovered by the agent.
 - Workspace MCP shows Device and Workspace origins. A same-name workspace definition is effective and the inherited device definition is identified as overridden.
 - MCP management is card-first: each server presents enabled, connection, authentication, tools, transport, and origin independently. Add and Edit share a typed Remote/Local form with structured arguments, environment variables, headers, configured-secret replacement, real daemon testing, and tool review.

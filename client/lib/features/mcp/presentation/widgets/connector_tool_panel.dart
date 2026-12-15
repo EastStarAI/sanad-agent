@@ -6,19 +6,22 @@ import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart'
 import 'package:sanad_client/features/mcp/presentation/connector_tool_labels.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
-/// The tools one connected catalog connector contributes.
+/// The tools one connected connector (catalog or custom) contributes.
 ///
 /// The panel lists the tools the server itself reports, with a plain-language
-/// label beside the real name, the read/write hint, and one switch per tool.
-/// The host owns reading, writing, and failure state; the panel only renders it.
+/// label beside the real name, the read/write hint, and one switch per tool,
+/// plus a search field and a live count summary. The host owns reading,
+/// writing, and failure state; the panel only renders it.
 ///
 /// A failed read never empties the list: the previous tools stay on screen with
 /// their switches disabled, so an unreachable server cannot silently change what
 /// the user believes is enabled.
-class ConnectorToolPanel extends StatelessWidget {
+class ConnectorToolPanel extends StatefulWidget {
   const ConnectorToolPanel({
     super.key,
-    required this.entry,
+    required this.entryId,
+    required this.connectorName,
+    required this.selection,
     required this.tools,
     required this.disabledTools,
     required this.loading,
@@ -28,7 +31,14 @@ class ConnectorToolPanel extends StatelessWidget {
     required this.onToggleTool,
   });
 
-  final ConnectorCatalogEntrySummary entry;
+  /// Stable identity used in this panel's widget keys.
+  final String entryId;
+
+  /// Display name of the connector whose tools these are.
+  final String connectorName;
+
+  /// The catalog selection that gates which tools are allowed.
+  final ConnectorToolSelection selection;
 
   /// The tools the server reported, in server order.
   final List<McpRuntimeTool> tools;
@@ -45,33 +55,94 @@ class ConnectorToolPanel extends StatelessWidget {
   final VoidCallback onRetry;
   final void Function(String toolName, bool enabled) onToggleTool;
 
+  @override
+  State<ConnectorToolPanel> createState() => _ConnectorToolPanelState();
+}
+
+class _ConnectorToolPanelState extends State<ConnectorToolPanel> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   bool _isToolEnabled(String toolName) =>
-      entry.toolSelection.includes(toolName) && !disabledTools.contains(toolName);
+      widget.selection.includes(toolName) &&
+      !widget.disabledTools.contains(toolName);
+
+  List<McpRuntimeTool> get _filteredTools {
+    final needle = _query.trim().toLowerCase();
+    if (needle.isEmpty) return widget.tools;
+    return widget.tools
+        .where(
+          (tool) =>
+              tool.name.toLowerCase().contains(needle) ||
+              connectorToolLabel(tool.name).toLowerCase().contains(needle) ||
+              tool.description.toLowerCase().contains(needle),
+        )
+        .toList(growable: false);
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final filtered = _filteredTools;
+    final enabledCount = filtered
+        .where((tool) => _isToolEnabled(tool.name))
+        .length;
     return Container(
-      key: Key('connectors_tools_${entry.id}'),
+      key: Key('connectors_tools_${widget.entryId}'),
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Divider(
-            color: theme.colorScheme.outline.withValues(alpha: 0.12),
-          ),
           Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 4),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              l10n.connectorsToolsTitle(entry.name),
+              l10n.connectorsToolsTitle(widget.connectorName),
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
-          if (loading)
+          TextField(
+            key: Key('connectors_tools_search_${widget.entryId}'),
+            controller: _searchController,
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: l10n.connectorsToolsSearchHint,
+              prefixIcon: const Icon(Icons.search, size: 18),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      key: Key('connectors_tools_search_clear_${widget.entryId}'),
+                      tooltip: l10n.connectorsClearSearch,
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.connectorsToolsSummary(filtered.length, enabledCount),
+            key: Key('connectors_tools_summary_${widget.entryId}'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (widget.loading)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
@@ -91,11 +162,11 @@ class ConnectorToolPanel extends StatelessWidget {
                 ],
               ),
             ),
-          if (failed)
+          if (widget.failed)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
-                key: Key('connectors_tools_error_${entry.id}'),
+                key: Key('connectors_tools_error_${widget.entryId}'),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
@@ -113,14 +184,16 @@ class ConnectorToolPanel extends StatelessWidget {
                     ),
                   ),
                   TextButton(
-                    key: Key('connectors_tools_retry_${entry.id}'),
-                    onPressed: onRetry,
+                    key: Key('connectors_tools_retry_${widget.entryId}'),
+                    onPressed: widget.onRetry,
                     child: Text(l10n.retry),
                   ),
                 ],
               ),
             ),
-          if (!loading && !failed && tools.isEmpty)
+          if (!widget.loading &&
+              !widget.failed &&
+              widget.tools.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
@@ -130,15 +203,31 @@ class ConnectorToolPanel extends StatelessWidget {
                 ),
               ),
             ),
-          for (final tool in tools)
+          if (!widget.loading &&
+              !widget.failed &&
+              widget.tools.isNotEmpty &&
+              filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                l10n.connectorsToolsNoMatch(_query.trim()),
+                key: Key('connectors_tools_no_match_${widget.entryId}'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          for (final tool in filtered)
             _ConnectorToolRow(
-              entryId: entry.id,
+              entryId: widget.entryId,
               tool: tool,
               enabled: _isToolEnabled(tool.name),
               // A failed read leaves the last known state on screen but blocks
               // writes: the panel cannot vouch for the server right now.
-              onChanged: writesEnabled && !failed
-                  ? (value) => onToggleTool(tool.name, value)
+              onChanged: widget.writesEnabled &&
+                      !widget.failed &&
+                      !widget.loading
+                  ? (value) => widget.onToggleTool(tool.name, value)
                   : null,
             ),
         ],
