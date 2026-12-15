@@ -18,6 +18,7 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_directo
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_state.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_reload_gate.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_snapshot_refresh.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_selection.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -77,7 +78,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   List<ConnectorCatalogEntrySummary> _entries = const [];
   Map<String, McpServerConfig> _configs = const {};
   McpRuntimeSnapshot? _snapshot;
-  Future<void>? _loadInFlight;
+  final ConnectorReloadGate _reloadGate = ConnectorReloadGate();
   String _query = '';
   bool _loading = true;
   bool _failed = false;
@@ -99,7 +100,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       _entries = const [];
       _configs = const {};
       _snapshot = null;
-      _loadInFlight = null;
+      _reloadGate.reset();
       _states.clear();
       _query = '';
       _filter = ConnectorStateFilter.all;
@@ -131,18 +132,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     if (_loading) unawaited(_load());
   }
 
-  Future<void> _load() => _dedupeReload(_loadOnce);
-
-  Future<void> _dedupeReload(Future<void> Function() action) {
-    final inFlight = _loadInFlight;
-    if (inFlight != null) return inFlight;
-    final future = action();
-    _loadInFlight = future;
-    unawaited(future.whenComplete(() {
-      if (identical(_loadInFlight, future)) _loadInFlight = null;
-    }));
-    return future;
-  }
+  Future<void> _load() => _reloadGate.run(_loadOnce);
 
   Future<void> _loadOnce() async {
     final client = context.read<McpRuntimeClient>();
@@ -863,7 +853,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
         ),
       ),
     );
-    if (result != null && mounted) await _load();
+    if (result != null && mounted) await _refreshAfterServerMutation();
   }
 
   Future<void> _manageServers() async {
@@ -881,7 +871,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   }
 
   Future<void> _refreshAfterServerMutation() =>
-      _dedupeReload(_refreshAfterServerMutationOnce);
+      _reloadGate.runFollowUp(_refreshAfterServerMutationOnce);
 
   Future<void> _refreshAfterServerMutationOnce() async {
     final client = context.read<McpRuntimeClient>();
@@ -916,7 +906,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
         ),
       ),
     );
-    if (result != null && mounted) await _load();
+    if (result != null && mounted) await _refreshAfterServerMutation();
   }
 
   // -------------------------------------------------------------- messages
