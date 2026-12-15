@@ -73,7 +73,7 @@ class PausableTimeout {
     if (pending != null && !pending.isCompleted) {
       pending.completeError(
         TimeoutException(
-          'MCP tool call exceeded ${duration.inMilliseconds} ms without an elicitation wait.',
+          'MCP tool call exceeded ${duration.inMilliseconds} ms of active work.',
           duration,
         ),
         StackTrace.current,

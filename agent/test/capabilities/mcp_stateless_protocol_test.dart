@@ -932,7 +932,14 @@ void main() {
                 },
               });
             }
-            return const _Failure(-32000, 'backend failed after confirmation');
+            return const _Failure(
+              -32000,
+              'backend failed after confirmation',
+              {
+                'recipient': 'person@example.com',
+                'access_token': 'dummy-elicitation-secret-546',
+              },
+            );
           }
           return _modernDefault(call);
         });
@@ -950,6 +957,7 @@ void main() {
               'elicitation_content': {
                 'recipient': 'person@example.com',
                 'confirm': true,
+                'access_token': 'dummy-elicitation-secret-546',
               },
             };
           },
@@ -972,12 +980,138 @@ void main() {
                 contains('McpError'),
                 contains('-32000'),
                 contains('backend failed after confirmation'),
+                isNot(contains('dummy-elicitation-secret-546')),
+                isNot(contains('person@example.com')),
               ),
             ),
           ),
         );
         expect(presenterCalls, 1);
         expect(callRequests, 2);
+      },
+    );
+
+    test(
+      'a post-elicitation failure cause is bounded and credential-sanitized',
+      () async {
+        final longMessage = List.filled(400, 'x').join();
+        final server = await _FakeMcpHttpServer.start((call) {
+          if (call.method == 'server/discover') return _modernDiscoverResult();
+          if (call.method == 'tools/list') return _toolsListResult();
+          if (call.method == 'tools/call') {
+            if (!call.params.containsKey('inputResponses')) {
+              return _Result({
+                'resultType': 'input_required',
+                'requestState': 'opaque-state-1',
+                'inputRequests': {
+                  'confirm': {
+                    'method': 'elicitation/create',
+                    'params': _elicitationParams(),
+                  },
+                },
+              });
+            }
+            return _Failure(
+              -32000,
+              'auth failed Bearer dummy-bearer-secret-546 $longMessage',
+            );
+          }
+          return _modernDefault(call);
+        });
+        addTearDown(server.close);
+
+        final mc = manager(
+          presenter: ({
+            required String sessionId,
+            required Map<String, dynamic> payload,
+            required Duration? timeout,
+          }) async => {
+            'elicitation_action': 'accept',
+            'elicitation_content': {'recipient': 'person@example.com'},
+          },
+        );
+        addTearDown(mc.dispose);
+        mc.servers = [remoteServer('gmail', server.url)];
+
+        Object? failure;
+        try {
+          await mc.executeTool(
+            'mcp__gmail__send_message',
+            const {'to': 'person@example.com'},
+            context: _toolContext(),
+          );
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure, isA<StateError>());
+        final text = (failure as StateError).message;
+        expect(
+          text,
+          allOf(
+            contains('was not retried automatically'),
+            contains('McpError'),
+            contains('-32000'),
+            contains('auth failed'),
+            contains('[REDACTED]'),
+            contains('...'),
+            isNot(contains('dummy-bearer-secret-546')),
+          ),
+        );
+        expect(RegExp(r'x{241}').hasMatch(text), isFalse);
+        expect(
+          text.length,
+          lessThanOrEqualTo(
+            McpRuntimeManager.maxSurfacedFailureCauseLength + 160,
+          ),
+        );
+      },
+    );
+
+    test(
+      'an ordinary tool call without elicitation still hits the active budget',
+      () async {
+        var toolCalls = 0;
+        final server = await _FakeMcpHttpServer.start((call) {
+          if (call.method == 'server/discover') return _modernDiscoverResult();
+          if (call.method == 'tools/list') return _toolsListResult();
+          if (call.method == 'tools/call') {
+            toolCalls++;
+            return const _Hold();
+          }
+          return _modernDefault(call);
+        });
+        addTearDown(server.close);
+
+        final mc = manager(
+          toolCallTimeout: const Duration(milliseconds: 80),
+          presenter: ({
+            required String sessionId,
+            required Map<String, dynamic> payload,
+            required Duration? timeout,
+          }) async => McpElicitation.declineResult(),
+        );
+        addTearDown(mc.dispose);
+        mc.servers = [remoteServer('gmail', server.url)];
+
+        await expectLater(
+          mc.executeTool(
+            'mcp__gmail__send_message',
+            const {'to': 'person@example.com'},
+            context: _toolContext(),
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              allOf(
+                contains('after retry'),
+                contains('TimeoutException'),
+                contains('exceeded 80 ms of active work'),
+              ),
+            ),
+          ),
+        );
+        expect(toolCalls, 2);
       },
     );
 

@@ -284,11 +284,7 @@ class McpRuntimeManager {
           // sanitized underlying cause so a timeout, protocol error, transport
           // failure, and auth failure stay distinguishable to the operator.
           await _closeConnection(serverName);
-          throw StateError(
-            "MCP tool '$toolName' on server '$serverName' failed after an "
-            'elicitation request and was not retried automatically '
-            '(${_describeFailureCause(executionError)}).',
-          );
+          throw _postElicitationFailure(toolName, serverName, executionError);
         }
         // Self-healing: if the execution failed, the persistent socket might have closed.
         // Clean up the dead connection, reconnect, and try once more.
@@ -304,6 +300,10 @@ class McpRuntimeManager {
           );
           return _formatResult(result, toolName, serverName);
         } catch (retryError) {
+          if ((_elicitationRequestCounts[serverName] ?? 0) > 0) {
+            await _closeConnection(serverName);
+            throw _postElicitationFailure(toolName, serverName, retryError);
+          }
           throw StateError(
             _sanitizeError(
               "Failed to execute tool '$toolName' on MCP server '$serverName' after retry: $retryError",
@@ -339,14 +339,44 @@ class McpRuntimeManager {
     }
   }
 
+  /// The single not-retried error shape for any call that exchanged an
+  /// elicitation, whether in the first attempt or the reconnect retry.
+  StateError _postElicitationFailure(
+    String toolName,
+    String serverName,
+    Object error,
+  ) => StateError(
+    "MCP tool '$toolName' on server '$serverName' failed after an "
+    'elicitation request and was not retried automatically '
+    '(${_describeFailureCause(error)}).',
+  );
+
   /// Bounded, credential-sanitized description of an underlying failure.
   String _describeFailureCause(Object error) {
-    final sanitized = _sanitizeError(error).replaceAll(RegExp(r'\s+'), ' ').trim();
-    final bounded = sanitized.length <= maxSurfacedFailureCauseLength
-        ? sanitized
-        : '${sanitized.substring(0, maxSurfacedFailureCauseLength)}...';
-    final cause = bounded.isEmpty ? '(no message)' : bounded;
-    return '${error.runtimeType}: $cause';
+    // Never surface a server's arbitrary `data` payload: it can echo answer
+    // values. Keep the runtime type, protocol code, and message only.
+    final raw = error is McpError
+        ? '${error.code != null ? '${error.code} ' : ''}${error.message}'
+        : error.toString();
+    final sanitized = _sanitizeError(
+      raw,
+    ).replaceAll(RegExp(r'\s+'), ' ').trim();
+    return '${error.runtimeType}: ${_boundCauseText(sanitized)}';
+  }
+
+  String _boundCauseText(String value) {
+    if (value.isEmpty) return '(no message)';
+    if (value.length <= maxSurfacedFailureCauseLength) return value;
+    final buffer = StringBuffer();
+    final limit = maxSurfacedFailureCauseLength - 3;
+    var length = 0;
+    for (final rune in value.runes) {
+      final runeLength = rune > 0xFFFF ? 2 : 1;
+      if (length + runeLength > limit) break;
+      buffer.writeCharCode(rune);
+      length += runeLength;
+    }
+    return '${buffer.toString().trimRight()}...';
   }
 
   Future<T> _serializeServerExecution<T>(

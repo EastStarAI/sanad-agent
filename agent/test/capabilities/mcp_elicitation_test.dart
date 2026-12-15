@@ -322,16 +322,20 @@ void main() {
     });
 
     test('folds fullwidth ASCII and ideographic space in display text only', () {
+      const fieldName =
+          '\uFF41\uFF50\uFF50\uFF52\uFF4F\uFF56\uFF41\uFF4C'
+          '\uFF3F\uFF43\uFF48\uFF4F\uFF49\uFF43\uFF45';
+      const enumValue = '\uFF21\uFF4C\uFF4C\uFF4F\uFF57';
       final params = {
         'mode': 'form',
         'message': 'Send to \uFF50\uFF45\uFF52\uFF53\uFF4F\uFF4E\uFF20example\uFF0Ecom',
         'requestedSchema': {
           'type': 'object',
           'properties': {
-            'approval_choice': {
+            fieldName: {
               'type': 'string',
               'title': '\uFF21\uFF50\uFF50\uFF52\uFF4F\uFF56\uFF41\uFF4C',
-              'enum': ['allow_once'],
+              'enum': [enumValue],
               'enumNames': ['\uFF21\uFF4C\uFF4C\uFF4F\uFF57\u3000\uFF4F\uFF4E\uFF43\uFF45'],
             },
           },
@@ -346,13 +350,27 @@ void main() {
       expect(request.message, 'Send to person@example.com');
       expect(request.serverName, 'gmail');
       final field = request.fields.single;
+      expect(field.name, fieldName);
+      expect(field.displayName, 'approval_choice');
       expect(field.title, 'Approval');
       expect(field.options.single.label, 'Allow once');
-      // Enum values stay exact and are never folded.
-      expect(field.options.single.value, 'allow_once');
+      // Field names and enum values stay exact and are never folded.
+      expect(field.options.single.value, enumValue);
       final encoded = jsonEncode(request.toPayload());
+      expect(encoded, contains(fieldName));
+      expect(encoded, contains(enumValue));
       expect(encoded, isNot(contains('\uFF20')));
       expect(encoded, isNot(contains('\u3000')));
+      final accepted = McpElicitationDecision.validate(request, {
+        'elicitation_action': 'accept',
+        'elicitation_content': {fieldName: enumValue},
+      });
+      expect(accepted.isAccepted, isTrue, reason: accepted.failure?.code);
+      final folded = McpElicitationDecision.validate(request, {
+        'elicitation_action': 'accept',
+        'elicitation_content': {fieldName: 'Allow'},
+      });
+      expect(folded.failure?.code, 'INVALID_ENUM_OPTION');
     });
 
     test('rejects field names and enum values containing display-spoofing characters', () {

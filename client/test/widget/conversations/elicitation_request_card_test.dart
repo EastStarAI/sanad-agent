@@ -248,8 +248,8 @@ void main() {
     expect(tester.widget<RadioListTile<String>>(option1).selected, isTrue);
     expect(tester.widget<RadioListTile<String>>(option0).selected, isFalse);
 
-    // Keyboard selection: focus the recipient field, tab to the first option,
-    // then activate it with Space.
+    // Keyboard selection: focus the recipient field, tab to the selected
+    // option, then move selection within the radio group with arrow keys.
     await tester.enterText(
       find.byKey(const Key('elicitation_input_recipient')),
       'person@example.com',
@@ -286,6 +286,61 @@ void main() {
     ]);
   });
 
+  testWidgets('enum can be chosen and the form accepted using the keyboard alone', (tester) async {
+    await pump(tester, _request());
+    const option0Key = Key('elicitation_enum_option_priority_0');
+
+    await tester.enterText(
+      find.byKey(const Key('elicitation_input_recipient')),
+      'person@example.com',
+    );
+    await tester.pump();
+    var focusedFirstOption = false;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus;
+      final tile = focused?.context
+          ?.findAncestorWidgetOfExactType<RadioListTile<String>>();
+      if (tile?.key == option0Key) {
+        focusedFirstOption = true;
+        break;
+      }
+    }
+    expect(focusedFirstOption, isTrue);
+
+    // Space activates the focused radio option.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(
+      tester.widget<RadioListTile<String>>(find.byKey(option0Key)).selected,
+      isTrue,
+    );
+
+    var focusedAccept = false;
+    for (var attempt = 0; attempt < 12; attempt++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus;
+      final button = focused?.context
+          ?.findAncestorWidgetOfExactType<FilledButton>();
+      if (button?.key == const Key('elicitation_accept_btn')) {
+        focusedAccept = true;
+        break;
+      }
+    }
+    expect(focusedAccept, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(cubit.accepted, [
+      {
+        'recipient': 'person@example.com',
+        'priority': 'normal',
+        'confirm': false,
+      },
+    ]);
+  });
+
   testWidgets('server-supplied fullwidth ASCII folds to ordinary characters', (tester) async {
     await pump(
       tester,
@@ -301,7 +356,7 @@ void main() {
             'required': true,
             'masked': false,
             'options': [
-              {'value': 'allow_once', 'label': 'Ａｌｌｏｗ ｏｎｃｅ'},
+              {'value': 'ａｌｌｏｗ＿ｏｎｃｅ', 'label': 'Ａｌｌｏｗ ｏｎｃｅ'},
             ],
           },
         ],
@@ -313,6 +368,16 @@ void main() {
     expect(find.text('Approval'), findsOneWidget);
     expect(find.text('Decide'), findsOneWidget);
     expect(find.text('Allow once'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const Key('elicitation_enum_option_approval_choice_0')),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('elicitation_accept_btn')));
+    await tester.pumpAndSettle();
+    // The enum value stays exact while only its label was folded for display.
+    expect(cubit.accepted, [
+      {'approval_choice': 'ａｌｌｏｗ＿ｏｎｃｅ'},
+    ]);
   });
 
   testWidgets('decline and cancel dismiss without sending values and clear typed secrets', (tester) async {
