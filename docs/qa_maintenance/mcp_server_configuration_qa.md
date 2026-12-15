@@ -34,6 +34,7 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
 
 - Discovery accepts explicit metadata or standards-based protected-resource/authorization-server metadata; missing endpoints and registration failures end with redacted actionable errors.
 - Discovery reads the path-suffixed protected-resource document of the exact endpoint before the root one, follows a `resource_metadata` URL advertised by a 401 challenge when neither well-known location answers, and refuses a document whose `resource` names another identifier. Requesting a root-only provider and a path-suffixed provider (Google Drive publishes only the path-suffixed document; Linear publishes it and also advertises it in its challenge) both reach an authorization URL.
+- Authorization scope selection respects pinned catalog `scopes`, otherwise requests the bounded RFC 9728 protected-resource `scopes_supported` list (at most 64 tokens of at most 64 safe characters, joined at most 2048 characters), rejects a malformed or oversized list as a whole, and sends no `scope` parameter when nothing is advertised; the RFC 8414 authorization-server `scopes_supported` list is not requested.
 - An entry that declares `authorization.offline_access` sends `access_type=offline` on its authorization request; an entry that declares nothing gains no new parameter. When the provider returns a refresh token, that stored token is what renews the connection after the recorded expiry; a reconnect that returns none keeps the token already stored, and a connector that holds none ends with an access token and no renewal.
 - A pinned catalog redirect accepts both loopback literals (`127.0.0.1` and `localhost`), binds the declared port on loopback, and composes the redirect URI from the declared host verbatim; Asana's entry declares `http://localhost:27890/callback` with `requires_client_secret`, and a non-loopback host is still rejected. Client snapshots expose only status, authorization URL, expiry, and redacted error.
 - Authorization uses an opaque flow ID, loopback callback, random state, and S256 PKCE.
@@ -101,9 +102,35 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
   Removing a custom server asks for confirmation. The Advanced JSON dialog still requires a preview
   before Save. Custom-server surfaces use the term custom server rather than MCP.
 
+## Atlassian/Jira OAuth scope round
+
+The 546 live round connected Atlassian through DCR and received 41 granted `*:agent-interface`
+scopes while every Jira read/search tool failed with `401 Unauthorized; scope does not match`.
+The catalog entry pins no scopes, and the daemon previously sent no `scope` parameter, so Atlassian
+granted its agent-interface default set instead of the classic resource scopes advertised by its
+RFC 9728 protected-resource document (`read:jira-work`, `write:jira-work`, `read:me`, and others).
+
+A re-live of the Jira round must verify:
+
+- The authorization URL carries a `scope` parameter with the 22 scopes advertised by
+  `https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp/authv2` (from `read:me`
+  through `write:all:twg`, including `read:jira-work` and `write:jira-work`), not `*:agent-interface`.
+- Consent completes through DCR as `Sanad Agent` with the classic Jira/Confluence/Compass
+  permissions, and the token exchange succeeds.
+- The flow snapshot reports the derived list as `requested_scopes`, and the persisted connector
+  record (`oauth.grantedScopes`) plus the Client "Permissions granted" chips carry the classic
+  resource scopes the token response returns in `scope`; when a provider reports no `scope`, the
+  existing display fallback is the catalog-declared `scopes` (Atlassian pins none), which stays
+  labelled as requested. The Client chips still render from daemon data with no client change.
+- `mcp__atlassian__search`, `mcp__atlassian__searchJiraIssuesUsingJql`, and
+  `mcp__atlassian__getVisibleJiraProjects` return real Jira data (the existing `KAN-1` issue) instead
+  of the 401 scope mismatch.
+- `mcp__atlassian__getAccessibleAtlassianResources` still returns the real site, and the
+  disconnect/removal and log/dump hygiene checks still pass.
+
 ## Automated verification
 
-- Agent: connector catalog validation/loading tests (67 shipped entries, unique ids and ranks, ported-entry round-trip, localhost redirect, rank parsing/rejection), MCP configuration/secret/import/Advanced tests, runtime inspection tests, OAuth lifecycle tests, local protocol tests, and remote-management rejection tests.
+- Agent: connector catalog validation/loading tests (67 shipped entries, unique ids and ranks, ported-entry round-trip, localhost redirect, rank parsing/rejection), MCP configuration/secret/import/Advanced tests, runtime inspection tests, OAuth lifecycle tests, local protocol tests, and remote-management rejection tests. `mcp_oauth_scope_selection_test.dart` covers pinned entry scopes winning, advertised protected-resource scopes (including the Atlassian list), the no-advertised-scope fallback, ignoring authorization-server-level scopes, deduplication/trimming, and whole-list rejection of malformed or oversized metadata.
 - Protocol era and stateless elicitation: `mcp_stateless_protocol_test.dart` covers the `server/discover` probe selecting 2026-07-28, falling back on a legacy-version error or bounded silence (HTTP and STDIO), the per-server `protocolEra` override and config validation, rebuilding the managed connection when `protocolEra` changes, capability advertisement in stateless `_meta` only with a presenter, a modern MRTR `tools/call` `input_required` reaching the presenter with masked secret fields and completing, decline/cancel/timeout fail-closed, a human wait longer than the managed active tool-call budget still completing, an explicit `elicitationTimeout` still timing out, an ordinary call without elicitation still hitting the active budget, full-access zero-field auto-accept, no automatic replay after an exchange (including a lost response stream and a header mismatch, which the Streamable HTTP client converts into a non-retried failure), bounded credential-sanitized cause plus runtime type on post-elicitation failures without server `data` or answer values (first attempt and reconnect retry), the CLI `sanad run` pending notice plus `sanad session permission` enum/text validation end to end (rejecting an unknown enum value with a message naming allowed values and resuming the tool on a valid answer), and the legacy connector fallback path.
 - Elicitation residuals: `mcp_elicitation_runtime_test.dart` covers cancelling a pending elicitation/stop/timeout, closing the cancelled connection, releasing the per-server serialized tail, proving a second call on the same server reaches completion instead of hanging, concurrent cold connection attempts sharing one connection, and a cancelled connect attempt not overwriting a newer connection; `elicitation_bridge_test.dart` covers selective elicitation cancellation, the value-free `cancelled` resolution, and leaving unrelated ordinary permission waits intact; `runtime_catalog_test.dart` covers passing the run cancellation scope into the MCP tool context and cancelling live pending waits; `session_observability_gateway_e2e_test.dart` covers live in-memory pending elicitation projection in `sessions_list` and `get_session_history` (JSON and text) clearing after cancel; `run_command_test.dart` covers the `--json` pending notice on `stderr` with exactly one JSON envelope on `stdout`; `mcp_stateless_protocol_test.dart` covers an OAuth connector whose references were cleared exposing no deferred tools while configuration stays and connect refuses before transport; `mcp_elicitation_test.dart` and the CLI enum test cover the allowed-values error without echoing the rejected value; `cli_tool_formatter_test.dart` covers bounded safe identifier summaries, unsafe/arbitrary-text and credential-shaped-value omission, error skip, and truncation; `secrets_redactor_test.dart` covers GitHub token prefixes; `secret_vault_test.dart`, `mcp_elicitation_runtime_test.dart`, and `connector_authorization_revocation_test.dart` cover fail-closed unreferenced MCP secret pruning that retains referenced workspace and other-server secrets, never scans or chmods nested managed workspace files, skips malformed/oversized documents, and skips when the vault is opening.
 - Client: typed runtime-client tests; form branch/configured-secret/import widget tests; elicitation request card tests covering inline enum choice rows selectable by mouse and keyboard and fullwidth display-text folding; and management-card Export, Advanced preview/save, tool-selection, origin/precedence, compact-width, and semantics tests.
