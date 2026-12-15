@@ -25,6 +25,7 @@ void main() {
   late Directory tempDir;
   late List<LogRecord> records;
   late Map<String, dynamic> registrationBody;
+  late int registrationCalls;
   late Map<String, String> tokenBody;
   late Map<String, String> tokenHeaders;
 
@@ -36,6 +37,7 @@ void main() {
     getIt.registerSingleton<AuthManager>(AuthManager());
     getIt.registerSingleton<SessionManager>(SessionManager());
     registrationBody = <String, dynamic>{};
+    registrationCalls = 0;
     tokenBody = <String, String>{};
     tokenHeaders = <String, String>{};
     records = <LogRecord>[];
@@ -71,6 +73,7 @@ void main() {
           );
         }
         if (request.url.path == '/register') {
+          registrationCalls += 1;
           registrationBody = Map<String, dynamic>.from(
             jsonDecode(request.body) as Map,
           );
@@ -241,6 +244,118 @@ void main() {
       expect(afterRevoke.oauthClientSecretRef, isNull);
       expect(afterRevoke.oauthClientId, 'figma-client');
       expect(store.resolveOAuthClientSecret(afterRevoke), isNull);
+      expect(
+        afterRevoke.oauthTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretPost,
+      );
+    },
+  );
+
+  test(
+    'reauthorizing a basic-auth registration keeps the stored method and secret',
+    () async {
+      registerRuntime();
+
+      final connected = await send(CanonicalEventTypes.connectConnector, {
+        'request_id': 'connect-basic-1',
+        'entry_id': 'linear',
+        'scope': 'global',
+      });
+      expect(connected['event'], CanonicalEventTypes.connectorConnected);
+      final payload = connected['payload'] as Map<String, dynamic>;
+      final oauth = payload['oauth'] as Map<String, dynamic>;
+      expect(oauth['client_path'], 'dynamic_registration');
+      expect(registrationBody['token_endpoint_auth_method'], 'client_secret_basic');
+
+      await approve(oauth);
+      final completed = await send(CanonicalEventTypes.completeMcpOAuth, {
+        'request_id': 'complete-basic-1',
+        'flow_id': oauth['flow_id'],
+        'scope': 'global',
+        'config': {
+          ...(payload['config'] as Map<String, dynamic>),
+          'name': 'linear',
+        },
+      });
+      expect(completed['event'], CanonicalEventTypes.mcpOAuthCompleted);
+
+      final store = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      McpServerConfig storedConfig() => McpServerConfig.fromJson(
+        (jsonDecode(
+                  File('${tempDir.path}/mcp_config.json').readAsStringSync(),
+                )
+                as Map)['mcpServers']['linear']
+            as Map<String, dynamic>,
+      );
+      expect(
+        store.resolveOAuthClientSecret(storedConfig()),
+        secret,
+      );
+      expect(
+        storedConfig().oauthTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretBasic,
+      );
+
+      // A partial save that never mentions the daemon-owned method keeps it.
+      await send(CanonicalEventTypes.saveMcpServer, {
+        'scope': 'global',
+        'config': {
+          'name': 'linear',
+          'url': 'https://mcp.linear.app/mcp',
+          'transport': 'streamableHttp',
+          'authType': 'oauth',
+          'oauth': {'clientId': 'figma-client'},
+          'disabledTools': ['get_issue'],
+        },
+      });
+      expect(
+        storedConfig().oauthTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretBasic,
+      );
+
+      final reauthorized = await send(CanonicalEventTypes.connectConnector, {
+        'request_id': 'connect-basic-2',
+        'entry_id': 'linear',
+        'scope': 'global',
+      });
+      expect(reauthorized['event'], CanonicalEventTypes.connectorConnected);
+      final reauthPayload = reauthorized['payload'] as Map<String, dynamic>;
+      final reauthOauth = reauthPayload['oauth'] as Map<String, dynamic>;
+      expect(reauthOauth['client_path'], 'configured');
+      expect(registrationCalls, 1, reason: 'the stored client is reused');
+
+      await approve(reauthOauth);
+      final reauthorizedComplete = await send(
+        CanonicalEventTypes.completeMcpOAuth,
+        {
+          'request_id': 'complete-basic-2',
+          'flow_id': reauthOauth['flow_id'],
+          'scope': 'global',
+          'config': {
+            ...(reauthPayload['config'] as Map<String, dynamic>),
+            'name': 'linear',
+          },
+        },
+      );
+      expect(
+        reauthorizedComplete['event'],
+        CanonicalEventTypes.mcpOAuthCompleted,
+      );
+      expect(
+        tokenHeaders['authorization'],
+        'Basic ZmlnbWEtY2xpZW50OmZpZ21hLWNvbmZpZGVudGlhbC1zZWNyZXQtQ0FOQVJZLTEyMzQ=',
+      );
+      expect(tokenBody.containsKey('client_id'), isFalse);
+      expect(tokenBody.containsKey('client_secret'), isFalse);
+      expect(
+        storedConfig().oauthTokenEndpointAuthMethod,
+        McpOAuthTokenEndpointAuthMethod.clientSecretBasic,
+      );
+      expect(store.resolveOAuthClientSecret(storedConfig()), secret);
+      expect(
+        records.map((record) => '${record.message} ${record.error ?? ''}'),
+        everyElement(isNot(contains(secret))),
+      );
     },
   );
 }

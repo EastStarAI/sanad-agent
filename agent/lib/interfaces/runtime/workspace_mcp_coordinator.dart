@@ -194,6 +194,10 @@ class WorkspaceMcpCoordinator {
         oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
             ? null
             : existing.oauthGrantedScopes,
+        oauthTokenEndpointAuthMethod:
+            _mentionsOAuthField(normalizedConfig, 'tokenEndpointAuthMethod')
+            ? null
+            : existing.oauthTokenEndpointAuthMethod,
         tokenExpiry: _mentionsOAuthField(normalizedConfig, 'tokenExpiry')
             ? null
             : existing.tokenExpiry,
@@ -577,6 +581,10 @@ class WorkspaceMcpCoordinator {
           oauthClientSecretRef: existing.oauthClientSecretRef,
           oauthAccessTokenRef: existing.oauthAccessTokenRef,
           oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
+          oauthTokenEndpointAuthMethod:
+              _mentionsOAuthField(draftConfig, 'tokenEndpointAuthMethod')
+              ? null
+              : existing.oauthTokenEndpointAuthMethod,
           protocolEra: draftConfig.containsKey('protocolEra')
               ? null
               : existing.protocolEra,
