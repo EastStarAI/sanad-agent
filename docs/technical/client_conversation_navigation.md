@@ -153,10 +153,29 @@ arrives.
 
 Desktop transport reconnect and mobile foreground resume share one handler,
 `SocketConversationClient.synchronizeAfterReconnect`; the Client deliberately has
-no separate desktop resume hook. Both paths request history with
-`HistoryHydrationIntent.reconcileTail`, while a real conversation switch, an
-anchored open, and replay hydration keep `HistoryHydrationIntent.navigate` and
-therefore keep their replace semantics.
+no separate desktop resume hook. Its `ConversationResyncCoordinator` invalidates
+the session snapshot first, captures the open session while connected, and
+dispatches the session-list refresh and the open conversation's tail history
+concurrently. Each run owns a generation token, and list/history failures are
+isolated: an unanswered or failed list never delays or suppresses history, and a
+failed history never cancels or suppresses the list. A session resolved by any
+list/query/create response or explicit activation refreshes history immediately;
+only an unresolved identity-placeholder stays list-first, and that path still
+adopts the authoritative session for workspace and permission projection. Both
+paths request history with `HistoryHydrationIntent.reconcileTail`, while a real
+conversation switch, an anchored open, and replay hydration keep
+`HistoryHydrationIntent.navigate` and therefore keep their replace semantics.
+
+The active conversation's resume/reconnect tail refresh is surfaced only through
+the existing delayed-loading machinery: `SessionResumeRefreshCoordinator`
+listens to the registry resynchronization signal and awaits the client's
+optional open-history capability. The existing 300 ms timer,
+`showDelayedLoading`, the `_HistoryTransitionOverlay` error row, and
+`retry_history_load_button` stay the only visibility surfaces; no new widget,
+flag, duration, or second loading state is added. Non-matching devices, no active
+session, and in-flight navigation are ignored. On failure the overlay shows
+`Could not load this conversation.`, and retry issues only the active session's
+`reconcileTail` history with no session-list request and no full-window replace.
 
 The intent is decided on the response, never on
 `DeviceConversationStore.activateSession`'s return value, which only reports that
@@ -358,6 +377,6 @@ history responses for deleted or superseded sessions are discarded.
 Device sidebar synchronization coordinates with `DeviceCubit` lifecycle transitions:
 - `SessionCubit` retains `_lastRefreshedDeviceId` and skips re-invoking `refreshDeviceSidebar` when peer device inventories update (such as Cloud Gateway authentication discovering remote devices) without changing the active device identity.
 - Explicit user refresh intents (`SessionCubit.refreshSessions`) force a full reload (`force: true`), bypassing debounce guards.
-- A proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits once through `ConversationResynchronizationSource.resynchronizations`. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
+- A proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits once through `ConversationResynchronizationSource.resynchronizations`. That same signal triggers the conversation client's snapshot invalidation and concurrent session-list/open-conversation tail refresh described under Resume and Reconnect Tail Reconciliation. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
 - `ConversationCacheRepository._runRefreshDeviceSidebar` refreshes conversations only for expanded workspaces (`context.workspaceExpansion[workspace.id] ?? true`), so a collapsed section issues no conversation query at startup and startup never duplicates a request burst. Collapsing is a preference change only; a collapse→expand transition is a fetch intent that revalidates that section's first page through `SessionSidebarCubit.loadWorkspaceConversationsIfNeeded`. A section restored from the persisted cache counts as stale no matter how recent its `lastRefreshedAt` is, so the expand always asks the daemon and lets `applySectionRefreshed` replace the cached page, resetting cursor and `hasMore` to the new page. The cached rows keep rendering until that authoritative page arrives, and a failed expand falls back to the existing `staleError` retry row. Repeated toggles stay bounded by the section in-flight dedupe plus the repository debounce. Rebuilding or resizing the sidebar must never issue a fetch.
 
