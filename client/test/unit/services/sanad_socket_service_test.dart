@@ -884,5 +884,92 @@ void main() {
       expect(loggedMessages[2], contains('[event \x1B[35mfinal_answer\x1B[0m]'));
       expect(loggedMessages[3], contains('[event \x1B[35mreasoning_stream\x1B[0m]'));
     });
+
+    test('interleaved thought_stream and reasoning_stream log once per kind with identity metadata', () async {
+      final infoMessages = <String>[];
+      final infoSubscription = Logger('SanadSocket').onRecord.listen((record) {
+        if (record.level == Level.INFO) infoMessages.add(record.message);
+      });
+      addTearDown(infoSubscription.cancel);
+
+      const sessionId = 'session-1234567890abcdef';
+      const modelStepId = 'model_step_1';
+      const canary = 'private-thought-content-canary';
+
+      // A reasoning turn emits both kinds alternately. Each kind owns one INFO
+      // line per run, so the pair cannot double the stream log budget.
+      for (var seq = 1; seq <= 40; seq++) {
+        service.debugLogIncomingSocketEvent('device_event', {
+          'event': seq.isOdd ? 'thought_stream' : 'reasoning_stream',
+          'payload': {
+            'session_id': sessionId,
+            'run_id': 'run-1',
+            'model_step_id': modelStepId,
+            'stream_seq': seq,
+            'content': '$canary-$seq',
+          },
+        });
+      }
+
+      expect(infoMessages, hasLength(2));
+      expect(
+        infoMessages.where(
+          (message) => message.contains('[event \x1B[35mthought_stream\x1B[0m]'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        infoMessages.where(
+          (message) => message.contains('[event \x1B[35mreasoning_stream\x1B[0m]'),
+        ),
+        hasLength(1),
+      );
+
+      for (final message in infoMessages) {
+        expect(message, contains('"session_id":"session-12345678"'));
+        expect(message, contains('"model_step_id":"$modelStepId"'));
+        expect(message, matches(RegExp(r'"stream_seq":\d+')));
+        expect(message, contains('"delta_length":'));
+        expect(message, isNot(contains(canary)));
+      }
+
+      // Non-stream lifecycle events stay visible and end the stream run.
+      service.debugLogIncomingSocketEvent('device_event', {
+        'event': 'final_answer',
+        'payload': {'session_id': sessionId},
+      });
+      expect(infoMessages, hasLength(3));
+      expect(infoMessages.last, contains('[event \x1B[35mfinal_answer\x1B[0m]'));
+
+      // The next run logs each stream kind once again.
+      service.debugLogIncomingSocketEvent('device_event', {
+        'event': 'thought_stream',
+        'payload': {
+          'session_id': sessionId,
+          'model_step_id': modelStepId,
+          'stream_seq': 1,
+          'content': 'again',
+        },
+      });
+      service.debugLogIncomingSocketEvent('device_event', {
+        'event': 'reasoning_stream',
+        'payload': {
+          'session_id': sessionId,
+          'model_step_id': modelStepId,
+          'stream_seq': 1,
+          'content': 'again',
+        },
+      });
+      service.debugLogIncomingSocketEvent('device_event', {
+        'event': 'thought_stream',
+        'payload': {
+          'session_id': sessionId,
+          'model_step_id': modelStepId,
+          'stream_seq': 2,
+          'content': 'again',
+        },
+      });
+      expect(infoMessages, hasLength(5));
+    });
   });
 }
