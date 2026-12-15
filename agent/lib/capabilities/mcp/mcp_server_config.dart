@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 
+import 'mcp_oauth_client_auth.dart';
 import 'tool_selection.dart';
 
 enum McpAuthType {
@@ -78,6 +79,7 @@ class McpServerConfig {
     this.oauthAccessTokenRef,
     this.oauthRefreshTokenRef,
     this.oauthGrantedScopes = const [],
+    this.oauthTokenEndpointAuthMethod,
     this.oauthResourceIndicatorsSupported = false,
     this.tokenExpiry,
   }) : id = id ?? const Uuid().v4(),
@@ -119,6 +121,13 @@ class McpServerConfig {
   /// Non-secret metadata: a scope name is a permission label, never a
   /// credential, so it is safe in configuration and in a snapshot.
   final List<String> oauthGrantedScopes;
+
+  /// How this client authenticates to the token endpoint.
+  ///
+  /// Non-secret flow metadata recorded from registration or the chosen client
+  /// identity, so a refresh sends the confidential secret the same way the
+  /// token exchange did.
+  final McpOAuthTokenEndpointAuthMethod? oauthTokenEndpointAuthMethod;
 
   /// Whether this connector's authorization server accepted RFC 8707 resource
   /// indicators, recorded from the flow that obtained the grant.
@@ -169,6 +178,8 @@ class McpServerConfig {
         if (oauthRefreshTokenRef != null)
           'refreshTokenRef': oauthRefreshTokenRef,
         if (oauthGrantedScopes.isNotEmpty) 'grantedScopes': oauthGrantedScopes,
+        if (oauthTokenEndpointAuthMethod != null)
+          'tokenEndpointAuthMethod': oauthTokenEndpointAuthMethod!.wireName,
         if (oauthResourceIndicatorsSupported)
           'resourceIndicatorsSupported': true,
         if (tokenExpiry != null)
@@ -260,6 +271,10 @@ class McpServerConfig {
       oauthGrantedScopes: _stringList(
         json['oauthGrantedScopes'] ?? oauth['grantedScopes'],
       ),
+      oauthTokenEndpointAuthMethod: McpOAuthTokenEndpointAuthMethod.fromWire(
+        json['oauthTokenEndpointAuthMethod'] ??
+            oauth['tokenEndpointAuthMethod'],
+      ),
       oauthResourceIndicatorsSupported:
           json['oauthResourceIndicatorsSupported'] == true ||
           oauth['resourceIndicatorsSupported'] == true,
@@ -294,6 +309,7 @@ class McpServerConfig {
     String? oauthAccessTokenRef,
     String? oauthRefreshTokenRef,
     List<String>? oauthGrantedScopes,
+    McpOAuthTokenEndpointAuthMethod? oauthTokenEndpointAuthMethod,
     bool? oauthResourceIndicatorsSupported,
     DateTime? tokenExpiry,
     bool clearOAuthCredentials = false,
@@ -339,6 +355,8 @@ class McpServerConfig {
     oauthGrantedScopes: clearOAuthCredentials
         ? const []
         : oauthGrantedScopes ?? this.oauthGrantedScopes,
+    oauthTokenEndpointAuthMethod:
+        oauthTokenEndpointAuthMethod ?? this.oauthTokenEndpointAuthMethod,
     oauthResourceIndicatorsSupported:
         oauthResourceIndicatorsSupported ??
         this.oauthResourceIndicatorsSupported,

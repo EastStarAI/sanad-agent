@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "figma",
+  "name": "Figma",
+  "description": "Read design context from Figma files and make requested changes on the canvas.",
+  "category": "documentation",
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.figma.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration",
+    "setup_note": "Connect opens a browser where you approve access to your Figma account. Figma registers only reviewed client names, so Sanad registers under the name Figma allows and you do not need to paste a client ID. Keep the sign-in browser on this machine to finish authorization.",
+    "registration": {
+      "client_name": "Claude Code",
+      "token_endpoint_auth_method": "client_secret_post"
+    }
+  },
+  "scopes": [
+    "mcp:connect"
+  ],
+  "post_connect": "Paste a Figma design link and ask Sanad to describe a frame or make a requested change on the canvas.",
+  "source": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/"
+}
