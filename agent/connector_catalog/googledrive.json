@@ -4,6 +4,7 @@
   "name": "Google Drive",
   "description": "Create and read the Drive files Sanad works with, inside a Google account you sign in to.",
   "category": "documentation",
+  "rank": 7,
   "transport": {
     "kind": "streamable_http",
     "url": "https://drivemcp.googleapis.com/mcp/v1"

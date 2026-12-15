@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "buildkite",
+  "name": "Buildkite",
+  "description": "CI/CD pipelines, builds, and test results from Buildkite.",
+  "category": "developer_tools",
+  "rank": 30,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.buildkite.com/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "access_token",
+      "get_job_env"
+    ]
+  },
+  "post_connect": "Ask Sanad about a pipeline, build, or test result to see the tools; access-token and job-env tools are excluded by default.",
+  "source": "https://buildkite.com/docs/apis/mcp-server"
+}

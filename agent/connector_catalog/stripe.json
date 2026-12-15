@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "stripe",
+  "name": "Stripe",
+  "description": "Payments, customers, and invoices via Stripe's hosted MCP.",
+  "category": "data",
+  "rank": 18,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.stripe.com"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "post_connect": "Ask Sanad about Stripe payments, customers, or invoices to see which tools this connection exposes.",
+  "source": "https://docs.stripe.com/mcp"
+}

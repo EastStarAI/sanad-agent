@@ -4,6 +4,7 @@
   "name": "DeepWiki",
   "description": "Read and ask questions about the public documentation of any GitHub repository.",
   "category": "documentation",
+  "rank": 54,
   "transport": {
     "kind": "streamable_http",
     "url": "https://mcp.deepwiki.com/mcp"

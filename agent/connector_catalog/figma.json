@@ -4,6 +4,7 @@
   "name": "Figma",
   "description": "Read design context from Figma files and make requested changes on the canvas.",
   "category": "documentation",
+  "rank": 4,
   "transport": {
     "kind": "streamable_http",
     "url": "https://mcp.figma.com/mcp"

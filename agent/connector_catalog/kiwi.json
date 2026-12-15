@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "kiwi",
+  "name": "Kiwi.com",
+  "description": "Kiwi.com flight search: itineraries with direct booking links.",
+  "category": "data",
+  "rank": 61,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.kiwi.com"
+  },
+  "authorization": {
+    "kind": "none"
+  },
+  "tools": {
+    "include": [
+      "search-flight"
+    ]
+  },
+  "post_connect": "No account is needed. Ask about flights between two cities; booking and payment happen on kiwi.com through the returned links, never in conversation.",
+  "source": "https://www.kiwi.com/stories/kiwi-mcp-connector/"
+}

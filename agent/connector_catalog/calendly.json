@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "calendly",
+  "name": "Calendly",
+  "description": "Scheduling links, events, and invitees from Calendly.",
+  "category": "mail_calendar",
+  "rank": 16,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://mcp.calendly.com"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "exclude": [
+      "list_calendly_skills",
+      "load_calendly_skill"
+    ]
+  },
+  "post_connect": "Ask Sanad about scheduling links, events, or invitees to see the tools; the Calendly skill helper tools are excluded by default.",
+  "source": "https://developer.calendly.com/calendly-mcp-server"
+}

@@ -130,8 +130,8 @@ class McpOAuthService {
     if (!target.isBindable) {
       throw const McpOAuthException(
         McpOAuthFailureCode.redirectMismatch,
-        'The sign-in redirect must be the loopback address of the machine the '
-        'daemon runs on.',
+        'The sign-in redirect must name the loopback interface of the machine '
+        'the daemon runs on.',
       );
     }
     final requestedScopes = _scopes(scopes);

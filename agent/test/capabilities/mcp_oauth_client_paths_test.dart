@@ -248,6 +248,48 @@ void main() {
       );
     });
 
+    test('a localhost pinned redirect keeps the declared host literal', () async {
+      final reserved = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final pinnedPort = reserved.port;
+      await reserved.close();
+      final service = McpOAuthService(client: selfRegistering().client);
+      addTearDown(service.dispose);
+
+      final started = await service.start(
+        config: config(clientId: 'stored-client'),
+        redirect: McpOAuthRedirect(
+          host: McpOAuthRedirect.localhostHost,
+          port: pinnedPort,
+        ),
+      );
+
+      final expected = 'http://localhost:$pinnedPort/callback';
+      final authorization = Uri.parse(started['authorization_url'] as String);
+      expect(authorization.queryParameters['redirect_uri'], expected);
+      expect(started['redirect_uri'], expected);
+      await approve(started['authorization_url'] as String);
+      expect(
+        service.status(started['flow_id'] as String)['status'],
+        'approved',
+      );
+    });
+
+    test('both loopback literals are bindable and nothing else is', () {
+      expect(const McpOAuthRedirect().isBindable, isTrue);
+      expect(
+        const McpOAuthRedirect(host: 'localhost', port: 27890).isBindable,
+        isTrue,
+      );
+      expect(
+        const McpOAuthRedirect(host: 'localhost', port: 80).isBindable,
+        isFalse,
+      );
+      expect(
+        const McpOAuthRedirect(host: 'example.com', port: 27890).isBindable,
+        isFalse,
+      );
+    });
+
     test('a non-loopback redirect is refused instead of listened on', () async {
       final service = McpOAuthService(client: selfRegistering().client);
       addTearDown(service.dispose);

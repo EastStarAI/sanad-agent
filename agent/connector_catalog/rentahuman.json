@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "rentahuman",
+  "name": "RentAHuman",
+  "description": "Find people and manage real-world work through RentAHuman.",
+  "category": "data",
+  "rank": 65,
+  "transport": {
+    "kind": "streamable_http",
+    "url": "https://rentahuman.ai/api/mcp"
+  },
+  "authorization": {
+    "kind": "oauth_dynamic_registration"
+  },
+  "tools": {
+    "include": [
+      "search_humans",
+      "browse_taste_humans",
+      "list_bounties",
+      "search_bounties"
+    ]
+  },
+  "post_connect": "Sign in with RentAHuman. Only public read-only discovery tools are enabled by default; posting or funding bounties, messaging people, booking services, and payments stay disabled until enabled in Tools. Review each action and amount before proceeding.",
+  "source": "https://rentahuman.ai/docs#mcp"
+}
