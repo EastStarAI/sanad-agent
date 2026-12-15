@@ -19,7 +19,6 @@ import 'package:sanad_client/features/conversations/presentation/utils/composer_
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/full_access_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
@@ -57,10 +56,6 @@ class ConversationInputPanel extends StatefulWidget {
   final bool showBlur;
   final int maxLines;
 
-  /// Binds the composer's field node to the conversation body's dismissal
-  /// surface; the screen owns the handle and the composer owns the node.
-  final ComposerDismissHandle? dismissHandle;
-
   const ConversationInputPanel({
     super.key,
     required this.onSendMessage,
@@ -68,7 +63,6 @@ class ConversationInputPanel extends StatefulWidget {
     this.sessionId,
     this.showBlur = true,
     this.maxLines = 8,
-    this.dismissHandle,
   });
 
   @override
@@ -101,7 +95,6 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   @override
   void initState() {
     super.initState();
-    widget.dismissHandle?.bind(this, _dismissComposerKeyboard);
     _inputCubit = context.read<ConversationInputCubit>();
     _boundDeviceId = _deviceIdFromState(context.read<DeviceCubit>().state);
     try {
@@ -131,10 +124,6 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   @override
   void didUpdateWidget(covariant ConversationInputPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.dismissHandle, widget.dismissHandle)) {
-      oldWidget.dismissHandle?.unbind(this);
-      widget.dismissHandle?.bind(this, _dismissComposerKeyboard);
-    }
     if (oldWidget.sessionId != widget.sessionId) {
       _draftSaveDebouncer?.cancel();
       if (_hasUnsavedDraftChanges) {
@@ -154,27 +143,8 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     _subscribeDraftCleanup();
   }
 
-  /// Drops keyboard focus on a deliberate outside tap (decided after gesture
-  /// classification by [ComposerDismissRegion]).
-  void _dismissComposerKeyboard() {
-    final focusNode = _chatFocusNode;
-    if (focusNode.hasFocus) {
-      focusNode.unfocus();
-      return;
-    }
-    // A tapped SelectionArea can borrow primary focus before pointer-up is
-    // classified. Dropping that borrowed node clears the shared scope's
-    // remembered children too, so a recycled message cannot restore the
-    // composer (#488).
-    final primary = FocusManager.instance.primaryFocus;
-    if (primary != null && primary.enclosingScope == focusNode.enclosingScope) {
-      primary.unfocus();
-    }
-  }
-
   @override
   void dispose() {
-    widget.dismissHandle?.unbind(this);
     _draftSaveDebouncer?.cancel();
     if (_hasUnsavedDraftChanges) {
       _saveDraftNow();

@@ -12,7 +12,6 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
@@ -127,13 +126,13 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
-  final ComposerDismissHandle _composerDismissHandle = ComposerDismissHandle();
   final Map<String, GlobalKey> _eventViewportKeys = {};
   double _composerHeight = 140.0;
   bool _hasMeasuredComposer = false;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
   int _scrollGeneration = 0;
+  ScrollMetrics? _lastScrollMetrics;
   bool _awaitingLocalUserMessage = false;
   bool _hasPendingManualScrollAnchor = false;
   bool _isOpeningSession = true;
@@ -146,6 +145,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   late final ValueNotifier<DateTime> _clockNotifier = ValueNotifier<DateTime>(DateTime.now());
   Timer? _clockTimer;
   final Set<String> _pendingEntranceEventIds = {};
+
   /// Renders file references as icon+name chips, like the composer, and
   /// exports them back to their exact link text on save.
   SlashCommandTextController? _editController;
@@ -732,7 +732,22 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     }
   }
 
-  bool _handleScrollNotification(ScrollNotification notification) {
+  bool _recordScrollMetrics(ScrollMetrics metrics) {
+    final previous = _lastScrollMetrics;
+    _lastScrollMetrics = metrics;
+    return previous != null &&
+        metrics.viewportDimension < previous.viewportDimension &&
+        previous.maxScrollExtent - previous.pixels <= _bottomFollowThreshold;
+  }
+
+  bool _handleScrollNotification(Notification notification) {
+    if (notification is ScrollMetricsNotification) {
+      final shouldPin = notification.depth == 0 && _recordScrollMetrics(notification.metrics);
+      if (shouldPin) _scrollToBottom();
+      return false;
+    }
+    if (notification is! ScrollNotification) return false;
+    if (notification.depth == 0) _recordScrollMetrics(notification.metrics);
     if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) {
       _hasPendingManualScrollAnchor = true;
       _prefetchNearEdge(
@@ -904,11 +919,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   }
 
   Future<void> _runNewAgentFollowScroll(int generation, double target) async {
-    await _scrollController.animateTo(
-      target,
-      duration: _newAgentFollowScrollDuration,
-      curve: Curves.easeOutCubic,
-    );
+    await _scrollController.animateTo(target, duration: _newAgentFollowScrollDuration, curve: Curves.easeOutCubic);
     if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
       return;
     }
@@ -930,6 +941,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         _scheduleBottomSettle(generation, remainingFrames - 1);
       }
     });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _jumpToBottomNow() {
@@ -981,9 +993,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     setState(() {
       _editController = SlashCommandTextController()..setDraftText(event.text);
       _editingEventId = event.id;
-      _editAttachments = List.unmodifiable(
-        event.userAttachments.map(InlineEditAttachment.existing),
-      );
+      _editAttachments = List.unmodifiable(event.userAttachments.map(InlineEditAttachment.existing));
       _editAttachmentError = null;
     });
   }
@@ -1003,9 +1013,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
       selections = await (widget.pickEditAttachmentFiles?.call() ?? _pickInlineEditAttachments());
     } on Object {
       if (mounted) {
-        setState(
-          () => _editAttachmentError = _attachmentL10n.attachmentErrorOpenFailed,
-        );
+        setState(() => _editAttachmentError = _attachmentL10n.attachmentErrorOpenFailed);
       }
       return;
     }
@@ -1363,7 +1371,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
 
                               return SizedBox.expand(
                                 key: _scrollViewportKey,
-                                child: NotificationListener<ScrollNotification>(
+                                child: NotificationListener<Notification>(
                                   onNotification: _handleScrollNotification,
                                   child: KeyedSubtree(
                                     key: ValueKey(
@@ -1374,6 +1382,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                                       controller: _scrollController,
                                       center: _conversationAnchorKey,
                                       anchor: anchor,
+                                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                                       slivers: [
                                         SliverPadding(
                                           padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),
@@ -1423,7 +1432,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                       ),
                     ),
             ),
-            Positioned.fill(child: ComposerDismissRegion(onDismiss: _composerDismissHandle.dismiss)),
             Positioned(
               bottom: 0,
               left: 0,
@@ -1473,7 +1481,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                               onSendMessage: _handleSendMessage,
                               onStop: widget.onStop,
                               sessionId: widget.composerSessionId ?? widget.sessionId,
-                              dismissHandle: _composerDismissHandle,
                             ),
                           ],
                         ),
@@ -1610,11 +1617,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
 }
 
 class _AgentEventEntrance extends StatefulWidget {
-  const _AgentEventEntrance({
-    super.key,
-    required this.animate,
-    required this.child,
-  });
+  const _AgentEventEntrance({super.key, required this.animate, required this.child});
 
   final bool animate;
   final Widget child;
@@ -1637,10 +1640,7 @@ class _AgentEventEntranceState extends State<_AgentEventEntrance> with SingleTic
       duration: const Duration(milliseconds: 220),
       value: widget.animate ? 0 : 1,
     )..addStatusListener(_handleAnimationStatus);
-    _progress = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
+    _progress = CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
     if (widget.animate) {
       unawaited(_controller.forward());
     }
@@ -1676,10 +1676,7 @@ class _AgentEventEntranceState extends State<_AgentEventEntrance> with SingleTic
     return FadeTransition(
       opacity: _progress,
       child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.04),
-          end: Offset.zero,
-        ).animate(_progress),
+        position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(_progress),
         child: widget.child,
       ),
     );

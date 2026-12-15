@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -15,7 +16,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -47,6 +47,15 @@ const _composerCapabilities = Capability(
   supportsStop: true,
   thinkingModesList: ['low', 'high'],
 );
+const _voiceComposerCapabilities = Capability(
+  supportsModelChange: true,
+  supportsThinkingModeChange: true,
+  supportsToolPermissions: true,
+  supportsAttachments: true,
+  supportsStop: true,
+  supportsVoiceCall: true,
+  thinkingModesList: ['low', 'high'],
+);
 const _defaultInputState = ConversationInputState(
   activeSessionId: _sessionId,
   nextMessageProviderId: 'provider-1',
@@ -55,10 +64,12 @@ const _defaultInputState = ConversationInputState(
   selectedWorkspace: _workspace,
 );
 
-/// #545: a deliberate tap outside the composer dismisses and stays dismissed;
-/// drags, scrolls, and every composer control leave the keyboard alone.
-/// #488 stays fixed: a tapped message recycled out of the viewport must never
-/// hand focus back to a field the user left.
+/// #545: the built-in composer tap region groups every control; anything
+/// outside the composer dismisses focus, while drag dismissal is owned by
+/// ScrollViewKeyboardDismissBehavior.onDrag.
+/// #488 stays fixed: the outside callback clears the scope's remembered
+/// children so a tapped message recycled out of the viewport never restores
+/// focus to a field the user left.
 void main() {
   late FakeSanadSocketService socket;
   late FakeDeviceRepository agentRepository;
@@ -176,37 +187,37 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('dragging or scrolling the conversation never dismisses the composer keyboard', (tester) async {
+  testWidgets('dragging the conversation dismisses via ScrollViewKeyboardDismissBehavior.onDrag', (tester) async {
     final chatFocusNode = await _pumpConversation(tester);
     final chatField = find.byKey(const Key('chat_input'));
+    final scrollView = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')));
+    expect(scrollView.keyboardDismissBehavior, ScrollViewKeyboardDismissBehavior.onDrag);
 
     await tester.tap(chatField);
     await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
 
     await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -240));
     await tester.pump();
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'a scroll drag is not a deliberate tap');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'a drag outside the composer must drop focus');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('a drag that returns near its origin is still a drag, not a tap', (tester) async {
+  testWidgets('programmatic timeline scrolls do not dismiss composer focus', (tester) async {
     final chatFocusNode = await _pumpConversation(tester);
     final chatField = find.byKey(const Key('chat_input'));
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
 
     await tester.tap(chatField);
     await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
 
-    final gesture = await tester.startGesture(tester.getCenter(find.byKey(const Key('chat_messages_list'))));
-    await gesture.moveBy(const Offset(0, -80));
+    controller.jumpTo(controller.offset - 120);
     await tester.pump();
-    await gesture.moveBy(const Offset(0, 80));
-    await tester.pump();
-    await gesture.up();
-    await tester.pump();
-
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'release displacement alone must not decide the gesture');
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'onDrag only dismisses user drags');
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
@@ -341,7 +352,7 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('mobile fidelity: deliberate tap dismisses, drag and Send do not, and recycling never restores focus', (
+  testWidgets('mobile parity: outside tap and drag dismiss, Send stays inside, and recycling never restores focus', (
     tester,
   ) async {
     AppPlatform.overrideIsDesktop = false;
@@ -354,12 +365,6 @@ void main() {
     await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
 
-    // Scroll drag leaves the mobile keyboard alone.
-    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -160));
-    await tester.pump();
-    expect(chatFocusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
-
     // Send leaves the mobile keyboard alone and dispatches.
     await tester.enterText(chatField, 'mobile draft');
     await tester.pump();
@@ -370,8 +375,8 @@ void main() {
     expect(chatFocusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
 
-    // A deliberate tap outside drops the keyboard and it stays dropped after
-    // the tapped message is recycled (#488).
+    // A tap outside drops the mobile keyboard and it stays dropped after the
+    // tapped message is recycled (#488).
     final message = find.text('agent answer 3');
     expect(message, findsOneWidget);
     await tester.tap(message);
@@ -390,15 +395,32 @@ void main() {
     await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    // Dragging on mobile also dismisses (onDrag applies on every platform).
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -160));
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('a mouse tap follows the same outside-tap rule', (tester) async {
-    final chatFocusNode = await _pumpConversation(tester);
+  testWidgets('mouse taps keep composer controls inside and dismiss outside', (tester) async {
+    final sent = <(String, MessageDeliveryIntent)>[];
+    final chatFocusNode = await _pumpConversation(tester, sent: sent);
     final chatField = find.byKey(const Key('chat_input'));
 
     await tester.tap(chatField);
     await tester.pump();
+    await tester.enterText(chatField, 'mouse draft');
+    await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
+
+    final sendCenter = tester.getCenter(find.byKey(const Key('send_message_btn')));
+    final mouseSend = await tester.startGesture(sendCenter, kind: PointerDeviceKind.mouse);
+    await mouseSend.up();
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'a mouse click on Send is inside the composer group');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
 
     final messageCenter = tester.getCenter(find.text('agent answer 3'));
     final mouseTap = await tester.startGesture(messageCenter, kind: PointerDeviceKind.mouse);
@@ -409,7 +431,102 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('a Read more toggle still works through the region and its tap still dismisses', (tester) async {
+  testWidgets('the card blank area keeps composer focus', (tester) async {
+    final chatFocusNode = await _pumpConversation(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final surface = tester.getRect(find.byKey(const Key('composer_focus_surface')));
+    await tester.tapAt(Offset(surface.right - 4, surface.top + 4));
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'the TextFieldTapRegion covers the blank card area');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('the voice control keeps composer focus', (tester) async {
+    final chatFocusNode = await _pumpConversation(tester, composerCapabilities: _voiceComposerCapabilities);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final voiceButton = find.byKey(const Key('voice_chat_btn'));
+    expect(voiceButton, findsOneWidget);
+    await tester.tap(voiceButton);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'the audio control is inside the composer group');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('semantics inside tap keeps focus while semantics outside tap dismisses', (tester) async {
+    final semanticsHandle = tester.ensureSemantics();
+    final sent = <(String, MessageDeliveryIntent)>[];
+    final chatFocusNode = await _pumpConversation(tester, sent: sent);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    await tester.enterText(chatField, 'semantics draft');
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final sendNode = tester.semantics.find(find.byKey(const Key('send_message_btn')));
+    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+      SemanticsActionEvent(type: SemanticsAction.tap, nodeId: sendNode.id, viewId: tester.view.viewId),
+    );
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(sent.single.$1, 'semantics draft');
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'semantics activation of Send stays inside the group');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    final messageNode = tester.semantics.find(find.text('agent answer 3'));
+    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+      SemanticsActionEvent(type: SemanticsAction.tap, nodeId: messageNode.id, viewId: tester.view.viewId),
+    );
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the non-null onTapOutside keeps VoiceOver/TalkBack dismissal');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    semanticsHandle.dispose();
+  });
+
+  testWidgets('New Conversation outside tap dismisses while its composer controls stay inside', (tester) async {
+    final sent = <(String, MessageDeliveryIntent)>[];
+    final chatFocusNode = await _pumpNewConversation(tester, sent: sent);
+    final chatField = find.byKey(const Key('chat_input'));
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'New Conversation autofocuses its composer');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.tap(find.textContaining('Start a new task'));
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the shared ComposerContainer dismisses New Conversation taps too');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final surface = tester.getRect(find.byKey(const Key('composer_focus_surface')));
+    await tester.tapAt(Offset(surface.right - 4, surface.top + 4));
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.enterText(chatField, 'new conversation draft');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send_message_btn')));
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(sent.single.$1, 'new conversation draft');
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'New Conversation Send is inside the composer group');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('a Read more toggle still works and tapping timeline dismisses', (tester) async {
     final longText = List.generate(10, (index) => 'Line ${index + 1}').join('\n');
     final chatFocusNode = await _pumpConversation(
       tester,
@@ -438,91 +555,6 @@ void main() {
     expect(find.text('Read more'), findsOneWidget);
     expect(find.text('See less'), findsNothing);
   });
-
-  group('ComposerDismissRegion gesture classification', () {
-    Future<int Function()> pumpRegion(WidgetTester tester) async {
-      var dismissals = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ComposerDismissRegion(
-            onDismiss: () => dismissals += 1,
-            child: const SizedBox.expand(),
-          ),
-        ),
-      );
-      await tester.pump();
-      return () => dismissals;
-    }
-
-    testWidgets('touch and mouse taps dismiss, while a mouse drag that returns does not', (tester) async {
-      final dismissals = await pumpRegion(tester);
-
-      await tester.tapAt(const Offset(200, 200));
-      await tester.pump();
-      expect(dismissals(), 1);
-
-      final mouseTap = await tester.startGesture(const Offset(220, 200), kind: PointerDeviceKind.mouse);
-      await mouseTap.up();
-      await tester.pump();
-      expect(dismissals(), 2);
-
-      final mouseDrag = await tester.startGesture(const Offset(240, 200), kind: PointerDeviceKind.mouse);
-      await mouseDrag.moveBy(const Offset(0, -80));
-      await tester.pump();
-      await mouseDrag.moveBy(const Offset(0, 80));
-      await tester.pump();
-      await mouseDrag.up();
-      await tester.pump();
-      expect(dismissals(), 2);
-    });
-
-    testWidgets('a held press past the long-press timeout is not a deliberate tap', (tester) async {
-      final dismissals = await pumpRegion(tester);
-
-      final gesture = await tester.startGesture(const Offset(200, 200));
-      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 10));
-      await gesture.up();
-      await tester.pump();
-
-      expect(dismissals(), 0);
-    });
-
-    testWidgets('a second pointer cancels the candidate', (tester) async {
-      final dismissals = await pumpRegion(tester);
-
-      final first = await tester.startGesture(const Offset(200, 200), pointer: 1);
-      final second = await tester.startGesture(const Offset(260, 200), pointer: 2);
-      await tester.pump();
-      await first.up();
-      await second.up();
-      await tester.pump();
-
-      expect(dismissals(), 0);
-    });
-
-    testWidgets('body controls still receive their tap through the pass-through region', (tester) async {
-      var dismissals = 0;
-      var childTaps = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ComposerDismissRegion(
-            onDismiss: () => dismissals += 1,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => childTaps += 1,
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tapAt(const Offset(200, 200));
-      await tester.pump();
-
-      expect(childTaps, 1);
-      expect(dismissals, 1);
-    });
-  });
 }
 
 Future<FocusNode> _pumpConversation(
@@ -531,6 +563,7 @@ Future<FocusNode> _pumpConversation(
   List<(String, MessageDeliveryIntent)>? sent,
   VoidCallback? onStop,
   List<CanonicalEvent>? messages,
+  Capability composerCapabilities = _composerCapabilities,
 }) async {
   final conversationMessages =
       messages ??
@@ -542,7 +575,7 @@ Future<FocusNode> _pumpConversation(
   final capabilitiesCubit = _StaticDeviceCapabilitiesCubit(
     capabilities: _activeCapabilitiesStore,
     agentCubit: _activeAgentCubit,
-    capabilitiesByAgentId: const {'agent-1': _composerCapabilities},
+    capabilitiesByAgentId: {'agent-1': composerCapabilities},
   );
   addTearDown(capabilitiesCubit.close);
 
@@ -583,7 +616,49 @@ Future<FocusNode> _pumpConversation(
   return tester.widget<TextField>(chatField).focusNode!;
 }
 
-// Test-local bootstrap shared by _pumpConversation; assigned in setUp.
+Future<FocusNode> _pumpNewConversation(
+  WidgetTester tester, {
+  List<(String, MessageDeliveryIntent)>? sent,
+}) async {
+  final capabilitiesCubit = _StaticDeviceCapabilitiesCubit(
+    capabilities: _activeCapabilitiesStore,
+    agentCubit: _activeAgentCubit,
+    capabilitiesByAgentId: const {'agent-1': _composerCapabilities},
+  );
+  addTearDown(capabilitiesCubit.close);
+
+  await pumpTestApp(
+    tester,
+    agentCubit: _activeAgentCubit,
+    sessionCubit: _activeSessionCubit,
+    sessionMessagesCubit: _activeSessionMessagesCubit,
+    conversationInputCubit: _activeInputCubit,
+    deviceCapabilitiesCubit: capabilitiesCubit,
+    child: SizedBox(
+      width: 800,
+      height: 600,
+      child: BrainActivityView(
+        onSendMessage: (message, {intent = MessageDeliveryIntent.auto}) {
+          sent?.add((message, intent));
+        },
+        visualState: ConversationVisualState.newConversation,
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+
+  _activeInputCubit.emitTestState(_defaultInputState.copyWith(activeSessionId: null, clearActiveSessionId: true));
+  await tester.pump();
+  await tester.pump();
+  await tester.pump();
+
+  final chatField = find.byKey(const Key('chat_input'));
+  expect(chatField, findsOneWidget);
+  return tester.widget<TextField>(chatField).focusNode!;
+}
+
+// Test-local bootstrap shared by the pump helpers; assigned in setUp.
 late DeviceCapabilitiesStore _activeCapabilitiesStore;
 late DeviceCubit _activeAgentCubit;
 late SessionCubit _activeSessionCubit;

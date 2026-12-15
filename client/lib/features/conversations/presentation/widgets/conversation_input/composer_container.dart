@@ -182,13 +182,9 @@ class ComposerContainer extends StatelessWidget {
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
-                      // The conversation body owns outside-tap dismissal through
-                      // ComposerDismissRegion: it decides after gesture
-                      // classification, never on this pointer-down callback.
-                      // The no-op also disables Flutter's platform default,
-                      // which would unfocus on mouse/desktop taps and let Send
-                      // and composer chips dismiss the keyboard (#545, #488).
-                      onTapOutside: (_) {},
+                      // Outside drops focus and clears the scope's remembered children (#488);
+                      // TextFieldTapRegion keeps Send, chips, menus, and card blank area inside (#545).
+                      onTapOutside: (_) => _dismissComposerFocus(context),
                       style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                         color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 15,
@@ -230,7 +226,16 @@ class ComposerContainer extends StatelessWidget {
         child: composerCard,
       ),
     );
-    return focusSurface;
+    return TextFieldTapRegion(child: focusSurface);
+  }
+
+  void _dismissComposerFocus(BuildContext context) {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary.enclosingScope == FocusScope.of(context)) {
+      primary.unfocus();
+    } else {
+      chatFocusNode.unfocus();
+    }
   }
 
   Widget _buildAttachmentRail(BuildContext context) {
