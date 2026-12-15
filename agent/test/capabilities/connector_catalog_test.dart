@@ -1026,6 +1026,12 @@ void main() {
       final huggingFace = catalog.entryById('hugging-face')!;
       expect(huggingFace.name, 'Hugging Face');
 
+      for (final sseId in ['paypal', 'square']) {
+        final entry = catalog.entryById(sseId)!;
+        expect(entry.transport, ConnectorTransportKind.sse, reason: sseId);
+        expect(entry.url, endsWith('/sse'), reason: sseId);
+      }
+
       for (final entry in catalog.entries) {
         for (final text in [entry.setupNote, entry.postConnect]) {
           if (text == null) continue;
