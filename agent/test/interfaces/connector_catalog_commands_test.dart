@@ -115,11 +115,21 @@ void main() {
 
     expect(envelope['event'], CanonicalEventTypes.connectorCatalogList);
     expect(envelope['payload']['request_id'], 'catalog-1');
-    expect(envelope['payload']['catalog_size'], 5);
+    expect(envelope['payload']['catalog_size'], 6);
     expect(
       (envelope['payload']['entries'] as List).map((entry) => entry['id']),
-      ['azure-devops', 'deepwiki', 'gmail', 'googledrive', 'linear'],
+      ['azure-devops', 'deepwiki', 'figma', 'gmail', 'googledrive', 'linear'],
     );
+
+    final figma = entryNamed(envelope, 'figma');
+    expect(figma['connection_state'], 'not_connected');
+    expect(figma['transport']['url'], 'https://mcp.figma.com/mcp');
+    expect(figma['authorization']['kind'], 'oauth_dynamic_registration');
+    expect(figma['authorization']['registration'], {
+      'client_name': 'Claude Code',
+      'token_endpoint_auth_method': 'client_secret_post',
+    });
+    expect(figma['scopes'], ['mcp:connect']);
 
     final linear = entryNamed(envelope, 'linear');
     expect(linear['connection_state'], 'not_connected');
