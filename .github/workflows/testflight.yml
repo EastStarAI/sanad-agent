@@ -21,14 +21,16 @@ concurrency:
 
 jobs:
   build:
-    # macos-26 ships the iOS 26 SDK / Xcode 26 required by App Store Connect
-    # for new Internal TestFlight uploads. macos-15 only has the iOS 18.5 SDK
-    # and is rejected at upload time. See SANAD-12 Gate 7.
-    runs-on: macos-26
+    # `xcode-27` is the GitHub-hosted image that carries Xcode 27 and the iOS 27
+    # SDK required by App Store Connect. `select-xcode` proves an installed Xcode
+    # satisfies client/release/ios/sdk-requirement.txt and fails closed when the
+    # runner image has no qualifying Xcode.
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: apple-testflight
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-fvm
       - id: contract
         name: Validate release contract

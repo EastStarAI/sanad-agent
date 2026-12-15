@@ -1030,11 +1030,12 @@ jobs:
   client-macos:
     needs: [validate, candidate]
     if: ${{ always() && !cancelled() && needs.validate.result == 'success' && (needs.candidate.result == 'skipped' || needs.candidate.result == 'success' || needs.candidate.result == 'failure') && needs.candidate.outputs.mode != 'promote' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: apple-signing
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-fvm
       - name: Restore Apple and Sparkle signing material
         env:
@@ -1161,11 +1162,12 @@ jobs:
   client-ios:
     needs: [validate, candidate]
     if: ${{ always() && !cancelled() && needs.validate.result == 'success' && (needs.candidate.result == 'skipped' || needs.candidate.result == 'success' || needs.candidate.result == 'failure') && needs.candidate.outputs.mode != 'promote' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: apple-testflight
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-fvm
       - name: Restore Apple Distribution identity and profile
         env:

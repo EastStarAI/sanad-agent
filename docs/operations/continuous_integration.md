@@ -465,6 +465,17 @@ with `subosito/flutter-action`, and points FVM at that same SDK through
 of downloading a second copy, and the job still fails if FVM resolves a version
 that `.fvmrc` does not declare.
 
+The Apple release build jobs (`release.yml` `client-ios` and `client-macos`, and
+`Internal TestFlight`) run on the GitHub-hosted `xcode-27` image and invoke
+`.github/actions/select-xcode`. The action reads
+`client/release/ios/sdk-requirement.txt`, selects an installed Xcode meeting the
+Xcode 27 / iOS 27 SDK minimum, exports `DEVELOPER_DIR`, and fails closed if the
+runner image has none. Public CI's macOS test lanes remain on `macos-26` and
+`macos-15-intel`; the non-compiling store lanes (`release-stores.yml`,
+`appstore-submit.yml`) keep their own image while the shared
+`client/release/ios/upload_ipa.sh` still enforces the SDK assertion on every
+uploaded IPA.
+
 `PUB_CACHE` keeps its platform default and is restored with `actions/cache`,
 keyed on the OS, `.fvmrc`, and every `pubspec.lock` in the repository: the
 runner images already put the cache's bin directory on PATH, so no path is
