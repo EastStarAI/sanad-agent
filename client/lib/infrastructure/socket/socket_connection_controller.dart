@@ -719,7 +719,7 @@ class SocketConnectionController {
   /// A streamed answer is deltas; a dictation install is progress. Logging every
   /// one of them produced 150-250 INFO lines/s during a model download, which
   /// buries every other line and violates the project's clean-logging law, so
-  /// these log the first of each run instead of each event.
+  /// each kind logs its first event of a run instead of every event.
   static const Set<String> _rateLimitedEventNames = {
     'thought_stream',
     'reasoning_stream',
@@ -797,7 +797,8 @@ class SocketConnectionController {
   }
 
   /// Streamed reasoning surfaces whose payload is delta text and ordering
-  /// metadata; their log line carries bounded identity and size only.
+  /// metadata; their log line adds bounded identity and size metadata to the
+  /// existing bounded field count/code filter, never delta text.
   static const Set<String> _streamLogEventNames = {
     'thought_stream',
     'reasoning_stream',

@@ -901,8 +901,10 @@ void main() {
       for (var seq = 1; seq <= 40; seq++) {
         service.debugLogIncomingSocketEvent('device_event', {
           'event': seq.isOdd ? 'thought_stream' : 'reasoning_stream',
+          // Production places session_id on the canonical envelope and the
+          // delta metadata inside payload.
+          'session_id': sessionId,
           'payload': {
-            'session_id': sessionId,
             'run_id': 'run-1',
             'model_step_id': modelStepId,
             'stream_seq': seq,
@@ -944,8 +946,8 @@ void main() {
       // The next run logs each stream kind once again.
       service.debugLogIncomingSocketEvent('device_event', {
         'event': 'thought_stream',
+        'session_id': sessionId,
         'payload': {
-          'session_id': sessionId,
           'model_step_id': modelStepId,
           'stream_seq': 1,
           'content': 'again',
@@ -953,8 +955,8 @@ void main() {
       });
       service.debugLogIncomingSocketEvent('device_event', {
         'event': 'reasoning_stream',
+        'session_id': sessionId,
         'payload': {
-          'session_id': sessionId,
           'model_step_id': modelStepId,
           'stream_seq': 1,
           'content': 'again',
@@ -962,8 +964,8 @@ void main() {
       });
       service.debugLogIncomingSocketEvent('device_event', {
         'event': 'thought_stream',
+        'session_id': sessionId,
         'payload': {
-          'session_id': sessionId,
           'model_step_id': modelStepId,
           'stream_seq': 2,
           'content': 'again',
