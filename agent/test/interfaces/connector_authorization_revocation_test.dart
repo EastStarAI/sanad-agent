@@ -282,6 +282,59 @@ void main() {
       containsPair('accessTokenRef', accessRef),
     );
   });
+
+  test('a partial save keeps the per-server protocolEra override', () async {
+    registerRuntime();
+    await send(CanonicalEventTypes.saveMcpServer, {
+      'scope': 'global',
+      'config': {
+        'name': 'legacy-server',
+        'url': 'https://mcp.dev.azure.com/',
+        'transport': 'streamableHttp',
+        'authType': 'none',
+        'protocolEra': 'legacy',
+      },
+    });
+
+    await send(CanonicalEventTypes.saveMcpServer, {
+      'scope': 'global',
+      'config': {
+        'name': 'legacy-server',
+        'url': 'https://mcp.dev.azure.com/',
+        'transport': 'streamableHttp',
+        'authType': 'none',
+        'disabledTools': ['wit_delete'],
+      },
+    });
+
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    final server = (document['mcpServers'] as Map)['legacy-server'] as Map;
+    expect(server['protocolEra'], 'legacy');
+    expect(server['disabledTools'], ['wit_delete']);
+  });
+
+  test('a save rejects an unknown protocolEra without writing', () async {
+    registerRuntime();
+
+    final envelope = await send(CanonicalEventTypes.saveMcpServer, {
+      'request_id': 'save-bad-era',
+      'scope': 'global',
+      'config': {
+        'name': 'bad-era',
+        'url': 'https://example.test/mcp',
+        'transport': 'streamableHttp',
+        'authType': 'none',
+        'protocolEra': 'sometimes',
+      },
+    });
+
+    expect(envelope['event'], 'error');
+    expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
+  });
 }
 
 /// A runtime manager whose connector can only connect while it holds an OAuth

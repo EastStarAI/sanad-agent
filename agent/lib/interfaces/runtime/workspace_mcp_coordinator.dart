@@ -163,6 +163,7 @@ class WorkspaceMcpCoordinator {
     final secretMutations = Map<String, dynamic>.from(
       normalizedConfig.remove('_secretMutations') as Map? ?? const {},
     );
+    _validateProtocolEra(normalizedConfig);
     var server = McpServerConfig.fromJson(normalizedConfig);
     final serverKey = server.name.trim().toLowerCase();
     final existingIndex = servers.indexWhere(
@@ -182,6 +183,11 @@ class WorkspaceMcpCoordinator {
         toolSelection: normalizedConfig.containsKey('toolSelection')
             ? null
             : existing.toolSelection,
+        // A protocol-era override is a per-server choice; a partial save that
+        // omits it keeps the stored override instead of resetting to auto.
+        protocolEra: normalizedConfig.containsKey('protocolEra')
+            ? null
+            : existing.protocolEra,
         // Daemon-owned OAuth metadata follows the same rule: a save that does
         // not mention it keeps what the daemon recorded, so toggling a tool
         // never erases the grant's scopes or its expiry.
@@ -210,6 +216,15 @@ class WorkspaceMcpCoordinator {
     );
 
     return readMcpSnapshot(workspaceId: workspaceId);
+  }
+
+  void _validateProtocolEra(Map<String, dynamic> config) {
+    if (config.containsKey('protocolEra') &&
+        !McpProtocolEra.isValid(config['protocolEra'])) {
+      throw const FormatException(
+        'protocolEra must be auto, legacy, or modern.',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> deleteMcpServer({
@@ -545,6 +560,7 @@ class WorkspaceMcpCoordinator {
     Map<String, String>? transientHeaders;
     Map<String, String>? transientEnvironment;
     if (draftConfig != null) {
+      _validateProtocolEra(draftConfig);
       server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
       if (existing != null) {
         server = server.copyWith(
@@ -554,6 +570,9 @@ class WorkspaceMcpCoordinator {
           oauthClientSecretRef: existing.oauthClientSecretRef,
           oauthAccessTokenRef: existing.oauthAccessTokenRef,
           oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
+          protocolEra: draftConfig.containsKey('protocolEra')
+              ? null
+              : existing.protocolEra,
         );
       }
       final transientBearer = secretMutations['bearer_token'];

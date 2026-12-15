@@ -22,6 +22,34 @@ enum McpTransportType {
   const McpTransportType(this.displayName);
 }
 
+/// Which protocol era a managed connection may negotiate with its server.
+///
+/// [auto] is the default: probe with `server/discover` and fall back to the
+/// `initialize` handshake when the server is not 2026-07-28. [legacy] and
+/// [modern] are explicit per-server overrides for a server that misbehaves
+/// during negotiation.
+enum McpProtocolEra {
+  auto,
+  legacy,
+  modern;
+
+  /// Parses a stored value leniently; an unreadable value means [auto].
+  static McpProtocolEra parse(Object? raw) => tryParse(raw) ?? auto;
+
+  /// Parses an exact configured value, or null when it is outside the set.
+  static McpProtocolEra? tryParse(Object? raw) {
+    if (raw is! String) return null;
+    final normalized = raw.trim().toLowerCase();
+    for (final value in McpProtocolEra.values) {
+      if (value.name == normalized) return value;
+    }
+    return null;
+  }
+
+  /// Whether [raw] is one of the documented override spellings.
+  static bool isValid(Object? raw) => tryParse(raw) != null;
+}
+
 class McpServerConfig {
   McpServerConfig({
     String? id,
@@ -30,6 +58,7 @@ class McpServerConfig {
     this.serverUrl = '',
     this.authType = McpAuthType.none,
     this.transport = McpTransportType.auto,
+    this.protocolEra = McpProtocolEra.auto,
     DateTime? createdAt,
     this.enabled = true,
     this.disabledTools = const [],
@@ -60,6 +89,9 @@ class McpServerConfig {
   final String serverUrl;
   final McpAuthType authType;
   final McpTransportType transport;
+
+  /// Protocol era negotiation override; [McpProtocolEra.auto] by default.
+  final McpProtocolEra protocolEra;
   final DateTime createdAt;
   final bool enabled;
   final List<String> disabledTools;
@@ -107,6 +139,7 @@ class McpServerConfig {
       if (!enabled) 'disabled': true,
       if (disabledTools.isNotEmpty) 'disabledTools': disabledTools,
       if (toolSelection != null) 'toolSelection': toolSelection!.toJson(),
+      if (protocolEra != McpProtocolEra.auto) 'protocolEra': protocolEra.name,
       'transport': transport.name,
       'authType': authType.name,
     };
@@ -194,6 +227,7 @@ class McpServerConfig {
       serverUrl: _string(json['serverUrl']) ?? _string(json['url']) ?? '',
       authType: _parseAuth(json, oauth),
       transport: transport,
+      protocolEra: McpProtocolEra.parse(json['protocolEra']),
       createdAt: _date(json['createdAt']),
       enabled: json['disabled'] != true,
       disabledTools: _stringList(json['disabledTools']),
@@ -239,6 +273,7 @@ class McpServerConfig {
     String? serverUrl,
     McpAuthType? authType,
     McpTransportType? transport,
+    McpProtocolEra? protocolEra,
     bool? enabled,
     List<String>? disabledTools,
     McpToolSelection? toolSelection,
@@ -269,6 +304,7 @@ class McpServerConfig {
     serverUrl: serverUrl ?? this.serverUrl,
     authType: authType ?? this.authType,
     transport: transport ?? this.transport,
+    protocolEra: protocolEra ?? this.protocolEra,
     createdAt: createdAt,
     enabled: enabled ?? this.enabled,
     disabledTools: disabledTools ?? this.disabledTools,
