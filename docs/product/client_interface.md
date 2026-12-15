@@ -395,6 +395,8 @@ not silently substitute a different model.
 
 ## Workspaces and settings
 
+The Settings sidebar groups the selected device's destinations under **Device settings**.
+
 Settings distinguish:
 
 - account Client sessions and connected Agent devices, including current session, authoritative presence, Last active, and confirmed revoke;
@@ -402,7 +404,7 @@ Settings distinguish:
 - device-level provider, connector, custom-server, skill, and runtime configuration;
 - workspace-specific context, capabilities, and permissions.
 
-In **Settings → Capabilities → Connectors**, reviewed connectors and custom servers appear in one device-scoped list with source badges, search, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Each compact row shows its description, state, tools summary, enable switch, primary Connect/Reconnect action, and overflow menu. Selecting a row opens a detail dialog with Overview, Authorization, Tools, and Settings sections; Tools has its own search and visible/enabled count. The list header provides **Add custom server** and **Manage custom servers**.
+In **Settings → Capabilities → Connectors**, reviewed connectors and custom servers appear in one device-scoped list with source badges, search, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Each compact row shows its description, state, tools summary, enable switch, primary Connect/Reconnect action, and overflow menu. Selecting a row opens a detail dialog with Overview, Authorization, Settings, and Tools sections; Settings stays above a separately scrollable, bounded tool list whose search and visible/enabled count remain fixed. Each reviewed catalog row resolves a bundled local icon from its real catalog id, with the first-letter fallback reserved for custom servers. The list header provides **Add custom server** and **Manage custom servers**.
 
 Workspace configuration can override a user-level capability with the same
 name. Inherited entries remain identifiable so the user can see their origin.

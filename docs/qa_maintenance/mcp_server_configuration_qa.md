@@ -61,9 +61,11 @@ description: "Security, form, import/export, OAuth, lifecycle, and regression ch
   by name, id, and description; an empty result names the query or active filter instead of showing
   a blank list.
 - Each compact row shows description, daemon state, tools summary, inline enable switch, primary
-  Connect/Reconnect action, and overflow menu. Tapping a row opens the dedicated scrollable detail
-  dialog with Overview, Authorization, Tools, and Settings sections; the list stays visible behind
-  the dialog and updates from daemon truth. The header provides Add custom server and Manage custom
+  Connect/Reconnect action, and overflow menu, with a bundled icon resolved from the real catalog id
+  (the first-letter fallback is for an unknown custom server only). Tapping a row opens the dedicated
+  scrollable detail dialog with Overview, Authorization, Settings, and Tools sections; Settings is
+  reachable above a bounded, separately scrollable tool list, and the list stays visible behind the
+  dialog and updates from daemon truth. The header provides Add custom server and Manage custom
   servers.
 - Connect with no authorization completes in one step. An OAuth entry opens the provider page in the
   browser, the row says sign-in is in progress, and approval returns to the running Client with the

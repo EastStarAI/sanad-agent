@@ -154,7 +154,7 @@
   "noDevicesAvailable": "No devices available.",
   "noDevicesChip": "No devices",
   "devicesLoading": "Loading devices…",
-  "deviceSettings": "{device} Settings",
+  "deviceSettings": "Device settings",
   "overview": "Overview",
   "capabilities": "Capabilities",
   "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
@@ -232,13 +232,6 @@
   "showLess": "Show less",
   "showAll": "Show all ({count})",
   "checkForUpdates": "Check for Updates",
-  "@deviceSettings": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
   "@showAll": {
     "placeholders": {
       "count": {

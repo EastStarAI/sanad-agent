@@ -131,6 +131,8 @@ void main() {
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(find.byKey(const Key('nav_tile_capabilities')), findsOneWidget);
       expect(find.text(l10n.capabilities), findsOneWidget);
+      expect(find.text(l10n.deviceSettings), findsOneWidget);
+      expect(find.text('${device.name} Settings'), findsNothing);
       // The removed destinations keep no navigation entry of their own, so no
       // setting is reachable through two entries.
       expect(find.byKey(const Key('nav_tile_mcp_servers')), findsNothing);
