@@ -129,10 +129,10 @@ jobs:
       # The release boundary must prove macOS, not inherit it. PR385 moved the
       # complete Agent suite off the release path onto `macOS full suite`, which
       # runs on every push to `main`, is deliberately not a required check, and
-      # cancels superseded runs. So a red, cancelled, or never-started suite
-      # blocked nothing, and "the release is green" only ever proved the macOS
-      # platform subset. This gate closes that hole: publication requires a
-      # successful run of that workflow on this exact commit.
+      # used to cancel superseded runs. So a red, cancelled, or never-started
+      # suite blocked nothing, and "the release is green" only ever proved the
+      # macOS platform subset. This gate closes that hole: publication requires
+      # a successful run of that workflow on this exact commit.
       #
       # `draft` and `publish` both need this job, so a failure here stops the
       # release before any artifact is built. A `validation_only` run publishes
@@ -159,8 +159,8 @@ jobs:
             exit 1
           fi
           # Any successful run on this exact commit is the evidence, even when a
-          # later run on the same commit was cancelled by a newer push: cancelling
-          # a `main` run only removes a duplicate, it does not un-prove the commit.
+          # later run on the same commit was cancelled: cancelling a duplicate run
+          # does not un-prove the commit.
           green="$(jq -r --arg sha "$HEAD_SHA" '
             [.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")]
             | sort_by(.created_at) | reverse | (.[0].html_url // empty)' <<< "$runs_json")"

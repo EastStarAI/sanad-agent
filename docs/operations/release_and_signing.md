@@ -152,21 +152,23 @@ artifact is built. It refuses on every state that is not proof:
 
 Two details matter for reading the failure:
 
-- **A cancelled newer run does not un-prove the commit.** `macos-full-suite.yml`
-  cancels a superseded `main` run, so the newest run for a commit can be
-  `cancelled` while an earlier run on the same commit succeeded. Any successful
-  run on that commit is accepted; the failure message names the newest run so the
-  operator can see what happened.
+- **A cancelled run does not un-prove the commit.** Any successful run on the
+  commit is accepted even when a later run on the same commit was cancelled.
+  `macos-full-suite.yml` keys every run by ref and commit SHA with
+  `cancel-in-progress: false`, so a later `main` push cannot cancel an earlier
+  commit's suite; the failure message names the newest run so the operator can
+  see what happened.
 - **"Still running" is a refusal, not a wait.** The gate does not poll, because a
   release candidate's macOS jobs compete with that suite for the same five-job
   account cap. Wait for the suite to finish, then re-run the workflow: the same
   refusal is what keeps a candidate from being dispatched on top of a running
   suite.
-- **No surviving run on the commit.** When every run on the release commit was
-  cancelled because `main` moved on, dispatch the suite on a ref whose head is
-  exactly that commit (the release tag itself, `gh workflow run
-  macos-full-suite.yml --ref <tag>`); its concurrency group is per ref, so later
-  `main` pushes do not cancel it. Then re-run the release workflow.
+- **No successful run on the commit.** A failed suite stays failed, and a commit
+  that never got a push run has no run at all. Dispatch the suite on a ref whose
+  head is exactly that commit (the release tag itself, `gh workflow run
+  macos-full-suite.yml --ref <tag>`); its concurrency group includes the commit
+  SHA, so it cannot replace or be cancelled by another `main` push. Then re-run
+  the release workflow.
 
 `validation_only` dispatches publish nothing and are the normal way to build the
 matrix before a tag exists, so for them the same evidence is reported as a
