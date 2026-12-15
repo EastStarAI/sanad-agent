@@ -1,0 +1,7 @@
+# Minimum Apple toolchain required to produce an App Store Connect iOS build.
+# App Store Connect flags ITMS-90725 for apps built with an older SDK; these
+# values are read by the Xcode selector and the iOS build/upload SDK guards.
+MIN_XCODE_MAJOR=27
+MIN_IOS_SDK_MAJOR=27
+MIN_DTXCODE=2700
+MIN_DTSDK_PREFIX=iphoneos27
