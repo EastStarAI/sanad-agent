@@ -26,12 +26,9 @@ void main() {
     await response.drain<void>();
   }
 
-  String basicHeader(String clientId, String clientSecret) {
-    final credentials =
-        '${Uri.encodeQueryComponent(clientId)}:'
-        '${Uri.encodeQueryComponent(clientSecret)}';
-    return 'Basic ${base64.encode(utf8.encode(credentials))}';
-  }
+  /// `client:id` + `s3cr3t+a&b=c`, form-encoded per RFC 6749 section 2.3.1.
+  const basicHeaderValue =
+      'Basic Y2xpZW50JTNBaWQ6czNjcjN0JTJCYSUyNmIlM0Rj';
 
   ({
     http.Client client,
@@ -42,6 +39,7 @@ void main() {
   provider({
     List<String>? supportedMethods,
     Map<String, Object>? registrationResponse,
+    String? registrationRawBody,
   }) {
     final registration = <String, dynamic>{};
     final tokenBody = <String, String>{};
@@ -65,6 +63,9 @@ void main() {
         registration.addAll(
           Map<String, dynamic>.from(jsonDecode(request.body) as Map),
         );
+        if (registrationRawBody != null) {
+          return http.Response(registrationRawBody, 200);
+        }
         return http.Response(
           jsonEncode({
             'client_id': 'registered-client',
@@ -190,7 +191,7 @@ void main() {
     expect(grant.authMethod, McpOAuthTokenEndpointAuthMethod.clientSecretBasic);
     expect(
       providerClient.tokenHeaders['authorization'],
-      basicHeader('client:id', 's3cr3t+a&b=c'),
+      basicHeaderValue,
     );
     expect(providerClient.tokenBody.containsKey('client_id'), isFalse);
     expect(providerClient.tokenBody.containsKey('client_secret'), isFalse);
@@ -210,7 +211,7 @@ void main() {
     );
     expect(
       providerClient.tokenHeaders['authorization'],
-      basicHeader('client:id', 's3cr3t+a&b=c'),
+      basicHeaderValue,
     );
     expect(providerClient.tokenBody['grant_type'], 'refresh_token');
     expect(providerClient.tokenBody.containsKey('client_id'), isFalse);
@@ -262,6 +263,35 @@ void main() {
               (error) => error.toString(),
               'message',
               isNot(contains('private_key_jwt')),
+            ),
+      ),
+    );
+  });
+
+  test('a malformed registration response never echoes the issued secret',
+      () async {
+    const canary = 'registration-secret-CANARY-1234';
+    final providerClient = provider(
+      supportedMethods: const ['client_secret_post'],
+      registrationRawBody:
+          '{"client_id":"registered-client","client_secret":"$canary", broken',
+    );
+    final service = McpOAuthService(client: providerClient.client);
+    addTearDown(service.dispose);
+
+    await expectLater(
+      service.start(config: dynamicConfig()),
+      throwsA(
+        isA<McpOAuthException>()
+            .having(
+              (error) => error.code,
+              'code',
+              McpOAuthFailureCode.metadataUnavailable,
+            )
+            .having(
+              (error) => error.toString(),
+              'failure text',
+              isNot(anyOf(contains(canary), contains('client_secret'))),
             ),
       ),
     );

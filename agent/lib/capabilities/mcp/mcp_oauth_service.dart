@@ -903,7 +903,15 @@ class McpOAuthService {
   }
 
   Map<String, dynamic> _jsonObject(String body, String label) {
-    final decoded = jsonDecode(body);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException {
+      // jsonDecode embeds the response source in its exception text, and a
+      // registration response carries the issued client secret: keep the
+      // failure bounded to the label so no body fragment can reach an error.
+      throw FormatException('$label must be valid JSON.');
+    }
     if (decoded is! Map) throw FormatException('$label must be a JSON object.');
     return Map<String, dynamic>.from(decoded);
   }
