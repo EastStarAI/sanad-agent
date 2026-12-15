@@ -26,6 +26,7 @@ class SocketConversationRepository
     implements
         ConversationRepository,
         ConversationResynchronizationSource,
+        ConversationOpenHistoryRefreshSource,
         AttachmentSendRepository,
         AttachmentReplayRepository {
   final ConversationClientRegistry _clientRegistry;
@@ -39,6 +40,20 @@ class SocketConversationRepository
       return (registry as ConversationResynchronizationSource).resynchronizations;
     }
     return const Stream<DeviceConfig>.empty();
+  }
+
+  @override
+  Future<void> awaitOpenHistoryRefresh(DeviceConfig agent, String sessionId) {
+    final client = _clientFor(agent);
+    if (client is! ConversationOpenHistoryRefreshClient) return Future<void>.value();
+    return (client as ConversationOpenHistoryRefreshClient).awaitOpenHistoryRefresh(sessionId);
+  }
+
+  @override
+  Future<void> retryOpenConversationHistoryRefresh(DeviceConfig agent, String sessionId) {
+    final client = _clientFor(agent);
+    if (client is! ConversationOpenHistoryRefreshClient) return Future<void>.value();
+    return (client as ConversationOpenHistoryRefreshClient).retryOpenConversationHistoryRefresh(sessionId);
   }
 
   @override

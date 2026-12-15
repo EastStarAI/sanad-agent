@@ -29,6 +29,67 @@ void main() {
     socket.dispose();
   });
 
+  String requestIdOf(Map<String, dynamic> command) =>
+      (command['payload'] as Map<String, dynamic>)['request_id'] as String;
+
+  List<Map<String, dynamic>> commandsNamed(String name) =>
+      socket.capturedCommands.where((entry) => entry['command'] == name).toList();
+
+  void replySessions(String requestId, List<Map<String, dynamic>> sessions) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestId,
+      'payload': {'request_id': requestId, 'sessions': sessions},
+    });
+  }
+
+  void replyHistory(String requestId, List<Map<String, dynamic>> messages) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': requestId,
+      'payload': {
+        'request_id': requestId,
+        'messages': messages,
+        'has_more': false,
+        'has_newer': false,
+        'displayed_history_generation': 0,
+      },
+    });
+  }
+
+  void replyError(String requestId) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'error',
+      'request_id': requestId,
+      'payload': {'request_id': requestId, 'code': 'internal', 'message': 'failed'},
+    });
+  }
+
+  Map<String, dynamic> finalAnswerRow(String content, {int id = 1}) => {
+    'id': id,
+    'sender': 'ai',
+    'type': 'final_answer',
+    'content': content,
+    'created_at': '2026-07-12T04:48:25Z',
+  };
+
+  Map<String, dynamic> sessionRow(String id, String title) => {
+    'id': id,
+    'device_id': 'agent-1',
+    'title': title,
+  };
+
+  Future<void> seedUnresolvedActiveSession(String sessionId) async {
+    final load = client.loadSessionHistory(sessionId);
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').last), const []);
+    await load;
+    socket.clearCaptured();
+  }
+
   /// Hydrates the default snapshot the way a cold start does, then clears the
   /// captured log so a test observes only the requests its own action issues.
   Future<void> hydrateDefaultSnapshot() async {
@@ -770,5 +831,199 @@ void main() {
 
     expect((await first).sessions.single.id, 'session-shared-request');
     expect((await second).sessions.single.id, 'session-shared-request');
+  });
+
+  test('open conversation history is issued before any session-list reply', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Refreshed while list pending')]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(client.currentMessages.single.text, 'Refreshed while list pending');
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('session-1', 'Open conversation'),
+    ]);
+    await sync;
+    expect(commandsNamed('get_sessions'), hasLength(1));
+  });
+
+  test('a failed session-list request does not suppress the open conversation refresh', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+
+    replyError(listId);
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(historyId, [finalAnswerRow('History survived list failure')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'History survived list failure');
+    expect(commandsNamed('get_sessions'), hasLength(1));
+  });
+
+  test('a failed history response does not suppress the session-list refresh', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    final waiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final sessionsEmission = client.sessions.first;
+
+    replyError(historyId);
+    await expectLater(waiter, throwsStateError);
+    replySessions(listId, [sessionRow('session-2', 'Published despite history failure')]);
+    final sessions = await sessionsEmission;
+    await sync;
+
+    expect(sessions.single.id, 'session-2');
+    expect(client.currentMessages, isEmpty);
+  });
+
+  test('a superseded re-sync cannot resurrect an older history window', () async {
+    socket.clearCaptured();
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstHistoryId = requestIdOf(commandsNamed('get_session_history').single);
+
+    final secondSync = client.synchronizeAfterReconnect();
+    final secondWaiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final histories = commandsNamed('get_session_history');
+    final lists = commandsNamed('get_sessions');
+    expect(histories, hasLength(2));
+    expect(lists, hasLength(2));
+    final secondHistoryId = requestIdOf(histories.last);
+
+    replyHistory(firstHistoryId, [finalAnswerRow('Stale window')]);
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentMessages, isEmpty, reason: 'the superseded window must be dropped');
+
+    replySessions(requestIdOf(lists.first), [sessionRow('session-1', 'Old list')]);
+    await firstSync;
+    replySessions(requestIdOf(lists.last), [sessionRow('session-1', 'Current list')]);
+    replyHistory(secondHistoryId, [finalAnswerRow('Newer window')]);
+    await secondWaiter;
+    await secondSync;
+
+    expect(client.currentMessages.single.text, 'Newer window');
+    expect(commandsNamed('get_session_history'), hasLength(2));
+  });
+
+  test('a superseded re-sync ignores a stale history error and stale list reply', () async {
+    socket.clearCaptured();
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstHistoryId = requestIdOf(commandsNamed('get_session_history').single);
+
+    final secondSync = client.synchronizeAfterReconnect();
+    final secondWaiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final histories = commandsNamed('get_session_history');
+    final lists = commandsNamed('get_sessions');
+    final secondHistoryId = requestIdOf(histories.last);
+
+    replyError(firstHistoryId);
+    replySessions(requestIdOf(lists.first), [sessionRow('session-1', 'Stale list')]);
+    await Future<void>.delayed(Duration.zero);
+    await firstSync;
+    expect(commandsNamed('get_session_history'), hasLength(2));
+
+    replySessions(requestIdOf(lists.last), [sessionRow('session-1', 'Current list')]);
+    replyHistory(secondHistoryId, [finalAnswerRow('Still succeeds')]);
+    await secondWaiter;
+    await secondSync;
+
+    expect(client.currentMessages.single.text, 'Still succeeds');
+    expect(commandsNamed('get_sessions'), hasLength(2));
+  });
+
+  test('an unresolved identity placeholder resolves list-first before refreshing history', () async {
+    await seedUnresolvedActiveSession('placeholder-1');
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final sessionsEmission = client.sessions.first;
+
+    replySessions(listId, [sessionRow('placeholder-1', 'Authoritative summary')]);
+    final sessions = await sessionsEmission;
+    await Future<void>.delayed(Duration.zero);
+    expect(sessions.single.title, 'Authoritative summary');
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Resolved then refreshed')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'Resolved then refreshed');
+  });
+
+  test('an unresolved identity placeholder still refreshes history after a failed session list', () async {
+    await seedUnresolvedActiveSession('placeholder-2');
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+
+    replyError(listId);
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('History after failed list')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'History after failed list');
+  });
+
+  test('a stale session-list reply from a superseded placeholder re-sync triggers no duplicate history', () async {
+    await seedUnresolvedActiveSession('placeholder-3');
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstListId = requestIdOf(commandsNamed('get_sessions').single);
+    socket.clearCaptured();
+
+    final secondSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final secondListId = requestIdOf(commandsNamed('get_sessions').single);
+    replySessions(firstListId, [sessionRow('placeholder-3', 'Stale list')]);
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+
+    replySessions(secondListId, [sessionRow('placeholder-3', 'Current list')]);
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Only one history')]);
+    await secondSync;
+    await firstSync;
+
+    expect(client.currentMessages.single.text, 'Only one history');
+    expect(commandsNamed('get_session_history'), hasLength(1));
+  });
+
+  test('open history retry issues only reconcile-tail history and respects the active guard', () async {
+    socket.clearCaptured();
+    await client.retryOpenConversationHistoryRefresh('session-2');
+    expect(commandsNamed('get_sessions'), isEmpty);
+    expect(commandsNamed('get_session_history'), isEmpty);
+
+    final retry = client.retryOpenConversationHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Retry history')]);
+    await retry;
+    expect(client.currentMessages.single.text, 'Retry history');
+
+    socket.clearCaptured();
+    final failedRetry = client.retryOpenConversationHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    replyError(requestIdOf(commandsNamed('get_session_history').single));
+    await expectLater(failedRetry, throwsStateError);
   });
 }

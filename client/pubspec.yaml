@@ -118,6 +118,9 @@ dev_dependencies:
   # `file_selector` calls through, so the seam it stubs is declared directly
   # instead of being relied on as a transitive dependency.
   file_selector_platform_interface: ^2.7.0
+  # Test-only: the coordinator tests control the existing 300 ms delayed
+  # indicator timer deterministically instead of sleeping in real time.
+  fake_async: ^1.3.3
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

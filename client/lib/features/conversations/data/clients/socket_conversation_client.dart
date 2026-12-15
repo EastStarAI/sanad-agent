@@ -15,11 +15,11 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
+import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
-import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -34,7 +34,12 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-class SocketConversationClient implements ConversationClient, AttachmentSendClient, AttachmentReplayClient {
+class SocketConversationClient
+    implements
+        ConversationClient,
+        ConversationOpenHistoryRefreshClient,
+        AttachmentSendClient,
+        AttachmentReplayClient {
   static final _logger = Logger('SocketConversationClient');
 
   DeviceConfig _config;
@@ -56,6 +61,10 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   Future<SessionQueryResult>? _defaultRefreshInFlight;
   int _defaultRefreshGeneration = 0;
   int _sessionQueryGeneration = 0;
+  late final _resyncCoordinator = ConversationResyncCoordinator(
+    listSessions: getSessions, activeSessionId: () => _store.currentSessionId,
+    isConnected: () => isConnected, commands: () => _commands,
+  );
 
   static const _defaultSessionQueryCacheKey = '__default__';
   static const _legacyDefaultPageSize = 100;
@@ -148,6 +157,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   void activateSession(String sessionId) {
+    _resyncCoordinator.markSessionResolved(sessionId);
     _store.activateSession(sessionId);
   }
 
@@ -176,6 +186,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
         )
         .then((session) {
           _invalidateSessionsSnapshot();
+          _resyncCoordinator.markSessionResolved(session.id);
           return session;
         });
   }
@@ -471,6 +482,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     final generation = _sessionQueryGeneration;
     final future = _commands!.getSessions(query: query).then((result) {
       if (generation == _sessionQueryGeneration) {
+        _resyncCoordinator.markSessionsResolved(result.sessions);
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -519,6 +531,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
     if (generation == _defaultRefreshGeneration) {
+      _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
@@ -669,23 +682,17 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   @override
   String? get historyNextNewerCursor => _store.historyNextNewerCursor;
 
-  /// Re-syncs the session list and the open conversation after a reconnect or
-  /// a device re-announce. A request still in flight from an earlier attempt
-  /// may never be answered (it raced the re-announce), so this always issues a
-  /// fresh request instead of joining it.
-  Future<void> synchronizeAfterReconnect() async {
+  /// Re-syncs the session list and the open conversation concurrently.
+  Future<void> synchronizeAfterReconnect() {
     _invalidateSessionsSnapshot();
-    await getSessions();
-    final activeSessionId = _store.currentSessionId;
-    if (activeSessionId != null && activeSessionId.isNotEmpty && isConnected) {
-      // The shared resume/reconnect reconciliation re-anchors an already open
-      // conversation, so it must never discard the pages the user loaded.
-      await _commands!.loadSessionHistory(
-        activeSessionId,
-        intent: HistoryHydrationIntent.reconcileTail,
-      );
-    }
+    return _resyncCoordinator.synchronize();
   }
+
+  @override
+  Future<void> awaitOpenHistoryRefresh(String sessionId) => _resyncCoordinator.awaitOpenHistoryRefresh(sessionId);
+  @override
+  Future<void> retryOpenConversationHistoryRefresh(String sessionId) =>
+      _resyncCoordinator.retryOpenConversationHistoryRefresh(sessionId);
 
   @override
   Future<void> updateSessionTitle(String sessionId, String title) {
@@ -815,6 +822,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
         }
         return Session.fromJson(sessionPayload);
       }).toList();
+      _resyncCoordinator.markSessionsResolved(mapped);
       _lastSessionsSnapshot = mapped;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = SessionQueryResult(
         sessions: mapped,
@@ -974,6 +982,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   }
 
   void dispose() {
+    _resyncCoordinator.dispose();
     _disposeTransportBindings();
     unawaited(_sessionsController.close());
     unawaited(_sessionCreatedController.close());

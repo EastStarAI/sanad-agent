@@ -224,6 +224,21 @@ abstract interface class ConversationResynchronizationSource {
   Stream<DeviceConfig> get resynchronizations;
 }
 
+/// Optional capability exposed by a conversation client that can report and
+/// retry the resume/reconnect history refresh of its open conversation without
+/// requesting the session list.
+abstract interface class ConversationOpenHistoryRefreshClient {
+  Future<void> awaitOpenHistoryRefresh(String sessionId);
+  Future<void> retryOpenConversationHistoryRefresh(String sessionId);
+}
+
+/// Optional capability exposed by a repository that forwards the open
+/// conversation's resume refresh to the matching device client.
+abstract interface class ConversationOpenHistoryRefreshSource {
+  Future<void> awaitOpenHistoryRefresh(DeviceConfig agent, String sessionId);
+  Future<void> retryOpenConversationHistoryRefresh(DeviceConfig agent, String sessionId);
+}
+
 abstract class ConversationClientRegistry {
   ConversationClient getOrCreateConversationClientForAgent(DeviceConfig config);
 }

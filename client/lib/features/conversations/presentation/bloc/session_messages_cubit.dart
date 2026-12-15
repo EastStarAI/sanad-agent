@@ -30,6 +30,7 @@ import 'package:logging/logging.dart';
 
 import 'session_intervention_coordinator.dart';
 import 'session_messages_state.dart';
+import 'session_resume_refresh_coordinator.dart';
 import 'session_workspace_coordinator.dart';
 
 class SessionMessagesCubit extends Cubit<SessionMessagesState> {
@@ -45,6 +46,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   final WorkspaceToolRuntimeContext? workspaceRuntimeContext;
   late final SessionWorkspaceCoordinator _workspaceCoordinator;
   late final SessionInterventionCoordinator _interventionCoordinator;
+  late final SessionResumeRefreshCoordinator _resumeRefreshCoordinator;
   StreamSubscription? _agentStateSubscription;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
   StreamSubscription? _sessionStateSubscription;
@@ -115,6 +117,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
       selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
     );
+    _resumeRefreshCoordinator = SessionResumeRefreshCoordinator(conversationRepository: conversationRepository,
+      getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
+      scheduleDelayedLoading: _scheduleDelayedLoading, cancelDelayedLoading: () => _delayedLoadingTimer?.cancel(),
+      getNavigationGeneration: () => _requestGeneration);
     _agentStateSubscription = agentCubit.stream.listen(_handleDeviceStateChange);
     _cacheSubscription = conversationCacheRepository?.snapshotStream.listen(_handleCacheSnapshot);
     _sessionStateSubscription = sessionCubit.stream.listen(_handleSessionStateChange);
@@ -328,7 +334,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   void _scheduleDelayedLoading(String sessionId) {
     _delayedLoadingTimer?.cancel();
     _delayedLoadingTimer = Timer(const Duration(milliseconds: 300), () {
-      if (!isClosed && state.requestedSessionId == sessionId) {
+      if (!isClosed && (state.requestedSessionId ?? state.activeSessionId) == sessionId) {
         emit(state.copyWith(showDelayedLoading: true));
       }
     });
@@ -338,17 +344,16 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   /// presented session. Stream updates remain gated until the retry succeeds.
   void retryHistoryLoad() {
     final agent = _currentAgent;
-    final sessionId = state.requestedSessionId;
+    final requestedSessionId = state.requestedSessionId;
+    final sessionId = requestedSessionId ?? state.activeSessionId;
     if (agent == null || sessionId == null || sessionId.isEmpty) return;
+    if (requestedSessionId == null) {
+      _resumeRefreshCoordinator.retry(agent, sessionId);
+      return;
+    }
     final generation = ++_requestGeneration;
     _scheduleDelayedLoading(sessionId);
-    emit(
-      state.copyWith(
-        isHistoryLoading: true,
-        showDelayedLoading: false,
-        clearHistoryLoadError: true,
-      ),
-    );
+    emit(state.copyWith(isHistoryLoading: true, showDelayedLoading: false, clearHistoryLoadError: true));
     unawaited(_loadHistoryForAtomicSwap(agent, sessionId, generation));
   }
 
@@ -1550,7 +1555,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   @override
   Future<void> close() async {
-    _delayedLoadingTimer?.cancel();
+    _delayedLoadingTimer?.cancel(); _resumeRefreshCoordinator.dispose();
     _interventionCoordinator.clearInFlightStopRecoveryAcks();
     await _agentStateSubscription?.cancel();
     await _cacheSubscription?.cancel();
