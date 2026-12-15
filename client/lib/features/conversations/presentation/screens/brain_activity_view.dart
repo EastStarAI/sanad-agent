@@ -15,6 +15,7 @@ import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.da
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
@@ -62,6 +63,8 @@ class BrainActivityView extends StatefulWidget {
   final bool activityEligible;
   final SessionExecutionSnapshot? executionSnapshot;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
+  final bool supportsPendingSteerSendNow;
   final bool hasOlderHistory;
   final bool isOlderHistoryLoading;
   final String? olderHistoryError;
@@ -95,6 +98,8 @@ class BrainActivityView extends StatefulWidget {
     this.activityEligible = false,
     this.executionSnapshot,
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
+    this.supportsPendingSteerSendNow = false,
     this.hasOlderHistory = false,
     this.isOlderHistoryLoading = false,
     this.olderHistoryError,
@@ -1502,7 +1507,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     return SizedBox(
       key: _eventViewportKeys.putIfAbsent(item.id, () => GlobalKey()),
       width: double.infinity,
-      child: _AgentEventEntrance(
+      child: AgentEventEntrance(
         key: ValueKey('agent-event-entrance:${item.id}'),
         animate: animateEntrance,
         child: item.isActivity
@@ -1569,6 +1574,12 @@ class _BrainActivityViewState extends State<BrainActivityView> {
             context.read<ConversationInputCubit>().cancelPendingSteer(requestId: requestId),
         isCancellingPendingSteer:
             event.requestId != null && widget.pendingSteerCancellationRequestIds.contains(event.requestId),
+        onSendPendingSteerNow: (messageId) =>
+            context.read<ConversationInputCubit>().sendPendingSteerNow(messageId: messageId),
+        isSendNowInFlight:
+            event.messageId != null &&
+            widget.pendingSteerSendNowInFlightMessageIds.contains(event.messageId),
+        supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
         canReplay: canReplay,
         isEditing: _editingEventId == event.id,
         isReplayPending: _replayPendingEventId == event.id,
@@ -1604,83 +1615,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         canFork: canFork,
         isForkPending: _forkPendingEventId == event.id,
         onFork: canFork ? () => _forkSession(event) : null,
-      ),
-    );
-  }
-}
-
-class _AgentEventEntrance extends StatefulWidget {
-  const _AgentEventEntrance({
-    super.key,
-    required this.animate,
-    required this.child,
-  });
-
-  final bool animate;
-  final Widget child;
-
-  @override
-  State<_AgentEventEntrance> createState() => _AgentEventEntranceState();
-}
-
-class _AgentEventEntranceState extends State<_AgentEventEntrance> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _progress;
-  late bool _isComplete;
-
-  @override
-  void initState() {
-    super.initState();
-    _isComplete = !widget.animate;
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: widget.animate ? 0 : 1,
-    )..addStatusListener(_handleAnimationStatus);
-    _progress = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
-    if (widget.animate) {
-      unawaited(_controller.forward());
-    }
-  }
-
-  void _handleAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted && !_isComplete) {
-      setState(() => _isComplete = true);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _AgentEventEntrance oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.animate && !oldWidget.animate) {
-      _isComplete = false;
-      _controller.value = 0;
-      unawaited(_controller.forward());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.removeStatusListener(_handleAnimationStatus);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isComplete) return widget.child;
-
-    return FadeTransition(
-      opacity: _progress,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.04),
-          end: Offset.zero,
-        ).animate(_progress),
-        child: widget.child,
       ),
     );
   }

@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -93,6 +94,9 @@ abstract class ConversationRepository {
   Stream<DeviceSuspendedRequest?> watchPendingSuspension(DeviceConfig agent);
   Stream<RuntimeNotice?> watchRuntimeNotice(DeviceConfig agent);
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent);
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
+    DeviceConfig agent,
+  ) => const Stream<PendingSteerSendNowResult>.empty();
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
     DeviceConfig agent,
   ) => const Stream<Map<String, SessionAttentionState>>.empty();
@@ -150,6 +154,12 @@ abstract class ConversationRepository {
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
+  });
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
   });
   Future<String?> stop(
     DeviceConfig agent, {

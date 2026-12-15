@@ -299,6 +299,42 @@ void main() {
     );
   });
 
+  test('promoted and steered first-class rows are replayable while legacy steer stays excluded', () {
+    expect(
+      user(
+        id: 'promoted-steer',
+        requestId: 'steer-req',
+        messageId: 'msg-steer',
+        turnId: 'turn-promoted',
+        inputKind: 'root_turn',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isTrue,
+    );
+    expect(
+      user(
+        id: 'steered-user-row',
+        requestId: 'steer-req-2',
+        messageId: 'msg-steer-2',
+        turnId: 'turn-active',
+        inputKind: 'root_turn',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isTrue,
+    );
+    expect(
+      user(
+        id: 'legacy-steer-row',
+        requestId: 'legacy-req',
+        messageId: 'legacy-msg',
+        turnId: 'legacy-turn',
+        inputKind: 'steer',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isFalse,
+    );
+  });
+
   test('store hides the superseded turn only after accepted replay', () {
     final store = DeviceConversationStore();
     addTearDown(store.dispose);

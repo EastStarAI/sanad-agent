@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/stores/session_execut
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_route_registry.dart';
 
@@ -96,6 +97,7 @@ class DeviceConversationStore {
   final StreamController<Map<String, SessionRouteSnapshot>> _routeController =
       StreamController<Map<String, SessionRouteSnapshot>>.broadcast();
   final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
+  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultController = StreamController<PendingSteerSendNowResult>.broadcast();
 
   String? _currentSessionId;
   bool _isDraftSession = false;
@@ -189,6 +191,7 @@ class DeviceConversationStore {
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots => _routeController.stream;
   Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryController.stream;
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _pendingSteerSendNowResultController.stream;
   List<CanonicalEvent> get currentMessages => _conversation.events;
   List<CanonicalEvent> get currentQueuedMessages => List.unmodifiable(_queuedMessages);
   String? get currentSessionId => _currentSessionId;
@@ -484,6 +487,7 @@ class DeviceConversationStore {
       }
       _conversation.apply(event);
       _trackRefusedTurn(event);
+      if (event.kind == EventKind.userMessage) _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
       _pendingSteerProjection.moveCurrentPendingSteersToTail();
       _emitMessages();
     }
@@ -551,6 +555,12 @@ class DeviceConversationStore {
   /// pending-steer row.
   void applyPendingSteerCancelOutcome(String requestId, String outcome) =>
       _pendingSteerProjection.applyPendingSteerCancelOutcome(requestId, outcome);
+
+  /// Applies a send-now result and publishes it to settle in-flight intent.
+  void applyPendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _pendingSteerProjection.applyPendingSteerSendNowResult(result);
+    if (!_pendingSteerSendNowResultController.isClosed) _pendingSteerSendNowResultController.add(result);
+  }
 
   void applyQueueMutationOutcome(String requestId, String outcome) {
     final index = _queuedMessages.indexWhere(
@@ -939,6 +949,7 @@ class DeviceConversationStore {
     unawaited(_attentionController.close());
     unawaited(_routeController.close());
     unawaited(_stopRecoveryController.close());
+    unawaited(_pendingSteerSendNowResultController.close());
   }
 
   void _emitMessages() {

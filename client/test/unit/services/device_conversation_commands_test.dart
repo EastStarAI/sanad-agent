@@ -107,6 +107,42 @@ void main() {
     );
   });
 
+  test('sendPendingSteerNow emits one intent-only command with exact fields', () async {
+    final acceptedRequestId = await commands.sendPendingSteerNow(
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      requestId: 'send-now-1',
+    );
+
+    expect(acceptedRequestId, 'send-now-1');
+    expect(socket.capturedCommands, hasLength(1));
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_send_now');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload.keys.toSet(), {'request_id', 'session_id', 'message_id'});
+    expect(payload, {
+      'request_id': 'send-now-1',
+      'session_id': 'session-1',
+      'message_id': 'message-1',
+    });
+    expect(command.toString(), isNot(contains('stop')));
+    expect(command.toString(), isNot(contains('steer_only')));
+    expect(command.toString(), isNot(contains('draft')));
+  });
+
+  test('sendPendingSteerNow sends nothing while disconnected', () async {
+    socket.setConnected(false);
+
+    final acceptedRequestId = await commands.sendPendingSteerNow(
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      requestId: 'send-now-1',
+    );
+
+    expect(acceptedRequestId, isNull);
+    expect(socket.capturedCommands, isEmpty);
+  });
+
   test('deleteSession fails when the daemon does not confirm deletion', () async {
     socket.setConnected(false);
 

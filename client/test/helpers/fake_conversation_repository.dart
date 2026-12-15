@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -43,11 +44,17 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final Map<String, Map<String, SessionRouteSnapshot>> _routesByAgentId = {};
   final Map<String, StreamController<Map<String, SessionRouteSnapshot>>> _routeControllers = {};
   final StreamController<StopDraftRecovery> _stopRecoveriesController = StreamController.broadcast();
+  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultsController =
+      StreamController<PendingSteerSendNowResult>.broadcast();
   int acknowledgeStopRecoveryCalls = 0;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
+  }
+
+  void emitPendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _pendingSteerSendNowResultsController.add(result);
   }
 
   final List<String> activatedSessionIds = [];
@@ -73,6 +80,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   /// client work in tests.
   Future<void> Function()? beforeAttachmentAdmission;
   final List<Map<String, String?>> steerMessageRequests = [];
+  final List<Map<String, String>> sendPendingSteerNowRequests = [];
+  bool sendPendingSteerNowDisconnected = false;
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
@@ -182,6 +191,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _stopRecoveriesController.stream;
+
+  @override
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(DeviceConfig agent) =>
+      _pendingSteerSendNowResultsController.stream;
 
   @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
@@ -381,6 +394,23 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required String requestId,
     required String sessionId,
   }) async => 'cancel-$requestId';
+
+  @override
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async {
+    sendPendingSteerNowRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'message_id': messageId,
+      'request_id': requestId,
+    });
+    if (sendPendingSteerNowDisconnected) return null;
+    return requestId;
+  }
 
   @override
   List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent) =>

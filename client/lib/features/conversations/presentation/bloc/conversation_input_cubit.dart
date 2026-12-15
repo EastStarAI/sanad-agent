@@ -344,6 +344,9 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   Future<void> cancelPendingSteer({required String requestId}) =>
       messagesCubit.cancelPendingSteer(requestId: requestId);
 
+  Future<void> sendPendingSteerNow({required String messageId}) =>
+      messagesCubit.sendPendingSteerNow(messageId: messageId);
+
   Future<void> stop() async {
     await messagesCubit.stop();
   }
@@ -685,6 +688,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       queuedMessages: state.queuedMessages,
       queuedMutationRequestIds: state.queuedMutationRequestIds,
       pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,
+      pendingSteerSendNowInFlightMessageIds: state.pendingSteerSendNowInFlightMessageIds,
       error: state.error,
     );
   }

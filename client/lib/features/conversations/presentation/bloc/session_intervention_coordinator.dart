@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -36,6 +38,7 @@ class SessionInterventionCoordinator {
   final Map<String, String> nextMessageModelByAgentId;
   final Map<String, String> nextMessageThinkingByAgentId;
   final DeviceWorkspace? Function(DeviceConfig) selectedWorkspaceForAgent;
+  final bool Function()? getSupportsPendingSteerSendNow;
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
@@ -48,11 +51,74 @@ class SessionInterventionCoordinator {
   /// window and released only when the attempt settles.
   final Set<String> _inFlightStopRecoveryAckIds = {};
 
-  /// Releases every in-flight stop-recovery acknowledgment claim.
+  StreamSubscription<PendingSteerSendNowResult>? _pendingSteerSendNowResultSubscription;
+
+  /// Releases every in-flight stop-recovery acknowledgment claim and detaches
+  /// the send-now result stream.
   ///
   /// Called when the owning session surface is torn down or reset so a stale
   /// claim can never suppress a legitimate later acknowledgment.
-  void clearInFlightStopRecoveryAcks() => _inFlightStopRecoveryAckIds.clear();
+  void clearInFlightStopRecoveryAcks() {
+    _inFlightStopRecoveryAckIds.clear();
+    cancelPendingSteerSendNowBinding();
+  }
+
+  /// Binds the authoritative send-now result stream for [agent].
+  void bindPendingSteerSendNow(DeviceConfig agent) {
+    cancelPendingSteerSendNowBinding();
+    _pendingSteerSendNowResultSubscription = conversationRepository
+        .watchPendingSteerSendNowResults(agent)
+        .listen((result) {
+          if (getIsClosed()) return;
+          final target = result.targetMessageId;
+          if (target.isEmpty) return;
+          final current = getState().pendingSteerSendNowInFlightMessageIds;
+          if (!current.contains(target)) return;
+          emit(
+            getState().copyWith(
+              pendingSteerSendNowInFlightMessageIds: {...current}..remove(target),
+            ),
+          );
+        });
+  }
+
+  void cancelPendingSteerSendNowBinding() {
+    unawaited(_pendingSteerSendNowResultSubscription?.cancel());
+    _pendingSteerSendNowResultSubscription = null;
+  }
+
+  /// Keeps only in-flight targets whose pending row is still authoritative.
+  Set<String> prunePendingSteerSendNowInFlight(
+    Iterable<CanonicalEvent> messages,
+  ) {
+    final pendingMessageIds = messages
+        .where(
+          (event) =>
+              event.kind == EventKind.userMessage &&
+              event.metadata?['pending_steer_state'] == 'pending',
+        )
+        .map((event) => event.messageId)
+        .whereType<String>()
+        .toSet();
+    return getState().pendingSteerSendNowInFlightMessageIds
+        .where(pendingMessageIds.contains)
+        .toSet();
+  }
+
+  /// Keeps only cancellation intents whose pending steer still awaits one.
+  Set<String> prunePendingSteerCancellations(
+    Iterable<CanonicalEvent> messages,
+  ) {
+    return getState()
+        .pendingSteerCancellationRequestIds
+        .where(
+          (requestId) => messages.any(
+            (event) =>
+                event.requestId == requestId && event.awaitsSteerCancellation,
+          ),
+        )
+        .toSet();
+  }
 
   SessionInterventionCoordinator({
     required this.conversationRepository,
@@ -67,6 +133,7 @@ class SessionInterventionCoordinator {
     required this.nextMessageModelByAgentId,
     required this.nextMessageThinkingByAgentId,
     required this.selectedWorkspaceForAgent,
+    this.getSupportsPendingSteerSendNow,
   });
 
   Future<void> steerMessage(String text, {required String requestId}) async {
@@ -135,6 +202,37 @@ class SessionInterventionCoordinator {
           pendingSteerCancellationRequestIds: {
             ...getState().pendingSteerCancellationRequestIds,
           }..remove(requestId),
+        ),
+      );
+    }
+  }
+
+  /// Sends one intent-only `session.pending_steer_send_now` command.
+  ///
+  /// The client never optimistically stops, resends, or mutates authoritative
+  /// rows here; the pending row stays disabled until an authoritative result,
+  /// pending-change, or stopped reconciliation settles the intent.
+  Future<void> sendPendingSteerNow({required String messageId}) async {
+    final agent = getCurrentAgent();
+    final sessionId = getState().activeSessionId;
+    if (agent == null || sessionId == null || sessionId.isEmpty || messageId.isEmpty) return;
+    if (getSupportsPendingSteerSendNow?.call() != true) return;
+    final current = getState().pendingSteerSendNowInFlightMessageIds;
+    if (current.contains(messageId)) return;
+    final requestId = const Uuid().v4();
+    emit(getState().copyWith(pendingSteerSendNowInFlightMessageIds: {...current, messageId}));
+    final acceptedRequestId = await conversationRepository.sendPendingSteerNow(
+      agent,
+      sessionId: sessionId,
+      messageId: messageId,
+      requestId: requestId,
+    );
+    if (acceptedRequestId == null && !getIsClosed()) {
+      emit(
+        getState().copyWith(
+          pendingSteerSendNowInFlightMessageIds: {
+            ...getState().pendingSteerSendNowInFlightMessageIds,
+          }..remove(messageId),
         ),
       );
     }

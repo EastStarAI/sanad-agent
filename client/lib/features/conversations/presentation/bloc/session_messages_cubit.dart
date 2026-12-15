@@ -116,6 +116,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       nextMessageModelByAgentId: _nextMessageModelByAgentId,
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
       selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
+      getSupportsPendingSteerSendNow: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').supportsPendingSteerSendNow ?? false,
     );
     _resumeRefreshCoordinator = SessionResumeRefreshCoordinator(conversationRepository: conversationRepository,
       getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
@@ -763,9 +764,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           state.copyWith(
             messages: List.from(messages),
             hasOlderHistory: conversationRepository.historyHasMore(agent), hasNewerHistory: conversationRepository.historyHasNewer(agent),
-            pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds
-                .where((requestId) => messages.any((event) => event.requestId == requestId && event.awaitsSteerCancellation))
-                .toSet(),
+            pendingSteerCancellationRequestIds:
+                _interventionCoordinator.prunePendingSteerCancellations(messages),
+            pendingSteerSendNowInFlightMessageIds:
+                _interventionCoordinator.prunePendingSteerSendNowInFlight(messages),
             isProcessing: attention?.executionSnapshot.isExecuting ?? false,
             activeSessionId: activeSessionId,
             clearActiveSessionId: activeSessionId == null,
@@ -814,9 +816,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           .listen((_) => _emitAuthoritativeAttention(agent));
       _stopRecoverySubscription = conversationRepository
           .watchStopRecoveries(agent)
-          .listen(
-            (recovery) => unawaited(_applyStopRecovery(agent, recovery)),
-          );
+          .listen((recovery) => unawaited(_interventionCoordinator.applyStopRecovery(agent, recovery)));
+      _interventionCoordinator.bindPendingSteerSendNow(agent);
     }
   }
 
@@ -975,10 +976,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   Future<void> cancelPendingSteer({required String requestId}) =>
       _interventionCoordinator.cancelPendingSteer(requestId: requestId);
 
-  Future<void> stop() => _interventionCoordinator.stop();
+  Future<void> sendPendingSteerNow({required String messageId}) =>
+      _interventionCoordinator.sendPendingSteerNow(messageId: messageId);
 
-  Future<void> _applyStopRecovery(DeviceConfig agent, StopDraftRecovery recovery) =>
-      _interventionCoordinator.applyStopRecovery(agent, recovery);
+  Future<void> stop() => _interventionCoordinator.stop();
 
   Future<TurnReplayResult> replayTurn({
     required String targetRequestId,

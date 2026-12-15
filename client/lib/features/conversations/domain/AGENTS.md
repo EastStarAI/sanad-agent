@@ -32,6 +32,8 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - Project queue and pending-steer state only from daemon lifecycle/mutation outcomes.
 - Scope pending steers by session, raw request id, and monotonic revision, in the dedicated `PendingSteerProjection` owner.
 - Pending renders one projection at the live activity tail; delivered reuses it and moves it to the daemon-provided causal anchor; cancelled or recovered removes it.
+- Reconcile `session.pending_steer_send_now_result` only in `PendingSteerProjection`: promotion settles/removes the transient pending projections while preserving durable root-row metadata (including a root row sharing the live `user_<requestId>` id), no-op outcomes settle their target, and `error`/malformed events mutate nothing so the row stays retryable.
+- `delivery_mode: user_row` delivered lifecycle rows remove only the transient projection and never synthesize or overwrite the durable root row; the canonical promoted user row renders as a normal replayable tile.
 - Background-session outcomes must not mutate the active timeline.
 - Stop-draft recovery removes matching pending-steer projections before offering recovered text to the draft owner, and the recovered request ids are retained by `PendingSteerProjection` so a late lifecycle replay cannot resurrect them.
 - Stop-draft recovery also clears the session queued-messages projection atomically, mirroring the daemon's queue cleanup during stop.

@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -89,6 +90,11 @@ class SocketConversationRepository
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _clientFor(agent).stopRecoveries;
+
+  @override
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
+    DeviceConfig agent,
+  ) => _clientFor(agent).pendingSteerSendNowResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
@@ -246,6 +252,18 @@ class SocketConversationRepository
     required String requestId,
     required String sessionId,
   }) => _clientFor(agent).cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+
+  @override
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) => _clientFor(agent).sendPendingSteerNow(
+    sessionId: sessionId,
+    messageId: messageId,
+    requestId: requestId,
+  );
 
   @override
   Future<String?> stop(

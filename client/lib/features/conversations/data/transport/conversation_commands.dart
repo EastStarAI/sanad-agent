@@ -240,6 +240,27 @@ class ConversationCommands {
     return commandRequestId;
   }
 
+  /// Sends one explicit atomic send-now intent for a pending steer.
+  ///
+  /// Only the three wire fields are emitted; the client never composes a stop,
+  /// draft-recovery, steer, or resend command to emulate the transition.
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async {
+    if (!_gateway.isConnected) return null;
+    _gateway.sendCommand(
+      command: 'session.pending_steer_send_now',
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'message_id': messageId,
+      },
+    );
+    return requestId;
+  }
+
   Future<Session> createSession({
     String? title,
     bool isTitlePlaceholder = false,

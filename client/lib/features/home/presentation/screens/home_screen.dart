@@ -849,6 +849,9 @@ class _MainContent extends StatelessWidget {
     final mediaLoaders = getIt<ConversationMediaLoaderResolver>().resolve(
       presentedDeviceId,
     );
+    final supportsPendingSteerSendNow = context.select<DeviceCapabilitiesCubit, bool>(
+      (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
+    );
 
     return BrainActivityView(
       key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
@@ -872,6 +875,8 @@ class _MainContent extends StatelessWidget {
             ),
       visualState: visualState,
       pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
+      pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
+      supportsPendingSteerSendNow: supportsPendingSteerSendNow,
       hasOlderHistory: messagesState.hasOlderHistory,
       isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
       olderHistoryError: messagesState.olderHistoryError,

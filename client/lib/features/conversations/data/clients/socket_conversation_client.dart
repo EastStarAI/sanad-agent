@@ -26,6 +26,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -119,6 +120,9 @@ class SocketConversationClient
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => _store.stopRecoveries;
+
+  @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _store.pendingSteerSendNowResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _store.attentionStates;
@@ -251,19 +255,21 @@ class SocketConversationClient
   }
 
   @override
-  Future<String?> deleteQueuedMessage({
-    required String requestId,
-    required String sessionId,
-  }) => _commands!.deleteQueuedMessage(
-    requestId: requestId,
-    sessionId: sessionId,
-  );
+  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) =>
+      _commands!.deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
 
   @override
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
   }) => _commands!.cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+
+  @override
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) => _commands!.sendPendingSteerNow(sessionId: sessionId, messageId: messageId, requestId: requestId);
 
   @override
   Future<String?> stop({

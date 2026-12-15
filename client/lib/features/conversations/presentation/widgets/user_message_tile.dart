@@ -71,6 +71,9 @@ class UserMessageTile extends StatefulWidget {
   final String? sessionId;
   final Future<void> Function(String requestId)? onCancelPendingSteer;
   final bool isCancellingPendingSteer;
+  final Future<void> Function(String messageId)? onSendPendingSteerNow;
+  final bool isSendNowInFlight;
+  final bool supportsPendingSteerSendNow;
   final bool canReplay;
   final bool isEditing;
   final bool isReplayPending;
@@ -96,6 +99,9 @@ class UserMessageTile extends StatefulWidget {
     this.sessionId,
     this.onCancelPendingSteer,
     this.isCancellingPendingSteer = false,
+    this.onSendPendingSteerNow,
+    this.isSendNowInFlight = false,
+    this.supportsPendingSteerSendNow = false,
     this.canReplay = false,
     this.isEditing = false,
     this.isReplayPending = false,
@@ -148,7 +154,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
     );
     final pendingState = widget.event.metadata?['pending_steer_state']?.toString();
     final requestId = widget.event.requestId;
+    final messageId = widget.event.messageId;
     final isPending = pendingState == 'pending';
+    final showSendNowAction =
+        widget.supportsPendingSteerSendNow &&
+        widget.onSendPendingSteerNow != null &&
+        messageId != null &&
+        messageId.isNotEmpty;
     final attachments = widget.event.userAttachments;
 
     final textDirection = TextUtils.getTextDirection(widget.event.text);
@@ -310,14 +322,32 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                   const SizedBox(width: 8),
                 ],
                 if (isPending) ...[
-                  Text(
-                    AppLocalizations.of(context)!.pendingLabel,
-                    style: AppTypography.text(context,
-                      color: Theme.of(context).colorScheme.primary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  if (showSendNowAction)
+                    TextButton(
+                      key: const Key('send_pending_steer_now_button'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(0, 24),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: widget.isSendNowInFlight
+                          ? null
+                          : () => unawaited(widget.onSendPendingSteerNow!(messageId)),
+                      child: Text(
+                        AppLocalizations.of(context)!.sendNow,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  else
+                    Text(
+                      AppLocalizations.of(context)!.pendingLabel,
+                      style: AppTypography.text(context,
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
                   const SizedBox(width: 4),
                   if (widget.isCancellingPendingSteer)
                     const SizedBox(

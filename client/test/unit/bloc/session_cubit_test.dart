@@ -32,6 +32,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -3101,6 +3102,10 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
 
   @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
+      const Stream.empty();
+
+  @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
 
   @override
@@ -3174,6 +3179,13 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
 
   @override
   Future<String?> cancelPendingSteer({required String requestId, required String sessionId}) async => null;
+
+  @override
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async => null;
 
   @override
   Future<String?> stop({

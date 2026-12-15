@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1227,6 +1228,147 @@ void main() {
         isEmpty,
         reason: 'the conversation moved on, so the refusal is superseded',
       );
+    });
+  });
+
+  group('pending steer send-now reconciliation', () {
+    Map<String, dynamic> pendingChanged({
+      required String state,
+      required int revision,
+      String? deliveryMode,
+    }) => _envelope('session.pending_steer_changed', {
+      'session_id': 'session-1',
+      'request_id': 'steer-1',
+      'run_id': 'run-1',
+      'generation': 3,
+      'text': 'move now',
+      'received_at': '2026-07-15T10:00:00Z',
+      'state': state,
+      'revision': revision,
+      'message_id': 'message-1',
+      'turn_id': 'turn-promoted',
+      if (deliveryMode != null) 'delivery_mode': deliveryMode,
+    });
+
+    Map<String, dynamic> rootUserRow() => _envelope('user_message', {
+      'content': 'move now',
+      'status': 'done',
+      'session_id': 'session-1',
+      'request_id': 'steer-1',
+      'message_id': 'message-1',
+      'turn_id': 'turn-promoted',
+      'input_kind': 'root_turn',
+      'history_status': 'active',
+      'replay_eligible': true,
+    });
+
+    Map<String, dynamic> resultEvent({
+      required String outcome,
+      String requestId = 'command-1',
+      Map<String, dynamic>? error,
+    }) => _envelope('session.pending_steer_send_now_result', {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'target_message_id': 'message-1',
+      'outcome': outcome,
+      'stopped_tool_call_ids': const <String>[],
+      'promoted': outcome == 'promoted'
+          ? const [
+              {
+                'message_id': 'message-1',
+                'turn_id': 'turn-promoted',
+                'request_id': 'steer-1',
+                'role': 'user',
+                'input_kind': 'root_turn',
+                'replay_eligible': true,
+              },
+            ]
+          : const <Map<String, dynamic>>[],
+      if (error != null) 'error': error,
+    });
+
+    test('promotion removes the transient row and preserves durable root metadata', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages.single.id, 'user_steer-1');
+
+      final results = <PendingSteerSendNowResult>[];
+      final subscription = store.pendingSteerSendNowResults.listen(results.add);
+      addTearDown(subscription.cancel);
+
+      socket.eventRouter.routeEvent(
+        pendingChanged(state: 'delivered', revision: 2, deliveryMode: 'user_row'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages, isEmpty);
+
+      socket.eventRouter.routeEvent(rootUserRow());
+      await Future<void>.delayed(Duration.zero);
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'promoted'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(results.single.outcome, PendingSteerSendNowOutcome.promoted);
+      expect(results.single.promoted.single.messageId, 'message-1');
+      expect(store.currentMessages, hasLength(1));
+      final row = store.currentMessages.single;
+      expect(row.kind, EventKind.userMessage);
+      expect(row.messageId, 'message-1');
+      expect(row.turnId, 'turn-promoted');
+      expect(row.inputKind, 'root_turn');
+      expect(row.metadata?['replay_eligible'], isTrue);
+      expect(row.isReplayableRootTurn, isTrue);
+
+      // A late lifecycle replay must not overwrite the durable root row with
+      // legacy steer metadata.
+      socket.eventRouter.routeEvent(
+        pendingChanged(state: 'delivered', revision: 3, deliveryMode: 'user_row'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages, hasLength(1));
+      expect(store.currentMessages.single.inputKind, 'root_turn');
+      expect(store.currentMessages.single.metadata?['replay_eligible'], isTrue);
+    });
+
+    test('error and malformed results keep the pending row retryable', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+
+      final results = <PendingSteerSendNowResult>[];
+      final subscription = store.pendingSteerSendNowResults.listen(results.add);
+      addTearDown(subscription.cancel);
+
+      // An older client or a newer daemon outcome it does not know is ignored
+      // without corrupting the current projection.
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'future_outcome'));
+      await Future<void>.delayed(Duration.zero);
+      expect(results, isEmpty);
+      expect(store.currentMessages, hasLength(1));
+
+      socket.eventRouter.routeEvent(
+        resultEvent(
+          outcome: 'error',
+          error: const {
+            'code': 'storage_unavailable',
+            'message': 'Could not persist the transition.',
+          },
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(results.single.outcome, PendingSteerSendNowOutcome.error);
+      expect(results.single.errorCode, 'storage_unavailable');
+      expect(store.currentMessages.single.metadata?['pending_steer_state'], 'pending');
+      expect(store.currentMessages.single.id, 'user_steer-1');
+    });
+
+    test('no-op result settles the pending row without mutating anything else', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'not_found'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(store.currentMessages, isEmpty);
     });
   });
 }
