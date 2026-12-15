@@ -165,7 +165,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     if (oldWidget.workspaceId != widget.workspaceId) {
       _groups = null;
       _selectedGroupId = null;
-      _readGroups();
+      if (widget.device.isOnline) _retry();
       return;
     }
     if (!oldWidget.device.isOnline && widget.device.isOnline) {
@@ -196,7 +196,6 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     unawaited(_fetchConnectors());
     _readGroups();
   }
-
   Future<void> _fetchConnectors() async {
     final client = context.read<McpRuntimeClient>();
     try {
