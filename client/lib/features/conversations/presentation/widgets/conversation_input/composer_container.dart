@@ -182,15 +182,13 @@ class ComposerContainer extends StatelessWidget {
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
-                      // A tap outside the field must drop focus, not merely move
-                      // it. Flutter's mobile default leaves focus alone, so a
-                      // tapped message kept the composer as the scope's
-                      // remembered child and got it restored once the message
-                      // was recycled by scrolling (#488). Unfocusing clears that
-                      // remembered child, so only an explicit composer tap can
-                      // bring the keyboard back. Desktop already unfocuses on an
-                      // outside tap, so its behaviour is unchanged.
-                      onTapOutside: (_) => chatFocusNode.unfocus(),
+                      // The conversation body owns outside-tap dismissal through
+                      // ComposerDismissRegion: it decides after gesture
+                      // classification, never on this pointer-down callback.
+                      // The no-op also disables Flutter's platform default,
+                      // which would unfocus on mouse/desktop taps and let Send
+                      // and composer chips dismiss the keyboard (#545, #488).
+                      onTapOutside: (_) {},
                       style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                         color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 15,

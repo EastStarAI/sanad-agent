@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
@@ -126,6 +127,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
+  final ComposerDismissHandle _composerDismissHandle = ComposerDismissHandle();
   final Map<String, GlobalKey> _eventViewportKeys = {};
   double _composerHeight = 140.0;
   bool _hasMeasuredComposer = false;
@@ -201,11 +203,9 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     if (!mounted) return;
     final renderBox = _composerKey.currentContext?.findRenderObject() as RenderBox?;
     if (renderBox == null) return;
-
     final height = renderBox.size.height;
     final isFirstMeasurement = !_hasMeasuredComposer;
     if (!isFirstMeasurement && height == _composerHeight) return;
-
     setState(() {
       _composerHeight = height;
       _hasMeasuredComposer = true;
@@ -284,7 +284,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     final position = _scrollController.position;
     final contentExtent = position.maxScrollExtent - position.minScrollExtent;
     if (contentExtent > position.viewportDimension + 1) return;
-
     final canLoadOlder =
         _automaticOlderHistoryFillPages < _maxAutomaticHistoryFillPages &&
         widget.hasOlderHistory &&
@@ -320,7 +319,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
 
     _messagesSubscription = widget.messagesStream!.listen((messages) {
       if (!mounted) return;
-
       final isInitialSessionLoad = _messages.isEmpty && messages.isNotEmpty && !_awaitingLocalUserMessage;
       _applyMessages(messages, isOpeningSession: isInitialSessionLoad);
     });
@@ -1425,6 +1423,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                       ),
                     ),
             ),
+            Positioned.fill(child: ComposerDismissRegion(onDismiss: _composerDismissHandle.dismiss)),
             Positioned(
               bottom: 0,
               left: 0,
@@ -1474,6 +1473,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                               onSendMessage: _handleSendMessage,
                               onStop: widget.onStop,
                               sessionId: widget.composerSessionId ?? widget.sessionId,
+                              dismissHandle: _composerDismissHandle,
                             ),
                           ],
                         ),
