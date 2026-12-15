@@ -5,12 +5,13 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class ConversationActivityBar extends StatefulWidget {
   const ConversationActivityBar({
@@ -110,10 +111,13 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     // Priority 1: Model Reasoning / Thinking (first non-empty line, max 7 words + '...')
     final reasoningText = widget.activity?.event?.text.trim();
     if (reasoningText != null && reasoningText.isNotEmpty) {
-      final firstLine = reasoningText.split('\n').firstWhere(
-        (line) => line.trim().isNotEmpty,
-        orElse: () => '',
-      ).trim();
+      final firstLine = reasoningText
+          .split('\n')
+          .firstWhere(
+            (line) => line.trim().isNotEmpty,
+            orElse: () => '',
+          )
+          .trim();
       if (firstLine.isNotEmpty) {
         final words = firstLine.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
         if (words.length > 7) {
@@ -141,9 +145,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
 
     // Priority 3: Rotating Conventional Phrases (strictly matches the App's current UI locale)
     final isAppArabic = Localizations.localeOf(context).languageCode == 'ar';
-    final phrases = isAppArabic
-        ? ConversationActivityBar.arabicPhrases
-        : ConversationActivityBar.englishPhrases;
+    final phrases = isAppArabic ? ConversationActivityBar.arabicPhrases : ConversationActivityBar.englishPhrases;
     return phrases[_phraseIndex % phrases.length];
   }
 
@@ -177,7 +179,8 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
         child: Text(
           text,
           key: const Key('conversation_activity_elapsed'),
-          style: AppTypography.text(context,
+          style: AppTypography.text(
+            context,
             fontSize: 12.5,
             fontWeight: FontWeight.w500,
             fontFeatures: const [FontFeature.tabularFigures()],
@@ -204,7 +207,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
       label: AppLocalizations.of(context)!.sessionActivitySemantics(text),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
           child: Container(
             decoration: BoxDecoration(
@@ -220,10 +223,9 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
               mainAxisSize: MainAxisSize.max,
               children: [
                 SizedBox.square(
-                  dimension: 14,
-                  child: AppProgressIndicator(
+                  dimension: kActivityDotsStatusSize,
+                  child: ActivityDotsIndicator(
                     key: const Key('conversation_activity_progress'),
-                    strokeWidth: 2,
                     color: colors.primary,
                   ),
                 ),
@@ -235,7 +237,8 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.start,
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                       letterSpacing: 0.3,

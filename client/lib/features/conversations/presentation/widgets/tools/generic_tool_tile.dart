@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class GenericToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -133,9 +133,9 @@ class GenericToolTile extends StatelessWidget {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Text(

@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Form for a custom or local LLM endpoint (base URL + model + optional key).
@@ -96,6 +97,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _baseUrlController,
               decoration: InputDecoration(
                 labelText: l10n.providerSetupBaseUrl,
@@ -106,6 +108,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _modelController,
               decoration: InputDecoration(
                 labelText: l10n.providerSetupModelName,
@@ -116,6 +119,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _keyController,
               obscureText: _obscure,
               decoration: InputDecoration(

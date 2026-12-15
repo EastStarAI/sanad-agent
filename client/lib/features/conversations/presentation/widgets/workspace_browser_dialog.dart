@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_comm
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 typedef WorkspaceTreeLoader = Future<WorkspaceTreeSnapshot> Function({String? path});
 typedef WorkspaceFolderCreator =
@@ -172,6 +173,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
       builder: (dialogContext) => AlertDialog(
         title: Text(title),
         content: TextFormField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+
           key: const Key('workspace_folder_name_input'),
           initialValue: initialValue,
           autofocus: true,
@@ -320,12 +323,9 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
     }
     final code = error is WorkspaceCommandFailure ? error.code : null;
     return switch (code) {
-      WorkspaceCommandFailure.pathNotAllowed =>
-        l10n.workspaceBrowserErrorPathNotAllowed,
-      WorkspaceCommandFailure.workspaceInUse =>
-        l10n.workspaceBrowserErrorWorkspaceInUse,
-      WorkspaceCommandFailure.staleConfirmation =>
-        l10n.workspaceBrowserErrorStaleConfirmation,
+      WorkspaceCommandFailure.pathNotAllowed => l10n.workspaceBrowserErrorPathNotAllowed,
+      WorkspaceCommandFailure.workspaceInUse => l10n.workspaceBrowserErrorWorkspaceInUse,
+      WorkspaceCommandFailure.staleConfirmation => l10n.workspaceBrowserErrorStaleConfirmation,
       _ => _withDetail(
         load ? l10n.workspaceBrowserErrorLoad : l10n.workspaceBrowserErrorGeneric,
         error,
@@ -340,8 +340,7 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
 
   /// The managed root itself cannot become a workspace.
   bool _isAtRoot(WorkspaceTreeSnapshot snapshot) =>
-      snapshot.path.isEmpty ||
-      (snapshot.parentPath == null && snapshot.path == snapshot.rootPath);
+      snapshot.path.isEmpty || (snapshot.parentPath == null && snapshot.path == snapshot.rootPath);
 
   @override
   Widget build(BuildContext context) {
@@ -385,7 +384,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.start,
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       color: colorScheme.onSurfaceVariant,
                       fontSize: 12,
                     ),
@@ -398,7 +398,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                 child: Text(
                   l10n.workspaceBrowserChangePathNotice,
                   key: const Key('workspace_browser_change_path_notice'),
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.onSurfaceVariant,
                     fontSize: 12,
                   ),
@@ -410,7 +411,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                 child: Text(
                   l10n.workspaceBrowserRootHint,
                   key: const Key('workspace_browser_root_hint'),
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.onSurfaceVariant,
                     fontSize: 12,
                   ),
@@ -422,7 +424,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                 child: Text(
                   _describeError(l10n, _mutationError!, load: false),
                   key: const ValueKey('workspace-folder-mutation-error'),
-                  style: AppTypography.text(context,
+                  style: AppTypography.text(
+                    context,
                     color: colorScheme.error,
                     fontSize: 12,
                   ),
@@ -439,7 +442,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                     _describeError(l10n, _loadError!, load: true),
                     key: const Key('workspace_browser_load_error'),
                     textAlign: TextAlign.center,
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       color: colorScheme.error,
                       fontSize: 13,
                     ),
@@ -468,7 +472,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                           ? Center(
                               child: Text(
                                 l10n.workspaceBrowserEmpty,
-                                style: AppTypography.text(context,
+                                style: AppTypography.text(
+                                  context,
                                   color: colorScheme.onSurfaceVariant,
                                   fontSize: 13,
                                 ),
@@ -500,7 +505,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                                           entry.relativePath,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: AppTypography.text(context,
+                                          style: AppTypography.text(
+                                            context,
                                             color: colorScheme.onSurfaceVariant,
                                             fontSize: 11,
                                           ),
@@ -559,7 +565,8 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
                           l10n.workspaceBrowserTruncated,
-                          style: AppTypography.text(context,
+                          style: AppTypography.text(
+                            context,
                             color: colorScheme.onSurfaceVariant,
                             fontSize: 11,
                           ),
@@ -581,9 +588,7 @@ class _WorkspaceBrowserDialogState extends State<WorkspaceBrowserDialog> {
           key: const Key('workspace_browser_use_folder_button'),
           onPressed: _isLoading || snapshot == null || atRoot ? null : () => Navigator.of(context).pop(snapshot.path),
           child: Text(
-            isChangePath
-                ? l10n.workspaceBrowserChangeToFolder
-                : l10n.workspaceBrowserUseFolder,
+            isChangePath ? l10n.workspaceBrowserChangeToFolder : l10n.workspaceBrowserUseFolder,
           ),
         ),
       ],

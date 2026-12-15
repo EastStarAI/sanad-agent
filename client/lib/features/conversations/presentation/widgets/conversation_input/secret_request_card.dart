@@ -6,6 +6,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import '../../../domain/models/device_suspended_request.dart';
 import '../../bloc/conversation_input_cubit.dart';
 import '../../utils/text_utils.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Composer card for a `system_request_secret` form (Plan 84).
 ///
@@ -127,7 +128,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
             Flexible(
               child: Text(
                 l10n.secretRequestTitle,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   color: colorScheme.onSurface,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -163,7 +165,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
             Expanded(
               child: Text(
                 l10n.secretRequestVaultNotice,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 11,
                   color: colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
                 ),
@@ -182,7 +185,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
             child: Text(
               l10n.secretRequestRequiredField(_missingLabel!),
               key: const Key('secret_request_error'),
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 color: colorScheme.error,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -227,7 +231,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
             Flexible(
               child: Text(
                 field.label,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: colorScheme.onSurface,
@@ -254,7 +259,8 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
           Text(
             field.description,
             textDirection: TextUtils.getTextDirection(field.description),
-            style: AppTypography.text(context,
+            style: AppTypography.text(
+              context,
               fontSize: 11,
               color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
             ),
@@ -270,6 +276,7 @@ class _SecretRequestCardState extends State<SecretRequestCard> {
         ],
         const SizedBox(height: 6),
         TextField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
           key: Key('secret_input_${field.name}'),
           controller: _controllers[field.name],
           obscureText: hidden,

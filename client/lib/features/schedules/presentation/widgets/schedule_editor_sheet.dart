@@ -24,6 +24,7 @@ import 'package:sanad_client/features/schedules/presentation/widgets/schedule_fo
 import 'package:sanad_client/features/schedules/presentation/widgets/schedule_recurrence_fields.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/workspace_picker_helper.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// The create and edit form for one schedule (Task 139 C2, S1, S6).
 ///
@@ -447,6 +448,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_name_field'),
                           controller: _nameController,
                           decoration: InputDecoration(
@@ -456,6 +458,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                         ),
                         const SizedBox(height: 12),
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_task_field'),
                           controller: _taskController,
                           minLines: 2,
@@ -482,6 +485,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                         ),
                         const SizedBox(height: 16),
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_zone_field'),
                           controller: _zoneController,
                           decoration: InputDecoration(
