@@ -163,6 +163,7 @@ class WorkspaceMcpCoordinator {
     final secretMutations = Map<String, dynamic>.from(
       normalizedConfig.remove('_secretMutations') as Map? ?? const {},
     );
+    _validateProtocolEra(normalizedConfig);
     var server = McpServerConfig.fromJson(normalizedConfig);
     final serverKey = server.name.trim().toLowerCase();
     final existingIndex = servers.indexWhere(
@@ -215,6 +216,15 @@ class WorkspaceMcpCoordinator {
     );
 
     return readMcpSnapshot(workspaceId: workspaceId);
+  }
+
+  void _validateProtocolEra(Map<String, dynamic> config) {
+    if (config.containsKey('protocolEra') &&
+        !McpProtocolEra.isValid(config['protocolEra'])) {
+      throw const FormatException(
+        'protocolEra must be auto, legacy, or modern.',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> deleteMcpServer({
@@ -550,6 +560,7 @@ class WorkspaceMcpCoordinator {
     Map<String, String>? transientHeaders;
     Map<String, String>? transientEnvironment;
     if (draftConfig != null) {
+      _validateProtocolEra(draftConfig);
       server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
       if (existing != null) {
         server = server.copyWith(

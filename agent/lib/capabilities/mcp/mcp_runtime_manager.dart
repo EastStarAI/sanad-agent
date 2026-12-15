@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:mcp_client/mcp_client.dart';
 
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'no_elicitation_replay_http_client.dart';
 
 import 'strict_stdio_client_transport.dart';
 import 'package:sanad_windows_path/windows_path.dart';
@@ -419,6 +421,7 @@ class McpRuntimeManager {
     if (oldConfig.command != newConfig.command ||
         oldConfig.serverUrl != newConfig.serverUrl ||
         oldConfig.transport != newConfig.transport ||
+        oldConfig.protocolEra != newConfig.protocolEra ||
         oldConfig.authType != newConfig.authType ||
         oldConfig.bearerTokenRef != newConfig.bearerTokenRef ||
         oldConfig.oauthAccessTokenRef != newConfig.oauthAccessTokenRef) {
@@ -667,6 +670,7 @@ class McpRuntimeManager {
     StreamableHttpTransportConfig() => StreamableHttpClientTransport.create(
       baseUrl: serverUrl,
       headers: headers,
+      httpClient: NoElicitationReplayHttpClient(http.Client()),
     ),
     StdioTransportConfig() => throw UnsupportedError(
       'A remote connection cannot open a stdio transport.',
