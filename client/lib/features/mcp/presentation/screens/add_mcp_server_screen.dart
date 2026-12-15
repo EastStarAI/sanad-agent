@@ -6,6 +6,8 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -21,8 +23,6 @@ import 'package:sanad_client/features/mcp/presentation/widgets/mcp_server_form_f
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
-import 'package:sanad_client/core/theme/activity_animation_policy.dart';
-import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class AddMcpServerScreen extends StatefulWidget {
   const AddMcpServerScreen({
@@ -330,8 +330,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                   Text(AppLocalizations.of(context)!.mcpPasteHint),
                   const SizedBox(height: 12),
                   TextField(
-                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-                    controller: input,
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,                    controller: input,
                     minLines: 8,
                     maxLines: 14,
                     style: AppTypography.mono(),
@@ -358,8 +357,18 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                           .toList(growable: false),
                       onChanged: (value) => setDialogState(() => selected = value),
                     ),
-                    for (final warning in preview!.warnings) Text('Warning: $warning'),
-                    for (final field in preview!.unsupportedFields) Text('Unsupported: $field'),
+                    for (final warning in preview!.warnings)
+                      Text(
+                        AppLocalizations.of(
+                          context,
+                        )!.mcpImportWarning(warning),
+                      ),
+                    for (final field in preview!.unsupportedFields)
+                      Text(
+                        AppLocalizations.of(
+                          context,
+                        )!.mcpImportUnsupported(field),
+                      ),
                   ],
                   if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 ],
@@ -367,7 +376,10 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: Text(AppLocalizations.of(context)!.cancel),
+            ),
             OutlinedButton(
               onPressed: busy
                   ? null
@@ -480,9 +492,7 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      _isEditing
-                          ? AppLocalizations.of(context)!.mcpEditServer
-                          : AppLocalizations.of(context)!.mcpAddServer,
+                      _isEditing ? AppLocalizations.of(context)!.mcpEditServer : AppLocalizations.of(context)!.mcpAddServer,
                       style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const Spacer(),
@@ -660,7 +670,12 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
             leading: const Icon(Icons.key_outlined),
             title: Text(AppLocalizations.of(context)!.mcpOAuthStatus(_oauthFlow!.status.name)),
             subtitle: _oauthFlow!.error == null ? null : Text(_oauthFlow!.error!),
-            trailing: _oauthFlow!.isTerminal ? null : TextButton(onPressed: _cancelOAuth, child: const Text('Cancel')),
+            trailing: _oauthFlow!.isTerminal
+                ? null
+                : TextButton(
+                    onPressed: _cancelOAuth,
+                    child: Text(AppLocalizations.of(context)!.cancel),
+                  ),
           ),
           const SizedBox(height: 16),
         ],
@@ -682,11 +697,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           onChanged: (value) => setState(() => _acceptedRisks = value ?? false),
           controlAffinity: ListTileControlAffinity.leading,
           contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'I understand this server can access data and perform actions.',
-            style: TextStyle(fontSize: 13),
+          title: Text(
+            AppLocalizations.of(context)!.mcpRiskAck,
+            style: const TextStyle(fontSize: 13),
           ),
-          subtitle: const Text('Only enable tools and servers you trust.', style: TextStyle(fontSize: 12)),
+          subtitle: Text(
+            AppLocalizations.of(context)!.mcpRiskNote,
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
       ],
     );
@@ -712,29 +730,29 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          TextButton(
-            onPressed: _isSaving ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          const SizedBox(width: 12),
-          FilledButton(
-            key: const Key('mcp_form_save_btn'),
-            onPressed: _isSaving ? null : _save,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            TextButton(
+              onPressed: _isSaving ? null : () => Navigator.pop(context),
+              child: Text(AppLocalizations.of(context)!.cancel),
             ),
-            child: Text(
-              _isSaving
-                  ? 'Saving…'
-                  : _isEditing
-                  ? 'Save changes'
-                  : 'Add server',
+            const SizedBox(width: 12),
+            FilledButton(
+              key: const Key('mcp_form_save_btn'),
+              onPressed: _isSaving ? null : _save,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: Text(
+                _isSaving
+                    ? AppLocalizations.of(context)!.mcpSaving
+                    : _isEditing
+                    ? AppLocalizations.of(context)!.mcpSaveChanges
+                    : AppLocalizations.of(context)!.mcpAddToList,
+              ),
             ),
-          ),
-        ],
-      ),
-    );
+          ],
+        ),
+      );
 
     final barWidget = SafeArea(
       top: false,

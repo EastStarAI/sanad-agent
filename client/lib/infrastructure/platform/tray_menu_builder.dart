@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'tray_menu_descriptor.dart';
 
 class TrayMenuBuilder {
@@ -36,6 +37,7 @@ class TrayMenuBuilder {
   }
 
   static List<TrayMenuItemDescriptor> buildMenu({
+    required AppLocalizations l10n,
     required List<Session> recentConversations,
     required bool isAgentRunning,
     required bool isClientCliEnabled,
@@ -48,7 +50,7 @@ class TrayMenuBuilder {
     final items = <TrayMenuItemDescriptor>[
       TrayMenuItemDescriptor.action(
         key: 'show',
-        label: 'Show',
+        label: l10n.trayShow,
         onSelected: onShow,
       ),
       const TrayMenuItemDescriptor.separator(key: 'sep_1'),
@@ -57,9 +59,9 @@ class TrayMenuBuilder {
     // Recent conversations (up to 5, never more than 5)
     final sorted = sortRecentConversations(recentConversations, limit: maxRecentConversations);
     if (sorted.isEmpty) {
-      items.add(const TrayMenuItemDescriptor.info(
+      items.add(TrayMenuItemDescriptor.info(
         key: 'recent_empty',
-        label: 'No recent conversations',
+        label: l10n.trayNoRecentConversations,
       ));
     } else {
       for (final session in sorted) {
@@ -76,25 +78,27 @@ class TrayMenuBuilder {
       // Local Agent status & action
       TrayMenuItemDescriptor.info(
         key: 'agent_status',
-        label: isAgentRunning ? 'Agent: Running' : 'Agent: Stopped',
+        label: isAgentRunning ? l10n.trayAgentRunning : l10n.trayAgentStopped,
       ),
       TrayMenuItemDescriptor.action(
         key: isAgentRunning ? 'restart_agent' : 'start_agent',
-        label: isAgentRunning ? 'Restart Agent' : 'Start Agent',
+        label: isAgentRunning ? l10n.trayRestartAgent : l10n.trayStartAgent,
         onSelected: onAgentAction,
       ),
       const TrayMenuItemDescriptor.separator(key: 'sep_3'),
       // Client CLI status & toggle
       TrayMenuItemDescriptor.action(
         key: 'toggle_client_cli',
-        label: isClientCliEnabled ? 'Client CLI: Enabled' : 'Client CLI: Disabled',
+        label: isClientCliEnabled
+            ? l10n.trayClientCliEnabled
+            : l10n.trayClientCliDisabled,
         onSelected: onToggleClientCli,
       ),
       const TrayMenuItemDescriptor.separator(key: 'sep_4'),
       // Explicit Quit
       TrayMenuItemDescriptor.action(
         key: 'quit',
-        label: 'Quit',
+        label: l10n.trayQuit,
         onSelected: onQuit,
       ),
     ]);

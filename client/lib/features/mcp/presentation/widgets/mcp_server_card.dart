@@ -93,7 +93,12 @@ class McpServerCard extends StatelessWidget {
               button: true,
               container: true,
               explicitChildNodes: true,
-              label: '${isExpanded ? AppLocalizations.of(context)!.mcpCollapse : AppLocalizations.of(context)!.mcpExpand} ${server.name} details',
+              label: AppLocalizations.of(context)!.mcpDetailsSemantics(
+                isExpanded
+                    ? AppLocalizations.of(context)!.mcpCollapse
+                    : AppLocalizations.of(context)!.mcpExpand,
+                server.name,
+              ),
 
               child: InkWell(
                 key: ValueKey('mcp_server_toggle_${server.name}'),
@@ -129,10 +134,20 @@ class McpServerCard extends StatelessWidget {
                                 McpMetaChip(label: server.enabled ? AppLocalizations.of(context)!.mcpEnabled : AppLocalizations.of(context)!.mcpDisabled),
                                 McpMetaChip(label: _transportLabel(server)),
                                 McpMetaChip(label: server.authType.displayName),
-                                McpMetaChip(label: '${tools.length} tools'),
+                                McpMetaChip(
+                                  label: AppLocalizations.of(
+                                    context,
+                                  )!.mcpToolsCount(tools.length),
+                                ),
                                 if (originLabel != null) McpMetaChip(label: originLabel!),
                                 if (server.disabledTools.isNotEmpty)
-                                  McpMetaChip(label: '${server.disabledTools.length} disabled'),
+                                  McpMetaChip(
+                                    label: AppLocalizations.of(
+                                      context,
+                                    )!.mcpDisabledCount(
+                                      server.disabledTools.length,
+                                    ),
+                                  ),
                               ],
                             ),
                             const SizedBox(height: 8),
@@ -152,7 +167,12 @@ class McpServerCard extends StatelessWidget {
                       const SizedBox(width: 12),
                       Semantics(
                         excludeSemantics: true,
-                        label: '${server.enabled ? AppLocalizations.of(context)!.mcpDisable : AppLocalizations.of(context)!.mcpEnable} ${server.name}',
+                        label: AppLocalizations.of(context)!.mcpServerToggleLabel(
+                          server.enabled
+                              ? AppLocalizations.of(context)!.mcpDisable
+                              : AppLocalizations.of(context)!.mcpEnable,
+                          server.name,
+                        ),
                         toggled: server.enabled,
 
                         child: Switch(
@@ -209,7 +229,18 @@ class McpServerCard extends StatelessWidget {
                               children: [
                                 Semantics(
                                   excludeSemantics: true,
-                                  label: '${server.isToolDisabled(tool.name) ? AppLocalizations.of(context)!.mcpEnable : AppLocalizations.of(context)!.mcpDisable} tool ${tool.name}',
+                                  label: AppLocalizations.of(
+                                    context,
+                                  )!.mcpToolToggleLabel(
+                                    server.isToolDisabled(tool.name)
+                                        ? AppLocalizations.of(
+                                            context,
+                                          )!.mcpEnable
+                                        : AppLocalizations.of(
+                                            context,
+                                          )!.mcpDisable,
+                                    tool.name,
+                                  ),
                                   toggled: !server.isToolDisabled(tool.name),
                                   child: Switch(
                                     value: !server.isToolDisabled(tool.name),
@@ -285,7 +316,13 @@ class McpServerCard extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: '${server.name}, ${server.enabled ? AppLocalizations.of(context)!.mcpEnabled : AppLocalizations.of(context)!.mcpDisabled}, ${tools.length} tools',
+      label: AppLocalizations.of(context)!.mcpServerSummarySemantics(
+        server.name,
+        server.enabled
+            ? AppLocalizations.of(context)!.mcpEnabled
+            : AppLocalizations.of(context)!.mcpDisabled,
+        tools.length,
+      ),
       child: wrappedCard,
     );
   }

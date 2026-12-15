@@ -159,9 +159,8 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
           ),
           const SizedBox(width: 12),
           Text(
-            'Executing tool...',
-            style: AppTypography.text(
-              context,
+            AppLocalizations.of(context)!.toolExecuting,
+            style: AppTypography.text(context,
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
             ),
@@ -193,9 +192,8 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Image Inspection Failed',
-                  style: AppTypography.text(
-                    context,
+                  AppLocalizations.of(context)!.imageInspectionFailed,
+                  style: AppTypography.text(context,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
                     color: errorColor,
@@ -239,7 +237,7 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
         }
         return Semantics(
           button: true,
-          label: 'Open View Image preview',
+          label: AppLocalizations.of(context)!.openViewImagePreview,
           child: InkWell(
             key: const Key('view_image_thumbnail'),
             borderRadius: BorderRadius.circular(12),

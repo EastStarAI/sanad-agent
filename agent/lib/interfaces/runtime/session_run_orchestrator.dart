@@ -1023,7 +1023,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
 
     final existingSession = existingSessionRecord;
-    var titleOwnerSession = existingSession;
     final isNewSession = existingSession == null;
     final requestedWorkspaceId = _resolveWorkspaceId(
       event,
@@ -1037,7 +1036,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     var thinkingRouteRevalidated = false;
 
     if (isNewSession) {
-      titleOwnerSession = await _creationProjector.createAndPublish(
+      await _creationProjector.createAndPublish(
         event: event,
         turnRequest: turnRequest,
         requestedWorkspaceId: requestedWorkspaceId,
@@ -1175,9 +1174,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       event: event,
       turnRequest: liveTurnRequest,
       agentRunner: agentRunner,
-      isNewSession: isNewSession,
-      existingSession: titleOwnerSession,
-      payloadModel: payloadModel,
       workItemId: liveWorkItem?.workItemId,
     );
   }
@@ -1187,9 +1183,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required AgentTurnRequest turnRequest,
     required AgentRunner agentRunner,
     bool isResume = false,
-    bool isNewSession = false,
-    SessionState? existingSession,
-    String? payloadModel,
     String? workItemId,
   }) async {
     await _turnExecutor.runTurn(
@@ -1197,9 +1190,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       turnRequest: turnRequest,
       agentRunner: agentRunner,
       isResume: isResume,
-      isNewSession: isNewSession,
-      existingSession: existingSession,
-      payloadModel: payloadModel,
       workItemId: workItemId,
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () {

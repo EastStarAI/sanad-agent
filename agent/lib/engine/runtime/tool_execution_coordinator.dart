@@ -623,8 +623,8 @@ class ToolExecutionCoordinator {
         );
         final startedAt =
             startedAtByTool[toolCall.id] ?? DateTime.now().toUtc();
-        final tool = registry.getTool(toolCall.name);
-        if (tool == null) {
+        final resolution = registry.resolveCall(toolCall);
+        if (resolution == null) {
           final result = 'Error: Tool ${toolCall.name} not found';
           typedResults[toolCall.id] = ToolExecutionResult.text(
             result,
@@ -657,8 +657,8 @@ class ToolExecutionCoordinator {
           return;
         }
         try {
-          final rawResult = await tool.executeResult(
-            toolCall.arguments,
+          final rawResult = await resolution.tool.executeResult(
+            resolution.arguments,
             context: _toolContextFor(
               toolCall,
               callbacks: callbacks,
@@ -862,8 +862,8 @@ class ToolExecutionCoordinator {
             (forcedIsError ? ToolResultErrorCode.executionFailed : null),
       );
     } else {
-      final tool = registry.getTool(toolCall.name);
-      if (tool == null) {
+      final resolution = registry.resolveCall(toolCall);
+      if (resolution == null) {
         typedResult = ToolExecutionResult.text(
           'Error: Tool ${toolCall.name} not found',
           isError: true,
@@ -873,8 +873,8 @@ class ToolExecutionCoordinator {
         try {
           typedResult = _applyLateResultIsolation(
             toolCall.id,
-            await tool.executeResult(
-              toolCall.arguments,
+            await resolution.tool.executeResult(
+              resolution.arguments,
               context: _toolContextFor(
                 toolCall,
                 callbacks: callbacks,

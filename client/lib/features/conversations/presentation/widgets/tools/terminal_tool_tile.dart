@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
@@ -74,9 +75,8 @@ class TerminalToolTile extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 6.0),
             child: Text(
-              'Directory: $cwd',
-              style: AppTypography.text(
-                context,
+              AppLocalizations.of(context)!.terminalDirectory(cwd),
+              style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
               ),
@@ -136,9 +136,8 @@ class TerminalToolTile extends StatelessWidget {
               if (stderrText.isNotEmpty) ...[
                 if (stdoutText.isNotEmpty) const SizedBox(height: 8),
                 Text(
-                  'STDERR:',
-                  style: AppTypography.text(
-                    context,
+                  AppLocalizations.of(context)!.stderrLabel,
+                  style: AppTypography.text(context,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     color: Colors.red.shade400,
@@ -155,7 +154,7 @@ class TerminalToolTile extends StatelessWidget {
               ],
               if (stdoutText.isEmpty && stderrText.isEmpty)
                 Text(
-                  'No output returned.',
+                  AppLocalizations.of(context)!.noOutputReturned,
                   style: AppTypography.mono(
                     fontSize: 11,
                     color: Colors.grey.shade500,
@@ -193,9 +192,8 @@ class TerminalToolTile extends StatelessWidget {
         children: [
           if (cwd.toString().isNotEmpty) ...[
             Text(
-              'Directory: $cwd',
-              style: AppTypography.text(
-                context,
+              AppLocalizations.of(context)!.terminalDirectory(cwd),
+              style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
               ),
@@ -250,9 +248,8 @@ class TerminalToolTile extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Executing terminal command...',
-                  style: AppTypography.text(
-                    context,
+                  AppLocalizations.of(context)!.executingTerminalCommand,
+                  style: AppTypography.text(context,
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                   ),

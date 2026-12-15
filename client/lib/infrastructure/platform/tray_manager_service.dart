@@ -11,6 +11,8 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
 import 'package:sanad_client/infrastructure/platform/desktop_lifecycle_manager.dart';
 import 'package:sanad_client/infrastructure/platform/tray_manager_backend.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/infrastructure/platform/tray_menu_builder.dart';
 import 'package:sanad_client/infrastructure/platform/tray_menu_descriptor.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -142,6 +144,7 @@ class AppTrayService {
     final cliEnabled = _clientCliCubit.state.enabled;
 
     final menuItems = TrayMenuBuilder.buildMenu(
+      l10n: lookupAppLocalizations(await LocaleCubit.getSavedLocale()),
       recentConversations: recentSessions,
       isAgentRunning: isRunning,
       isClientCliEnabled: cliEnabled,

@@ -180,7 +180,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
       styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(p: textStyle),
       onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
       builders: {
-        'code': AppInlineCodeBuilder(context),
+        'code': AppInlineCodeBuilder(
+          context,
+          hasRtlText: TextUtils.containsRtl(widget.event.text),
+        ),
         'a': UserMessageLinkBuilder(context, onOpenUrl: _handleOpenUrl),
       },
     );
@@ -260,9 +263,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  _isExpanded ? 'See less' : 'Read more',
-                                  style: AppTypography.text(
-                                    context,
+                                  _isExpanded
+                                      ? AppLocalizations.of(context)!.seeLess
+                                      : AppLocalizations.of(context)!.readMore,
+                                  style: AppTypography.text(context,
                                     color: Theme.of(context).colorScheme.primary,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -307,9 +311,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                 ],
                 if (isPending) ...[
                   Text(
-                    'Pending',
-                    style: AppTypography.text(
-                      context,
+                    AppLocalizations.of(context)!.pendingLabel,
+                    style: AppTypography.text(context,
                       color: Theme.of(context).colorScheme.primary,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -324,9 +327,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     )
                   else
                     Semantics(
-                      label: 'Delete pending message',
+                      label: AppLocalizations.of(
+                        context,
+                      )!.deletePendingMessage,
                       child: IconButton(
-                        tooltip: 'Delete pending message',
+                        tooltip: AppLocalizations.of(
+                          context,
+                        )!.deletePendingMessage,
                         style: ConversationActionStyle.buttonStyle,
                         visualDensity: VisualDensity.compact,
                         constraints: ConversationActionStyle.constraints,
@@ -345,10 +352,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                 ],
                 if (widget.canReplay && !widget.isEditing && !isPending) ...[
                   Semantics(
-                    label: 'Edit message',
+                    label: AppLocalizations.of(context)!.editMessage,
                     child: IconButton(
                       key: const Key('edit_message_button'),
-                      tooltip: 'Edit message',
+                      tooltip: AppLocalizations.of(context)!.editMessage,
                       style: ConversationActionStyle.buttonStyle,
                       visualDensity: VisualDensity.compact,
                       constraints: ConversationActionStyle.constraints,
@@ -362,10 +369,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     ),
                   ),
                   Semantics(
-                    label: 'Retry message',
+                    label: AppLocalizations.of(context)!.retryMessage,
                     child: IconButton(
                       key: const Key('retry_message_button'),
-                      tooltip: 'Retry message',
+                      tooltip: AppLocalizations.of(context)!.retryMessage,
                       style: ConversationActionStyle.buttonStyle,
                       visualDensity: VisualDensity.compact,
                       constraints: ConversationActionStyle.constraints,
@@ -427,9 +434,9 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
             textInputAction: TextInputAction.newline,
             minLines: 2,
             maxLines: 8,
-            decoration: const InputDecoration(
-              hintText: 'Edit message',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              hintText: AppLocalizations.of(context)!.editMessage,
+              border: const OutlineInputBorder(),
             ),
           ),
         ),
@@ -448,13 +455,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                       height: 16,
                       child: AppProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Send'),
+                  : Text(AppLocalizations.of(context)!.send),
             ),
             const SizedBox(width: 8),
             TextButton(
               key: const Key('cancel_message_edit_button'),
               onPressed: widget.isReplayPending ? null : widget.onCancelEdit,
-              child: const Text('Cancel'),
+              child: Text(AppLocalizations.of(context)!.cancel),
             ),
           ],
         ),
@@ -472,7 +479,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
         children: [
           for (final attachment in widget.editAttachments)
             Semantics(
-              label: '${attachment.isExisting ? 'Existing' : 'New'} attachment ${attachment.name}',
+              label: attachment.isExisting
+                  ? AppLocalizations.of(
+                      context,
+                    )!.attachmentExistingSemantics(attachment.name)
+                  : AppLocalizations.of(
+                      context,
+                    )!.attachmentNewSemantics(attachment.name),
               child: Container(
                 key: ValueKey('inline_edit_attachment_${attachment.id}'),
                 constraints: const BoxConstraints(maxWidth: 190),
@@ -503,10 +516,14 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                           ),
                           Text(
                             attachment.status == InlineEditAttachmentStatus.failed
-                                ? 'Failed'
+                                ? AppLocalizations.of(context)!.failedLabel
                                 : attachment.isExisting
-                                ? 'Ready · existing'
-                                : 'Ready · new',
+                                ? AppLocalizations.of(
+                                    context,
+                                  )!.attachmentReadyExisting
+                                : AppLocalizations.of(
+                                    context,
+                                  )!.attachmentReadyNew,
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ],
@@ -517,7 +534,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                         key: ValueKey(
                           'retry_inline_edit_attachment_${attachment.id}',
                         ),
-                        tooltip: 'Retry attachment',
+                        tooltip: AppLocalizations.of(context)!.retryAttachment,
                         visualDensity: VisualDensity.compact,
                         onPressed: widget.isReplayPending
                             ? null
@@ -530,7 +547,9 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                       key: ValueKey(
                         'remove_inline_edit_attachment_${attachment.id}',
                       ),
-                      tooltip: 'Remove attachment',
+                      tooltip: AppLocalizations.of(
+                        context,
+                      )!.removeAttachment,
                       visualDensity: VisualDensity.compact,
                       onPressed: widget.isReplayPending || widget.onRemoveEditAttachment == null
                           ? null
@@ -546,7 +565,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
               key: const Key('add_inline_edit_attachment'),
               onPressed: widget.isReplayPending ? null : () => unawaited(widget.onAddEditAttachment!()),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add'),
+              label: Text(AppLocalizations.of(context)!.add),
             ),
         ],
       ),

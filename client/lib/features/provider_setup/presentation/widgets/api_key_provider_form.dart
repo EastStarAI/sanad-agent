@@ -5,6 +5,7 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
@@ -40,7 +41,13 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
         final template = state.selectedTemplate;
         final instance = state.selectedInstance;
 
-        final displayName = instance?.displayName ?? provider?.displayName ?? template?.displayName ?? 'Provider';
+        final saving = state.status == ProviderSetupStatus.saving;
+        final l10n = AppLocalizations.of(context)!;
+        final displayName =
+            instance?.displayName ??
+            provider?.displayName ??
+            template?.displayName ??
+            l10n.providerSetupProviderFallback;
         final defaultBaseUrl = instance?.baseUrl ?? provider?.defaultBaseUrl ?? template?.defaultBaseUrl;
         final docsUrl = provider?.docsUrl ?? template?.docsUrl;
         final showBaseUrl =
@@ -53,13 +60,12 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
             ? defaultBaseUrl
             : _baseUrlController.text;
 
-        final saving = state.status == ProviderSetupStatus.saving;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ProviderSetupHeader(
               title: displayName,
-              subtitle: 'Enter your API key to continue.',
+              subtitle: l10n.providerSetupApiKeySubtitle,
               icon: Icons.vpn_key_outlined,
             ),
             const SizedBox(height: 20),
@@ -68,8 +74,8 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
               controller: _keyController,
               obscureText: _obscure,
               decoration: InputDecoration(
-                labelText: '$displayName API Key',
-                hintText: 'Paste your API key',
+                labelText: l10n.providerSetupApiKeyLabel(displayName),
+                hintText: l10n.providerSetupApiKeyHint,
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.vpn_key_outlined),
                 suffixIcon: IconButton(
@@ -83,10 +89,10 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
               TextField(
                 cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                 controller: _baseUrlController,
-                decoration: const InputDecoration(
-                  labelText: 'Base URL (optional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.link),
+                decoration: InputDecoration(
+                  labelText: l10n.providerSetupBaseUrlOptional,
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.link),
                 ),
               ),
             ],
@@ -96,7 +102,7 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
                   icon: const Icon(Icons.open_in_new, size: 18),
-                  label: const Text('Get a key'),
+                  label: Text(l10n.providerSetupGetKey),
                   onPressed: () => _launchUrl(docsUrl),
                 ),
               ),
@@ -112,7 +118,7 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
               children: [
                 TextButton(
                   onPressed: saving ? null : () => context.read<ProviderSetupCubit>().backToInstances(),
-                  child: const Text('Back'),
+                  child: Text(l10n.providerSetupBack),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -124,7 +130,11 @@ class _ApiKeyProviderFormState extends State<ApiKeyProviderForm> {
                             child: AppProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_outlined),
-                    label: Text(saving ? 'Saving...' : 'Save & continue'),
+                    label: Text(
+                      saving
+                          ? l10n.providerSetupSaving
+                          : l10n.providerSetupSaveAndContinue,
+                    ),
                     onPressed: saving ? null : _submit,
                   ),
                 ),

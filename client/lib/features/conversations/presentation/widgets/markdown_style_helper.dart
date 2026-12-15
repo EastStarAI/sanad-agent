@@ -151,8 +151,9 @@ class AppCodeBlock extends StatelessWidget {
 /// Custom builder for inline code and multiline fallback blocks in Markdown text.
 class AppInlineCodeBuilder extends MarkdownElementBuilder {
   final BuildContext context;
+  final bool? hasRtlText;
 
-  AppInlineCodeBuilder(this.context);
+  AppInlineCodeBuilder(this.context, {this.hasRtlText});
 
   @override
   Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
@@ -192,24 +193,61 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     final textColor = theme.colorScheme.codeColor;
     const fontSize = 12.0;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2.0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: borderColor, width: 0.5),
+    final codeStyle = AppTypography.mono(
+      color: textColor,
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+    );
+
+    // Flutter 3.47 lays multiple WidgetSpan placeholders out in source order
+    // inside bidi paragraphs, which reorders inline code chips in RTL text.
+    // Keep RTL inline code inside the paragraph's own TextSpan flow instead;
+    // Arabic-direction code follows the paragraph's RTL order, while LTR code
+    // is isolated with LRI/PDI so leading punctuation stays on the left, and
+    // NBSP preserves horizontal padding. LTR-only messages keep the rounded
+    // WidgetSpan chip unchanged.
+    final useBidiSafeSpan =
+        hasRtlText ?? (Directionality.maybeOf(context) == TextDirection.rtl);
+    if (useBidiSafeSpan) {
+      final codeIsRtl = TextUtils.getTextDirection(text) == TextDirection.rtl;
+      final codeText = codeIsRtl
+          ? '\u00A0$text\u00A0'
+          : '\u2066\u00A0$text\u00A0\u2069';
+      return Text.rich(
+        TextSpan(
+          text: codeText,
+          style: codeStyle.copyWith(backgroundColor: backgroundColor),
         ),
-        child: Text(
-          text,
-          textDirection: TextDirection.ltr,
-          style: AppTypography.mono(
-            color: textColor,
-            fontSize: fontSize,
-            fontWeight: FontWeight.w500,
+      );
+    }
+
+    // Every inline builder result must stay a Text so MarkdownBuilder merges
+    // it into the surrounding paragraph's single rich text. Any other widget
+    // becomes a separate Wrap child, which breaks text flow around the chip
+    // and centers single-line neighbors against a multi-line sibling.
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2.0),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: backgroundColor,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: borderColor, width: 0.5),
+                ),
+                child: Text(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: codeStyle,
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

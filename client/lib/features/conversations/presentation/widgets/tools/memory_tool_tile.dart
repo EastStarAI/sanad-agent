@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
@@ -99,9 +100,12 @@ class MemoryToolTile extends StatelessWidget {
           if (oldText.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              'Target Text to ${action == 'remove' ? 'Remove' : 'Replace'}:',
-              style: AppTypography.text(
-                context,
+              AppLocalizations.of(context)!.memoryTargetText(
+                action == 'remove'
+                    ? AppLocalizations.of(context)!.memoryRemoveAction
+                    : AppLocalizations.of(context)!.memoryReplaceAction,
+              ),
+              style: AppTypography.text(context,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -128,9 +132,10 @@ class MemoryToolTile extends StatelessWidget {
           if (content.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              action == 'replace' ? 'New Content:' : 'Content:',
-              style: AppTypography.text(
-                context,
+              action == 'replace'
+                  ? AppLocalizations.of(context)!.newContentLabel
+                  : AppLocalizations.of(context)!.contentLabel,
+              style: AppTypography.text(context,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -194,9 +199,10 @@ class MemoryToolTile extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            'Updating persistent $target ($action)...',
-            style: AppTypography.text(
+            AppLocalizations.of(
               context,
+            )!.memoryUpdating(target.toString(), action.toString()),
+            style: AppTypography.text(context,
               fontSize: 12,
               fontStyle: FontStyle.italic,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -215,9 +221,9 @@ class MemoryToolTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        event.toolOutput?.toString() ?? 'Failed to perform memory operation.',
-        style: AppTypography.text(
-          context,
+        event.toolOutput?.toString() ??
+            AppLocalizations.of(context)!.memoryOperationFailed,
+        style: AppTypography.text(context,
           fontSize: 12,
           color: Theme.of(context).colorScheme.error,
         ),

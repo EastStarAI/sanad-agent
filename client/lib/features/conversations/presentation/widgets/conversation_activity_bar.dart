@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
@@ -203,7 +204,7 @@ class _ConversationActivityBarState extends State<ConversationActivityBar> {
     final borderColor = colors.outline.withValues(alpha: isDark ? 0.38 : 0.32);
 
     return Semantics(
-      label: 'Session activity: $text',
+      label: AppLocalizations.of(context)!.sessionActivitySemantics(text),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: GlassBackdropFilter(

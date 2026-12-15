@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   const codeColor = Colors.green;
 
   Widget host(String code, {String? language}) {
     return MaterialApp(
+             localizationsDelegates: AppLocalizations.localizationsDelegates,
+             supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: SizedBox(
           width: 240,
@@ -81,6 +85,96 @@ void main() {
     expect(copyRect.right, closeTo(blockRect.right - 9, 0.1));
   });
 
+  testWidgets('inline code merges into one paragraph and flows with surrounding text', (tester) async {
+    const data =
+        'This is a resume of the cancelled `live-gmail-retry` session. Keep the same goal and boundaries from\n'
+        'the original brief (`/path/to/briefs/live-gmail-retry.md`). Check what you\n'
+        'already did and continue.';
+    await tester.binding.setSurfaceSize(const Size(720, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AppMarkdownRenderer(data: data, isFinal: true),
+        ),
+      ),
+    );
+
+    final paragraphs = tester.widgetList<Wrap>(find.byType(Wrap));
+    expect(paragraphs, hasLength(1));
+    expect(paragraphs.single.children, hasLength(1));
+    expect(
+      find.text(
+        'This is a resume of the cancelled \uFFFC session. Keep the same goal and boundaries from '
+        'the original brief (\uFFFC). Check what you already did and continue.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('live-gmail-retry'), findsOneWidget);
+    expect(find.text('/path/to/briefs/live-gmail-retry.md'), findsOneWidget);
+  });
+
+  testWidgets('RTL markdown keeps inline code in bidi order without WidgetSpan placeholders', (tester) async {
+    const data =
+        '- **`#557 — «تخفيف تسجيل تدفّق thought/reasoning المتناوب في سجل العميل»`**: **مدموج** في `main` '
+        '(squash `09c25b41`)، الفرع البعيد حُذف تلقائيًا، ومساحة العمل نُظّفت.';
+    await tester.binding.setSurfaceSize(const Size(1600, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.rtl,
+            child: const AppMarkdownRenderer(data: data, isFinal: true),
+          ),
+        ),
+      ),
+    );
+
+    final paragraphs = tester.widgetList<Wrap>(find.byType(Wrap));
+    expect(paragraphs, hasLength(1));
+    expect(paragraphs.single.children, hasLength(1));
+
+    final richFinder = find.byWidgetPredicate(
+      (widget) => widget is RichText && widget.text.toPlainText().contains('مدموج'),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+
+    expect(plain, isNot(contains('\uFFFC')));
+    expect(plain, isNot(contains('**')));
+    expect(plain, contains('main'));
+    expect(plain, contains('09c25b41'));
+
+    double tokenLeft(String token) {
+      final start = plain.indexOf(token);
+      expect(start, greaterThanOrEqualTo(0), reason: 'missing "$token" in "$plain"');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + token.length),
+      );
+      expect(boxes, isNotEmpty);
+      return boxes.first.left;
+    }
+
+    // Reading order is right-to-left: the title code span and Arabic fragments
+    // keep their logical order around the inline code spans.
+    expect(tokenLeft('#557'), greaterThan(tokenLeft('مدموج')));
+    expect(tokenLeft('مدموج'), greaterThan(tokenLeft('main')));
+    expect(tokenLeft('main'), greaterThan(tokenLeft('09c25b41')));
+    expect(tokenLeft('09c25b41'), greaterThan(tokenLeft('الفرع')));
+
+    // Arabic-direction inline code follows the paragraph's RTL order instead
+    // of being LTR-isolated, which would reverse the Arabic title phrase.
+    expect(tokenLeft('#557'), greaterThan(tokenLeft('تخفيف')));
+    expect(tokenLeft('تخفيف'), greaterThan(tokenLeft('تدفّق')));
+    expect(tokenLeft('تدفّق'), greaterThan(tokenLeft('thought/reasoning')));
+    expect(tokenLeft('المتناوب'), greaterThan(tokenLeft('العميل')));
+  });
+
   testWidgets('Markdown header extracts language and copies only block content', (tester) async {
     const code = 'const answer = 42;';
     String? copiedText;
@@ -102,6 +196,8 @@ void main() {
 
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: AppMarkdownRenderer(
             data: '```javascript\n$code\n```',

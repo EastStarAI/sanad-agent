@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
@@ -123,8 +124,8 @@ class _SplashScreenState extends State<SplashScreen> {
                             strokeWidth: 3,
                           ),
                           const SizedBox(height: 24),
-                          Text(
-                            'Checking gateway connection...',
+                            Text(
+                              AppLocalizations.of(context)!.splashCheckingGateway,
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                             ),
@@ -145,7 +146,7 @@ class _SplashScreenState extends State<SplashScreen> {
                           if (state is AuthCompleting) ...[
                             const SizedBox(height: 24),
                             Text(
-                              'Completing sign-in...',
+                              AppLocalizations.of(context)!.splashCompletingSignIn,
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: theme.colorScheme.onSurface.withValues(
                                   alpha: 0.7,
@@ -163,7 +164,7 @@ class _SplashScreenState extends State<SplashScreen> {
                           key: const Key('sign_in_btn'),
                           onPressed: _handleLogin,
                           icon: const Icon(Icons.login),
-                          label: const Text('Sign In'),
+                          label: Text(AppLocalizations.of(context)!.signIn),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: theme.colorScheme.onSurface,
                             foregroundColor: theme.colorScheme.surface,

@@ -1,6 +1,7 @@
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 
 class QueuedMessagesBox extends StatelessWidget {
@@ -55,8 +56,8 @@ class QueuedMessagesBox extends StatelessWidget {
                     color: colorScheme.primary,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    'Queued Messages (${messages.length})',
+Text(
+            AppLocalizations.of(context)!.queuedMessagesHeader(messages.length),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -106,7 +107,7 @@ class QueuedMessagesBox extends StatelessWidget {
                             TextButton.icon(
                               onPressed: requestId == null ? null : () => onSteer(msg.text, requestId: requestId),
                               icon: const Icon(Icons.explore_outlined, size: 13),
-                              label: const Text('Steer'),
+                              label: Text(AppLocalizations.of(context)!.steer),
                               style: TextButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -117,9 +118,9 @@ class QueuedMessagesBox extends StatelessWidget {
                               ),
                             ),
                             Semantics(
-                              label: 'Delete queued message',
+                              label: AppLocalizations.of(context)!.deleteQueuedMessage,
                               child: IconButton(
-                                tooltip: 'Delete queued message',
+                                tooltip: AppLocalizations.of(context)!.deleteQueuedMessage,
                                 onPressed: requestId == null ? null : () => onDelete(requestId: requestId),
                                 icon: const Icon(Icons.delete_outline, size: 16),
                                 visualDensity: VisualDensity.compact,

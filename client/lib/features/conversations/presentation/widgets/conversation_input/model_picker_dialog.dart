@@ -16,6 +16,8 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_expand_toggle.dart';
 import 'model_brand_icon.dart';
 import 'model_picker_header_delegate.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
@@ -222,147 +224,153 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
                     child: Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 8),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+              padding: const EdgeInsets.only(top: 16, bottom: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                      builder: (context, state) => Row(
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                              builder: (context, state) => Row(
-                                children: [
-                                  Text(
-                                    'Select Model',
-                                    style: Theme.of(context).textTheme.titleMedium,
-                                  ),
-                                  const Spacer(),
-                                  IconButton(
-                                    key: const Key('model_picker_refresh_btn'),
-                                    tooltip: state.isRefreshing ? 'Refreshing models...' : 'Refresh models',
-                                    icon: state.isRefreshing
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: AppProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(Icons.refresh, size: 18),
-                                    onPressed: state.isRefreshing
-                                        ? null
-                                        : () => context.read<ProviderRuntimeCubit>().refreshModels(),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  IconButton(
-                                    key: const Key('model_picker_settings_btn'),
-                                    tooltip: 'Configure providers',
-                                    icon: const Icon(Icons.settings, size: 18),
-                                    onPressed: () {
-                                      Navigator.of(context).pop();
-                                      final deviceId = widget.agent?.id ?? '';
-                                      unawaited(
-                                        context.push('${AppRoutes.settings}?section=providers&device_id=$deviceId'),
-                                      );
-                                    },
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  IconButton(
-                                    key: const Key('model_picker_close_btn'),
-                                    icon: const Icon(Icons.close, size: 18),
-                                    onPressed: () => Navigator.of(context).pop(),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ],
-                              ),
-                            ),
+                          Text(
+                            AppLocalizations.of(context)!.selectModel,
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            child: Focus(
-                              onKeyEvent: (node, event) {
-                                final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
-                                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                                  if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
-                                    setState(() {
-                                      _focusedIndex = (_focusedIndex + 1).clamp(0, _flatVisibleModels.length - 1);
-                                    });
-                                  }
-                                  return KeyEventResult.handled;
-                                } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                                  if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
-                                    setState(() {
-                                      _focusedIndex = (_focusedIndex - 1).clamp(0, _flatVisibleModels.length - 1);
-                                    });
-                                  }
-                                  return KeyEventResult.handled;
-                                } else if (event.logicalKey == LogicalKeyboardKey.enter) {
-                                  if (event is KeyDownEvent &&
-                                      _flatVisibleModels.isNotEmpty &&
-                                      _focusedIndex >= 0 &&
-                                      _focusedIndex < _flatVisibleModels.length) {
-                                    final target = _flatVisibleModels[_focusedIndex];
-                                    widget.onSelected(target.providerId, target.model);
-                                    Navigator.of(context).pop();
-                                    return KeyEventResult.handled;
-                                  }
-                                  return KeyEventResult.handled;
-                                }
-                                return KeyEventResult.ignored;
-                              },
-                              child: TextField(
-                                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-                                key: const Key('model_picker_search_input'),
-                                controller: _searchController,
-                                focusNode: _searchFocusNode,
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  hintText: 'Search models...',
-                                  prefixIcon: const Icon(Icons.search, size: 18),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                                ),
-                                onChanged: (value) => setState(() {
-                                  _query = value.trim().toLowerCase();
-                                  _focusedIndex = 0;
-                                }),
-                              ),
-                            ),
+                          const Spacer(),
+                          IconButton(
+                            key: const Key('model_picker_refresh_btn'),
+                            tooltip: state.isRefreshing
+                                ? AppLocalizations.of(
+                                    context,
+                                  )!.refreshingModels
+                                : AppLocalizations.of(
+                                    context,
+                                  )!.refreshModels,
+                            icon: state.isRefreshing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: AppProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh, size: 18),
+                            onPressed: state.isRefreshing
+                                ? null
+                                : () => context.read<ProviderRuntimeCubit>().refreshModels(),
+                            visualDensity: VisualDensity.compact,
                           ),
-                          BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                            builder: (context, state) {
-                              return SizedBox(
-                                height: 2,
-                                child: (state.loading || state.isRefreshing)
-                                    ? const Padding(
-                                        padding: EdgeInsets.symmetric(horizontal: 16),
-                                        child: LinearProgressIndicator(minHeight: 2),
-                                      )
-                                    : null,
-                              );
+                          IconButton(
+                            key: const Key('model_picker_settings_btn'),
+                            tooltip: AppLocalizations.of(
+                              context,
+                            )!.configureProviders,
+                            icon: const Icon(Icons.settings, size: 18),
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              final deviceId = widget.agent?.id ?? '';
+                              unawaited(context.push('${AppRoutes.settings}?section=providers&device_id=$deviceId'));
                             },
+                            visualDensity: VisualDensity.compact,
                           ),
-                          Expanded(
-                            child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-                              builder: (context, state) => _buildBody(context, state),
-                            ),
+                          IconButton(
+                            key: const Key('model_picker_close_btn'),
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => Navigator.of(context).pop(),
+                            visualDensity: VisualDensity.compact,
                           ),
                         ],
                       ),
                     ),
                   ),
-                ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Focus(
+                      onKeyEvent: (node, event) {
+                        final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                          if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
+                            setState(() {
+                              _focusedIndex = (_focusedIndex + 1).clamp(0, _flatVisibleModels.length - 1);
+                            });
+                          }
+                          return KeyEventResult.handled;
+                        } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                          if (isDownOrRepeat && _flatVisibleModels.isNotEmpty) {
+                            setState(() {
+                              _focusedIndex = (_focusedIndex - 1).clamp(0, _flatVisibleModels.length - 1);
+                            });
+                          }
+                          return KeyEventResult.handled;
+                        } else if (event.logicalKey == LogicalKeyboardKey.enter) {
+                          if (event is KeyDownEvent &&
+                              _flatVisibleModels.isNotEmpty &&
+                              _focusedIndex >= 0 &&
+                              _focusedIndex < _flatVisibleModels.length) {
+                            final target = _flatVisibleModels[_focusedIndex];
+                            widget.onSelected(target.providerId, target.model);
+                            Navigator.of(context).pop();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: TextField(
+                        key: const Key('model_picker_search_input'),
+                        cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: AppLocalizations.of(context)!.searchModels,
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                        onChanged: (value) => setState(() {
+                          _query = value.trim().toLowerCase();
+                          _focusedIndex = 0;
+                        }),
+                      ),
+                    ),
+                  ),
+                  BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                    builder: (context, state) {
+                      return SizedBox(
+                        height: 2,
+                        child: (state.loading || state.isRefreshing)
+                            ? const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 16),
+                                child: LinearProgressIndicator(minHeight: 2),
+                              )
+                            : null,
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
+                      builder: (context, state) => _buildBody(context, state),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
       ),
-    );
+    ),
+  ),
+),
+),
+);
   }
 
   Widget _buildBody(BuildContext context, ProviderRuntimeState state) {
@@ -409,7 +417,9 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            _query.isEmpty ? 'No configured providers' : 'No models match "$_query"',
+            _query.isEmpty
+                ? AppLocalizations.of(context)!.noConfiguredProviders
+                : AppLocalizations.of(context)!.noModelsMatch(_query),
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
@@ -512,81 +522,27 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 
   Widget _buildShowAllButton(BuildContext context, String providerId, int moreCount) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          key: Key('model_picker_load_more_$providerId'),
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.add(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_more,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Load more ($moreCount more)',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.loadMoreModels(moreCount),
+      icon: Icons.expand_more,
+      interactionKey: Key('model_picker_load_more_$providerId'),
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.add(providerId);
+        });
+      },
     );
   }
 
   Widget _buildShowLessButton(BuildContext context, String providerId) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.remove(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_less,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Show Less',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.showLess,
+      icon: Icons.expand_less,
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.remove(providerId);
+        });
+      },
     );
   }
 
@@ -604,7 +560,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           ),
           const SizedBox(width: 6),
           Text(
-            'Recently Used',
+            AppLocalizations.of(context)!.recentlyUsed,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w600,
@@ -622,8 +578,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     final isSelected =
         widget.activeProviderId?.trim().toLowerCase() == recent.instanceId.trim().toLowerCase() &&
         widget.activeModelId?.trim().toLowerCase() == recent.modelId.trim().toLowerCase();
-    final isFocused =
-        _flatVisibleModels.isNotEmpty &&
+    final isFocused = _flatVisibleModels.isNotEmpty &&
         _focusedIndex >= 0 &&
         _focusedIndex < _flatVisibleModels.length &&
         _flatVisibleModels[_focusedIndex].providerId == recent.instanceId &&
@@ -716,8 +671,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       return model.toLowerCase() == activeModel;
     }();
 
-    final isFocused =
-        _flatVisibleModels.isNotEmpty &&
+    final isFocused = _flatVisibleModels.isNotEmpty &&
         _focusedIndex >= 0 &&
         _focusedIndex < _flatVisibleModels.length &&
         _flatVisibleModels[_focusedIndex].providerId == group.providerId &&
@@ -766,6 +720,4 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
 int modelPickerVisibleSectionCount({
   required int groupCount,
   required int recentCount,
-}) {
-  return groupCount + (recentCount > 0 ? recentCount + 1 : 0);
-}
+}) => groupCount + (recentCount > 0 ? recentCount + 1 : 0);

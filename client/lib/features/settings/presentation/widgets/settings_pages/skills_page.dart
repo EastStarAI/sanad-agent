@@ -3,6 +3,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/device_skills_client.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
 
@@ -49,8 +50,9 @@ class SkillList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     if (skills.isEmpty) {
-      return const SettingsCard(child: Text('No skills found.'));
+      return SettingsCard(child: Text(l10n.skillsNoneFound));
     }
     return Column(
       children: [
@@ -63,7 +65,10 @@ class SkillList extends StatelessWidget {
               ),
               title: Text(skill.name),
               subtitle: Text(
-                skill.description ?? (skill.shadowedBy == null ? 'No description' : 'Shadowed by ${skill.shadowedBy}'),
+                skill.description ??
+                    (skill.shadowedBy == null
+                        ? l10n.skillsNoDescription
+                        : l10n.skillsShadowedBy(skill.shadowedBy!)),
               ),
               trailing: Chip(
                 label: Text(_originLabel(skill.origin, workspaceScoped)),

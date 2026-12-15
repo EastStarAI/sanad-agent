@@ -392,7 +392,7 @@ class RunnerStreamCoordinator {
       ctx: host.checkpointCtx,
       resumeHistoryLength: host.history.length,
     );
-    final tools = host.registry.allTools.map((t) => t.schema).toList();
+    final tools = host.registry.payloadTools.map((t) => t.schema).toList();
 
     host.steerCoordinator.drainPreApiSteer(host.steerCallbacks);
 

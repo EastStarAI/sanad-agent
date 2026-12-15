@@ -1035,6 +1035,13 @@ jobs:
           ! grep -R -E '[f]irebase|[g]oogle-services|[G]oogleService-Info' .github/workflows
           ! git ls-files | grep -E '\.(p12|p8|jks|keystore|mobileprovision|provisionprofile)$'
           ! git ls-files | grep -E '(^|/)dsa_priv\.pem$|(^|/)appcast(-rc)?\.xml$'
+          # A `schedule:` trigger fires in every fork, where the
+          # repository-bound release checks cannot succeed. Every job of a
+          # scheduled workflow must carry the canonical-repository guard, and
+          # the fixture proves the lint rejects a guard that is only a comment
+          # or that sits on a job the timer never starts.
+          scripts/ci/check_workflow_fork_guards.rb
+          scripts/ci/test_workflow_fork_guards.sh
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
           grep -F 'environment: release-publication' .github/workflows/release.yml

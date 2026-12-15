@@ -113,8 +113,8 @@ Published from a complete temporary file (`result.json.tmp`) through serialized 
   "status": "completed",
   "exit_code": 0,
   "error": null,
-  "provider": "OpenCode Go",
-  "model": "deepseek-v4-flash",
+  "provider": "<provider>",
+  "model": "<model>",
   "started_at": "2026-09-22T04:00:00.000Z",
   "ended_at": "2026-09-22T04:02:15.120Z",
   "duration_ms": 135120,
@@ -123,8 +123,8 @@ Published from a complete temporary file (`result.json.tmp`) through serialized 
     "session_id": "8fa27f42-498c-4573-8d07-285698b671a9",
     "status": "completed",
     "exit_code": 0,
-    "model": "deepseek-v4-flash",
-    "provider": "OpenCode Go"
+    "model": "<model>",
+    "provider": "<provider>"
   }
 }
 ```

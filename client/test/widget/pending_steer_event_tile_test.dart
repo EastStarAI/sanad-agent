@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   CanonicalEvent event(String state) => CanonicalEvent(
@@ -16,6 +17,8 @@ void main() {
     String? cancelled;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event('pending'),
@@ -34,6 +37,8 @@ void main() {
   testWidgets('delivered bubble keeps content without pending controls', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(body: EventTile(event: event('delivered'))),
       ),
     );

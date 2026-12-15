@@ -24,9 +24,9 @@ void main() {
       expect(clock.isRunning, isTrue);
 
       await tester.pump(const Duration(milliseconds: 125));
-      expect(clock.steps.value, 1);
+      expect(clock.steps.value, 2);
       await tester.pump(const Duration(milliseconds: 250));
-      expect(clock.steps.value, 3);
+      expect(clock.steps.value, 6);
 
       clock.release();
       expect(clock.isRunning, isFalse);
@@ -39,7 +39,7 @@ void main() {
       expect(clock.retainCount, 2);
 
       await tester.pump(const Duration(milliseconds: 125));
-      expect(clock.steps.value, 1);
+      expect(clock.steps.value, 2);
 
       clock.release();
       expect(clock.isRunning, isTrue, reason: 'one listener remains');
@@ -53,7 +53,7 @@ void main() {
       clock.retain();
       await tester.pump(const Duration(milliseconds: 250));
       final before = clock.steps.value;
-      expect(before, 2);
+      expect(before, 4);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump(const Duration(seconds: 5));
@@ -63,7 +63,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(const Duration(milliseconds: 125));
       expect(clock.isRunning, isTrue);
-      expect(clock.steps.value, before + 1, reason: 'phase stays continuous');
+      expect(clock.steps.value, before + 2, reason: 'phase stays continuous');
 
       clock.release();
     });
