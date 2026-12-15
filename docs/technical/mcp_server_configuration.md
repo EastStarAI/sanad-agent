@@ -247,11 +247,28 @@ provider **before** signing in, and states that the browser must run on the same
 daemon. A port this machine cannot open is reported as `connector_redirect_mismatch`, whose message
 names the exact expected address; the flow writes nothing.
 
-**Scopes.** The catalog declares the non-secret scopes an entry asks for, and the daemon requests them
-with the authorization. The display source is what the provider reports granting (the token response
-`scope`), stored as `oauth.grantedScopes` and projected as `granted_scopes` on the catalog row. When a
-provider reports nothing, the surface falls back to the declared `scopes` and labels them as requested
-rather than granted; with neither, it shows no scope block at all.
+**Scopes.** The non-secret `scope` parameter of an authorization request is selected in one fixed
+order:
+
+1. A catalog entry that pins `scopes` asks for exactly those values; the declaration always wins.
+2. An entry that pins none derives the request from the RFC 9728 protected-resource document's
+   `scopes_supported` list, which describes the resource's own permissions. The list is bounded: at
+   most 64 tokens, each a safe token of at most 64 characters, and the space-joined request at most
+   2048 characters; duplicates are dropped and whitespace is trimmed. A malformed, mixed-type,
+   control-character, or oversized list is rejected as a whole and the request behaves as if no
+   scopes were advertised, never with a partial or fabricated scope string.
+3. When no scopes are advertised, the request sends no `scope` parameter, preserving the previous
+   provider-neutral behavior. The RFC 8414 authorization-server `scopes_supported` list is
+   server-wide and is not requested as if it were the resource's permission set.
+
+The daemon projects the selected list as `requested_scopes` on the flow snapshot. The display source
+is what the provider reports granting (the token response `scope`), stored as `oauth.grantedScopes`
+and projected as `granted_scopes` on the catalog row. When a provider reports nothing, the surface
+falls back to the declared `scopes` and labels them as requested rather than granted; with neither,
+it shows no scope block at all. Atlassian is the motivating example: its protected-resource document
+advertises classic resource scopes (`read:jira-work`, `write:jira-work`, `read:me`, and others)
+while an omitted `scope` lets the provider grant its `*:agent-interface` default set, which the
+hosted Jira MCP tools reject with `401 Unauthorized; scope does not match`.
 
 **Bounded failures.** An authorization ends in one of a closed set of codes, and the Client maps each
 to localized copy instead of rendering daemon text: `registration_unavailable`, `redirect_mismatch`,

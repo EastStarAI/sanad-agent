@@ -9,6 +9,8 @@ import 'package:uuid/uuid.dart';
 
 import 'mcp_oauth_client_auth.dart';
 import 'mcp_oauth_failure.dart';
+import 'mcp_oauth_metadata.dart';
+import 'mcp_oauth_scope.dart';
 import 'mcp_server_config.dart';
 
 export 'mcp_oauth_client_auth.dart';
@@ -122,7 +124,9 @@ class McpOAuthService {
     }
     // A client identity is validated before any network call, and a rejected
     // value is never repeated: a user can paste a secret into this field.
-    final suppliedClientId = McpOAuthClientResolution.validateClientId(clientId);
+    final suppliedClientId = McpOAuthClientResolution.validateClientId(
+      clientId,
+    );
     final suppliedClientSecret = McpOAuthClientResolution.validateClientSecret(
       clientSecret,
     );
@@ -134,12 +138,16 @@ class McpOAuthService {
         'the daemon runs on.',
       );
     }
-    final requestedScopes = _scopes(scopes);
+    final declaredScopes = McpOAuthScopes.normalize(scopes);
 
     final server = await _bind(target);
     final redirectUri = target.uriFor(server.port);
     try {
       final metadata = await _discoverOrFail(config, resource);
+      final requestedScopes = McpOAuthScopes.resolve(
+        pinned: declaredScopes,
+        advertised: metadata.resourceScopes,
+      );
       final sendResource =
           metadata.resourceIndicatorsSupported || resourceIndicator;
       final path = McpOAuthClientResolution.resolvePath(
@@ -329,7 +337,7 @@ class McpOAuthService {
       tokenUrl: tokenEndpoint.toString(),
       authMethod: authMethod,
       resourceIndicatorsSupported: config.oauthResourceIndicatorsSupported,
-      scopes: _scopes(
+      scopes: McpOAuthScopes.normalize(
         json['scope']?.toString().split(' ') ?? const <String>[],
       ),
     );
@@ -450,7 +458,7 @@ class McpOAuthService {
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
       resourceIndicatorsSupported: flow.resourceIndicatorsSupported,
-      scopes: _scopes(
+      scopes: McpOAuthScopes.normalize(
         json['scope']?.toString().split(' ') ?? const <String>[],
       ),
     );
@@ -479,7 +487,7 @@ class McpOAuthService {
   }
 
   /// Discovery, mapped to one typed failure without echoing provider content.
-  Future<_OAuthMetadata> _discoverOrFail(
+  Future<McpOAuthMetadata> _discoverOrFail(
     McpServerConfig config,
     Uri resource,
   ) async {
@@ -497,7 +505,7 @@ class McpOAuthService {
 
   /// Dynamic registration, mapped to one typed failure.
   Future<McpOAuthRegistration> _registerOrFail(
-    _OAuthMetadata metadata,
+    McpOAuthMetadata metadata,
     Uri redirectUri, {
     String? clientName,
     McpOAuthTokenEndpointAuthMethod? authMethodOverride,
@@ -529,17 +537,14 @@ class McpOAuthService {
     return text.length <= 160 ? text : '${text.substring(0, 160)}...';
   }
 
-  static List<String> _scopes(Iterable<Object?> values) => List.unmodifiable(
-    values
-        .map((value) => value.toString().trim())
-        .where((value) => value.isNotEmpty),
-  );
-
-  Future<_OAuthMetadata> _discover(McpServerConfig config, Uri resource) async {
+  Future<McpOAuthMetadata> _discover(
+    McpServerConfig config,
+    Uri resource,
+  ) async {
     final explicitAuthorization = Uri.tryParse(config.oauthAuthUrl ?? '');
     final explicitToken = Uri.tryParse(config.oauthTokenUrl ?? '');
     if (_isHttpUri(explicitAuthorization) && _isHttpUri(explicitToken)) {
-      return _OAuthMetadata(
+      return McpOAuthMetadata(
         authorizationEndpoint: explicitAuthorization!,
         tokenEndpoint: explicitToken!,
       );
@@ -575,7 +580,7 @@ class McpOAuthService {
     final registration = Uri.tryParse(
       metadata['registration_endpoint']?.toString() ?? '',
     );
-    return _OAuthMetadata(
+    return McpOAuthMetadata(
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
       registrationEndpoint: _isHttpUri(registration) ? registration : null,
@@ -590,6 +595,10 @@ class McpOAuthService {
       resourceIndicatorsSupported:
           _isHttpUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
           metadata['resource_indicators_supported'] == true,
+      // Only the protected resource's own scopes_supported describes the
+      // permissions this endpoint needs; the authorization server's list is
+      // server-wide and is intentionally not requested.
+      resourceScopes: McpOAuthScopes.advertised(protected?['scopes_supported']),
     );
   }
 
@@ -771,7 +780,7 @@ class McpOAuthService {
   }
 
   Future<McpOAuthRegistration> _register(
-    _OAuthMetadata metadata,
+    McpOAuthMetadata metadata,
     Uri redirectUri, {
     String? clientName,
     McpOAuthTokenEndpointAuthMethod? authMethodOverride,
@@ -860,7 +869,8 @@ class McpOAuthService {
     // verifier, or client secret is ever part of a snapshot.
     'redirect_uri': flow.redirectUri.toString(),
     'client_path': flow.clientPath.wireName,
-    if (flow.requestedScopes.isNotEmpty) 'requested_scopes': flow.requestedScopes,
+    if (flow.requestedScopes.isNotEmpty)
+      'requested_scopes': flow.requestedScopes,
     if (flow.grant?.scopes case final granted? when granted.isNotEmpty)
       'granted_scopes': granted,
     'expires_at': flow.expiresAt.toUtc().toIso8601String(),
@@ -923,28 +933,6 @@ class McpOAuthService {
       value != null &&
       value.hasAuthority &&
       (value.scheme == 'http' || value.scheme == 'https');
-}
-
-class _OAuthMetadata {
-  const _OAuthMetadata({
-    required this.authorizationEndpoint,
-    required this.tokenEndpoint,
-    this.registrationEndpoint,
-    this.tokenEndpointAuthMethodsSupported =
-        McpOAuthClientAuth.rfc8414DefaultMethods,
-    this.resourceIndicatorsSupported = false,
-  });
-
-  final Uri authorizationEndpoint;
-  final Uri tokenEndpoint;
-  final Uri? registrationEndpoint;
-
-  /// The token endpoint authentication methods the server advertises, with
-  /// the RFC 8414 default applied when the metadata omits the field.
-  final List<String> tokenEndpointAuthMethodsSupported;
-
-  /// Whether the discovered metadata declares the RFC 8707 resource model.
-  final bool resourceIndicatorsSupported;
 }
 
 class _McpOAuthFlow {
