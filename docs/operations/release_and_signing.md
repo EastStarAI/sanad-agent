@@ -516,6 +516,22 @@ declaration. Enable the capability on `UC2824B99G.com.eaststarai.sanad`,
 regenerate the `Sanad App Store` profile, and update
 `IOS_APP_STORE_PROFILE_BASE64` before the next upload.
 
+The iOS and macOS Client build jobs and `Internal TestFlight` run on the
+GitHub-hosted `xcode-27` image. `.github/actions/select-xcode` reads
+`client/release/ios/sdk-requirement.txt` (minimum Xcode 27 and iOS 27 SDK),
+selects the newest installed Xcode that satisfies it, exports `DEVELOPER_DIR`,
+and fails closed when the image carries no qualifying Xcode, so an image update
+cannot silently downgrade the SDK. `client/release/ios/ios_sdk_assertion.sh`
+proves the exported app's `DTXcode` is at least `2700` and its `DTSDKName` is an
+`iphoneos` SDK with major version at least `27` (a numeric minimum, so
+`iphoneos27.0` and later SDKs such as `iphoneos28.0` pass) in both
+`build_signed_ipa.sh` (before artifact upload) and `upload_ipa.sh` (before
+`xcrun altool`), catching an App Store Connect `ITMS-90725` rejection before
+upload. `MinimumOSVersion` remains `15.0`. The offline guards
+`client/release/ios/test_ios_sdk_guard.sh` and
+`client/release/ios/test_select_xcode_guard.sh` run in the `release-security`
+CI lane.
+
 ## Apple publisher
 
 Apple signing and Internal TestFlight distribution use the NanoSoft LY LLC
