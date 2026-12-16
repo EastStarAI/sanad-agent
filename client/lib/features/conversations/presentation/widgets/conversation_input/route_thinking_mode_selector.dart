@@ -14,7 +14,6 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
-import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -47,22 +46,6 @@ class RouteThinkingModeSelector extends StatefulWidget {
 
 class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   Object? _applyToken;
-  StreamSubscription<ModelCacheUpdateEvent>? _modelUpdatesSub;
-
-  @override
-  void initState() {
-    super.initState();
-    _subscribeToModelUpdates();
-  }
-
-  void _subscribeToModelUpdates() {
-    if (_modelUpdatesSub != null) return;
-    try {
-      if (getIt.isRegistered<ProviderSetupClient>()) {
-        _modelUpdatesSub = getIt<ProviderSetupClient>().modelUpdates.listen(_handleModelUpdate);
-      }
-    } catch (_) {}
-  }
 
   ProviderUsageCubit? _usageCubit() {
     try {
@@ -79,64 +62,15 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     return cubit?.localDeviceId ?? '';
   }
 
-  ModelCacheSnapshotDto? _ownerSnapshot() {
-    final owner = _usageCubit();
-    if (owner == null) return null;
-    return owner.state.modelSnapshotFor(_logicalDeviceKey(owner));
-  }
-
   bool _ownerAuthoritative() {
     final owner = _usageCubit();
     if (owner == null) return false;
     return owner.state.isModelSnapshotAuthoritative(_logicalDeviceKey(owner));
   }
 
-  void _handleModelUpdate(ModelCacheUpdateEvent event) {
-    if (!mounted) return;
-    if (!widget.capabilities.usesModelThinkingControls) return;
-
-    final session = _currentSession();
-    final activeProvider = RouteThinkingControl.activeProviderId(
-      session: session,
-      inputSlice: widget.inputSlice,
-    );
-    if (activeProvider == null ||
-        activeProvider.isEmpty ||
-        event.providerInstanceId.isEmpty ||
-        event.providerInstanceId != activeProvider) {
-      return;
-    }
-
-    final activeAgent = widget.activeAgent;
-    if (activeAgent != null) {
-      final devId = event.deviceId;
-      if (devId == null || devId.isEmpty || !activeAgent.ownsProviderDeviceId(devId)) {
-        return;
-      }
-    } else if (event.deviceId != null) {
-      return;
-    }
-
-    if (event.isFailed) {
-      // Failed refresh retains prior validated authority where appropriate.
-      return;
-    }
-
-    if (event.isUpdated) {
-      unawaited(_ensureSnapshot(force: true));
-    }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_modelUpdatesSub?.cancel());
-    super.dispose();
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _subscribeToModelUpdates();
     _syncRoute();
   }
 
@@ -160,11 +94,9 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       session: session,
       inputSlice: widget.inputSlice,
     );
-    final deviceChanged =
-        oldWidget.activeAgent?.canonicalDeviceKey != widget.activeAgent?.canonicalDeviceKey;
+    final deviceChanged = oldWidget.activeAgent?.canonicalDeviceKey != widget.activeAgent?.canonicalDeviceKey;
     final usesModelChanged =
-        oldWidget.capabilities.usesModelThinkingControls !=
-        widget.capabilities.usesModelThinkingControls;
+        oldWidget.capabilities.usesModelThinkingControls != widget.capabilities.usesModelThinkingControls;
     if (deviceChanged || usesModelChanged || oldProvider != newProvider || oldModel != newModel) {
       _syncRoute(session: session);
     }
@@ -221,7 +153,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   /// unchanged fresh target is a no-op instead of a new Agent request.
   Future<void> _ensureSnapshot({Session? session, bool force = false}) async {
     final owner = _usageCubit();
-    if (owner == null) return;
+    if (owner == null || owner.isClosed) return;
     final activeSession = session ?? _currentSession();
     final providerId = RouteThinkingControl.activeProviderId(
       session: activeSession,
@@ -241,7 +173,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       modelId: modelId,
       force: force,
     );
-    if (!mounted || _applyToken != token || snapshot == null) return;
+    if (!mounted || owner.isClosed || _applyToken != token || snapshot == null) return;
     final entry = owner.state.modelSnapshots[key];
     final current = entry?.snapshot;
     if (current == null || entry!.hasError) return;
@@ -259,7 +191,12 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   /// Its published state is passed with it: that state is fresher than the slice
   /// this widget was last built with.
   Future<void> _admitForComposerOwnershipChange(ConversationInputState composerState) {
-    return _applyEffectiveSelection(_ownerSnapshot(), composerState: composerState);
+    final owner = _usageCubit();
+    if (owner == null || owner.isClosed) return Future.value();
+    return _applyEffectiveSelection(
+      owner.state.modelSnapshotFor(_logicalDeviceKey(owner)),
+      composerState: composerState,
+    );
   }
 
   /// Admits the exact selection this route must carry for the conversation the
@@ -290,8 +227,9 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     ModelCacheSnapshotDto? snapshot, {
     ConversationInputState? composerState,
   }) async {
+    if (!mounted) return;
     final cubit = _inputCubit();
-    if (cubit == null) {
+    if (cubit == null || cubit.isClosed) {
       return;
     }
     final session = _currentSession();
@@ -331,6 +269,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     if (targetSelectionId == carried || (!isDraft && targetSelectionId == currentSelection)) {
       return;
     }
+    if (cubit.isClosed) return;
     // Resolving a route's effective selection is never a user choice, for an
     // existing conversation or a New Conversation draft alike: show the
     // effective value and carry it on the next send, but never write it to the
@@ -347,7 +286,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     required Session? session,
     required ThinkingControlDescriptorDto? descriptor,
   }) {
-    if (!widget.capabilities.usesModelThinkingControls || !_ownerAuthoritative()) {
+    if (!mounted || cubit.isClosed || !widget.capabilities.usesModelThinkingControls || !_ownerAuthoritative()) {
       return;
     }
     final state = RouteThinkingControl.selectorState(
@@ -488,27 +427,33 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   Widget build(BuildContext context) {
     final owner = widget.capabilities.usesModelThinkingControls ? _usageCubit() : null;
     if (owner == null) {
-      return _buildSelector(context, null);
+      return _buildSelector(context, const ProviderModelSnapshotState());
     }
-    return BlocConsumer<ProviderUsageCubit, ProviderUsageState>(
+    final key = _logicalDeviceKey(owner);
+    return BlocListener<ProviderUsageCubit, ProviderUsageState>(
       bloc: owner,
-      listenWhen: (previous, current) {
-        final key = _logicalDeviceKey(owner);
-        return (previous.modelSnapshots[key]?.snapshotRevision ?? 0) !=
-            (current.modelSnapshots[key]?.snapshotRevision ?? 0);
-      },
+      listenWhen: (previous, current) =>
+          previous.modelSnapshots[key]?.snapshotRevision != current.modelSnapshots[key]?.snapshotRevision,
       listener: (context, state) {
-        if (!widget.capabilities.usesModelThinkingControls) return;
-        final snapshot = state.modelSnapshotFor(_logicalDeviceKey(owner));
+        if (!mounted || !widget.capabilities.usesModelThinkingControls) return;
+        if (state.hasModelSnapshotError(key)) return;
+        final snapshot = state.modelSnapshotFor(key);
         if (snapshot != null) {
           unawaited(_applyEffectiveSelection(snapshot));
         }
       },
-      builder: (context, usageState) => _buildSelector(context, usageState),
+      child: BlocSelector<ProviderUsageCubit, ProviderUsageState, ProviderModelSnapshotState?>(
+        bloc: owner,
+        selector: (state) => state.modelSnapshots[key],
+        builder: (context, entry) => _buildSelector(
+          context,
+          entry ?? const ProviderModelSnapshotState(),
+        ),
+      ),
     );
   }
 
-  Widget _buildSelector(BuildContext context, ProviderUsageState? usageState) {
+  Widget _buildSelector(BuildContext context, ProviderModelSnapshotState entry) {
     final l10n = AppLocalizations.of(context)!;
     final usesModelControls = widget.capabilities.usesModelThinkingControls;
     Session? session;
@@ -521,25 +466,19 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
         session = null;
       }
     }
-    final owner = usesModelControls ? _usageCubit() : null;
-    final key = _logicalDeviceKey(owner);
-    final snapshot = usageState?.modelSnapshotFor(key) ?? owner?.state.modelSnapshotFor(key);
-    final isLoading =
-        usageState?.isModelSnapshotLoading(key) ?? owner?.state.isModelSnapshotLoading(key) ?? false;
-    final hasFetchError =
-        usageState?.hasModelSnapshotError(key) ?? owner?.state.hasModelSnapshotError(key) ?? false;
-    final isAuthoritative =
-        usageState?.isModelSnapshotAuthoritative(key) ??
-        owner?.state.isModelSnapshotAuthoritative(key) ??
-        false;
+    final snapshot = entry.snapshot;
     final descriptor = usesModelControls
-        ? _descriptorForSession(session, snapshot, isAuthoritative: isAuthoritative)
+        ? _descriptorForSession(
+            session,
+            snapshot,
+            isAuthoritative: entry.isAuthoritative,
+          )
         : null;
     final selectorState = RouteThinkingControl.selectorState(
       capabilities: widget.capabilities,
       descriptor: descriptor,
-      isLoading: isLoading,
-      hasFetchError: hasFetchError,
+      isLoading: entry.isLoading,
+      hasFetchError: entry.hasError,
     );
 
     Widget content;

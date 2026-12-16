@@ -370,12 +370,30 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
   final Map<String, _ModelSnapshotFlight> _snapshotsInFlight = {};
   final StreamController<ModelSnapshotPublication> _snapshotPublications =
       StreamController<ModelSnapshotPublication>.broadcast();
+  int _snapshotStartSequence = 0;
 
   @override
   Stream<ModelSnapshotPublication> get modelSnapshots => _snapshotPublications.stream;
 
   @override
+  int get modelSnapshotStartSequence => _snapshotStartSequence;
+
+  String _modelSnapshotFlightKey(ResolvedAgentEndpoint endpoint, int generation) =>
+      '${endpoint.scope.name}\u0000${endpoint.protocolDeviceId}\u0000$generation';
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async {
+    final target = _targetDevice(agent);
+    final endpoint = await _connectionCoordinator.ensureConnectedEndpointForAgent(target);
+    return _modelSnapshotFlightKey(
+      endpoint,
+      _connectionCoordinator.transportGenerationFor(endpoint),
+    );
+  }
+
+  @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    final startSequence = ++_snapshotStartSequence;
     final currentDeviceId = _connectionCoordinator.currentDeviceId;
     final publicationDeviceId = agent?.canonicalDeviceKey ?? currentDeviceId;
     final isCurrentDevice =
@@ -383,45 +401,50 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     final target = _targetDevice(agent);
     final endpoint = await _connectionCoordinator.ensureConnectedEndpointForAgent(target);
     final transportGeneration = _connectionCoordinator.transportGenerationFor(endpoint);
-    final flightKey =
-        '${endpoint.scope.name}\u0000${endpoint.protocolDeviceId}\u0000'
-        '$transportGeneration';
+    final flightKey = _modelSnapshotFlightKey(endpoint, transportGeneration);
     final existing = _snapshotsInFlight[flightKey];
     if (existing != null) {
       existing.addTarget(publicationDeviceId, target, isCurrentDevice);
       return _awaitFlightForTarget(existing, target);
     }
 
-    final flight = _ModelSnapshotFlight(endpoint, transportGeneration);
+    final flight = _ModelSnapshotFlight(
+      endpoint,
+      transportGeneration,
+      startSequence,
+    );
     flight.addTarget(publicationDeviceId, target, isCurrentDevice);
-    final future = _request(
-      command: 'model.snapshot',
-      payload: const {},
-      expectedEvent: 'model.snapshot_result',
-      agent: agent,
-      endpoint: endpoint,
-    ).then((payload) {
-      final snapshot = ModelCacheSnapshotDto.fromJson(payload);
-      if (!_snapshotPublications.isClosed) {
-        final currentIds = <String>{};
-        final currentDeviceIds = <String>{};
-        for (final target in flight.targets) {
-          if (!_isCurrentBinding(flight, target.device)) continue;
-          currentIds.add(target.deviceId);
-          if (target.isCurrentDevice) currentDeviceIds.add(target.deviceId);
-        }
-        for (final deviceId in currentIds) {
-          _snapshotPublications.add(
-            ModelSnapshotPublication(
-              deviceId: deviceId.isEmpty ? null : deviceId,
-              snapshot: snapshot,
-              isCurrentDevice: currentDeviceIds.contains(deviceId),
-            ),
-          );
-        }
-      }
-      return snapshot;
-    });
+    final future =
+        _request(
+          command: 'model.snapshot',
+          payload: const {},
+          expectedEvent: 'model.snapshot_result',
+          agent: agent,
+          endpoint: endpoint,
+        ).then((payload) {
+          final snapshot = ModelCacheSnapshotDto.fromJson(payload);
+          if (!_snapshotPublications.isClosed) {
+            final currentIds = <String>{};
+            final currentDeviceIds = <String>{};
+            for (final target in flight.targets) {
+              if (!_isCurrentBinding(flight, target.device)) continue;
+              currentIds.add(target.deviceId);
+              if (target.isCurrentDevice) currentDeviceIds.add(target.deviceId);
+            }
+            for (final deviceId in currentIds) {
+              _snapshotPublications.add(
+                ModelSnapshotPublication(
+                  deviceId: deviceId.isEmpty ? null : deviceId,
+                  snapshot: snapshot,
+                  isCurrentDevice: currentDeviceIds.contains(deviceId),
+                  transportKey: flightKey,
+                  startSequence: flight.startSequence,
+                ),
+              );
+            }
+          }
+          return snapshot;
+        });
     flight.future = future;
     _snapshotsInFlight[flightKey] = flight;
     unawaited(
@@ -714,10 +737,11 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 }
 
 class _ModelSnapshotFlight {
-  _ModelSnapshotFlight(this.endpoint, this.transportGeneration);
+  _ModelSnapshotFlight(this.endpoint, this.transportGeneration, this.startSequence);
 
   final ResolvedAgentEndpoint endpoint;
   final int transportGeneration;
+  final int startSequence;
   late Future<ModelCacheSnapshotDto> future;
   final List<_ModelSnapshotTarget> targets = [];
 

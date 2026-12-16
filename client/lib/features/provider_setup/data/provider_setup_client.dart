@@ -130,6 +130,16 @@ abstract class ProviderSetupClient {
 
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent});
 
+  /// Opaque resolved transport binding identity for `model.snapshot` requests
+  /// on [agent] (scope + protocol device id + transport generation in the
+  /// production transport). Fakes may leave the default when they do not model
+  /// transport rebinding.
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => '';
+
+  /// Monotonic sequence allocated when a `model.snapshot` API call starts, used
+  /// with [ModelSnapshotPublication.startSequence] for invalidation provenance.
+  int get modelSnapshotStartSequence => 0;
+
   Future<void> modelRefresh({
     required String providerInstanceId,
     bool manual = false,
@@ -200,9 +210,19 @@ class ModelSnapshotPublication {
     required this.deviceId,
     required this.snapshot,
     this.isCurrentDevice = false,
+    this.transportKey,
+    this.startSequence,
   });
 
   final String? deviceId;
   final ModelCacheSnapshotDto snapshot;
   final bool isCurrentDevice;
+
+  /// Resolved transport binding key that produced this publication, when
+  /// known. Owners reject publications from a retired binding/generation.
+  final String? transportKey;
+
+  /// Transport flight start sequence, used to reject publications from a
+  /// request started before an authoritative invalidation/capability update.
+  final int? startSequence;
 }

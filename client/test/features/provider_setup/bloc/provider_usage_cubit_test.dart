@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -48,12 +49,28 @@ class _FakeUsageClient implements ProviderSetupClient {
   Future<void> Function()? usageResetLatency;
   Future<void> Function()? modelSnapshotLatency;
   final List<(String, String, String?)> resetCalls = [];
+
   /// Credit id carried by each reset call, in call order.
   final List<String?> requestedCreditIds = [];
   ProviderUsageResetResultDto? resetResult;
 
   /// `model.snapshot` call count and scripted instance list (97h catalog).
   int modelSnapshotCalls = 0;
+  int _snapshotStartSequence = 0;
+  @override
+  int get modelSnapshotStartSequence => _snapshotStartSequence;
+  String bindingKey = 'binding-1';
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+  final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
+  final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
+  @override
+  Stream<ModelCacheUpdateEvent> get modelUpdates => modelUpdatesController.stream;
+  @override
+  Stream<ModelSnapshotPublication> get modelSnapshots => modelSnapshotsController.stream;
+  Future<void> Function()? listInstancesLatency;
+  List<ProviderInstanceDto> scriptedListInstances = const [];
+  bool captureSnapshotAtStart = false;
   bool failModelSnapshot = false;
   List<ModelCacheInstanceDto> scriptedInstances = const [
     ModelCacheInstanceDto(
@@ -130,18 +147,23 @@ class _FakeUsageClient implements ProviderSetupClient {
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     modelSnapshotCalls += 1;
+    _snapshotStartSequence += 1;
+    final startInstances = scriptedInstances;
     await modelSnapshotLatency?.call();
     if (failModelSnapshot) {
       throw StateError('snapshot unavailable');
     }
     return ModelCacheSnapshotDto(
-      instances: scriptedInstances,
+      instances: captureSnapshotAtStart ? startInstances : scriptedInstances,
       recent: const [],
     );
   }
 
   @override
-  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async => const [];
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    await listInstancesLatency?.call();
+    return scriptedListInstances;
+  }
 
   // ── Unused commands for the usage contract ─────────────────────────────
   @override
@@ -150,6 +172,39 @@ class _FakeUsageClient implements ProviderSetupClient {
 
 const _localAgent = null;
 DeviceConfig? get _local => _localAgent;
+
+ModelCacheSnapshotDto _snapshotWithModel(
+  String modelId, {
+  String displayName = 'Provider A',
+}) => ModelCacheSnapshotDto(
+  instances: [
+    ModelCacheInstanceDto(
+      id: 'a',
+      displayName: displayName,
+      status: 'ready',
+      isDefault: true,
+      cacheStatus: 'fetched',
+      models: [
+        ModelCacheModelDto(
+          id: modelId,
+          thinkingControl: ThinkingControlDescriptorDto(
+            status: ThinkingCapabilityStatus.supported,
+            kind: ThinkingControlKind.effort,
+            defaultOptionId: modelId,
+            options: [ThinkingControlOptionDto(id: modelId, label: modelId)],
+          ),
+        ),
+      ],
+    ),
+  ],
+  recent: const [],
+);
+
+Future<void> _flushMicrotasks() async {
+  for (var i = 0; i < 8; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 void main() {
   test(
@@ -564,9 +619,8 @@ void main() {
       );
       addTearDown(cubit.close);
 
-      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) => socket.capturedCommands
-          .where((entry) => entry['command'] == 'model.snapshot')
-          .toList();
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
       void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String displayName) {
         final requestId = (command['payload'] as Map)['request_id'] as String;
         socket.debugEmitEvent({
@@ -1390,6 +1444,7 @@ void main() {
         modelId: 'model-1',
       );
       expect(identical(a, b), isTrue);
+      await _flushMicrotasks();
       expect(client.modelSnapshotCalls, 1);
       expect(cubit.state.isModelSnapshotLoading(_localDeviceId), isTrue);
 
@@ -1503,6 +1558,338 @@ void main() {
       await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
       expect(client.modelSnapshotCalls, 3);
       expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
+    });
+  });
+
+  group('snapshot ordering and owner lifecycle (#544 review)', () {
+    test('late publication from an invalidated request cannot repopulate state', () async {
+      final pending = Completer<void>();
+      final client = _FakeUsageClient()..modelSnapshotLatency = () => pending.future;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final ensure = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 1);
+
+      cubit.clearDevice(_local);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
+
+      client.modelSnapshotsController.add(
+        ModelSnapshotPublication(
+          deviceId: null,
+          snapshot: _snapshotWithModel('old-model'),
+        ),
+      );
+      pending.complete();
+      await ensure;
+      await _flushMicrotasks();
+
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId),
+        isNull,
+        reason: 'late publication/future from retired generation must be rejected',
+      );
+    });
+
+    test('older delivery cannot roll back a newer accepted publication', () async {
+      final pending = Completer<void>();
+      final client = _FakeUsageClient()
+        ..scriptedInstances = _snapshotWithModel('old-model').instances
+        ..modelSnapshotLatency = () => pending.future;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final ensure = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      final newer = _snapshotWithModel('new-model');
+      client.modelSnapshotsController.add(
+        ModelSnapshotPublication(deviceId: null, snapshot: newer),
+      );
+      await _flushMicrotasks();
+      expect(identical(cubit.state.modelSnapshotFor(_localDeviceId), newer), isTrue);
+
+      pending.complete();
+      await ensure;
+      await _flushMicrotasks();
+      expect(
+        identical(cubit.state.modelSnapshotFor(_localDeviceId), newer),
+        isTrue,
+        reason: 'older future success cannot overwrite accepted authority',
+      );
+
+      final failurePending = Completer<void>();
+      final failureClient = _FakeUsageClient()
+        ..failModelSnapshot = true
+        ..modelSnapshotLatency = () => failurePending.future;
+      final failureCubit = ProviderUsageCubit(
+        client: failureClient,
+        localDeviceId: _localDeviceId,
+      );
+      addTearDown(failureCubit.close);
+      final olderFailure = failureCubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      failureClient.modelSnapshotsController.add(
+        ModelSnapshotPublication(deviceId: null, snapshot: newer),
+      );
+      await _flushMicrotasks();
+      failurePending.complete();
+      await olderFailure;
+      await _flushMicrotasks();
+      expect(identical(failureCubit.state.modelSnapshotFor(_localDeviceId), newer), isTrue);
+      expect(failureCubit.state.hasModelSnapshotError(_localDeviceId), isFalse);
+    });
+
+    test('slow empty-snapshot list fallback cannot publish stale names after update', () async {
+      final first = Completer<void>();
+      final listGate = Completer<void>();
+      final client = _FakeUsageClient()
+        ..scriptedInstances = const []
+        ..scriptedListInstances = const [
+          ProviderInstanceDto(
+            id: 'a',
+            templateId: 't',
+            displayName: 'Stale Name',
+            protocol: 'http',
+            authMethod: 'api_key',
+            status: 'ready',
+            isDefault: true,
+            configRevision: 1,
+            credentialRevision: 1,
+          ),
+        ];
+      client.modelSnapshotLatency = () => first.future;
+      client.listInstancesLatency = () => listGate.future;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final namesLoad = cubit.ensureProviderDisplayNames(agent: _local);
+      await _flushMicrotasks();
+      first.complete();
+      await _flushMicrotasks();
+      client.modelUpdatesController.add(
+        const ModelCacheUpdateEvent(
+          providerInstanceId: 'a',
+          status: 'updated',
+          deviceId: null,
+        ),
+      );
+      await _flushMicrotasks();
+      listGate.complete();
+      await namesLoad;
+      await _flushMicrotasks();
+
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        isEmpty,
+        reason: 'stale fallback names must not be derived after capability update',
+      );
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
+    });
+
+    test('a new binding never joins the retired binding flight', () async {
+      final gates = <Completer<void>>[];
+      final client = _FakeUsageClient()
+        ..captureSnapshotAtStart = true
+        ..scriptedInstances = _snapshotWithModel('old-model').instances
+        ..modelSnapshotLatency = () async {
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+        };
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final oldBinding = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 1);
+
+      client.bindingKey = 'binding-2';
+      client.scriptedInstances = _snapshotWithModel('new-model').instances;
+      final newBinding = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      expect(
+        client.modelSnapshotCalls,
+        2,
+        reason: 'new resolved binding must issue its own request',
+      );
+
+      for (final gate in gates) {
+        if (!gate.isCompleted) gate.complete();
+      }
+      final results = await Future.wait([oldBinding, newBinding]);
+      expect(results[1], isNotNull);
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'new-model',
+      );
+    });
+
+    test('same binding same target concurrent mounts still share one request', () async {
+      final gate = Completer<void>();
+      final client = _FakeUsageClient()
+        ..scriptedInstances = _snapshotWithModel('model-1').instances
+        ..modelSnapshotLatency = () => gate.future;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final a = cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'model-1');
+      final b = cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'model-1');
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 1);
+      gate.complete();
+      final results = await Future.wait([a, b]);
+      expect(results, everyElement(isNotNull));
+      expect(client.modelSnapshotCalls, 1);
+    });
+
+    test('owner observes updated events with no selector mounted', () async {
+      final client = _FakeUsageClient()..scriptedInstances = _snapshotWithModel('old-model').instances;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      expect(client.modelSnapshotCalls, 1);
+
+      client.scriptedInstances = _snapshotWithModel('new-model').instances;
+      client.modelUpdatesController.add(
+        const ModelCacheUpdateEvent(
+          providerInstanceId: 'a',
+          status: 'updated',
+          deviceId: null,
+        ),
+      );
+      await _flushMicrotasks();
+
+      expect(client.modelSnapshotCalls, 2);
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'new-model',
+      );
+    });
+
+    test('forced refresh does not join an outstanding stale flight', () async {
+      final gates = <Completer<void>>[];
+      final client = _FakeUsageClient()
+        ..captureSnapshotAtStart = true
+        ..scriptedInstances = _snapshotWithModel('old-model').instances
+        ..modelSnapshotLatency = () async {
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+        };
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final first = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      client.scriptedInstances = _snapshotWithModel('new-model').instances;
+      final forced = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+        force: true,
+      );
+      await _flushMicrotasks();
+      gates[0].complete();
+      await _flushMicrotasks();
+
+      expect(
+        client.modelSnapshotCalls,
+        2,
+        reason: 'forced refresh must queue a follow-up read after the stale flight',
+      );
+      if (gates.length > 1) gates[1].complete();
+      await Future.wait([first, forced]);
+      await _flushMicrotasks();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'new-model',
+      );
+    });
+
+    test('capability update during an in-flight read cannot be satisfied by it', () async {
+      final gates = <Completer<void>>[];
+      final client = _FakeUsageClient()
+        ..captureSnapshotAtStart = true
+        ..scriptedInstances = _snapshotWithModel('old-model').instances
+        ..modelSnapshotLatency = () async {
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+        };
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final pending = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 1);
+
+      client.scriptedInstances = _snapshotWithModel('new-model').instances;
+      client.modelUpdatesController.add(
+        const ModelCacheUpdateEvent(
+          providerInstanceId: 'a',
+          status: 'updated',
+          deviceId: null,
+        ),
+      );
+      await _flushMicrotasks();
+      gates[0].complete();
+      await pending;
+      await _flushMicrotasks();
+
+      expect(client.modelSnapshotCalls, 2);
+      if (gates.length > 1) gates[1].complete();
+      await _flushMicrotasks();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'new-model',
+      );
+    });
+
+    test('closed owner returns early instead of emitting or requesting', () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      await cubit.close();
+
+      final result = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'm',
+      );
+      expect(result, isNull);
+      expect(client.modelSnapshotCalls, 0);
     });
   });
 }
