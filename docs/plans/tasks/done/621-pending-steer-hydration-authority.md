@@ -1,8 +1,8 @@
 ---
 title: "Client pending-steer projection mirrors daemon authority across hydration"
-status: in-progress
+status: done
 current_gate: G4
-remaining: "Contracts/docs and final verification remain"
+remaining: ""
 ---
 
 # Client pending-steer projection mirrors daemon authority across hydration
@@ -78,37 +78,42 @@ Scope:
       Evidence: `pending_steer_projection_test.dart` 4/4 passed; analyzer no issues.
 
 ### G4 — Contracts, docs, and verification
-- [ ] Update the owning documentation
+- [x] Update the owning documentation
       (`docs/technical/client_conversation_cache_schema.md` pending-input
       projection boundary) to record that hydration replaces the session's
-      local pending set.
-- [ ] Verify the changed Client files stay within the file-size ratchet and
-      update the graph if required.
-- [ ] Run the focused test file alone with bounded output and record the result.
+      local pending set, and update the owning `client/AGENTS.md` conversation
+      ownership law.
+- [x] Verify the changed Client files stay within the file-size ratchet
+      (`pending_steer_projection.dart` 391 lines) and graph maintenance is not
+      applicable (no `graphify-out/graph.json` in this worktree).
+- [x] Run the focused test file alone with bounded output and record the result.
+      Evidence: `pending_steer_projection_test.dart` 4/4 passed; related
+      `device_conversation_commands_test.dart` 75/75 and
+      `device_conversation_event_handler_test.dart` 45/45 passed.
 
 ## Acceptance Criteria
 
-- [ ] Given a pending steer in conversation X, a switch to Y, a daemon delivery
+- [x] Given a pending steer in conversation X, a switch to Y, a daemon delivery
       event while away, and a return to X whose history snapshot no longer
       lists the steer, then the timeline has exactly one user row for it (the
       durable one) and no transient copy.
-- [ ] Given a pending steer in X, a switch to Y, a missed delivery event, and a
+- [x] Given a pending steer in X, a switch to Y, a missed delivery event, and a
       return to X whose history snapshot no longer lists the steer, then the
       stale record is absent from `snapshot.pendingSteers` and a later reconcile
       does not resurrect it.
-- [ ] Hydration removes absent records in any state (`pending`, `delivering`,
+- [x] Hydration removes absent records in any state (`pending`, `delivering`,
       `delivered`, `cancelled`, `recovered`) from the map and the view.
-- [ ] Hydration that still lists a pending/delivering steer continues to
+- [x] Hydration that still lists a pending/delivering steer continues to
       project it and multi-client/reconnect behavior is unchanged.
 
 ## Definition of Done
 
-- [ ] Focused test file passes; analyzer passes for touched Client code.
-- [ ] Task checkboxes, current gate, and remaining status are updated on each
+- [x] Focused test file passes; analyzer passes for touched Client code.
+- [x] Task checkboxes, current gate, and remaining status are updated on each
       closed gate and committed with that gate.
-- [ ] Documentation updated in the same session as the code change.
-- [ ] No unrelated files or steer-attachment composer/command files changed.
-- [ ] Draft PR opened after G1 with `Closes #621` and labels `type/bug`,
+- [x] Documentation updated in the same session as the code change.
+- [x] No unrelated files or steer-attachment composer/command files changed.
+- [x] Draft PR opened after G1 with `Closes #621` and labels `type/bug`,
       `comp/client`, `size/*`.
 
 ## Follow-ups

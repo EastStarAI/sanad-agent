@@ -279,6 +279,15 @@ This reconciliation runs after initial history replacement, cache restoration,
 older/newer page merges, navigation, and live delivery without duplicates or
 cross-session movement.
 
+History hydration is authoritative for the session's pending set: every
+hydration replaces the session's local pending-steer records, dropping any
+record absent from the daemon's `pending_steers` payload from both the map and
+the timeline in whatever lifecycle state it was last seen, so a later reconcile
+cannot resurrect a stale row after a conversation switch or missed delivery. A
+local transient row exists only between pressing send and the daemon's first
+pending-steer event; records still listed by the snapshot keep increasing
+lifecycle-revision ordering.
+
 This projection is deliberately separate from `ConversationCacheStore` draft
 ownership. A pending steer is not editable draft text and cannot be copied into
 a draft because of navigation, reconnect, or queue clearance. Only a Stop
