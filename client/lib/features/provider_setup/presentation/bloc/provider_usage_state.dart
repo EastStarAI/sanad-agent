@@ -123,6 +123,16 @@ class ProviderModelSnapshotState extends Equatable {
     this.hasAuthoritativeDisplayNames = false,
   });
 
+  /// True when this entry carries a snapshot, display-name projection
+  /// (including an authoritative empty map), or an in-flight/failed read that
+  /// a provider capability update must retire.
+  bool get hasCatalogState =>
+      snapshot != null ||
+      displayNames.isNotEmpty ||
+      hasAuthoritativeDisplayNames ||
+      isLoading ||
+      hasError;
+
   bool isStale(Duration freshness, {DateTime? now}) {
     final at = fetchedAt;
     return at == null || (now ?? DateTime.now()).difference(at) > freshness;

@@ -755,6 +755,46 @@ void main() {
     expect(entries['device-1']?.snapshot?.instances.single.displayName, 'Fresh Provider');
   });
 
+  test('targetless capability update invalidates an authoritative-empty name projection until next ensure', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {'provider': 'Provider'},
+    );
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {},
+    );
+    expect(entries['device-1']?.hasAuthoritativeDisplayNames, isTrue);
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    client.modelUpdatesController.add(
+      const ModelCacheUpdateEvent(
+        providerInstanceId: 'provider',
+        status: 'updated',
+        deviceId: 'device-1',
+      ),
+    );
+    await pumpEventQueue();
+
+    client.snapshotResult = _nonEmptySnapshot('model');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(
+      client.modelSnapshotCalls,
+      1,
+      reason: 'matching updated retires the authoritative-empty projection and catalog ensure refetches once',
+    );
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+  });
+
   test('targetless capability update invalidates names and snapshot until next ensure', () async {
     final client = _FakeOwnerClient();
     final entries = <String, ProviderModelSnapshotState?>{};
