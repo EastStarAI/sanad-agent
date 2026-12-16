@@ -266,7 +266,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                                   _isExpanded
                                       ? AppLocalizations.of(context)!.seeLess
                                       : AppLocalizations.of(context)!.readMore,
-                                  style: AppTypography.text(context,
+                                  style: AppTypography.text(
+                                    context,
                                     color: Theme.of(context).colorScheme.primary,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -312,7 +313,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                 if (isPending) ...[
                   Text(
                     AppLocalizations.of(context)!.pendingLabel,
-                    style: AppTypography.text(context,
+                    style: AppTypography.text(
+                      context,
                       color: Theme.of(context).colorScheme.primary,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -409,63 +411,65 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
   Widget _buildInlineEditor(BuildContext context) {
     final controller = widget.editController;
     if (controller == null) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.editAttachments.isNotEmpty ||
-            widget.editAttachmentError != null ||
-            widget.onAddEditAttachment != null) ...[
-          _buildEditAttachmentRail(context),
-          const SizedBox(height: 8),
-        ],
-        MultilineSubmissionShortcuts(
-          controller: controller,
-          onSubmit: () {
-            if (widget.isReplayPending || widget.onSubmitEdit == null) return;
-            unawaited(widget.onSubmitEdit!());
-          },
-          child: TextField(
-            cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-            key: const Key('inline_message_editor'),
+    return TextFieldTapRegion(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.editAttachments.isNotEmpty ||
+              widget.editAttachmentError != null ||
+              widget.onAddEditAttachment != null) ...[
+            _buildEditAttachmentRail(context),
+            const SizedBox(height: 8),
+          ],
+          MultilineSubmissionShortcuts(
             controller: controller,
-            enabled: !widget.isReplayPending,
-            autofocus: true,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            minLines: 2,
-            maxLines: 8,
-            decoration: InputDecoration(
-              hintText: AppLocalizations.of(context)!.editMessage,
-              border: const OutlineInputBorder(),
+            onSubmit: () {
+              if (widget.isReplayPending || widget.onSubmitEdit == null) return;
+              unawaited(widget.onSubmitEdit!());
+            },
+            child: TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+              key: const Key('inline_message_editor'),
+              controller: controller,
+              enabled: !widget.isReplayPending,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              minLines: 2,
+              maxLines: 8,
+              decoration: InputDecoration(
+                hintText: AppLocalizations.of(context)!.editMessage,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            FilledButton(
-              key: const Key('send_edited_message_button'),
-              onPressed: widget.isReplayPending || widget.onSubmitEdit == null
-                  ? null
-                  : () => unawaited(widget.onSubmitEdit!()),
-              child: widget.isReplayPending
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: AppProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(AppLocalizations.of(context)!.send),
-            ),
-            const SizedBox(width: 8),
-            TextButton(
-              key: const Key('cancel_message_edit_button'),
-              onPressed: widget.isReplayPending ? null : widget.onCancelEdit,
-              child: Text(AppLocalizations.of(context)!.cancel),
-            ),
-          ],
-        ),
-      ],
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.start,
+            children: [
+              FilledButton(
+                key: const Key('send_edited_message_button'),
+                onPressed: widget.isReplayPending || widget.onSubmitEdit == null
+                    ? null
+                    : () => unawaited(widget.onSubmitEdit!()),
+                child: widget.isReplayPending
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: AppProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(AppLocalizations.of(context)!.send),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const Key('cancel_message_edit_button'),
+                onPressed: widget.isReplayPending ? null : widget.onCancelEdit,
+                child: Text(AppLocalizations.of(context)!.cancel),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

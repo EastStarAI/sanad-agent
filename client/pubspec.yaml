@@ -92,6 +92,7 @@ dependencies:
   record: ^6.2.1
   audio_session: ^0.1.25
   mp_audio_stream: ^0.2.2
+  interactive_keyboard_dismiss: ^0.1.2
   diff_match_patch: ^0.4.1
   desktop_drop: ^0.7.1
   super_clipboard: ^0.9.1

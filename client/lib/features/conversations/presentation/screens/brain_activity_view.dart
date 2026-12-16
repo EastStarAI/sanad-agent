@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_execut
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -1373,7 +1374,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                                 key: _scrollViewportKey,
                                 child: NotificationListener<Notification>(
                                   onNotification: _handleScrollNotification,
-                                  child: KeyedSubtree(
+                                  child: ComposerTapDismissRegion(
                                     key: ValueKey(
                                       'conversation-timeline:${widget.sessionId ?? 'new'}',
                                     ),
@@ -1382,7 +1383,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
                                       controller: _scrollController,
                                       center: _conversationAnchorKey,
                                       anchor: anchor,
-                                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                                       slivers: [
                                         SliverPadding(
                                           padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),

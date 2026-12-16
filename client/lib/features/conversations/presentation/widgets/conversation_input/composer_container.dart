@@ -182,9 +182,10 @@ class ComposerContainer extends StatelessWidget {
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
-                      // Outside drops focus and clears the scope's remembered children (#488);
-                      // TextFieldTapRegion keeps Send, chips, menus, and card blank area inside (#545).
-                      onTapOutside: (_) => _dismissComposerFocus(context),
+                      // Desktop/web keep outside-tap dismissal (#488, #545). On
+                      // mobile, ComposerTapDismissRegion classifies deliberate
+                      // tap-ups so scrolling and holds never dismiss.
+                      onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => _dismissComposerFocus(context),
                       style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                         color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 15,

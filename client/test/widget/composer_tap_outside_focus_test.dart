@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -64,12 +65,15 @@ const _defaultInputState = ConversationInputState(
   selectedWorkspace: _workspace,
 );
 
-/// #545: the built-in composer tap region groups every control; anything
-/// outside the composer dismisses focus, while drag dismissal is owned by
-/// ScrollViewKeyboardDismissBehavior.onDrag.
-/// #488 stays fixed: the outside callback clears the scope's remembered
-/// children so a tapped message recycled out of the viewport never restores
-/// focus to a field the user left.
+/// #545: on mobile, ComposerTapDismissRegion classifies deliberate tap-up
+/// gestures on the timeline and New Conversation header, while composer
+/// controls stay inside the shared TextFieldTapRegion group. Scrolling and
+/// long holds never dismiss on mobile; iOS interactive pull is native and
+/// covered by the physical checklist. Desktop and web keep Flutter's
+/// onTapOutside dismissal unchanged.
+/// #488 stays fixed: dismissal uses default scope disposition so a tapped
+/// message recycled out of the viewport never restores focus to a field the
+/// user left.
 void main() {
   late FakeSanadSocketService socket;
   late FakeDeviceRepository agentRepository;
@@ -187,21 +191,68 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('dragging the conversation dismisses via ScrollViewKeyboardDismissBehavior.onDrag', (tester) async {
+  testWidgets('mobile timeline drags never dismiss composer focus and scroll dismissal is manual', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
     final chatFocusNode = await _pumpConversation(tester);
     final chatField = find.byKey(const Key('chat_input'));
     final scrollView = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')));
-    expect(scrollView.keyboardDismissBehavior, ScrollViewKeyboardDismissBehavior.onDrag);
+    expect(
+      scrollView.keyboardDismissBehavior,
+      isNull,
+      reason: 'mobile scroll dismissal stays manual; only iOS interactive pull or a tap dismisses',
+    );
+    final controller = scrollView.controller!;
 
     await tester.tap(chatField);
     await tester.pump();
     expect(chatFocusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
+    final before = controller.offset;
 
     await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -240));
     await tester.pump();
-    expect(chatFocusNode.hasFocus, isFalse, reason: 'a drag outside the composer must drop focus');
-    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(controller.offset, isNot(moreOrLessEquals(before, epsilon: 1)));
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'dragging the timeline never dismisses on mobile');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, 160));
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('mobile drag that returns near its origin and a long hold never dismiss composer focus', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    final chatFocusNode = await _pumpConversation(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final message = find.text('agent answer 3');
+    final center = tester.getCenter(message);
+    final drag = await tester.startGesture(center);
+    await drag.moveBy(const Offset(0, -40));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 38));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'maximum displacement past kTouchSlop makes it a drag');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    final timelineRect = tester.getRect(find.byKey(const Key('chat_messages_list')));
+    final hold = await tester.startGesture(timelineRect.topLeft + const Offset(24, 12));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 10));
+    await hold.up();
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'a hold past kLongPressTimeout is not a deliberate tap');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
   testWidgets('programmatic timeline scrolls do not dismiss composer focus', (tester) async {
@@ -217,8 +268,45 @@ void main() {
 
     controller.jumpTo(controller.offset - 120);
     await tester.pump();
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'onDrag only dismisses user drags');
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'programmatic scrolls have no pointer tap');
     expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('desktop outside pointer-down still dismisses through onTapOutside', (tester) async {
+    final chatFocusNode = await _pumpConversation(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    final messageCenter = tester.getCenter(find.text('agent answer 3'));
+    final desktopPress = await tester.startGesture(messageCenter);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'desktop onTapOutside still dismisses on pointer-down');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    await desktopPress.up();
+    await tester.pump();
+  });
+
+  testWidgets('mobile pointer-down waits for deliberate tap-up before dismissing', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    final mobileFocusNode = await _pumpConversation(tester);
+    final mobileField = find.byKey(const Key('chat_input'));
+    await tester.tap(mobileField);
+    await tester.pump();
+    expect(mobileFocusNode.hasFocus, isTrue);
+
+    final mobileMessageCenter = tester.getCenter(find.text('agent answer 3'));
+    final mobilePress = await tester.startGesture(mobileMessageCenter);
+    await tester.pump();
+    expect(mobileFocusNode.hasFocus, isTrue, reason: 'mobile classifier waits for deliberate tap-up');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    await mobilePress.up();
+    await tester.pump();
+    expect(mobileFocusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
   testWidgets('Send never dismisses the composer keyboard and still dispatches', (tester) async {
@@ -352,56 +440,59 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('mobile parity: outside tap and drag dismiss, Send stays inside, and recycling never restores focus', (
-    tester,
-  ) async {
-    AppPlatform.overrideIsDesktop = false;
-    AppPlatform.overrideIsMobile = true;
-    final sent = <(String, MessageDeliveryIntent)>[];
-    final chatFocusNode = await _pumpConversation(tester, sent: sent);
-    final chatField = find.byKey(const Key('chat_input'));
+  testWidgets(
+    'mobile parity: outside tap dismisses, drag never dismisses, Send stays inside, and recycling never restores focus',
+    (
+      tester,
+    ) async {
+      AppPlatform.overrideIsDesktop = false;
+      AppPlatform.overrideIsMobile = true;
+      final sent = <(String, MessageDeliveryIntent)>[];
+      final chatFocusNode = await _pumpConversation(tester, sent: sent);
+      final chatField = find.byKey(const Key('chat_input'));
 
-    await tester.tap(chatField);
-    await tester.pump();
-    expect(chatFocusNode.hasFocus, isTrue);
+      await tester.tap(chatField);
+      await tester.pump();
+      expect(chatFocusNode.hasFocus, isTrue);
 
-    // Send leaves the mobile keyboard alone and dispatches.
-    await tester.enterText(chatField, 'mobile draft');
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('send_message_btn')));
-    await tester.pump();
-    expect(sent, hasLength(1));
-    expect(sent.single.$1, 'mobile draft');
-    expect(chatFocusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+      // Send leaves the mobile keyboard alone and dispatches.
+      await tester.enterText(chatField, 'mobile draft');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send_message_btn')));
+      await tester.pump();
+      expect(sent, hasLength(1));
+      expect(sent.single.$1, 'mobile draft');
+      expect(chatFocusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
 
-    // A tap outside drops the mobile keyboard and it stays dropped after the
-    // tapped message is recycled (#488).
-    final message = find.text('agent answer 3');
-    expect(message, findsOneWidget);
-    await tester.tap(message);
-    await tester.pump();
-    expect(chatFocusNode.hasFocus, isFalse);
-    expect(tester.testTextInput.hasAnyClients, isFalse);
+      // A tap outside drops the mobile keyboard and it stays dropped after the
+      // tapped message is recycled (#488).
+      final message = find.text('agent answer 3');
+      expect(message, findsOneWidget);
+      await tester.tap(message);
+      await tester.pump();
+      expect(chatFocusNode.hasFocus, isFalse);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
 
-    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -4000));
-    await tester.pump();
-    await tester.pump();
-    expect(message, findsNothing);
-    expect(chatFocusNode.hasFocus, isFalse);
-    expect(tester.testTextInput.hasAnyClients, isFalse);
+      await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -4000));
+      await tester.pump();
+      await tester.pump();
+      expect(message, findsNothing);
+      expect(chatFocusNode.hasFocus, isFalse);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
 
-    await tester.tap(chatField);
-    await tester.pump();
-    expect(chatFocusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+      await tester.tap(chatField);
+      await tester.pump();
+      expect(chatFocusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
 
-    // Dragging on mobile also dismisses (onDrag applies on every platform).
-    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -160));
-    await tester.pump();
-    expect(chatFocusNode.hasFocus, isFalse);
-    expect(tester.testTextInput.hasAnyClients, isFalse);
-  });
+      // Dragging on mobile never dismisses; only the deliberate tap above did.
+      await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, -160));
+      await tester.pump();
+      expect(chatFocusNode.hasFocus, isTrue, reason: 'dragging the timeline keeps the mobile keyboard');
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+    },
+  );
 
   testWidgets('mouse taps keep composer controls inside and dismiss outside', (tester) async {
     final sent = <(String, MessageDeliveryIntent)>[];
@@ -462,7 +553,9 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('semantics inside tap keeps focus while semantics outside tap dismisses', (tester) async {
+  testWidgets('mobile semantics inside tap keeps focus while semantics outside tap dismisses', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
     final semanticsHandle = tester.ensureSemantics();
     final sent = <(String, MessageDeliveryIntent)>[];
     final chatFocusNode = await _pumpConversation(tester, sent: sent);
@@ -489,21 +582,35 @@ void main() {
       SemanticsActionEvent(type: SemanticsAction.tap, nodeId: messageNode.id, viewId: tester.view.viewId),
     );
     await tester.pump();
-    expect(chatFocusNode.hasFocus, isFalse, reason: 'the non-null onTapOutside keeps VoiceOver/TalkBack dismissal');
+    expect(
+      chatFocusNode.hasFocus,
+      isFalse,
+      reason: 'the timeline TapRegion handles VoiceOver/TalkBack outside dismissal',
+    );
     expect(tester.testTextInput.hasAnyClients, isFalse);
     semanticsHandle.dispose();
   });
 
-  testWidgets('New Conversation outside tap dismisses while its composer controls stay inside', (tester) async {
+  testWidgets('mobile New Conversation header drag keeps focus while a tap dismisses and controls stay inside', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
     final sent = <(String, MessageDeliveryIntent)>[];
     final chatFocusNode = await _pumpNewConversation(tester, sent: sent);
     final chatField = find.byKey(const Key('chat_input'));
     expect(chatFocusNode.hasFocus, isTrue, reason: 'New Conversation autofocuses its composer');
     expect(tester.testTextInput.hasAnyClients, isTrue);
 
-    await tester.tap(find.textContaining('Start a new task'));
+    final title = find.textContaining('Start a new task');
+    await tester.drag(title, const Offset(0, 24));
     await tester.pump();
-    expect(chatFocusNode.hasFocus, isFalse, reason: 'the shared ComposerContainer dismisses New Conversation taps too');
+    expect(chatFocusNode.hasFocus, isTrue, reason: 'dragging the New Conversation header never dismisses');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.tap(title);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the shared header region dismisses New Conversation taps');
     expect(tester.testTextInput.hasAnyClients, isFalse);
 
     await tester.tap(chatField);
@@ -526,7 +633,67 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
+  testWidgets('mobile inline editor controls stay inside its TextFieldTapRegion while an outside tap dismisses', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    final editableUser = CanonicalEvent(
+      id: 'user-1',
+      kind: EventKind.userMessage,
+      text: 'original caption',
+      timestamp: DateTime(2026, 1, 1),
+      metadata: const {
+        'request_id': 'req-root-1',
+        'message_id': 'msg-root-1',
+        'turn_id': 'turn-root-1',
+        'replay_eligible': true,
+        'input_kind': 'root_turn',
+        'history_status': 'active',
+      },
+    );
+    final chatFocusNode = await _pumpConversation(
+      tester,
+      messages: [editableUser, _event('answer-1', EventKind.finalAnswer, 'agent answer outside editor')],
+      pickEditAttachmentFiles: () async => const [],
+    );
+    final chatField = find.byKey(const Key('chat_input'));
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    expect(find.byTooltip('Edit message'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit message'));
+    await tester.pumpAndSettle();
+
+    final editorFinder = find.byKey(const Key('inline_message_editor'));
+    expect(editorFinder, findsOneWidget);
+    final editorFocus = tester
+        .widget<EditableText>(find.descendant(of: editorFinder, matching: find.byType(EditableText)))
+        .focusNode;
+    expect(editorFocus.hasFocus, isTrue);
+
+    await tester.tap(editorFinder);
+    await tester.pump();
+    expect(editorFocus.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    final addAttachment = find.byKey(const Key('add_inline_edit_attachment'));
+    expect(addAttachment, findsOneWidget);
+    await tester.tap(addAttachment);
+    await tester.pump();
+    expect(editorFocus.hasFocus, isTrue, reason: 'inline editor controls sit in the EditableText tap group');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.tap(find.text('agent answer outside editor'));
+    await tester.pump();
+    expect(editorFocus.hasFocus, isFalse, reason: 'tapping elsewhere in the timeline dismisses the inline editor');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
   testWidgets('a Read more toggle still works and tapping timeline dismisses', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
     final longText = List.generate(10, (index) => 'Line ${index + 1}').join('\n');
     final chatFocusNode = await _pumpConversation(
       tester,
@@ -564,6 +731,7 @@ Future<FocusNode> _pumpConversation(
   VoidCallback? onStop,
   List<CanonicalEvent>? messages,
   Capability composerCapabilities = _composerCapabilities,
+  Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
 }) async {
   final conversationMessages =
       messages ??
@@ -601,6 +769,7 @@ Future<FocusNode> _pumpConversation(
         initialViewportAnchorEventId: 'user-1',
         visualState: ConversationVisualState.activeSession,
         executionSnapshot: inputState.executionSnapshot,
+        pickEditAttachmentFiles: pickEditAttachmentFiles,
       ),
     ),
   );
