@@ -7,6 +7,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_repository.dart';
 import 'package:sanad_agent/evolution/scheduling/schedule_model.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 import '../sanad_command.dart';
 
@@ -152,7 +153,7 @@ class ScheduleListEntry {
     try {
       return ScheduleZone.parse(record.zone).formatInstant(instant);
     } catch (_) {
-      return instant.toUtc().toIso8601String();
+      return WireInstant.encode(instant);
     }
   }
 
@@ -166,12 +167,12 @@ class ScheduleListEntry {
     'summary': summary,
     'zone': record.zone,
     'next_run_at': nextRunInZone,
-    'next_run_at_utc': nextRunAt?.toIso8601String(),
+    'next_run_at_utc': WireInstant.encodeOrNull(nextRunAt),
     'session_id': record.sessionId,
     'enabled': record.enabled,
     'last_status': record.lastStatus,
     'last_run_at': lastRunInZone,
-    'last_run_at_utc': record.lastRunAt?.toIso8601String(),
+    'last_run_at_utc': WireInstant.encodeOrNull(record.lastRunAt),
   };
 }
 

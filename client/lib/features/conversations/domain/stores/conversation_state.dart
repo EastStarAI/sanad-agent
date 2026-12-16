@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 
 import 'canonical_timeline_reconciler.dart';
 
@@ -355,13 +356,14 @@ class ConversationState {
     switch (incoming.kind) {
       case EventKind.thinking:
       case EventKind.reasoning:
+        final incomingText = incoming.text;
         if (incoming.status == EventStatus.running) {
           if (incoming.isSnapshot) {
             // A snapshot is a whole-text projection: it replaces the visible
             // text instead of extending it, so adopting one can never double
             // the prefix the consumer already saw.
             return existing.copyWith(
-              text: incoming.text,
+              text: incomingText,
               status: EventStatus.running,
               timestamp: incoming.timestamp,
               runId: incoming.runId ?? existing.runId,
@@ -369,7 +371,7 @@ class ConversationState {
             );
           }
           return existing.copyWith(
-            text: _mergeThinkingText(existing.text, incoming.text),
+            textView: _mergeBufferedThinkingText(existing, incomingText).view,
             status: EventStatus.running,
             timestamp: incoming.timestamp,
             runId: incoming.runId ?? existing.runId,
@@ -377,7 +379,7 @@ class ConversationState {
           );
         }
         return existing.copyWith(
-          text: incoming.text.isNotEmpty ? incoming.text : existing.text,
+          text: incomingText.isNotEmpty ? incomingText : null,
           status: incoming.status,
           timestamp: incoming.timestamp,
           runId: incoming.runId ?? existing.runId,
@@ -391,13 +393,14 @@ class ConversationState {
         incoming.tool?.forEach((k, v) {
           if (v != null) merged[k] = v;
         });
+        final incomingText = incoming.text;
         final derivedRuntimeMs = incoming.runtimeMs ??
             existing.runtimeMs ??
             (incoming.timestamp.isAfter(existing.timestamp)
                 ? incoming.timestamp.difference(existing.timestamp).inMilliseconds
                 : null);
         return existing.copyWith(
-          text: incoming.text.isNotEmpty ? incoming.text : existing.text,
+          text: incomingText.isNotEmpty ? incomingText : null,
           tool: merged,
           status: _mergedToolStatus(existing, incoming),
           timestamp: existing.timestamp,
@@ -412,9 +415,13 @@ class ConversationState {
 
       case EventKind.finalAnswer:
         // Streaming final answers append; finalized replace.
+        final incomingText = incoming.text;
         if (incoming.status == EventStatus.running) {
+          final accumulator = StreamTextAccumulator.fromView(
+            existing.mergeTextView,
+          )..append(incomingText);
           return existing.copyWith(
-            text: existing.text + incoming.text,
+            textView: accumulator.view,
             status: EventStatus.running,
             timestamp: incoming.timestamp,
             runId: incoming.runId ?? existing.runId,
@@ -430,7 +437,7 @@ class ConversationState {
           );
         }
         return existing.copyWith(
-          text: incoming.text.isNotEmpty ? incoming.text : existing.text,
+          text: incomingText.isNotEmpty ? incomingText : null,
           status: incoming.status,
           timestamp: incoming.timestamp,
           runId: incoming.runId ?? existing.runId,
@@ -507,26 +514,59 @@ class ConversationState {
     return bestIndex;
   }
 
-  String _mergeThinkingText(String existingText, String incomingText) {
+  StreamTextAccumulator _mergeBufferedThinkingText(
+    CanonicalEvent existing,
+    String incomingText,
+  ) {
+    final accumulator = StreamTextAccumulator.fromView(existing.mergeTextView);
     switch (_thinkingStreamMode) {
       case ThinkingStreamMode.delta:
-        return existingText + incomingText;
+        accumulator.append(incomingText);
+        return accumulator;
       case ThinkingStreamMode.snapshot:
-        return incomingText.isNotEmpty ? incomingText : existingText;
+        if (incomingText.isNotEmpty) accumulator.replace(incomingText);
+        return accumulator;
       case ThinkingStreamMode.auto:
         // Backward-compatible fallback while bridges adopt the explicit
         // capability. Supports delta ("A" -> "B") and cumulative snapshot
         // streams ("A" -> "AB").
-        return _mergeStreamingText(existingText, incomingText);
+        _mergeBufferedAutoText(accumulator, incomingText);
+        return accumulator;
     }
   }
 
-  String _mergeStreamingText(String existingText, String incomingText) {
-    if (incomingText.isEmpty) return existingText;
-    if (existingText.isEmpty) return incomingText;
-    if (incomingText == existingText) return existingText;
-    if (incomingText.startsWith(existingText)) return incomingText;
-    return existingText + incomingText;
+  /// Byte-identical semantics to plain concatenation and prefix adoption:
+  /// empty keeps the existing text, an equal text keeps it, a cumulative
+  /// snapshot starting with the existing text replaces it, and anything else
+  /// appends.
+  ///
+  /// Equality and prefix checks run only when the incoming length could match
+  /// or contain the accumulated text, and compare against the stored segments
+  /// directly, so appending a delta never materializes the accumulated answer.
+  void _mergeBufferedAutoText(
+    StreamTextAccumulator accumulator,
+    String incomingText,
+  ) {
+    if (incomingText.isEmpty) return;
+    if (accumulator.isEmpty) {
+      accumulator.replace(incomingText);
+      return;
+    }
+    final existingLength = accumulator.length;
+    if (incomingText.length == existingLength) {
+      if (accumulator.equalsText(incomingText)) return;
+      accumulator.append(incomingText);
+      return;
+    }
+    if (incomingText.length < existingLength) {
+      accumulator.append(incomingText);
+      return;
+    }
+    if (accumulator.isPrefixOf(incomingText)) {
+      accumulator.replace(incomingText);
+      return;
+    }
+    accumulator.append(incomingText);
   }
 
   EventStatus _advanceStatus(EventStatus current, EventStatus incoming) {
@@ -561,7 +601,10 @@ class ConversationState {
     if (sameVersion && existing.revision != null) {
       return existing.status == incoming.status;
     }
-    return isNewerToolTerminalEvent(existing, incoming);
+    if (isNewerToolTerminalEvent(existing, incoming)) return true;
+    // Fold a hydrated tool_result into an already-terminal tool_use without
+    // letting status regress (status still advances through _mergedToolStatus).
+    return canEnrichToolTerminal(existing, incoming);
   }
 
   void dispose() {}
