@@ -293,6 +293,49 @@ void main() {
         ),
         NativeRuntimeInstall.layoutRejected,
       );
+      expect(
+        NativeRuntimeInstall.readDetail(
+          Directory('${temporaryDirectory.path}/bin/native'),
+        ),
+        contains('unexpected_member'),
+      );
+    });
+
+    test('an invalid runtime archive records an extraction failure', () async {
+      final agentBytes = utf8.encode('verified-agent');
+      final runtimeBytes = utf8.encode('not a gzip tar archive');
+      final installer = installerFor(
+        agentBytes: agentBytes,
+        manifest: manifestWithRuntime(
+          agentBytes: agentBytes,
+          agentDigest: _sha256OfBytes(agentBytes),
+          runtime: File('${temporaryDirectory.path}/unused.tar.gz'),
+          runtimeBytes: runtimeBytes,
+        ),
+        runtimeBytes: runtimeBytes,
+      );
+
+      final result = await installer.install(targetVersion: '1.1.0');
+
+      expect(result.runtimeStatus, AgentRuntimeBundleStatus.extractFailed);
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.runtimeFailureCause,
+        NativeRuntimeInstall.extractFailed,
+        reason: 'an unreadable archive is an extraction failure, not a layout one',
+      );
+      expect(
+        NativeRuntimeInstall.read(
+          Directory('${temporaryDirectory.path}/bin/native'),
+        ),
+        NativeRuntimeInstall.extractFailed,
+      );
+      expect(
+        NativeRuntimeInstall.readDetail(
+          Directory('${temporaryDirectory.path}/bin/native'),
+        ),
+        contains('invalid_archive'),
+      );
     });
 
     test('a runtime download failure never fails the install', () async {
