@@ -601,7 +601,10 @@ class ConversationState {
     if (sameVersion && existing.revision != null) {
       return existing.status == incoming.status;
     }
-    return isNewerToolTerminalEvent(existing, incoming);
+    if (isNewerToolTerminalEvent(existing, incoming)) return true;
+    // Fold a hydrated tool_result into an already-terminal tool_use without
+    // letting status regress (status still advances through _mergedToolStatus).
+    return canEnrichToolTerminal(existing, incoming);
   }
 
   void dispose() {}

@@ -14,6 +14,7 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
 
 ## Canonical Envelope
 - Use device-first canonical envelopes with explicit device, hardware, session, request, origin, and typed delivery identity.
+- Every wire instant (`timestamp`, `created_at`, `updated_at`, `last_user_message_at`, `route_updated_at`, `started_at`, `terminal_at`, `received_at`) is an absolute UTC instant encoded as ISO-8601 with a `Z` suffix through `WireInstant` (`agent/lib/interfaces/wire_instant.dart`). Translator, session-payload, and history-projection owners never emit a local `toIso8601String()`; parsed metadata instants are normalized to UTC at the boundary. A zone-less legacy string is read by clients as UTC, not local time.
 - Do not emit legacy agent type fields or legacy thread identity in new payloads.
 - `thought_stream` and `reasoning_stream` payloads carry the optional `stream_seq`: an integer that starts at `1` per stream key (`stream kind` + `model_step_id ?? run_id`) inside one run, increases by exactly `1`, and never wraps. It is allocated once at the stream source, so both transports serialize the identical value; a terminal event and every history row stay sequence-free.
 - Preserve opaque event id across transport copies and preserve run/model-step/tool-call distinctions.
