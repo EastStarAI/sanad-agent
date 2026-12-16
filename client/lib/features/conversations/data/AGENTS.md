@@ -52,6 +52,10 @@ This contract applies to `client/lib/features/conversations/data/`.
 - `stream_sequence_v1` is advisory: it enables the repair query only. The ordinal on a delta decides ordering, so an undeclared peer never loses an event.
 - The transport never reorders events itself and no second ordering layer may exist above the store's gate.
 
+## Wire Instants
+- Wire timestamps are absolute UTC ISO-8601 instants with a `Z` suffix. `UnifiedDeviceMapper` reads a zone-less legacy string as UTC through `WireInstant.tryParse` (appending `Z`), never as the Client's local time; explicit `Z` and numeric offsets preserve their instant, and epoch numbers remain UTC.
+- The mapper parses canonical event timestamps and `started_at`/`terminal_at` through that parser and normalizes metadata copies (`received_at`, `started_at`, `terminal_at`) to UTC `Z` before presentation; display formatting still converts the parsed instant with `.toLocal()`.
+
 ## Thin-Client Dispatch
 - Treat workspace UUID as identity; path, display name, and availability are authoritative mutable daemon projections.
 - Send workspace identity and per-message preferences only; do not rebuild workspace bootstrap or system context in the client.

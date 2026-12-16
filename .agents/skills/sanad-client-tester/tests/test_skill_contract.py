@@ -32,6 +32,7 @@ ROUTED_REFERENCES = {
     "references/jev-conversation-automation.md",
     "references/multi-question-ui.md",
     "references/decision-layer-routing.md",
+    "references/phone-simulator-testing.md",
 }
 
 

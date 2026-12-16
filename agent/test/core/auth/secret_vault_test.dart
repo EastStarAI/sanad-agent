@@ -19,7 +19,12 @@ import '../../support/memory_agent_secret_store.dart';
 ///
 /// The fake store signals that read itself, so this is never a wait: an open
 /// that crosses a real file-lock round trip before reaching the store simply
-/// takes as many event-loop turns as it takes.
+/// takes as many event-loop turns as it takes. It is a failure deadline only,
+/// at least 3× the measured worst case (`agent/AGENTS.md`): the deferred open
+/// to first read is an in-process file-lock round trip, measured at most
+/// 10 ms over 30 runs on a CPU-loaded arm64 host (5.7 ms idle). The slowest
+/// release lane multiplies that work, not a process spawn; 30 s stays, and the
+/// outer test timeout leaves room for it plus cleanup.
 const _firstReadDeadline = Duration(seconds: 30);
 
 void main() {
@@ -297,11 +302,9 @@ void main() {
       expect(vaults.isReady, isFalse);
       // The store signals the read instead of the test guessing how many event
       // loop turns the open needs to cross its file-lock round trip, so a loaded
-      // machine can delay the turn without failing the assertion.
-      await store.firstRead.future.timeout(
-        _firstReadDeadline,
-        onTimeout: () => fail('the open never reached the credential store'),
-      );
+      // machine can delay the turn without failing the assertion. A vault that
+      // settles first closed before any store read and reports its state.
+      await _awaitFirstStoreRead(vaults, store);
       expect(store.reads, greaterThan(0), reason: 'the open did start');
       expect(
         await vaults.readyWithin(const Duration(milliseconds: 50)),
@@ -389,7 +392,112 @@ void main() {
       expect(identical(first, second), isTrue);
       expect(identical(SecretVaults.current, first), isTrue);
     });
+
+    test(
+      'an open that settles before the store read fails fast with its state',
+      () async {
+        // A directory at the lock path makes the open's file-lock step throw
+        // before it can reach the credential store: the open closes as a
+        // backend error while the store's first read never completes.
+        Directory('${home.path}/secret_vault.lock').createSync();
+        final store = _NeverAnsweringStore();
+        final vaults = SecretVaults.beginOpen(store: store);
+
+        Object? failure;
+        try {
+          await _awaitFirstStoreRead(vaults, store);
+        } catch (error) {
+          failure = error;
+        }
+
+        expect(failure, isNotNull, reason: 'a closed vault fails the wait');
+        final message = failure.toString();
+        expect(
+          message,
+          contains('settled before the credential store was read'),
+        );
+        expect(message, contains('phase=lock/migrate'));
+        expect(message, contains('status=unavailable'));
+        expect(message, contains('unavailableReason=backend_error'));
+        expect(message, contains('reads=0'));
+      },
+    );
   });
+}
+
+/// Waits for [store]'s first read, racing the vault's own ready event.
+///
+/// The open crosses a real file-lock round trip and legacy migration before it
+/// reaches the store, so the store's first-read signal is the event. A vault
+/// that settles first closed before any store read (for example a failed lock
+/// or backend), so the wait fails immediately with the phase and state that
+/// explain it instead of waiting out [_firstReadDeadline] and claiming the
+/// store was never reached.
+Future<void> _awaitFirstStoreRead(
+  SecretVaults vaults,
+  _NeverAnsweringStore store,
+) async {
+  final started = DateTime.now();
+  final reached = Completer<bool>();
+  unawaited(
+    store.firstRead.future.then((_) {
+      if (!reached.isCompleted) reached.complete(true);
+    }),
+  );
+  unawaited(
+    vaults.ready.then((_) {
+      if (!reached.isCompleted) reached.complete(false);
+    }),
+  );
+  final readFirst = await reached.future.timeout(
+    _firstReadDeadline,
+    onTimeout: () => fail(
+      'the open neither reached the credential store nor settled within '
+      '${_firstReadDeadline.inSeconds}s: '
+      '${_openDiagnostics(vaults, store, started)}',
+    ),
+  );
+  if (!readFirst) {
+    fail(
+      'the vault settled before the credential store was read: '
+      '${_openDiagnostics(vaults, store, started)}',
+    );
+  }
+}
+
+/// The non-secret state explaining where a deferred open is or how it closed.
+///
+/// The vault exposes no phase getter, so the phase is derived from the
+/// lifecycle it does publish: a pending open with no store read is still
+/// crossing the lock and legacy migration, one with a read pending is in the
+/// reload, and a settled open with no read closed before either reached the
+/// store. The message is normalized to one bounded line and never carries a
+/// secret value.
+String _openDiagnostics(
+  SecretVaults vaults,
+  _NeverAnsweringStore store,
+  DateTime started,
+) {
+  final phase = !vaults.isReady
+      ? (store.reads == 0 ? 'opening (lock/migrate)' : 'opening (reload)')
+      : (store.reads == 0 ? 'lock/migrate' : 'store read');
+  final message = _singleLine(vaults.unavailableMessage);
+  return [
+    'phase=$phase',
+    'status=${vaults.statusLabel}',
+    'isReady=${vaults.isReady}',
+    'reads=${store.reads}',
+    'unavailableReason=${vaults.unavailableReason}',
+    if (message.isNotEmpty) 'unavailableMessage=$message',
+    'elapsedMs=${DateTime.now().difference(started).inMilliseconds}',
+  ].join(', ');
+}
+
+String _singleLine(String? text, {int limit = 200}) {
+  if (text == null) return '';
+  final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (normalized.length <= limit) return normalized;
+  return '${normalized.substring(0, limit)}...';
 }
 
 /// Collects every `SecretVaults` log line [action] produces.

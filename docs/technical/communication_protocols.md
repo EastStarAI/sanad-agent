@@ -1032,6 +1032,21 @@ Every `device_event` carries a canonical delivery contract alongside the existin
 }
 ```
 
+#### Wire instant encoding
+
+Every canonical wire instant — `timestamp`, `created_at`, `updated_at`,
+`last_user_message_at`, `route_updated_at`, `started_at`, `terminal_at`, and
+`received_at` — is an absolute UTC instant encoded as ISO-8601 with a `Z`
+suffix. The Agent encodes and normalizes these values through `WireInstant`
+(`agent/lib/interfaces/wire_instant.dart`); a local `DateTime.toIso8601String()`
+must never cross the wire because Dart omits both the zone and the offset on
+local values, so a Client would read the digits as its own local time. The
+Client reads a zone-less legacy string as UTC (appending `Z` before parsing)
+rather than local time and preserves explicit `Z` or numeric offsets; display
+formatting still converts the parsed instant to the user's local zone. No data
+migration is required: durable session timestamps are already UTC-normalized,
+and the Client boundary accepts any historical zone-less string.
+
 ### 6.2. Delivery Scopes
 - **`origin`** — returns to the originating platform instance/conversation only. Used for query/snapshot results, save confirmations, and pre-run errors. Requires `request_id` for cloud resolution; fail-closed when the route is missing.
 - **`platform_family`** — fans out to every platform instance of the declared family. Only `sanad_client` is supported for multicast; it covers `LocalDaemonServerPlatform` (transport `local`) and `ServerSanadGatewayPlatform` (transport `cloud`). Telegram/WhatsApp/CLI are NOT included.
@@ -1054,7 +1069,7 @@ External families (`telegram`/`whatsapp`/`cli`) use `origin` delivery and never 
 - `event_id` is minted once at event creation as a UUID-backed identifier and preserved across all local/cloud copies. It is NOT regenerated per transport, NOT derived from content/timestamp alone, and NOT reused. Most producers use UUID-backed ids; durable lifecycle producers may use a deterministic opaque transition id when history must reconstruct the exact live identity. Compaction uses `context_compaction:<compaction_id>:<status>` while retaining one logical `compaction_id` for tile folding.
 - The Flutter client applies transition-race deduplication by canonical `event_id` via one shared `EventDeduplicator` injected into both transports by `DeviceConnectionCoordinator`. The first Local or Cloud copy is applied and every later copy of that logical event is dropped regardless of transport.
 - Incoming `device_event` debug logging happens after this check, so a dropped transport copy is not reported as a second applied event.
-- In debug Client builds, incoming streamed surfaces (`thought_stream`, `reasoning_stream`, `dictation_event`) log one INFO line per kind per run, independent of interleaving between stream kinds; a non-stream event ends the run. A streamed reasoning line carries only bounded metadata — a short `session_id`, `model_step_id`, `stream_seq`, `delta_length`, and the bounded `field_count` — never content or payload text.
+- In debug Client builds, incoming `thought_stream` and `reasoning_stream` deltas log one INFO line per stream kind per model step, independent of interleaving between the two kinds, `tool_use`/`tool_result` events in between, or other sessions streaming concurrently; a new model step or reconnect logs each kind again. `dictation_event` progress logs one INFO line per run, and a non-stream event ends that run. Streamed lines carry only the bounded `field_count` and a typed `code` when present — never content, payload text, `session_id`, `model_step_id`, `stream_seq`, or `delta_length`.
 - The dedupe cache is bounded (LRU + age), in-memory only, independent of the durable conversation log, and cleared on full logout — NOT on a same-device transport switch.
 - Events without `event_id` are still processed (backward compat) but producers are expected to stamp it.
 

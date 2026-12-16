@@ -26,10 +26,19 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 /// This suite runs with the Agent package as its working directory.
 const String _workflowPath = '../.github/workflows/ci.yml';
+const String _macosWorkflowPath = '../.github/workflows/macos-full-suite.yml';
 const String _harnessPath = '../scripts/ci/test_post_merge_proof.sh';
+
+/// Returns the workflow-level `concurrency` mapping after parsing YAML, so a
+/// guard checks the effective settings rather than a text match.
+Map<String, dynamic> _concurrency(String path) {
+  final workflow = loadYaml(File(path).readAsStringSync()) as Map;
+  return Map<String, dynamic>.from(workflow['concurrency'] as Map);
+}
 
 /// Returns the body of a `run:`-block function declared at the workflow's shell
 /// indentation, so an assertion cannot accidentally match a different job.
@@ -61,6 +70,46 @@ void main() {
     test('the dormant merge_group trigger is kept', () {
       // A rollback to the queue must not need a workflow change.
       expect(workflow, contains('\n  merge_group:\n'));
+    });
+  });
+
+  group('post-merge proof concurrency', () {
+    late Map<String, dynamic> ciConcurrency;
+    late Map<String, dynamic> macosConcurrency;
+
+    setUpAll(() {
+      ciConcurrency = _concurrency(_workflowPath);
+      macosConcurrency = _concurrency(_macosWorkflowPath);
+    });
+
+    test('main pushes are per-commit and never cancel', () {
+      expect(
+        ciConcurrency['group'],
+        r'''ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}''',
+      );
+      expect(
+        ciConcurrency['cancel-in-progress'],
+        r"${{ github.event_name == 'pull_request' }}",
+      );
+    });
+
+    test('pull-request runs still cancel superseded runs of the same PR', () {
+      final group = ciConcurrency['group'] as String;
+      final cancel = ciConcurrency['cancel-in-progress'] as String;
+      // Pull requests keep the original ref-level group, without the commit
+      // SHA, and are the only event that cancels in progress.
+      expect(group, contains(r"${{ github.event_name == 'pull_request'"));
+      expect(group, contains('&& github.ref ||'));
+      expect(cancel, contains("github.event_name == 'pull_request'"));
+      expect(cancel, isNot(contains('true')));
+    });
+
+    test('the macOS full suite is per-commit and never cancels', () {
+      expect(
+        macosConcurrency['group'],
+        r'macos-full-suite-${{ github.ref }}-${{ github.sha }}',
+      );
+      expect(macosConcurrency['cancel-in-progress'], isFalse);
     });
   });
 
