@@ -1,7 +1,7 @@
 ---
 title: "Stop-class tool result duration envelope"
 status: active
-current_gate: G1
+current_gate: G2
 remaining: "G2 red tests, G3 implementation, G4 docs and delivery"
 ---
 
@@ -105,9 +105,9 @@ Client tool tiles render the envelope's `output` phrase and never raw JSON.
 
 - [x] Write this task plan with goal, locked decisions, ordered gates,
   acceptance criteria, Definition of Done, and status.
-- [ ] Commit the plan on `fix/483-stop-envelope` and open a draft PR with
+- [x] Commit the plan on `fix/483-stop-envelope` and open a draft PR with
   `Closes #483` and labels `type/bug`, `comp/agent`, `comp/client`,
-  `size/medium`.
+  `size/medium` (PR #622).
 
 ### G2 — Red-first tests
 
