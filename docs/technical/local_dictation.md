@@ -572,7 +572,10 @@ pressing user was told "not ready" with no way forward.
 A recorded packaged-runtime failure reports `native_runtime_install_failed`
 instead, which is the same setup action with a truthful reason: the runtime could
 not be downloaded or verified, and `prepareRuntime` retries the verified download
-without touching the Agent itself.
+without touching the Agent itself. That record is consulted before the
+engine-specific disk probes, so it blocks a complete but stale runtime left by an
+earlier release: those files still load, and reporting ready would move the
+failure into the next press.
 
 A runtime is **available only as a set**. `whisper.cpp` ships as a shim plus its
 whisper and ggml siblings, and the loader resolves them from that one directory,
@@ -593,7 +596,9 @@ press again, and see exactly the state you started from.
 
 The precedence is fixed: preparing (an attempt is running), then a recorded
 packaged install failure (the more specific cause, and the one `prepareRuntime`
-retries directly), then a preparation verdict, then the plain disk fact.
+retries directly), then a preparation verdict, then the plain disk fact. An
+in-flight packaged retry and a recorded packaged failure are answered before
+the runtime disk probes, so a complete stale runtime cannot mask either.
 
 The second fact is the **model**. A device whose runtime is fine but which has no
 loadable model reports `supported: true, ready: false, reason:
@@ -629,17 +634,19 @@ exports (`sanad_whisper_load`, `sanad_whisper_free`,
 `sanad_whisper_audio_ctx`, `sanad_whisper_run`) is a failed lookup. Leaving the
 lookup unguarded reported the second case as `decode_failed`, so the Client could
 only answer with its generic start failure and the fact that the installed
-runtime was older than the Agent was lost on every press. Refusing a *stale but
-complete* runtime before it is used is a different problem — the shim's durable
-identity — and is tracked separately.
+runtime was older than the Agent was lost on every press. A *stale but complete*
+runtime that the package recorded a failure for is refused by the readiness
+guard above; proving a shim's durable identity without a recorded failure remains
+a separate problem and is tracked separately.
 
 The wire carries the code and a stable English sentence only. The detail — which
 library the loader refused — is written to the local log, because
 `dictation_error` also travels over the hosted relay and a host filesystem path
-is never part of a wire payload. Readiness keeps describing what is on disk: a
-later `status` request still reports `ready: true` for a complete runtime that
-exists, which is exactly what makes the next press retry the load instead of
-hiding the button. The cause of such a failure is the shipped runtime itself; see
+is never part of a wire payload. Unless a packaged-runtime failure is recorded or
+a retry is in flight, readiness keeps describing what is on disk: a later
+`status` request still reports `ready: true` for a complete runtime that exists,
+which is exactly what makes the next press retry the load instead of hiding the
+button. The cause of such a failure is the shipped runtime itself; see
 [Native Dictation Runtime Platforms](native_stt_runtime_platforms.md#relocatable-runtime-every-member-carries-its-own-search-path).
 
 ### Where the streaming engine is loaded from

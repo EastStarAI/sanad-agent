@@ -283,6 +283,23 @@ records a typed local result (`started`, `replacement_failed`,
 The Client still decides success only from authenticated target-version health
 and a ready local WebSocket.
 
+Runtime refresh follows the same transaction. The extracted-tree verification
+normalizes host-reported relative paths to `/` before comparing them with the
+archive's POSIX member names, because Windows `Directory.list` reports nested
+`sherpa\` paths while the allowlist still refuses any archive member containing
+`\`; the strict file allowlist is unchanged. A host archive tool that cannot
+list or extract the archive, or produces no runtime root, is recorded as
+`runtime_extract_failed`; `runtime_layout_rejected` is reserved for member or
+layout violations. The diagnostic message is persisted beside the one-line
+cause marker in `<exe dir>/native/.runtime-install-failed.detail` (bounded,
+single-line) and both files are cleared by a successful install or a release
+that publishes no runtime. On Windows, a staged runtime does not clear a prior
+failure record; the replacement script deletes the marker and detail only after
+the runtime directory swap and successful `service install`, while a rollback
+leaves the marker truthful until a later update or installer commits a verified
+runtime. Client bootstrap shares the cause vocabulary and detail record, mapping
+an unreadable archive to `runtime_extract_failed`.
+
 ## Client self-update
 
 Packaged macOS and Windows clients initialize only the Stable Appcast and let

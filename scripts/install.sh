@@ -524,12 +524,14 @@ ROLLBACK_INCOMPLETE=0
 # install. The reason is recorded beside the runtime so the daemon's dictation
 # readiness can name it until a later install or update succeeds.
 RUNTIME_FAILURE_MARKER="$BIN_DIR/native/.runtime-install-failed"
+RUNTIME_FAILURE_DETAIL="$RUNTIME_FAILURE_MARKER.detail"
 record_runtime_failure() {
   mkdir -p "$BIN_DIR/native" 2>/dev/null || true
   printf '%s\n' "$1" > "$RUNTIME_FAILURE_MARKER" 2>/dev/null || true
+  rm -f "$RUNTIME_FAILURE_DETAIL" 2>/dev/null || true
 }
 clear_runtime_failure() {
-  rm -f "$RUNTIME_FAILURE_MARKER" 2>/dev/null || true
+  rm -f "$RUNTIME_FAILURE_MARKER" "$RUNTIME_FAILURE_DETAIL" 2>/dev/null || true
 }
 restore_previous_installation() {
   if [ "$PAIRING_PREPARED" -eq 1 ] && [ -x "$TARGET" ]; then
