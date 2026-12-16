@@ -101,6 +101,7 @@ class CanonicalCommandTranslator {
   static const Set<String> _sessionScopedCommands = <String>{
     'attachment.admit',
     CanonicalEventTypes.getSessionHistory,
+    CanonicalEventTypes.getSessionStatus,
     CanonicalEventTypes.sessionStreamState,
     CanonicalEventTypes.deleteSession,
     CanonicalEventTypes.updateSessionTitle,

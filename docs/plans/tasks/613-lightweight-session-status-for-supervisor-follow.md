@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
 status: in-progress
-current_gate: G1
-remaining: "G1 protocol/daemon status; G2 CLI/fallback; G3 supervisor backoff; G4 quiet logs; G5 docs/verification/PR"
+current_gate: G2
+remaining: "G2 CLI/fallback; G3 supervisor backoff; G4 quiet logs; G5 docs/verification/PR"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -50,11 +50,11 @@ Out of scope:
 
 ### G1 — Protocol, daemon status owner, whole-session counts/compaction
 
-- [ ] Add `CanonicalEventTypes.getSessionStatus` / `sessionStatus`, session-scoped translator entry, and bridge dispatch to the new status handler.
-- [ ] Add cohesive `handlers/session_status/` owner (plus shared runtime-projection helper used by history and status so pending request/notice/snapshot/session payload lookups are not duplicated); never call `getPersistedMessagePage` or `SessionHistoryProjector`; keep `session_query_handler.dart` within the 1000-line limit.
-- [ ] Add `SessionMessageRepository`/`SessionManager` whole-session summary owner mirroring `_summarizeMessages` projected counts (including embedded steered rows, reasoning/thought, tool use/result, terminal final answer) and latest-compaction selection matching `_latestCompaction`; unknown session omits identity.
-- [ ] Add failing-first daemon tests for bounded status payload/no messages/no page/projector, whole-session counts incl. steer/thought/reasoning/tool/final, compaction parity (including multiple/placement/unknown), pending question/blocked/retrying/durable notice preservation, and bridge routing; capture red-before lines.
-- [ ] Update owning gateway contract/doc sections for the new command/event and handler ownership; run bounded analyzer and focused tests.
+- [x] Add `CanonicalEventTypes.getSessionStatus` / `sessionStatus`, session-scoped translator entry, and bridge dispatch to the new status handler.
+- [x] Add cohesive `handlers/session_status/` owner (plus shared runtime-projection helper used by history and status so pending request/notice/snapshot/session payload lookups are not duplicated); never call `getPersistedMessagePage` or `SessionHistoryProjector`; keep `session_query_handler.dart` within the 1000-line limit.
+- [x] Add `SessionMessageRepository`/`SessionManager` whole-session summary owner mirroring `_summarizeMessages` projected counts (including embedded steered rows, reasoning/thought, tool use/result, terminal final answer) and latest-compaction selection matching `_latestCompaction`; unknown session omits identity.
+- [x] Add failing-first daemon tests for bounded status payload/no messages/no page/projector, whole-session counts incl. steer/thought/reasoning/tool/final, compaction parity (including multiple/placement/unknown), pending question/blocked/retrying/durable notice preservation, and bridge routing; capture red-before lines.
+- [x] Update owning gateway contract/doc sections for the new command/event and handler ownership; run bounded analyzer and focused tests.
 
 ### G2 — CLI session-query extraction, ratchet, fallback, show/retry
 
@@ -111,4 +111,4 @@ Out of scope:
 
 ## Current status
 
-Current gate: **G1** — protocol/daemon status projection. G0 closed; G1–G5 in progress.
+Current gate: **G2** — CLI session-query extraction, ratchet, fallback, show/retry. G0–G1 closed; G2–G5 in progress.

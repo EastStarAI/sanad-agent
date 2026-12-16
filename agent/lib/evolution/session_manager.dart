@@ -10,6 +10,8 @@ import 'media/tool_result_media_store.dart';
 import 'cron_scheduler.dart';
 import 'db/agent_state_database.dart';
 import 'db/session_db.dart';
+import 'db/session_history_summary.dart';
+import 'models/compaction_operation_record.dart';
 import 'models/session_query.dart';
 import 'models/session_search.dart';
 import 'models/session_history_page.dart';
@@ -500,6 +502,20 @@ class SessionManager {
   List<PersistedMessage> getPersistedMessages(String sessionId) {
     return _db.getPersistedMessages(sessionId);
   }
+
+  /// Whole-session projected history counts without reading a history page.
+  SessionHistorySummary summarizeHistory(String sessionId) =>
+      _db.messageRepository.summarizeProjectedHistory(sessionId);
+
+  /// Whole-session status history projection: summary plus latest visible
+  /// compaction operation.
+  SessionHistoryStatusProjection projectStatusHistory(
+    String sessionId,
+    Iterable<CompactionOperationRecord> compactionOperations,
+  ) => _db.messageRepository.projectStatusHistory(
+    sessionId,
+    compactionOperations,
+  );
 
   SessionHistoryPage getPersistedMessagePage(
     String sessionId, {

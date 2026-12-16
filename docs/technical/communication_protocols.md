@@ -562,6 +562,25 @@ bind session id, row boundary, history revision, and a redacted boundary
 fingerprint. A cross-session, deleted, or rewritten boundary fails closed.
 Local and cloud transports dispatch this same handler and envelope.
 
+### Session status projection (`get_session_status`)
+
+`get_session_status` (`payload: { session_id }`) is the bounded polling query
+owned by `SessionStatusHandler`; its request-correlated response is
+`session_status`. For a known session the payload contains the canonical session
+identity/route/timestamps (`title`, `created_at`, `updated_at`, route fields),
+`execution_snapshot`, `in_flight`, optional `runtime_notice`,
+`pending_permission_request`, whole-session `summary`/`message_count`, and the
+latest visible `compaction` (`compaction_id`, `status`, `trigger`) when one is
+rendered. It never reads a history page, projects history rows, or returns
+`messages`; an unknown session omits `title`/`created_at`, and a missing
+`session_id` returns `error` with code `invalid_request`.
+
+`summary` mirrors the `_summarizeMessages` counts over the whole active session
+history: `message_count`, `user_messages` (including embedded steered rows),
+`final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and
+`thought_rows`. Latest compaction selection matches full-history lifecycle
+placement, including anchor relocation and multiple operations.
+
 ### In-flight stream projection (Task 175, additive)
 
 `session_history` also returns `in_flight` when a turn is still streaming: one

@@ -174,6 +174,11 @@ class CanonicalEventTypes {
   static const String getSessionHistory = 'get_session_history';
   static const String sessionHistory = 'session_history';
 
+  /// Bounded whole-session status projection for polling observers. It never
+  /// loads a history page, projects rows, or embeds messages.
+  static const String getSessionStatus = 'get_session_status';
+  static const String sessionStatus = 'session_status';
+
   /// Task 175 — narrow read of the in-flight stream projection. It never
   /// paginates, projects rows, or rebuilds history: it answers with the one
   /// running assistant stream (or an explicit `absent`) so a consumer that lost

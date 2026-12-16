@@ -1,0 +1,107 @@
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_thinking/session_route_thinking_control.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
+import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/session_payload_builder.dart';
+
+/// Shared runtime lookups for session projections (history and status).
+///
+/// Keeping these lookups in one owner means a bounded status read and a full
+/// history read observe the same pending permission request, execution
+/// snapshot, runtime notice, and session payload shape.
+class SessionRuntimeProjection {
+  final SessionManager sessionManager;
+  final SessionRunOrchestrator? orchestrator;
+  final RuntimeRecoveryService? runtimeRecovery;
+  final PersistedRuntimeStateRepository? persistedState;
+  final ThinkingSelectionResolver? thinkingSelectionResolver;
+  final ThinkingRoutePreferenceStore? thinkingPreferenceStore;
+
+  const SessionRuntimeProjection({
+    required this.sessionManager,
+    this.orchestrator,
+    this.runtimeRecovery,
+    this.persistedState,
+    this.thinkingSelectionResolver,
+    this.thinkingPreferenceStore,
+  });
+
+  Map<String, dynamic> sessionPayloadFor({
+    required SessionState session,
+    Map<String, dynamic>? sessionMetadata,
+    Map<String, dynamic>? metadataOverrides,
+  }) {
+    final resolver = thinkingSelectionResolver;
+    final correction = thinkingPreferenceStore
+        ?.readCorrection(session.sessionId)
+        ?.toMap();
+    return buildSessionPayload(
+      session: session,
+      sessionMetadata: sessionMetadata,
+      metadataOverrides: metadataOverrides,
+      thinkingControl: resolver == null
+          ? null
+          : resolveSessionRouteThinkingControl(
+              resolver: resolver,
+              session: session,
+            ),
+      thinkingCorrection: correction,
+    );
+  }
+
+  Map<String, dynamic>? pendingPermissionRequest(String sessionId) {
+    return sessionManager
+        .listSuspendedCheckpoints(status: 'awaiting_permission')
+        .where((checkpoint) => checkpoint.sessionId == sessionId)
+        .map((checkpoint) => checkpoint.permissionPayload)
+        .firstOrNull;
+  }
+
+  SessionExecutionSnapshot executionSnapshot(String sessionId) {
+    return persistedState?.executionSnapshots.getSnapshot(sessionId) ??
+        SessionExecutionSnapshot.virtualIdle(sessionId);
+  }
+
+  Map<String, dynamic>? runtimeNotice(String sessionId) {
+    return runtimeRecovery?.activeNotice(sessionId)?.toPayload() ??
+        _persistedNoticePayload(sessionId);
+  }
+
+  Map<String, dynamic>? _persistedNoticePayload(String sessionId) {
+    // The durable row is readable in every composition that answers a query:
+    // the explicit store wins when both are wired, and the orchestrator's
+    // store answers otherwise.
+    final persisted = (persistedState ?? orchestrator?.persistedState)
+        ?.findNotice(sessionId);
+    if (persisted == null) return null;
+    // A non-recovery warning (a failed automatic compaction) is projected as
+    // it was stored: it describes a degraded session that kept running, so it
+    // offers no recovery action.
+    if (CompactionFailureNotice.isCompactionWarning(persisted)) {
+      return Map<String, dynamic>.from(persisted.toPayload());
+    }
+    // Every other non-cleared row is a recovery state an observer must see.
+    // Narrowing this to `blocked` made a scheduled retry invisible before the
+    // in-memory notice hydrated.
+    if (persisted.status == 'cleared') {
+      return null;
+    }
+    final payload = Map<String, dynamic>.from(persisted.toPayload());
+    // A scheduled wait can be shortened by a manual retry, so the recovery
+    // actions are widened for every projected state, not only `blocked`.
+    final actions = <String>{
+      ...((payload['actions'] as List?) ?? const []).map((e) => e.toString()),
+      'stop',
+      'retry',
+      'changeProvider',
+    }.toList();
+    payload['actions'] = actions;
+    return payload;
+  }
+}

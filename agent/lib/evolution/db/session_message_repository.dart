@@ -5,13 +5,16 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
+import '../compaction/compaction_history_anchor.dart';
 import '../compaction/model_context_projection.dart';
+import '../models/compaction_operation_record.dart';
 import '../models/session_history_page.dart';
 import '../search/session_search_projection.dart';
 import 'agent_state_database.dart';
 import 'displayed_history_generation.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
+import 'session_history_summary.dart';
 import 'sqlite_transaction.dart';
 import 'terminal_assistant_classifier.dart';
 
@@ -250,6 +253,29 @@ class SessionMessageRepository {
       sessionId,
       includeSuperseded: includeSuperseded,
     ).map((entry) => entry.message).toList(growable: false);
+  }
+
+  /// Whole-session projected history counts without reading a history page,
+  /// projecting rows, or retaining message content.
+  SessionHistorySummary summarizeProjectedHistory(String sessionId) =>
+      SessionHistorySummary.fromPersistedMessages(
+        getPersistedMessages(sessionId),
+      );
+
+  /// Whole-session summary and latest visible compaction read from one active
+  /// message snapshot.
+  SessionHistoryStatusProjection projectStatusHistory(
+    String sessionId,
+    Iterable<CompactionOperationRecord> compactionOperations,
+  ) {
+    final persistedMessages = getPersistedMessages(sessionId);
+    return SessionHistoryStatusProjection(
+      summary: SessionHistorySummary.fromPersistedMessages(persistedMessages),
+      latestCompaction: CompactionHistoryAnchor.latestVisible(
+        operations: compactionOperations.toList(growable: false),
+        persistedMessages: persistedMessages,
+      ),
+    );
   }
 
   List<PersistedMessage> getPersistedMessages(
