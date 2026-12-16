@@ -3,7 +3,9 @@ import 'dart:math' as math;
 
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:interactive_keyboard_dismiss/interactive_keyboard_dismiss.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -37,6 +39,7 @@ import 'package:sanad_client/features/devices/domain/device_preferences_reposito
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
+import 'package:sanad_client/features/home/presentation/keyboard_dismiss_wiring.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
@@ -48,6 +51,7 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_c
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 
 import 'package:sanad_client/features/schedules/presentation/schedules_chrome_scope.dart';
+
 /// The root home screen.  It is an "orchestration screen" that spans the
 /// [auth], [devices], and [conversations] features.  Placed in its own
 /// [home] feature following the Widget Composition rule.
@@ -241,10 +245,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   String? _skippedDeviceId;
   StreamSubscription<DeletedSessionIdentity>? _deletedSessionSubscription;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final InteractiveKeyboardDismissController _keyboardDismissController = InteractiveKeyboardDismissController();
+  bool _loggedKeyboardDiagnostics = false;
 
   @override
   void initState() {
     super.initState();
+    _keyboardDismissController.addListener(_logKeyboardDiagnostics);
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -264,8 +271,34 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   @override
   void dispose() {
+    _keyboardDismissController.removeListener(_logKeyboardDiagnostics);
+    _keyboardDismissController.dispose();
     unawaited(_deletedSessionSubscription?.cancel());
     super.dispose();
+  }
+
+  void _logKeyboardDiagnostics() {
+    if (!kDebugMode || !HomeKeyboardDismissWiring.isEnabled(hasDeviceContent: widget.deviceContent != null)) return;
+    final controller = _keyboardDismissController;
+    if (controller.keyboardHeight <= 0) {
+      _loggedKeyboardDiagnostics = false;
+      return;
+    }
+    if (_loggedKeyboardDiagnostics) return;
+    _loggedKeyboardDiagnostics = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        InteractiveKeyboardChannel.instance
+            .diagnostics()
+            .then((diagnostics) {
+              debugPrint('interactive_keyboard_dismiss diagnostics: $diagnostics');
+            })
+            .catchError((Object error) {
+              debugPrint('interactive_keyboard_dismiss diagnostics failed: $error');
+            }),
+      );
+    });
   }
 
   /// Home is not a surface a non-desktop account with zero registered devices
@@ -583,21 +616,25 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
-                  child: HomeShellScaffold(
-                    scaffoldKey: _scaffoldKey,
-                    drawer: isDesktop ? null : const SidebarDrawer(),
-                    body: Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        if (_providerSetupDevice != null && deviceContent == null)
-                          _ProviderSetupGate(
-                            device: _providerSetupDevice!,
-                            onReady: (readiness) => _dismissProviderSetupGate(
-                              readiness: readiness,
+                  child: InteractiveKeyboardDismiss(
+                    enabled: HomeKeyboardDismissWiring.isEnabled(hasDeviceContent: deviceContent != null),
+                    controller: _keyboardDismissController,
+                    child: HomeShellScaffold(
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            _ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                             ),
-                            onSkip: () => _dismissProviderSetupGate(skipped: true),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );

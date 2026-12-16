@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
-    show kSupportedLocales;
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/composer_slash_commands_cubit.dart';
@@ -29,6 +28,7 @@ import 'package:sanad_client/features/dictation/presentation/widgets/dictation_m
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../helpers/pump_app.dart';
 
@@ -38,8 +38,7 @@ import '../../helpers/pump_app.dart';
 /// stays visible while the meter is drawn behind it, or a control that never
 /// comes back after the session ends.
 class _Transport implements DictationTransport {
-  final StreamController<Map<String, dynamic>> eventsController =
-      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> eventsController = StreamController<Map<String, dynamic>>.broadcast();
   final List<String> commands = <String>[];
 
   @override
@@ -49,8 +48,7 @@ class _Transport implements DictationTransport {
   bool get isOpen => true;
 
   @override
-  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) =>
-      commands.add(event);
+  void sendCommand(String event, [Map<String, dynamic> payload = const {}]) => commands.add(event);
 
   @override
   void sendAudio(List<int> pcm16) {}
@@ -60,8 +58,7 @@ class _Transport implements DictationTransport {
 }
 
 class _Capture implements DictationCapture {
-  final StreamController<List<int>> controller =
-      StreamController<List<int>>.broadcast();
+  final StreamController<List<int>> controller = StreamController<List<int>>.broadcast();
 
   @override
   Future<bool> hasPermission() async => true;
@@ -93,15 +90,13 @@ class _Resolver implements DictationResolver {
 }
 
 class _StubSessionCubit extends Cubit<SessionState> implements SessionCubit {
-  _StubSessionCubit(Session? session)
-      : super(SessionState(selectedSession: session));
+  _StubSessionCubit(Session? session) : super(SessionState(selectedSession: session));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _StubSessionMessagesCubit extends Cubit<SessionMessagesState>
-    implements SessionMessagesCubit {
+class _StubSessionMessagesCubit extends Cubit<SessionMessagesState> implements SessionMessagesCubit {
   _StubSessionMessagesCubit() : super(const SessionMessagesState());
 
   @override
@@ -163,25 +158,23 @@ void main() {
     await transport.eventsController.close();
   });
 
-  ConversationInputSlice idleSlice({DeviceWorkspace? selectedWorkspace}) =>
-      ConversationInputSlice(
-        isProcessing: false,
-        nextMessageModel: null,
-        nextMessageProviderId: null,
-        nextMessageThinkingMode: null,
-        availableWorkspaces:
-            selectedWorkspace == null ? [] : [selectedWorkspace],
-        selectedWorkspace: selectedWorkspace,
-        isLoadingWorkspaces: false,
-        requiresWorkspace: false,
-        permissionMode: WorkspacePermissionMode.defaultMode,
-        isLoadingPermissionMode: false,
-        pendingSuspendedRequest: null,
-        runtimeNotice: null,
-        executionSnapshot: null,
-        isAwaitingMessageAcceptance: false,
-        queuedMessages: [],
-      );
+  ConversationInputSlice idleSlice({DeviceWorkspace? selectedWorkspace}) => ConversationInputSlice(
+    isProcessing: false,
+    nextMessageModel: null,
+    nextMessageProviderId: null,
+    nextMessageThinkingMode: null,
+    availableWorkspaces: selectedWorkspace == null ? [] : [selectedWorkspace],
+    selectedWorkspace: selectedWorkspace,
+    isLoadingWorkspaces: false,
+    requiresWorkspace: false,
+    permissionMode: WorkspacePermissionMode.defaultMode,
+    isLoadingPermissionMode: false,
+    pendingSuspendedRequest: null,
+    runtimeNotice: null,
+    executionSnapshot: null,
+    isAwaitingMessageAcceptance: false,
+    queuedMessages: [],
+  );
 
   Future<void> pumpComposer(
     WidgetTester tester, {
@@ -298,8 +291,7 @@ void main() {
     await pumpComposer(
       tester,
       inputSlice: idleSlice(
-        selectedWorkspace:
-            const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
+        selectedWorkspace: const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
       ),
     );
 
@@ -317,8 +309,7 @@ void main() {
     await pumpComposer(
       tester,
       inputSlice: idleSlice(
-        selectedWorkspace:
-            const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
+        selectedWorkspace: const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
       ),
     );
     await seedReadyModel(tester);
@@ -343,14 +334,123 @@ void main() {
     expect(find.byKey(const Key('dictation_composer_meter')), findsNothing);
   });
 
+  testWidgets('dictation start and stop keep composer focus and the text input connection open', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() {
+      AppPlatform.overrideIsDesktop = null;
+      AppPlatform.overrideIsMobile = null;
+    });
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await startSession(tester);
+    expect(cubit.state.status, DictationStatus.listening);
+    expect(focusNode.hasFocus, isTrue, reason: 'dictation start must leave the composer keyboard up');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await stopSession(tester);
+    await emit(tester, {'event': 'dictation_done', 'segments': 1});
+    await settleRow(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(focusNode.hasFocus, isTrue, reason: 'dictation stop must keep the same keyboard session');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('dictation end does not restore composer focus after the user dismissed it', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() {
+      AppPlatform.overrideIsDesktop = null;
+      AppPlatform.overrideIsMobile = null;
+    });
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    await startSession(tester);
+    expect(cubit.state.status, DictationStatus.listening);
+
+    focusNode.unfocus();
+    await tester.pump();
+    expect(focusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await stopSession(tester);
+    await emit(tester, {'event': 'dictation_done', 'segments': 1});
+    await settleRow(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(focusNode.hasFocus, isFalse, reason: 'dictation end must not re-show the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
+  testWidgets('mobile dictation model sheet keeps composer focus and the text input connection open', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() {
+      AppPlatform.overrideIsDesktop = null;
+      AppPlatform.overrideIsMobile = null;
+    });
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.longPress(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsOneWidget);
+    expect(focusNode.hasFocus, isTrue, reason: 'the mobile dictation model sheet does not take route focus');
+    expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
+
+    await tester.tap(find.byKey(const Key('dictation_sheet_close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    // Let the sheet's bounded status refresh timeout finish before teardown.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+  });
+
+  testWidgets('desktop dictation keeps main focus handoff while starting and ending', (tester) async {
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await startSession(tester);
+    expect(cubit.state.status, DictationStatus.listening);
+    expect(focusNode.hasFocus, isFalse, reason: 'desktop main unfocuses when dictation starts listening');
+
+    await stopSession(tester);
+    await emit(tester, {'event': 'dictation_done', 'segments': 1});
+    await settleRow(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(focusNode.hasFocus, isTrue, reason: 'desktop main restores composer focus when dictation ends');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
   testWidgets('ending the session restores the row exactly as it was', (
     tester,
   ) async {
     await pumpComposer(
       tester,
       inputSlice: idleSlice(
-        selectedWorkspace:
-            const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
+        selectedWorkspace: const DeviceWorkspace(id: 'w1', name: 'Project', path: '/project'),
       ),
     );
     await seedReadyModel(tester);

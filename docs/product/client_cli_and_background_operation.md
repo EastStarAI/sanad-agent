@@ -98,8 +98,19 @@ leaving the caller waiting.
 
 ## 5. Background Operation and the System Tray
 
-On macOS and Windows, closing the main window hides it: the Client keeps its
-connections, background work, and CLI endpoint available.
+On macOS, Windows, and Linux, closing the main window hides it: the Client keeps
+its connections, background work, and CLI endpoint available.
+
+On Windows and Linux, launching the Client again while it is running does not
+open a second window, process, or tray icon: the existing window is restored.
+On Windows it is brought to the front; on Linux, restore is guaranteed and
+focus is best effort, so under Wayland the compositor decides whether the
+restored window receives focus. The single-instance guard is scoped to the
+executable path, so a development or source build from another path runs
+independently of the installed Client.
+
+Because the window close button only hides the window, the only way to exit the
+Windows Client is to right-click the tray icon and choose `Quit`.
 
 The tray menu offers:
 

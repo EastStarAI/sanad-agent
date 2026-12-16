@@ -1,6 +1,6 @@
 ---
 name: Sanad Client Tester
-description: Comprehensive testing and interactive verification protocol for the Sanad Flutter client, including analyzer, unit, widget, E2E, managed-runtime, and agent-driven UI testing through the Dart VM Service. Use whenever validating Client changes, controlling a driver-enabled Sanad UI, testing conversations or connection switching, or selecting the correct Client verification boundary.
+description: Comprehensive testing and interactive verification protocol for the Sanad Flutter client, including analyzer, unit, widget, E2E, managed-runtime, phone simulator/emulator live testing, and agent-driven UI testing through the Dart VM Service. Use whenever validating Client changes, controlling a driver-enabled Sanad UI, testing conversations or connection switching, or selecting the correct Client verification boundary.
 ---
 
 # Sanad Client Tester
@@ -14,6 +14,7 @@ Use this skill to select and execute the smallest reliable verification boundary
 - Use `--concurrency=1` only for tests that bind ports or exclusive resources.
 - Keep successful analyzer and test output to the final five lines while preserving exit status through `pipefail`; rerun only a failure unfiltered.
 - Use `sanad-dev` for managed runtime discovery and control. Never infer ownership from process age, directory naming, or a hardcoded port.
+- On a phone simulator/emulator, control the app UI only through `sanad-dev ui` and device-level actions only through `agent-device`; always pin `--platform` and the `--udid`/`--serial` device selector.
 - Before a UI action, inspect current state and resolve a unique stable key. Do not fall back to coordinates while a keyed target can be added or discovered.
 - Treat create, send, delete, submit, and similar effects as one-shot phases. Never retry an ambiguous irreversible action automatically.
 - Wait on lifecycle or UI events rather than snapshot/model polling, then verify the resulting state deterministically.
@@ -46,6 +47,7 @@ Load only the references needed for the requested task:
 | --- | --- |
 | Select analyzer, unit, widget, integration, or E2E coverage | [`references/automated-testing.md`](references/automated-testing.md) |
 | Inspect or control a live driver-enabled Client | [`references/interactive-ui-testing.md`](references/interactive-ui-testing.md) |
+| Run a live phone test on an iOS simulator or Android emulator | [`references/phone-simulator-testing.md`](references/phone-simulator-testing.md) |
 | Launch, discover, isolate, restart, or stop a managed runtime/worktree | [`references/runtime-and-worktrees.md`](references/runtime-and-worktrees.md) |
 | Verify local-to-cloud connection switching | [`references/connection-switching.md`](references/connection-switching.md) |
 | Send and verify one conversation through deterministic orchestration plus Jev | [`references/jev-conversation-automation.md`](references/jev-conversation-automation.md) |
@@ -53,7 +55,7 @@ Load only the references needed for the requested task:
 | Decide whether a step belongs to the decision layer or the agent | [`references/decision-layer-routing.md`](references/decision-layer-routing.md) |
 | Execute live acceptance or multi-phase turns against a background daemon via CLI | [`../sanad-agentic-developer/references/daemon-cli-live-acceptance.md`](../sanad-agentic-developer/references/daemon-cli-live-acceptance.md) |
 
-For manual or custom live UI work, load both `interactive-ui-testing.md` and `runtime-and-worktrees.md`. The canonical conversation fast path is the explicit exception: its bundled runner imports the reusable Jev layer programmatically, so loading the full Jev skill or manual UI/runtime references before execution is redundant. Load them only to design, modify, or diagnose custom automation.
+For manual or custom live UI work, load both `interactive-ui-testing.md` and `runtime-and-worktrees.md`. For a phone live test on a simulator/emulator, add `phone-simulator-testing.md`: the app UI goes through `sanad-dev ui` and device-level control through `agent-device`. The canonical conversation fast path is the explicit exception: its bundled runner imports the reusable Jev layer programmatically, so loading the full Jev skill or manual UI/runtime references before execution is redundant. Load them only to design, modify, or diagnose custom automation.
 
 ## Boundary selection
 

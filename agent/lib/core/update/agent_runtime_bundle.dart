@@ -27,6 +27,7 @@ enum AgentRuntimeBundleStatus {
   checksumFailed,
   trustFailed,
   layoutRejected,
+  extractFailed,
   replaceFailed;
 
   /// True when this status is a dictation-only problem the readiness surface has
@@ -37,6 +38,7 @@ enum AgentRuntimeBundleStatus {
     checksumFailed ||
     trustFailed ||
     layoutRejected ||
+    extractFailed ||
     replaceFailed => true,
   };
 
@@ -47,6 +49,7 @@ enum AgentRuntimeBundleStatus {
     checksumFailed => NativeRuntimeInstall.checksumFailed,
     trustFailed => NativeRuntimeInstall.trustFailed,
     layoutRejected => NativeRuntimeInstall.layoutRejected,
+    extractFailed => NativeRuntimeInstall.extractFailed,
     replaceFailed => NativeRuntimeInstall.replaceFailed,
     notPublished || installed || stagedForRestart => null,
   };
@@ -70,10 +73,13 @@ class AgentRuntimeBundle {
     PlatformArtifactDetailedVerifier? detailedPlatformVerifier,
     String? operatingSystem,
     String? architecture,
+    Future<ProcessResult> Function(String executable, List<String> arguments)?
+        processRunner,
   }) : _client = client ?? http.Client(),
        _artifactMirrorUri = artifactMirrorUri,
        _platformVerifier = platformVerifier,
        _detailedPlatformVerifier = detailedPlatformVerifier,
+       _processRunner = processRunner,
        operatingSystem = operatingSystem ?? Platform.operatingSystem,
        architecture = architecture ?? _detectArchitecture();
 
@@ -81,10 +87,22 @@ class AgentRuntimeBundle {
   final Uri? _artifactMirrorUri;
   final PlatformArtifactVerifier? _platformVerifier;
   final PlatformArtifactDetailedVerifier? _detailedPlatformVerifier;
+  final Future<ProcessResult> Function(String executable, List<String> arguments)?
+      _processRunner;
   final String operatingSystem;
   final String architecture;
 
   static const int maxMembers = 512;
+
+  /// Normalizes a path reported by the host filesystem to the archive's POSIX
+  /// member form.
+  ///
+  /// On Windows `Directory.list` joins child names with `\`, while archive
+  /// member names always use `/`. [_memberRejection] refuses any member that
+  /// contains `\`, so this only translates host separators and cannot admit a
+  /// traversal path.
+  static String normalizeExtractedRelativePath(String relative) =>
+      relative.replaceAll('\\', '/');
 
   /// Refreshes the runtime beside [executablePath] from [manifest].
   ///
@@ -118,7 +136,12 @@ class AgentRuntimeBundle {
   ) async {
     final cause = result.status.failureCause;
     if (cause != null) {
-      await NativeRuntimeInstall.record(nativeRoot, cause);
+      await NativeRuntimeInstall.record(nativeRoot, cause, detail: result.message);
+      return;
+    }
+    if (result.status == AgentRuntimeBundleStatus.stagedForRestart) {
+      // The staged directory is not live yet: only the restart-time replacement
+      // script commits it and clears the failure record with it.
       return;
     }
     await NativeRuntimeInstall.clear(nativeRoot);
@@ -253,7 +276,7 @@ class AgentRuntimeBundle {
     final listing = await _tar(['-tzf', archive.path]);
     if (listing == null) {
       return (
-        AgentRuntimeBundleStatus.layoutRejected,
+        AgentRuntimeBundleStatus.extractFailed,
         'Could not list the runtime archive (no usable tar on this host).',
       );
     }
@@ -278,14 +301,14 @@ class AgentRuntimeBundle {
     final extracted = await _tar(['-xzf', archive.path, '-C', into.path]);
     if (extracted == null) {
       return (
-        AgentRuntimeBundleStatus.layoutRejected,
+        AgentRuntimeBundleStatus.extractFailed,
         'Could not extract the runtime archive.',
       );
     }
     final root = Directory('${into.path}/native/$tag');
     if (!root.existsSync()) {
       return (
-        AgentRuntimeBundleStatus.layoutRejected,
+        AgentRuntimeBundleStatus.extractFailed,
         'The runtime archive produced no native/$tag directory.',
       );
     }
@@ -293,7 +316,9 @@ class AgentRuntimeBundle {
         .map((name) => name.substring('native/$tag/'.length))
         .toSet();
     await for (final entity in root.list(recursive: true, followLinks: false)) {
-      final relative = entity.path.substring(root.path.length + 1);
+      final relative = normalizeExtractedRelativePath(
+        entity.path.substring(root.path.length + 1),
+      );
       if (entity is Directory) continue;
       if (entity is! File || !expected.contains(relative)) {
         return (
@@ -377,7 +402,7 @@ class AgentRuntimeBundle {
   /// Runs the host `tar`, returning stdout, or null when it is unavailable.
   Future<String?> _tar(List<String> args) async {
     try {
-      final result = await Process.run('tar', args);
+      final result = await (_processRunner ?? Process.run)('tar', args);
       if (result.exitCode != 0) return null;
       return result.stdout?.toString() ?? '';
     } on Object {

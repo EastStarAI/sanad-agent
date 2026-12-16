@@ -591,6 +591,43 @@ void main() {
       expect(events.single.toolInput, {'command': 'pwd'});
     });
 
+    test('tool_use history rows preserve daemon status with running fallback', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-done',
+          'status': 'done',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_fetch',
+          'tool_call_id': 'call-running',
+          'status': 'running',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_search',
+          'tool_call_id': 'call-legacy',
+        },
+        {
+          'type': 'tool_use',
+          'tool_call_id': 'call-metadata-done',
+          'metadata': {
+            'tool': 'search_glob',
+            'status': 'done',
+          },
+        },
+      ]);
+
+      expect(events.map((e) => e.status), [
+        EventStatus.done,
+        EventStatus.running,
+        EventStatus.running,
+        EventStatus.done,
+      ]);
+    });
+
     test('maps tool_result from history', () {
       final history = [
         {
@@ -1160,6 +1197,71 @@ void main() {
       expect(state.events.first.toolName, 'calculator');
       expect(state.events.first.toolInput, {'expression': '2+2'});
       expect(state.events.first.toolOutput, '4');
+    });
+
+    test('fresh-open mid-batch history keeps a finished sibling done and an executing sibling running', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-fast',
+          'run_id': 'run-parallel',
+          'status': 'done',
+          'created_at': '2026-07-02T10:01:01.000Z',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_fetch',
+          'tool_call_id': 'call-slow',
+          'run_id': 'run-parallel',
+          'status': 'running',
+          'created_at': '2026-07-02T10:01:02.000Z',
+        },
+      ]);
+
+      state.setHistory(events);
+
+      expect(state.events.map((e) => e.status), [
+        EventStatus.done,
+        EventStatus.running,
+      ]);
+      expect(state.events.map((e) => e.toolName), [
+        'search_grep',
+        'web_fetch',
+      ]);
+    });
+
+    test('done hydrated tool_use folds a later done tool_result and keeps its output', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'input': {'pattern': 'needle'},
+          'tool_call_id': 'call-fold-1',
+          'run_id': 'run-fold',
+          'status': 'done',
+          'started_at': '2026-07-02T10:01:01.000Z',
+          'created_at': '2026-07-02T10:01:01.000Z',
+        },
+        {
+          'type': 'tool_result',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-fold-1',
+          'run_id': 'run-fold',
+          'status': 'done',
+          'output': 'needle.txt:1:match',
+          'created_at': '2026-07-02T10:01:03.000Z',
+        },
+      ]);
+
+      state.setHistory(events);
+
+      expect(state.events, hasLength(1));
+      final merged = state.events.single;
+      expect(merged.status, EventStatus.done);
+      expect(merged.toolName, 'search_grep');
+      expect(merged.toolInput, {'pattern': 'needle'});
+      expect(merged.toolOutput, 'needle.txt:1:match');
     });
 
     test('tool_use and tool_result merge preserves error status and typed text', () {

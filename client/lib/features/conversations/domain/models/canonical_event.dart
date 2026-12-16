@@ -1,4 +1,5 @@
 import 'llm_usage_snapshot.dart';
+import 'stream_text_accumulator.dart';
 
 /// Kinds of events that can occur in a conversation
 enum EventKind {
@@ -26,7 +27,8 @@ class CanonicalEvent {
   final String id;
   final EventKind kind;
   final EventStatus status;
-  final String text;
+  final String _text;
+  final StreamTextView? _textView;
   final Map<String, dynamic>? tool;
   final Map<String, dynamic>? plan;
   final DateTime timestamp;
@@ -116,11 +118,25 @@ class CanonicalEvent {
 
   int? get revision => _metadataInt(metadata?['revision']);
 
+  /// Visible text of this event.
+  ///
+  /// A running streamed row keeps an immutable [StreamTextView] with a fixed
+  /// length inside a shared append-only buffer and builds the string only when
+  /// a reader asks for it; every other event carries a plain string. Extending
+  /// the buffer for a newer revision never changes this event's text.
+  String get text => _textView?.materialize() ?? _text;
+
+  /// Immutable text revision backing this event, or `null` for a plain string.
+  StreamTextView? get textView => _textView;
+
+  /// Fixed text revision for merge extension without materializing [text].
+  StreamTextView get mergeTextView => _textView ?? StreamTextView.plain(_text);
+
   CanonicalEvent({
     required this.id,
     required this.kind,
     this.status = EventStatus.done,
-    this.text = '',
+    String text = '',
     this.tool,
     this.plan,
     required this.timestamp,
@@ -141,7 +157,61 @@ class CanonicalEvent {
     this.metadata,
     this.streamSeq,
     this.isSnapshot = false,
-  });
+  }) : _text = text,
+       _textView = null;
+
+  CanonicalEvent._copy({
+    required CanonicalEvent source,
+    String? id,
+    EventKind? kind,
+    EventStatus? status,
+    String? text,
+    StreamTextView? textView,
+    Map<String, dynamic>? tool,
+    Map<String, dynamic>? plan,
+    DateTime? timestamp,
+    String? sessionId,
+    String? runId,
+    String? modelStepId,
+    String? toolCallId,
+    String? eventId,
+    String? model,
+    String? modelDisplay,
+    String? provider,
+    dynamic usage,
+    LlmUsageSnapshot? contextUsage,
+    int? runtimeMs,
+    int? contextTokens,
+    String? thinkingMode,
+    String? reasoningLevel,
+    Map<String, dynamic>? metadata,
+    int? streamSeq,
+    bool? isSnapshot,
+  }) : id = id ?? source.id,
+       kind = kind ?? source.kind,
+       status = status ?? source.status,
+       _text = textView != null ? '' : (text ?? source._text),
+       _textView = textView ?? (text == null ? source._textView : null),
+       tool = tool ?? source.tool,
+       plan = plan ?? source.plan,
+       timestamp = timestamp ?? source.timestamp,
+       sessionId = sessionId ?? source.sessionId,
+       runId = runId ?? source.runId,
+       modelStepId = modelStepId ?? source.modelStepId,
+       toolCallId = toolCallId ?? source.toolCallId,
+       eventId = eventId ?? source.eventId,
+       model = model ?? source.model,
+       modelDisplay = modelDisplay ?? source.modelDisplay,
+       provider = provider ?? source.provider,
+       usage = usage ?? source.usage,
+       contextUsage = contextUsage ?? source.contextUsage,
+       runtimeMs = runtimeMs ?? source.runtimeMs,
+       contextTokens = contextTokens ?? source.contextTokens,
+       thinkingMode = thinkingMode ?? source.thinkingMode,
+       reasoningLevel = reasoningLevel ?? source.reasoningLevel,
+       metadata = metadata ?? source.metadata,
+       streamSeq = streamSeq ?? source.streamSeq,
+       isSnapshot = isSnapshot ?? source.isSnapshot;
 
   /// The name of the tool if this is a tool_call event
   String? get toolName => tool?['name'] as String?;
@@ -162,12 +232,17 @@ class CanonicalEvent {
         (tool?['toolResult'] is Map && (tool!['toolResult'] as Map)['isError'] == true);
   }
 
-  /// Create a copy of this event with some fields updated
+  /// Create a copy of this event with some fields updated.
+  ///
+  /// When [text] is omitted the copy keeps the same text source, including an
+  /// immutable stream view, without materializing it. Passing [textView]
+  /// installs a different fixed view (used by streamed-text merging).
   CanonicalEvent copyWith({
     String? id,
     EventKind? kind,
     EventStatus? status,
     String? text,
+    StreamTextView? textView,
     Map<String, dynamic>? tool,
     Map<String, dynamic>? plan,
     DateTime? timestamp,
@@ -189,31 +264,33 @@ class CanonicalEvent {
     int? streamSeq,
     bool? isSnapshot,
   }) {
-    return CanonicalEvent(
-      id: id ?? this.id,
-      kind: kind ?? this.kind,
-      status: status ?? this.status,
-      text: text ?? this.text,
-      tool: tool ?? this.tool,
-      plan: plan ?? this.plan,
-      timestamp: timestamp ?? this.timestamp,
-      sessionId: sessionId ?? this.sessionId,
-      runId: runId ?? this.runId,
-      modelStepId: modelStepId ?? this.modelStepId,
-      toolCallId: toolCallId ?? this.toolCallId,
-      eventId: eventId ?? this.eventId,
-      model: model ?? this.model,
-      modelDisplay: modelDisplay ?? this.modelDisplay,
-      provider: provider ?? this.provider,
-      usage: usage ?? this.usage,
-      contextUsage: contextUsage ?? this.contextUsage,
-      runtimeMs: runtimeMs ?? this.runtimeMs,
-      contextTokens: contextTokens ?? this.contextTokens,
-      thinkingMode: thinkingMode ?? this.thinkingMode,
-      reasoningLevel: reasoningLevel ?? this.reasoningLevel,
-      metadata: metadata ?? this.metadata,
-      streamSeq: streamSeq ?? this.streamSeq,
-      isSnapshot: isSnapshot ?? this.isSnapshot,
+    return CanonicalEvent._copy(
+      source: this,
+      id: id,
+      kind: kind,
+      status: status,
+      text: text,
+      textView: textView,
+      tool: tool,
+      plan: plan,
+      timestamp: timestamp,
+      sessionId: sessionId,
+      runId: runId,
+      modelStepId: modelStepId,
+      toolCallId: toolCallId,
+      eventId: eventId,
+      model: model,
+      modelDisplay: modelDisplay,
+      provider: provider,
+      usage: usage,
+      contextUsage: contextUsage,
+      runtimeMs: runtimeMs,
+      contextTokens: contextTokens,
+      thinkingMode: thinkingMode,
+      reasoningLevel: reasoningLevel,
+      metadata: metadata,
+      streamSeq: streamSeq,
+      isSnapshot: isSnapshot,
     );
   }
 
@@ -224,8 +301,9 @@ class CanonicalEvent {
         (other.timestamp.isAfter(timestamp)
             ? other.timestamp.difference(timestamp).inMilliseconds
             : null);
+    final otherText = other.text;
     return copyWith(
-      text: other.text.isNotEmpty ? other.text : text,
+      text: otherText.isNotEmpty ? otherText : null,
       status: _terminalStatusPrecedence(status, other.status),
       tool: other.tool != null ? {...?tool, ...other.tool!} : tool,
       plan: other.plan != null ? {...?plan, ...other.plan!} : plan,
@@ -309,6 +387,31 @@ bool isNewerToolTerminalEvent(
   if (currentRevision != null) return false;
 
   return terminalStatusRank(incoming.status) > terminalStatusRank(current.status);
+}
+
+/// Whether a versionless terminal tool event only enriches an equally
+/// terminal versionless row by contributing its result payload (output, error
+/// flag, media) without advancing status.
+///
+/// A hydrated `tool_result` is the only carrier of a completed tool's output;
+/// when the daemon already projected its `tool_use` as done, both rows are
+/// equally terminal and versionless. The existing row must not already carry a
+/// result payload, so a second terminal result cannot overwrite the first.
+bool canEnrichToolTerminal(
+  CanonicalEvent existing,
+  CanonicalEvent incoming,
+) {
+  return existing.kind == EventKind.toolCall &&
+      incoming.kind == EventKind.toolCall &&
+      existing.generation == null &&
+      incoming.generation == null &&
+      existing.revision == null &&
+      incoming.revision == null &&
+      incoming.status != EventStatus.running &&
+      terminalStatusRank(incoming.status) ==
+          terminalStatusRank(existing.status) &&
+      incoming.tool?.containsKey('isError') == true &&
+      existing.tool?.containsKey('isError') != true;
 }
 
 EventStatus _terminalStatusPrecedence(EventStatus current, EventStatus incoming) {

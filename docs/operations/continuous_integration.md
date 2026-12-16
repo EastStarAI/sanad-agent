@@ -74,6 +74,19 @@ not start, does not protect a fork, and a flow-style `on: {schedule: ...}` is
 still a schedule. `scripts/ci/test_workflow_fork_guards.sh` proves each of those
 rejections, so a new timer cannot merge and then fail in every fork.
 
+### Active plan-number guard
+
+Active task plans under `docs/plans/tasks/` share one numbering namespace, so
+the `Validate docs and governance` lane runs
+`scripts/ci/check_plan_numbers.rb` to reject two active top-level `*.md` plans
+claiming the same bare number. Only a `<digits>-` prefix counts: letter-suffixed
+siblings such as `54a-` and `460b-` are distinct plans, non-numeric names carry
+no number, and the `done/` archive keeps historical numbers as recorded and is
+not scanned. Each conflicting file gets a runner annotation naming every file
+in its duplicate group. `scripts/ci/test_plan_numbers.sh` proves the duplicate
+failure, the letter-suffix and non-numeric passes, the real tree, and the
+archive exemption, so a renumbering cannot reintroduce a collision.
+
 ### Supervisor Skill Tests
 
 `.agents/skills/delegate-task-supervisor/` is Node code, so no Dart lane can
@@ -250,6 +263,64 @@ invariants directly on the workflow text and runs that harness wherever `bash`
 and `jq` exist. Moving either function fails the harness's own extraction check
 instead of quietly narrowing the guard.
 
+## Post-Merge Proof Concurrency
+
+A `push` run of Public CI and a `macOS full suite` run are the post-merge proof
+for one `main` commit. Both workflows used a single concurrency group per ref
+with `cancel-in-progress: true`, so the next merge cancelled the running proof
+of the previous commit: from 2026-11-11 to 2026-12-15, 10 of 65 push Public CI
+runs and 14 of 65 `macOS full suite` runs were cancelled that way, leaving those
+`main` commits without their post-merge proof.
+
+GitHub keeps a concurrency group to one running run and, by default
+(`queue: single`), at most one pending run: a new run in the same group cancels
+the existing pending run and takes its place even when
+`cancel-in-progress: false`, while `cancel-in-progress: true` also cancels the
+running run. The optional `queue: max` allows up to 100 pending runs, but no
+queue setting makes a shared ref group safe here: a third merge still replaces
+or waits behind a queued run, and per-commit proof does not need a shared group.
+See GitHub's [Control the concurrency of workflows and jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency#using-concurrency-in-different-scenarios)
+for the exact semantics.
+
+Each workflow therefore keys its concurrency group by commit for every event
+that is not a pull request:
+
+| Workflow | Group | `cancel-in-progress` | Effect |
+| --- | --- | --- | --- |
+| `ci.yml`, `pull_request` | `ci-<workflow>-<ref>` | `true` | A new push to the same PR cancels its superseded run and saves runners. |
+| `ci.yml`, `push` / `merge_group` / `workflow_dispatch` | `ci-<workflow>-<ref>-<sha>` | `false` | Every commit, and every dormant merge group, owns its group and cannot cancel another commit's proof. |
+| `macos-full-suite.yml`, every event | `macos-full-suite-<ref>-<sha>` | `false` | Every pushed `main` commit keeps its own complete suite and proof. |
+
+`merge_group` stays valid while dormant: a rolled-back merge queue produces one
+group per merge group SHA, so one queued group's run cannot cancel another
+group's required check. The other workflows do not carry a `main` commit proof:
+`protected-labels.yml` stays per pull request with `cancel-in-progress: true`
+because its newest dispatch re-reads every label, and the deployment,
+publication, release, and notification workflows keep their documented
+`cancel-in-progress: false` serialization groups.
+
+`agent/test/tool/ci_post_merge_proof_test.dart` parses both workflow files and
+asserts these exact settings, so a future edit cannot silently restore
+cancellation on `main` or stop pull requests from cancelling superseded runs.
+
+### macOS contention without cancellation
+
+The account runs on the Free plan cap of five concurrent macOS jobs, and one
+`macOS full suite` run draws 10 macOS jobs (two architectures, four test shards
+each, plus the CWD-sensitive suites on both). Measured over the strict-mode
+period, macOS demand was about 43 runner-minutes for the suite and about 65
+macOS-minutes per merge including PR and push jobs, which is about 13 minutes
+of five-runner capacity per merge. Cancelling older runs used to hide that
+backlog by dropping proofs. With per-commit groups every proof completes, so a
+burst of `K` merges queues their suites: the newest proof can finish roughly
+`13 × K` minutes after the burst starts, while each earlier commit's proof still
+lands. No debounce or extra limit is added: a debounce that skipped commits
+would defeat "every `main` commit gets its own proof", and per-commit groups
+already prevent the concurrency group from replacing queued runs; the runner cap
+queues jobs without cancelling them. A release gate that sees the suite for its
+commit still queued or running during a burst waits for it rather than
+dispatching another run on top.
+
 ## Lane Input Sets
 
 Two lanes do not follow a component. `Native dictation` builds, verifies, loads,
@@ -389,8 +460,10 @@ So the coverage is split instead of duplicated:
 `macos-full-suite.yml` is deliberately **not** a required check. It reports on
 the merge commit within minutes of a merge and is fixed forward; wiring a
 post-merge signal into branch protection would block every unrelated pull
-request. A `concurrency` group per ref cancels a superseded `main` run, so a
-second merge never doubles the macOS queue draw.
+request. Its concurrency group is keyed by ref and commit SHA with
+`cancel-in-progress: false`, so every `main` commit keeps its own completed run
+instead of a later merge cancelling it (see
+[Post-Merge Proof Concurrency](#post-merge-proof-concurrency)).
 
 The split is safe in one direction only: a macOS-only regression now reaches
 `main` before it reaches a release lane, so a red `macOS full suite` run is a

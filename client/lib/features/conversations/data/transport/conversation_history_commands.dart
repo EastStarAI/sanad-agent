@@ -83,7 +83,9 @@ class ConversationHistoryCommands {
         retainedEvents.isNotEmpty &&
         !retained.hasMore &&
         !retained.hasNewer;
-    final baselineEventIds = retainedEvents.map((event) => event.id).toSet();
+    final baselineEventsById = {
+      for (final event in retainedEvents) event.id: event,
+    };
 
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
@@ -132,9 +134,6 @@ class ConversationHistoryCommands {
       final events = _mapper.mapHistory(messagesData);
       final queuedEvents = _mapper.mapHistory(queuedMessagesData);
       final inFlight = payload['in_flight'];
-      final transientEvents = _conversationStore.currentMessages
-          .where((event) => !baselineEventIds.contains(event.id))
-          .toList(growable: false);
 
       if (inFlight is Map) {
         final snapshotEvent = _mapper.mapLiveEvent({
@@ -183,6 +182,15 @@ class ConversationHistoryCommands {
               displayedHistoryGeneration: null,
             )
           : page;
+      if (_hydrationIsStale(generation, sessionId)) {
+        return List<CanonicalEvent>.from(_conversationStore.currentMessages);
+      }
+      // Tail reconciliation can await follow-up reads; a live completion may
+      // merge into a visible row during them. Capture transient rows from the
+      // live timeline now and gate them against the slice being installed.
+      final transientEvents = _conversationStore.currentMessages
+          .where((event) => _isTransientOverBaseline(event, baselineEventsById[event.id]))
+          .toList(growable: false);
       _conversationStore.setHistory(
         resolved.events,
         hasMore: resolved.hasMore,
@@ -206,7 +214,7 @@ class ConversationHistoryCommands {
         }
       }
       for (final event in transientEvents) {
-        if (_isAlreadyRepresentedInHistory(event, events)) {
+        if (_isAlreadyRepresentedInHistory(event, resolved.events)) {
           continue;
         }
         _conversationStore.apply(event);
@@ -733,6 +741,25 @@ class ConversationHistoryCommands {
     throw StateError('${error.code ?? 'history_failed'}: ${error.message ?? 'Session history request failed'}');
   }
 
+  bool _isTransientOverBaseline(
+    CanonicalEvent current,
+    CanonicalEvent? baseline,
+  ) {
+    if (baseline == null) return true;
+    if (current.kind != EventKind.toolCall ||
+        baseline.kind != EventKind.toolCall) {
+      return false;
+    }
+    // A live completion can merge into a row already visible when the fetch
+    // started, keeping its id. Capture it when status advanced or a result
+    // payload arrived; the canonical terminal gates below still let durable
+    // history win.
+    return terminalStatusRank(current.status) >
+            terminalStatusRank(baseline.status) ||
+        (current.tool?.containsKey('isError') == true &&
+            baseline.tool?.containsKey('isError') != true);
+  }
+
   bool _isAlreadyRepresentedInHistory(
     CanonicalEvent transient,
     List<CanonicalEvent> history,
@@ -747,13 +774,17 @@ class ConversationHistoryCommands {
     final isRepresented = matchingHistory.isNotEmpty;
 
     // A live tool result can arrive while the history request is in flight.
-    // The returned snapshot may still contain the matching tool as running, so
-    // identity alone is not enough: reapply the terminal live event to merge
-    // its output and advance the stale history row.
+    // The returned snapshot may still contain the matching tool as running or
+    // as a result-less terminal tool_use (a settled sibling mid parallel group),
+    // so identity alone is not enough: reapply the terminal live event to merge
+    // its output into the stale or result-less history row.
     if (transient.kind == EventKind.toolCall &&
         transient.status != EventStatus.running &&
         matchingHistory.any(
-          (persisted) => persisted.status == EventStatus.running || isNewerToolTerminalEvent(persisted, transient),
+          (persisted) =>
+              persisted.status == EventStatus.running ||
+              isNewerToolTerminalEvent(persisted, transient) ||
+              canEnrichToolTerminal(persisted, transient),
         )) {
       return false;
     }
