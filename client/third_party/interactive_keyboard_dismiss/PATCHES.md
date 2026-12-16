@@ -21,6 +21,12 @@ Local patches over 0.1.2:
   and its target from the previous `FlutterView`, clears pending decision work,
   and answers any pending `end` request as restore when the host changes or is
   detached.
+- Swift decision state is cleared at interaction boundaries: `begin` clears
+  `lastDecision`/`hideSeenDuringPan`; `cancel` and an empty-region
+  `syncRecognizer` cancel `decisionWork`, reset `panActive`, and clear
+  `hideSeenDuringPan`/`lastDecision` before resolving a pending `end` as
+  restore, so an old UIKit dismissal cannot be reported as the current drag's
+  decision.
 
 Deferred follow-up (not part of this patch): native pan eligibility is still
 the registered shell region rather than a timeline-only region, and a covering

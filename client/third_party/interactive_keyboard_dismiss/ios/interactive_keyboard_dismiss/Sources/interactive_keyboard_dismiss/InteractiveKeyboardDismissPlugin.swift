@@ -80,6 +80,8 @@ public class InteractiveKeyboardDismissPlugin: NSObject, FlutterPlugin {
       syncRecognizer()
       result(nil)
     case "begin":
+      lastDecision = nil
+      hideSeenDuringPan = false
       syncRecognizer()
       let ready = scrollView?.panGestureRecognizer.isEnabled == true && keyboardVisible
       result(["started": ready, "liveInsets": false, "systemDriven": true])
@@ -89,6 +91,7 @@ public class InteractiveKeyboardDismissPlugin: NSObject, FlutterPlugin {
     case "end":
       end(result: result)
     case "cancel":
+      clearDecisionState()
       answerPendingEnd(dismissed: false)
       result(nil)
     case "diagnostics":
@@ -104,14 +107,20 @@ public class InteractiveKeyboardDismissPlugin: NSObject, FlutterPlugin {
     return registrar?.viewController?.view
   }
 
+  /// Cancels delayed decision work and forgets the previous pan's decision so
+  /// a stale UIKit dismissal can never leak into a later drag.
+  private func clearDecisionState() {
+    decisionWork?.cancel()
+    decisionWork = nil
+    panActive = false
+    hideSeenDuringPan = false
+    lastDecision = nil
+  }
+
   /// Explicitly removes the relocated recognizer from its previous host and
   /// settles any pending end request as a restore before host replacement.
   private func detachRecognizer() {
-    decisionWork?.cancel()
-    decisionWork = nil
-    lastDecision = nil
-    panActive = false
-    hideSeenDuringPan = false
+    clearDecisionState()
     if let pending = pendingEnd {
       pendingEnd = nil
       pending(["dismissed": false, "duration": 0])
@@ -133,6 +142,9 @@ public class InteractiveKeyboardDismissPlugin: NSObject, FlutterPlugin {
   /// Installs the tracking scroll view on first use and enables its pan
   /// recognizer only while at least one widget region is registered.
   private func syncRecognizer() {
+    if regions.isEmpty {
+      clearDecisionState()
+    }
     guard let view = flutterView else {
       if scrollView != nil {
         detachRecognizer()
