@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -31,6 +32,7 @@ class ConversationCommands {
   final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
+  final ConversationLatencyTrace _latencyTrace;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
   /// never inherits the long command window.
@@ -54,6 +56,7 @@ class ConversationCommands {
     void Function(String sessionId)? onSessionHydrated,
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
+    ConversationLatencyTrace? latencyTrace,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
@@ -64,6 +67,7 @@ class ConversationCommands {
          mapper: mapper,
          onSessionHydrated: onSessionHydrated,
        ),
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
        _compactSettlementWindow = compactSettlementWindow;
 
@@ -76,6 +80,7 @@ class ConversationCommands {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
 
@@ -89,6 +94,13 @@ class ConversationCommands {
       isDraftRequest: isDraftRequest,
     );
 
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: targetSessionId,
+      intent: intent.wireValue,
+      attachmentCount: 0,
+      stamp: sendStamp,
+    );
     _gateway.sendCommand(
       command: 'think',
       payload: {
@@ -116,6 +128,7 @@ class ConversationCommands {
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -128,6 +141,7 @@ class ConversationCommands {
         model: model,
         thinkingMode: thinkingMode,
         intent: intent,
+        sendStamp: sendStamp,
       );
     }
     final requestId = generateConversationRequestId();
@@ -168,6 +182,13 @@ class ConversationCommands {
       requestId: requestId,
       sessionId: sessionId,
       isDraftRequest: false,
+    );
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: sessionId,
+      intent: intent.wireValue,
+      attachmentCount: attachments.length,
+      stamp: sendStamp,
     );
     _gateway.sendCommand(
       command: 'think',
@@ -570,6 +591,7 @@ class ConversationCommands {
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
           );
         }
         return Session.fromJson(sessionMap);

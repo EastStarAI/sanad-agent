@@ -913,7 +913,7 @@ Future<FocusNode> _pumpConversation(
       child: BrainActivityView(
         messagesStream: _activeMessagesController.stream,
         initialMessages: conversationMessages,
-        onSendMessage: (message, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (message, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sent?.add((message, intent));
         },
         onStop: onStop,
@@ -960,7 +960,7 @@ Future<FocusNode> _pumpNewConversation(
       width: 800,
       height: 600,
       child: BrainActivityView(
-        onSendMessage: (message, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (message, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sent?.add((message, intent));
         },
         visualState: ConversationVisualState.newConversation,

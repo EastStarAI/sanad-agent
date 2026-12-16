@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
@@ -876,7 +877,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
-    bool omitThinkingMode = false,
+    bool omitThinkingMode = false, SendLatencyStamp? sendStamp,
   }) async {
     final agent = _currentAgent;
     if (agent == null) return false;
@@ -934,7 +935,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
           attachments: attachments,
-          intent: intent,
+          intent: intent, sendStamp: sendStamp,
         );
       } else {
         requestId = await repository.sendMessage(
@@ -945,7 +946,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           providerId: _effectiveProviderFor(agent, targetSessionId),
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
-          intent: intent,
+          intent: intent, sendStamp: sendStamp,
         );
       }
       if (targetSessionId.isNotEmpty && !omitThinkingMode) {

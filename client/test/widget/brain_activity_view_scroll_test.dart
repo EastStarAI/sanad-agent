@@ -6,8 +6,12 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -429,7 +433,7 @@ void main() {
               _event('offline-anchor', EventKind.userMessage, 'offline prompt'),
               _event('offline-answer', EventKind.finalAnswer, _lines(100)),
             ],
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: 'offline-session',
             initialViewportAnchorEventId: 'offline-anchor',
             hasOlderHistory: true,
@@ -999,7 +1003,7 @@ void main() {
           builder: (_, fixture, _) => BrainActivityView(
             messagesStream: null,
             initialMessages: fixture.$2,
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: fixture.$1,
             initialViewportAnchorEventId: anchors[fixture.$1],
             onViewportAnchorChanged: (eventId) {
@@ -1566,6 +1570,170 @@ void main() {
     expect(find.text('Listing directory content'), findsOneWidget);
   });
 
+  testWidgets('completion paint logs after the frame applying the matching idle revision (Stopping to Idle)', (
+    tester,
+  ) async {
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
+    });
+
+    final trace = ConversationLatencyTrace.instance;
+    final registry = SessionExecutionRegistry();
+    final running = _executionSnapshot('session-1', SessionExecutionState.running, 1);
+    trace.recordExecutionApply(registry.apply(running));
+
+    final eligible = ValueNotifier<bool>(true);
+    addTearDown(eligible.dispose);
+    final snapshot = ValueNotifier<SessionExecutionSnapshot?>(running);
+    addTearDown(snapshot.dispose);
+    final timeline = [
+      _event('user-1', EventKind.userMessage, 'run something'),
+      CanonicalEvent(
+        id: 'tool-shell',
+        kind: EventKind.toolCall,
+        status: EventStatus.running,
+        tool: const {
+          'name': 'shell_execute',
+          'input': {'command': 'ls', 'description': 'Listing directory content'},
+        },
+        timestamp: DateTime(2026, 1, 1),
+      ),
+    ];
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: timeline,
+      activityEligible: true,
+      activityEligibleNotifier: eligible,
+      executionSnapshot: running,
+      executionSnapshotNotifier: snapshot,
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+
+    // Running → Stopping hides the bar before any idle arrives.
+    final stopping = _executionSnapshot('session-1', SessionExecutionState.stopping, 2);
+    trace.recordExecutionApply(registry.apply(stopping));
+    snapshot.value = stopping;
+    eligible.value = false;
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+
+    // Stopping → Idle restores idle controls while eligibility stays false.
+    final idle = _executionSnapshot('session-1', SessionExecutionState.idle, 3);
+    trace.recordExecutionApply(registry.apply(idle));
+    snapshot.value = idle;
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    final paint = messages
+        .where((message) => message.contains('marker=completion.paint'))
+        .toList();
+    expect(paint, hasLength(1));
+    expect(paint.single, matches(RegExp(r'session_id=[0-9a-f]{8} ')));
+    expect(paint.single, isNot(contains('session-1')));
+    expect(paint.single, contains('revision=3'));
+    expect(paint.single, contains('idle_to_paint_ms='));
+    expect(paint.single, isNot(contains('payload')));
+
+    await tester.pump();
+    await tester.pump();
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('completion paint ignores an eligibility drop with no matching idle revision', (
+    tester,
+  ) async {
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
+    });
+
+    final trace = ConversationLatencyTrace.instance;
+    final registry = SessionExecutionRegistry();
+    final running = _executionSnapshot('session-1', SessionExecutionState.running, 1);
+    trace.recordExecutionApply(registry.apply(running));
+    // A stale pending idle record exists, but the view never applied it.
+    trace.recordExecutionApply(
+      registry.apply(_executionSnapshot('session-1', SessionExecutionState.idle, 2)),
+    );
+
+    final eligible = ValueNotifier<bool>(true);
+    addTearDown(eligible.dispose);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: true,
+      activityEligibleNotifier: eligible,
+      executionSnapshot: running,
+      composerSessionId: 'session-other',
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+
+    eligible.value = false;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+  });
+
   testWidgets('a short-circuited older-history request releases the prefetch latch', (tester) async {
     final notifier = ValueNotifier<List<CanonicalEvent>>([
       for (var i = 0; i < 30; i += 1) _event('row-$i', EventKind.finalAnswer, _lines(4)),
@@ -1621,6 +1789,9 @@ Future<void> _pumpBrainActivityView(
   String sessionId = 'session-1',
   String? composerSessionId,
   bool activityEligible = false,
+  ValueNotifier<bool>? activityEligibleNotifier,
+  SessionExecutionSnapshot? executionSnapshot,
+  ValueNotifier<SessionExecutionSnapshot?>? executionSnapshotNotifier,
   String? initialViewportAnchorEventId,
   bool followLatestOnOpen = false,
   ValueChanged<String>? onViewportAnchorChanged,
@@ -1632,13 +1803,18 @@ Future<void> _pumpBrainActivityView(
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
 }) {
-  Widget buildView(List<CanonicalEvent> messages) => BrainActivityView(
+  Widget buildView(
+    List<CanonicalEvent> messages,
+    bool activity,
+    SessionExecutionSnapshot? snapshot,
+  ) => BrainActivityView(
     messagesStream: messagesController.stream,
     initialMessages: messages,
-    onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+    onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
     sessionId: sessionId,
     composerSessionId: composerSessionId ?? sessionId,
-    activityEligible: activityEligible,
+    activityEligible: activity,
+    executionSnapshot: snapshot,
     initialViewportAnchorEventId: initialViewportAnchorEventId,
     followLatestOnOpen: followLatestOnOpen,
     onViewportAnchorChanged: onViewportAnchorChanged,
@@ -1651,6 +1827,31 @@ Future<void> _pumpBrainActivityView(
     visualState: ConversationVisualState.activeSession,
   );
 
+  Widget buildWithMessages(
+    SessionExecutionSnapshot? snapshot,
+    bool activity,
+  ) => messagesNotifier == null
+      ? buildView(initialMessages, activity, snapshot)
+      : ValueListenableBuilder<List<CanonicalEvent>>(
+          valueListenable: messagesNotifier,
+          builder: (_, messages, _) => buildView(messages, activity, snapshot),
+        );
+
+  Widget buildFor(SessionExecutionSnapshot? snapshot) =>
+      activityEligibleNotifier == null
+      ? buildWithMessages(snapshot, activityEligible)
+      : ValueListenableBuilder<bool>(
+          valueListenable: activityEligibleNotifier,
+          builder: (_, activity, _) => buildWithMessages(snapshot, activity),
+        );
+
+  final Widget activityTree = executionSnapshotNotifier == null
+      ? buildFor(executionSnapshot)
+      : ValueListenableBuilder<SessionExecutionSnapshot?>(
+          valueListenable: executionSnapshotNotifier,
+          builder: (_, snapshot, _) => buildFor(snapshot),
+        );
+
   return pumpTestApp(
     tester,
     agentCubit: agentCubit,
@@ -1660,15 +1861,23 @@ Future<void> _pumpBrainActivityView(
     child: SizedBox(
       width: 800,
       height: 600,
-      child: messagesNotifier == null
-          ? buildView(initialMessages)
-          : ValueListenableBuilder<List<CanonicalEvent>>(
-              valueListenable: messagesNotifier,
-              builder: (_, messages, _) => buildView(messages),
-            ),
+      child: activityTree,
     ),
   );
 }
+
+SessionExecutionSnapshot _executionSnapshot(
+  String sessionId,
+  SessionExecutionState state,
+  int revision,
+) => SessionExecutionSnapshot(
+  sessionId: sessionId,
+  state: state,
+  workItemId: state == SessionExecutionState.idle ? null : 'work-1',
+  requestId: state == SessionExecutionState.idle ? null : 'request-1',
+  revision: revision,
+  updatedAt: DateTime.utc(2026, 7, 15, 10),
+);
 
 CanonicalEvent _event(
   String id,

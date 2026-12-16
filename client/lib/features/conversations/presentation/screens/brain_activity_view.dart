@@ -1,21 +1,20 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
@@ -25,8 +24,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
-import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/draft_attachment_error_text.dart';
+import 'package:sanad_client/features/conversations/presentation/controllers/inline_turn_edit_controller.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
@@ -48,20 +46,24 @@ import '../widgets/sidebar/sidebar_composition.dart';
 /// • Eligible tail content follows only after reaching the composer boundary.
 /// • The first user message is top-anchored; later user messages are revealed
 ///   only by the minimum direct offset needed above the composer.
-class BrainActivityView extends StatefulWidget {
+class BrainActivityView extends CompletionPaintTrackedWidget {
   static ValueChanged<String>? debugOnReplayError;
 
   final Stream<List<CanonicalEvent>>? messagesStream;
   final List<CanonicalEvent> initialMessages;
-  final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
+  final SendMessageCallback onSendMessage;
   final VoidCallback? onStop;
+  @override
   final String? sessionId;
+  @override
   final String? composerSessionId;
   final String? initialViewportAnchorEventId;
   final bool followLatestOnOpen;
   final ValueChanged<String>? onViewportAnchorChanged;
   final ConversationVisualState visualState;
+  @override
   final bool activityEligible;
+  @override
   final SessionExecutionSnapshot? executionSnapshot;
   final Set<String> pendingSteerCancellationRequestIds;
   final bool hasOlderHistory;
@@ -116,7 +118,7 @@ class BrainActivityView extends StatefulWidget {
   State<BrainActivityView> createState() => _BrainActivityViewState();
 }
 
-class _BrainActivityViewState extends State<BrainActivityView> {
+class _BrainActivityViewState extends State<BrainActivityView> with CompletionPaintObserver<BrainActivityView> {
   static const double _bottomFollowThreshold = 1;
   static const Duration _newAgentFollowScrollDuration = Duration(milliseconds: 280);
   static const int _maxAutomaticHistoryFillPages = 3;
@@ -148,12 +150,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   Timer? _clockTimer;
   final Set<String> _pendingEntranceEventIds = {};
 
-  /// Renders file references as icon+name chips, like the composer, and
-  /// exports them back to their exact link text on save.
-  SlashCommandTextController? _editController;
-  String? _editingEventId;
-  List<InlineEditAttachment> _editAttachments = const [];
-  String? _editAttachmentError;
+  late final InlineTurnEditController _inlineEditor;
   String? _replayPendingEventId;
   String? _forkPendingEventId;
   int _openAnchorIndex = 0;
@@ -174,6 +171,14 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   @override
   void initState() {
     super.initState();
+    _inlineEditor = InlineTurnEditController(
+      l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
+      attachmentCapability: () => widget.attachmentCapability?.call(),
+      isMounted: () => mounted,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
     _messages = List.from(widget.initialMessages);
     _timelineItems = projectConversationTimeline(
       _messages,
@@ -196,7 +201,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     _clockTimer?.cancel();
     _clockNotifier.dispose();
     unawaited(_messagesSubscription?.cancel());
-    _editController?.dispose();
+    _inlineEditor.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -339,7 +344,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     final sessionChanged =
         oldWidget.sessionId != widget.sessionId || oldWidget.composerSessionId != widget.composerSessionId;
     if (sessionChanged) {
-      _cancelInlineEdit(notify: false);
+      _inlineEditor.cancel(notify: false);
       _attemptedAnchorEventId = null;
       _automaticOlderHistoryFillPages = 0;
       _automaticNewerHistoryFillPages = 0;
@@ -991,173 +996,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     return position.maxScrollExtent - position.pixels > 0.5;
   }
 
-  void _beginInlineEdit(CanonicalEvent event) {
-    _editController?.dispose();
-    setState(() {
-      _editController = SlashCommandTextController()..setDraftText(event.text);
-      _editingEventId = event.id;
-      _editAttachments = List.unmodifiable(event.userAttachments.map(InlineEditAttachment.existing));
-      _editAttachmentError = null;
-    });
-  }
-
-  void _cancelInlineEdit({bool notify = true}) {
-    _editController?.dispose();
-    _editController = null;
-    _editingEventId = null;
-    _editAttachments = const [];
-    _editAttachmentError = null;
-    if (notify && mounted) setState(() {});
-  }
-
-  Future<void> _addInlineEditAttachments() async {
-    List<InlineEditAttachmentSelection> selections;
-    try {
-      selections = await (widget.pickEditAttachmentFiles?.call() ?? _pickInlineEditAttachments());
-    } on Object {
-      if (mounted) {
-        setState(() => _editAttachmentError = _attachmentL10n.attachmentErrorOpenFailed);
-      }
-      return;
-    }
-    for (final selection in selections) {
-      if (!mounted || _editingEventId == null) return;
-      final bytes = selection.bytes;
-      final name = _safeAttachmentName(selection.name);
-      final error = _inlineAttachmentValidationError(bytes.length);
-      final item = InlineEditAttachment(
-        id: const Uuid().v4(),
-        name: name,
-        sizeBytes: bytes.length,
-        isImage: RegExp(
-          r'\.(png|jpe?g|gif|webp)$',
-          caseSensitive: false,
-        ).hasMatch(name),
-        isExisting: false,
-        bytes: bytes,
-        status: error == null ? InlineEditAttachmentStatus.ready : InlineEditAttachmentStatus.failed,
-        error: error,
-      );
-      setState(() {
-        _editAttachments = List.unmodifiable([..._editAttachments, item]);
-        _editAttachmentError = error;
-      });
-    }
-  }
-
-  Future<List<InlineEditAttachmentSelection>> _pickInlineEditAttachments() async {
-    final files = await openFiles();
-    final selections = <InlineEditAttachmentSelection>[];
-    for (final file in files) {
-      selections.add(
-        InlineEditAttachmentSelection(
-          name: file.name,
-          bytes: await file.readAsBytes(),
-        ),
-      );
-    }
-    return selections;
-  }
-
-  /// Fallback when no device capability is wired: the canonical limits.
-  static const Capability _defaultAttachmentCapability = Capability(supportsAttachments: true);
-
-  String? _inlineAttachmentValidationError(
-    int nextBytes, {
-    String? excludingId,
-  }) {
-    final retained = _editAttachments.where((attachment) => attachment.id != excludingId).toList(growable: false);
-    final rejection = DraftAttachmentPolicy.check(
-      // Inline edit edits an already-admitted turn, so it always admits
-      // attachments and applies only the device's size and count limits.
-      capability: _inlineAttachmentLimits(),
-      existingCount: retained.length,
-      existingBytes: retained.fold<int>(0, (sum, item) => sum + item.sizeBytes),
-      nextBytes: nextBytes,
-    );
-    if (rejection == null) return null;
-    return DraftAttachmentErrorText.describe(_attachmentL10n, rejection);
-  }
-
-  AppLocalizations get _attachmentL10n => AppLocalizations.of(context) ?? AppLocalizationsEn();
-
-  Capability _inlineAttachmentLimits() {
-    final capability = widget.attachmentCapability?.call();
-    if (capability == null) return _defaultAttachmentCapability;
-    return Capability(
-      supportsAttachments: true,
-      attachmentMaxFileBytes: capability.attachmentMaxFileBytes,
-      attachmentMaxFilesPerMessage: capability.attachmentMaxFilesPerMessage,
-      attachmentMaxTotalBytesPerMessage: capability.attachmentMaxTotalBytesPerMessage,
-    );
-  }
-
-  void _dismissInlineEditAttachmentError() {
-    if (_editAttachmentError == null) return;
-    setState(() => _editAttachmentError = null);
-  }
-
-  static String _safeAttachmentName(String input) {
-    final name = input.split(RegExp(r'[/\\]')).last.trim();
-    return name.isEmpty || name == '.' || name == '..' ? 'attachment' : name;
-  }
-
-  void _removeInlineEditAttachment(String id) {
-    setState(() {
-      _editAttachments = List.unmodifiable(
-        _editAttachments.where((attachment) => attachment.id != id),
-      );
-      _editAttachmentError = null;
-    });
-  }
-
-  void _retryInlineEditAttachment(String id) {
-    final index = _editAttachments.indexWhere((attachment) => attachment.id == id);
-    if (index < 0) return;
-    final item = _editAttachments[index];
-    final error = item.bytes == null
-        ? _attachmentL10n.attachmentErrorReadFailed
-        : _inlineAttachmentValidationError(
-            item.bytes!.length,
-            excludingId: item.id,
-          );
-    setState(() {
-      _editAttachments = List.unmodifiable([
-        for (var i = 0; i < _editAttachments.length; i++)
-          if (i == index)
-            InlineEditAttachment(
-              id: item.id,
-              name: item.name,
-              sizeBytes: item.sizeBytes,
-              isImage: item.isImage,
-              isExisting: item.isExisting,
-              attachment: item.attachment,
-              bytes: item.bytes,
-              status: error == null ? InlineEditAttachmentStatus.ready : InlineEditAttachmentStatus.failed,
-              error: error,
-            )
-          else
-            _editAttachments[i],
-      ]);
-      _editAttachmentError = error;
-    });
-  }
-
-  List<Map<String, dynamic>> _serializeInlineEditAttachments() => List.unmodifiable(
-    _editAttachments.map((attachment) {
-      if (attachment.isExisting) {
-        return <String, dynamic>{'reference_id': attachment.id};
-      }
-      final bytes = attachment.bytes!;
-      return <String, dynamic>{
-        'name': attachment.name,
-        'size_bytes': bytes.length,
-        'sha256': sha256.convert(bytes).toString(),
-        'data_base64': base64Encode(bytes),
-      };
-    }),
-  );
-
   Future<void> _replayTurn(
     CanonicalEvent event, {
     required TurnReplayAction action,
@@ -1169,7 +1007,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     }
     setState(() => _replayPendingEventId = event.id);
     final messagesCubit = context.read<SessionMessagesCubit>();
-    final attachmentEdits = action == TurnReplayAction.edit ? _serializeInlineEditAttachments() : null;
+    final attachmentEdits = action == TurnReplayAction.edit ? _inlineEditor.serializeAttachments() : null;
     var confirmedUnsafe = false;
     var confirmedDropSteers = false;
     var retriedAfterRevisionMismatch = false;
@@ -1214,7 +1052,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         break;
       }
       if (result.isAccepted) {
-        _cancelInlineEdit(notify: false);
+        _inlineEditor.cancel(notify: false);
       } else {
         final error = _turnReplayError(result.outcome);
         BrainActivityView.debugOnReplayError?.call(error);
@@ -1299,9 +1137,10 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     _ => 'Sanad could not edit or retry this message.',
   };
 
-  void _handleSendMessage(String message, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) {
+  void _handleSendMessage(String message,
+      {MessageDeliveryIntent intent = MessageDeliveryIntent.auto, SendLatencyStamp? sendStamp}) {
     _awaitingLocalUserMessage = true;
-    widget.onSendMessage(message, intent: intent);
+    widget.onSendMessage(message, intent: intent, sendStamp: sendStamp);
   }
 
   // ── Build ────────────────────────────────────────────────────────────────
@@ -1511,7 +1350,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     return SizedBox(
       key: _eventViewportKeys.putIfAbsent(item.id, () => GlobalKey()),
       width: double.infinity,
-      child: _AgentEventEntrance(
+      child: AgentEventEntrance(
         key: ValueKey('agent-event-entrance:${item.id}'),
         animate: animateEntrance,
         child: item.isActivity
@@ -1579,107 +1418,34 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         isCancellingPendingSteer:
             event.requestId != null && widget.pendingSteerCancellationRequestIds.contains(event.requestId),
         canReplay: canReplay,
-        isEditing: _editingEventId == event.id,
+        isEditing: _inlineEditor.isEditing(event.id),
         isReplayPending: _replayPendingEventId == event.id,
-        editController: _editingEventId == event.id ? _editController : null,
-        editAttachments: _editingEventId == event.id ? _editAttachments : const [],
-        editAttachmentError: _editingEventId == event.id ? _editAttachmentError : null,
-        onAddEditAttachment: _editingEventId == event.id ? _addInlineEditAttachments : null,
-        onRemoveEditAttachment: _editingEventId == event.id ? _removeInlineEditAttachment : null,
-        onRetryEditAttachment: _editingEventId == event.id ? _retryInlineEditAttachment : null,
-        onDismissEditAttachmentError: _editingEventId == event.id ? _dismissInlineEditAttachmentError : null,
-        onBeginEdit: canReplay ? () => _beginInlineEdit(event) : null,
-        onCancelEdit: _cancelInlineEdit,
+        editController: _inlineEditor.controllerFor(event.id),
+        editAttachments: _inlineEditor.attachmentsFor(event.id),
+        editAttachmentError: _inlineEditor.attachmentErrorFor(event.id),
+        onAddEditAttachment: _inlineEditor.isEditing(event.id)
+            ? () => _inlineEditor.addAttachments(pickFiles: widget.pickEditAttachmentFiles)
+            : null,
+        onRemoveEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.removeAttachment : null,
+        onRetryEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.retryAttachment : null,
+        onDismissEditAttachmentError:
+            _inlineEditor.isEditing(event.id) ? _inlineEditor.dismissAttachmentError : null,
+        onBeginEdit: canReplay ? () => _inlineEditor.begin(event) : null,
+        onCancelEdit: _inlineEditor.cancel,
         onSubmitEdit: canReplay
-            ? () async {
-                final text = _editController?.exportPlainText().trim() ?? '';
-                if (text.isEmpty && _editAttachments.isEmpty) return;
-                if (_editAttachments.any(
-                  (attachment) => attachment.status == InlineEditAttachmentStatus.failed,
-                )) {
-                  setState(() {
-                    _editAttachmentError = _attachmentL10n.attachmentErrorResolveFailedBeforeSend;
-                  });
-                  return;
-                }
-                await _replayTurn(
-                  event,
+            ? () => _inlineEditor.submitEdit(
+                event,
+                replay: (target, text) => _replayTurn(
+                  target,
                   action: TurnReplayAction.edit,
                   message: text,
-                );
-              }
+                ),
+              )
             : null,
         onRetry: canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null,
         canFork: canFork,
         isForkPending: _forkPendingEventId == event.id,
         onFork: canFork ? () => _forkSession(event) : null,
-      ),
-    );
-  }
-}
-
-class _AgentEventEntrance extends StatefulWidget {
-  const _AgentEventEntrance({super.key, required this.animate, required this.child});
-
-  final bool animate;
-  final Widget child;
-
-  @override
-  State<_AgentEventEntrance> createState() => _AgentEventEntranceState();
-}
-
-class _AgentEventEntranceState extends State<_AgentEventEntrance> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _progress;
-  late bool _isComplete;
-
-  @override
-  void initState() {
-    super.initState();
-    _isComplete = !widget.animate;
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: widget.animate ? 0 : 1,
-    )..addStatusListener(_handleAnimationStatus);
-    _progress = CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
-    if (widget.animate) {
-      unawaited(_controller.forward());
-    }
-  }
-
-  void _handleAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted && !_isComplete) {
-      setState(() => _isComplete = true);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _AgentEventEntrance oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.animate && !oldWidget.animate) {
-      _isComplete = false;
-      _controller.value = 0;
-      unawaited(_controller.forward());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.removeStatusListener(_handleAnimationStatus);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isComplete) return widget.child;
-
-    return FadeTransition(
-      opacity: _progress,
-      child: SlideTransition(
-        position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(_progress),
-        child: widget.child,
       ),
     );
   }

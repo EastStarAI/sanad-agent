@@ -193,7 +193,7 @@ void main() {
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               onSelectSlashSuggestion: (_) {},
-              onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) => attempts.add(intent),
+              onSendAttempt: ({MessageDeliveryIntent intent = MessageDeliveryIntent.auto, sendStamp}) => attempts.add(intent),
               onStop: () {},
               sessionId: 'session-1',
               onConfirmFullAccess: () async => true,

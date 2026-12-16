@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/presentation/widgets/stop_action_button.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -21,7 +22,10 @@ class ComposerSendStopButton extends StatelessWidget {
   final ConversationInputSlice inputSlice;
   final Capability capabilities;
   final SlashCommandTextController chatController;
-  final void Function({MessageDeliveryIntent intent}) onSendAttempt;
+  final void Function({
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendAttempt;
   final VoidCallback? onStop;
   final Color dimTextColor;
 
@@ -51,6 +55,9 @@ class ComposerSendStopButton extends StatelessWidget {
     BuildContext context, {
     required bool isDictating,
   }) async {
+    // Stamp at the submit gesture itself, before any dictation wait, transcript
+    // export, or slash lookup runs, and carry it with this submission only.
+    final sendStamp = ConversationLatencyTrace.instance.captureSendStamp();
     final dictation = readDictationCubit(context);
     if (isDictating && dictation != null) {
       final settled = await dictation.sendWhenSettled();
@@ -61,11 +68,11 @@ class ComposerSendStopButton extends StatelessWidget {
       await WidgetsBinding.instance.endOfFrame;
       if (!context.mounted) return;
       if (chatController.exportPlainText().trim().isEmpty) return;
-      onSendAttempt(intent: MessageDeliveryIntent.auto);
+      onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
       return;
     }
     if (chatController.exportPlainText().trim().isEmpty) return;
-    onSendAttempt(intent: MessageDeliveryIntent.auto);
+    onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
   }
 
   @override
