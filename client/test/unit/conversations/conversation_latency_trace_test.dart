@@ -10,8 +10,12 @@ const _testLoggerName = 'ConversationLatencyUnitTest';
 
 class _FakeClock {
   int micros = 1000000;
+  int calls = 0;
 
-  int call() => micros;
+  int call() {
+    calls += 1;
+    return micros;
+  }
 
   void advanceMs(int ms) {
     micros += ms * 1000;
@@ -55,6 +59,7 @@ void main() {
     trace = ConversationLatencyTrace(
       logger: Logger(_testLoggerName),
       monotonicMicros: clock.call,
+      enabled: true,
     );
     registry = SessionExecutionRegistry();
   });
@@ -157,6 +162,61 @@ void main() {
       expect(message, isNot(contains('base64')));
       expect(message, isNot(contains('/Users')));
     }
+  });
+
+  test('disabled trace performs no clock read, map work, or logging', () async {
+    expect(ConversationLatencyTrace.defaultEnabled, isFalse);
+    final silentClock = _FakeClock();
+    final disabled = ConversationLatencyTrace(
+      logger: Logger(_testLoggerName),
+      monotonicMicros: silentClock.call,
+      enabled: false,
+    );
+    disabled.recordTap(textLength: 12);
+    disabled.recordDispatch(
+      requestId: 'req-disabled',
+      sessionId: 'session-disabled',
+      intent: 'auto',
+      attachmentCount: 1,
+      textLength: 12,
+    );
+    disabled.recordUserMessageEcho(
+      requestId: 'req-disabled',
+      sessionId: 'session-disabled',
+    );
+    for (var index = 0; index < 64; index++) {
+      disabled.recordStreamChunk('session-disabled');
+    }
+    disabled.recordExecutionApply(
+      registry.apply(
+        _snapshot(
+          sessionId: 'session-disabled',
+          revision: 1,
+          state: SessionExecutionState.running,
+        ),
+      ),
+    );
+    disabled.recordExecutionApply(
+      registry.apply(
+        _snapshot(
+          sessionId: 'session-disabled',
+          revision: 2,
+          state: SessionExecutionState.idle,
+        ),
+      ),
+    );
+    disabled.recordCompletionPaint('session-disabled');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(silentClock.calls, 0);
+    expect(logs.messages, isEmpty);
+
+    // Enabling later replays no state captured while disabled.
+    disabled.enabled = true;
+    disabled.recordCompletionPaint('session-disabled');
+    await Future<void>.delayed(Duration.zero);
+    expect(silentClock.calls, 0);
+    expect(logs.messages, isEmpty);
   });
 
   test('dispatch without a matching tap still emits one marker with a missing duration', () async {

@@ -16,8 +16,12 @@ const _testLoggerName = 'ConversationLatencyWiring';
 
 class _FakeClock {
   int micros = 1000000;
+  int calls = 0;
 
-  int call() => micros;
+  int call() {
+    calls += 1;
+    return micros;
+  }
 
   void advanceMs(int ms) {
     micros += ms * 1000;
@@ -68,6 +72,7 @@ void main() {
     trace = ConversationLatencyTrace(
       logger: Logger(_testLoggerName),
       monotonicMicros: clock.call,
+      enabled: true,
     );
     socket = FakeSanadSocketService()..setConnected(true);
     final device = DeviceConfig(id: 'agent-1', name: 'SanadAgent');
@@ -224,6 +229,59 @@ void main() {
       expect(message, isNot(contains('cHJpdmF0ZQ==')));
       expect(message, isNot(contains('inspect attachment canary')));
     }
+  });
+
+  test('disabled trace stays silent and reads no clock for events, streams, and applies', () async {
+    final silentClock = _FakeClock();
+    final disabled = ConversationLatencyTrace(
+      logger: Logger(_testLoggerName),
+      monotonicMicros: silentClock.call,
+      enabled: false,
+    );
+    final disabledStore = DeviceConversationStore(latencyTrace: disabled)
+      ..activateSession(sessionId);
+    final disabledHandler = ConversationEventHandler(
+      device: DeviceConfig(id: 'agent-1', name: 'SanadAgent'),
+      gateway: gateway,
+      conversationStore: disabledStore,
+      mapper: UnifiedDeviceMapper(),
+      latencyTrace: disabled,
+    );
+    addTearDown(() {
+      disabledHandler.dispose();
+      disabledStore.dispose();
+    });
+
+    disabledHandler.handleIncomingEvent(
+      _envelope('user_message', {
+        'content': canary,
+        'status': 'done',
+        'session_id': sessionId,
+        'request_id': 'req-disabled',
+        'id': 'message-1',
+      }),
+    );
+    for (var index = 0; index < 16; index++) {
+      disabledHandler.handleIncomingEvent(
+        _envelope('thought_stream', {
+          'content': '$canary-$index',
+          'session_id': sessionId,
+          'run_id': 'run-1',
+        }),
+      );
+    }
+    disabledHandler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'running', revision: 1),
+    );
+    disabledHandler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 2),
+    );
+    disabled.recordCompletionPaint(sessionId);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(silentClock.calls, 0);
+    expect(marker('execution.apply'), isEmpty);
+    expect(logs.messages, isEmpty);
   });
 
   test('live execution events log conflicting, stale, and refreshed dispositions once each', () async {

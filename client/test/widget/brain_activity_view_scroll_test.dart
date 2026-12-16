@@ -1573,7 +1573,9 @@ void main() {
   testWidgets('completion paint marker logs once when the activity bar disappears after idle', (
     tester,
   ) async {
-    ConversationLatencyTrace.instance.resetForTesting();
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
     final previousLevel = Logger.root.level;
     Logger.root.level = Level.ALL;
     final messages = <String>[];
@@ -1585,7 +1587,9 @@ void main() {
     addTearDown(() async {
       Logger.root.level = previousLevel;
       await subscription.cancel();
-      ConversationLatencyTrace.instance.resetForTesting();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
     });
 
     final trace = ConversationLatencyTrace.instance;
@@ -1655,7 +1659,9 @@ void main() {
   });
 
   testWidgets('composer send records the tap that the next dispatch consumes', (tester) async {
-    ConversationLatencyTrace.instance.resetForTesting();
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
     final previousLevel = Logger.root.level;
     Logger.root.level = Level.ALL;
     final messages = <String>[];
@@ -1667,7 +1673,9 @@ void main() {
     addTearDown(() async {
       Logger.root.level = previousLevel;
       await subscription.cancel();
-      ConversationLatencyTrace.instance.resetForTesting();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
     });
 
     await _pumpBrainActivityView(

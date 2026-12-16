@@ -29,7 +29,18 @@ class ConversationLatencyTrace {
   /// diagnostic state without limit.
   static const int maxTrackedEntries = 32;
 
+  /// Opt-in switch; diagnostics stay off unless the build passes
+  /// `--dart-define=SANAD_LATENCY_TRACE=true`. Read once at construction so
+  /// the hot path never reads the environment or config again.
+  static const bool defaultEnabled = bool.fromEnvironment(
+    'SANAD_LATENCY_TRACE',
+  );
+
   static final ConversationLatencyTrace instance = ConversationLatencyTrace();
+
+  /// Cached opt-in flag; every recording entry point returns on the first
+  /// line when false, before any clock read, map mutation, or log emission.
+  bool enabled;
 
   final Logger _logger;
   final MonotonicMicros _monotonicMicros;
@@ -48,8 +59,10 @@ class ConversationLatencyTrace {
   ConversationLatencyTrace({
     Logger? logger,
     MonotonicMicros? monotonicMicros,
+    bool? enabled,
   }) : _logger = logger ?? Logger(loggerName),
-       _monotonicMicros = monotonicMicros ?? _startMonotonicClock();
+       _monotonicMicros = monotonicMicros ?? _startMonotonicClock(),
+       enabled = enabled ?? defaultEnabled;
 
   static MonotonicMicros _startMonotonicClock() {
     final stopwatch = Stopwatch()..start();
@@ -59,6 +72,7 @@ class ConversationLatencyTrace {
   /// Records the user tap/submit timestamp. Only the text length is kept so
   /// a later dispatch can confirm the same draft without ever storing content.
   void recordTap({required int textLength}) {
+    if (!enabled) return;
     _pendingTap = _PendingTap(
       atMicros: _monotonicMicros(),
       textLength: textLength,
@@ -74,6 +88,7 @@ class ConversationLatencyTrace {
     required int attachmentCount,
     required int textLength,
   }) {
+    if (!enabled) return;
     final now = _monotonicMicros();
     final tap = _pendingTap;
     _pendingTap = null;
@@ -99,6 +114,7 @@ class ConversationLatencyTrace {
     required String? requestId,
     required String? sessionId,
   }) {
+    if (!enabled) return;
     if (requestId == null || requestId.isEmpty) return;
     final dispatch = _dispatchedRequests.remove(requestId);
     if (dispatch == null) return;
@@ -112,6 +128,7 @@ class ConversationLatencyTrace {
 
   /// Records one streamed thought/content chunk arrival without logging it.
   void recordStreamChunk(String? sessionId) {
+    if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
     final now = _monotonicMicros();
     final current = _lastChunksBySession[sessionId];
@@ -130,6 +147,7 @@ class ConversationLatencyTrace {
   /// Logs every non-idempotent execution apply disposition and emits the
   /// completion idle marker when an active turn settles to idle.
   void recordExecutionApply(SessionExecutionApplyResult result) {
+    if (!enabled) return;
     final incoming = result.incoming;
     if (result.disposition != SessionExecutionApplyDisposition.idempotent) {
       _logger.info(
@@ -182,6 +200,7 @@ class ConversationLatencyTrace {
   /// Logs the idle-to-paint duration once for the first painted post-frame
   /// that removed the activity bar after the matching idle snapshot.
   void recordCompletionPaint(String? sessionId) {
+    if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
     final pending = _pendingCompletions.remove(sessionId);
     if (pending == null) return;

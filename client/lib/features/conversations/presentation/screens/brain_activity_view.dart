@@ -407,7 +407,10 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         oldWidget.newerHistoryError != widget.newerHistoryError) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
-    if (!sessionChanged && oldWidget.activityEligible && !widget.activityEligible) {
+    if (ConversationLatencyTrace.instance.enabled &&
+        !sessionChanged &&
+        oldWidget.activityEligible &&
+        !widget.activityEligible) {
       final completedSessionId = widget.sessionId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) ConversationLatencyTrace.instance.recordCompletionPaint(completedSessionId);
@@ -1299,7 +1302,9 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   };
 
   void _handleSendMessage(String message, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) {
-    ConversationLatencyTrace.instance.recordTap(textLength: message.length);
+    if (ConversationLatencyTrace.instance.enabled) {
+      ConversationLatencyTrace.instance.recordTap(textLength: message.length);
+    }
     _awaitingLocalUserMessage = true;
     widget.onSendMessage(message, intent: intent);
   }

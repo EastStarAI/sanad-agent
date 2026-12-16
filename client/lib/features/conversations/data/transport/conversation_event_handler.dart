@@ -78,13 +78,15 @@ class ConversationEventHandler {
     final eventSessionId = event['session_id'] as String? ?? payload['session_id'] as String?;
     final runtimeStatus = payload['status'] as String?;
 
-    if (eventType == 'user_message') {
-      _latencyTrace.recordUserMessageEcho(
-        requestId: requestId,
-        sessionId: eventSessionId,
-      );
-    } else if (eventType != null && _streamChunkEvents.contains(eventType)) {
-      _latencyTrace.recordStreamChunk(eventSessionId);
+    if (_latencyTrace.enabled) {
+      if (eventType == 'user_message') {
+        _latencyTrace.recordUserMessageEcho(
+          requestId: requestId,
+          sessionId: eventSessionId,
+        );
+      } else if (eventType != null && _streamChunkEvents.contains(eventType)) {
+        _latencyTrace.recordStreamChunk(eventSessionId);
+      }
     }
 
     if (eventType == 'session.stream_state_result') {
