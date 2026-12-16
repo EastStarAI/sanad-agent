@@ -27,12 +27,20 @@ class AppMarkdownRenderer extends StatelessWidget {
       context,
       isFinal: isFinal,
     );
-    return MarkdownBody(
-      data: data,
-      styleSheet: markdownStyle,
-      onTapLink: onTapLink,
-      builders: builders ?? {
-        'code': AppInlineCodeBuilder(context, hasRtlText: TextUtils.containsRtl(data)),
+    return LayoutBuilder(
+      builder: (layoutContext, constraints) {
+        return MarkdownBody(
+          data: data,
+          styleSheet: markdownStyle,
+          onTapLink: onTapLink,
+          builders: builders ?? {
+            'code': AppInlineCodeBuilder(
+              context,
+              hasRtlText: TextUtils.containsRtl(data),
+              maxWidth: constraints.maxWidth,
+            ),
+          },
+        );
       },
     );
   }

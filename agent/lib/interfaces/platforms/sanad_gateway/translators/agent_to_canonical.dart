@@ -4,6 +4,7 @@ import '../../../../core/models/persisted_tool_media.dart';
 import '../../../../core/models/user_attachment.dart';
 import '../../../../evolution/db/message_history_identity.dart';
 import '../../../models/gateway_event.dart';
+import '../../../wire_instant.dart';
 import '../protocol/canonical_events.dart';
 
 /// Translates Sanad Agent GatewayResponses to Canonical Protocol events.
@@ -18,8 +19,8 @@ class AgentToCanonical {
         'id': response.sessionId,
         'session_id': response.sessionId,
         'title': response.message.content ?? 'New Chat',
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': WireInstant.encode(DateTime.now()),
+        'updated_at': WireInstant.encode(DateTime.now()),
         ...?response.sessionPayload,
         if (response.runId != null) 'run_id': response.runId,
         if (response.turnId != null) 'turn_id': response.turnId,
@@ -31,13 +32,16 @@ class AgentToCanonical {
         'id': response.sessionId,
         'session_id': response.sessionId,
         'title': response.message.content ?? '',
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': WireInstant.encode(DateTime.now()),
         ...?response.sessionPayload,
         if (response.runId != null) 'run_id': response.runId,
         if (response.turnId != null) 'turn_id': response.turnId,
       };
     } else if (response.message.role == MessageRole.user) {
       type = 'user_message';
+      final metadata = WireInstant.normalizeMetadata(
+        response.message.metadata,
+      );
       payload = {
         'id': 'msg_${DateTime.now().millisecondsSinceEpoch}',
         'content': response.message.content ?? '',
@@ -47,16 +51,14 @@ class AgentToCanonical {
           ),
         'status': 'done',
         'timestamp':
-            response.message.metadata?['received_at'] ??
-            DateTime.now().toIso8601String(),
+            metadata?['received_at'] ?? WireInstant.encode(DateTime.now()),
         if (response.runId != null) 'run_id': response.runId,
         if (response.turnId != null) 'turn_id': response.turnId,
-        if (response.message.metadata != null)
-          'metadata': response.message.metadata,
-        if (response.message.metadata?['request_id'] != null)
-          'request_id': response.message.metadata?['request_id'],
-        if (response.message.metadata?['history_revision'] != null)
-          'history_revision': response.message.metadata?['history_revision'],
+        'metadata': ?metadata,
+        if (metadata?['request_id'] != null)
+          'request_id': metadata?['request_id'],
+        if (metadata?['history_revision'] != null)
+          'history_revision': metadata?['history_revision'],
         ...MessageHistoryIdentity.wireFields(response.message),
       };
     } else if (response.isToolUse) {
@@ -72,7 +74,9 @@ class AgentToCanonical {
         if (response.contextUsage != null)
           'context_usage': response.contextUsage,
         if (response.message.metadata?['started_at'] != null)
-          'started_at': response.message.metadata!['started_at'],
+          'started_at': WireInstant.normalizeOrNull(
+            response.message.metadata!['started_at'],
+          ),
       };
     } else if (response.isToolResult) {
       type = 'tool_result';
@@ -116,9 +120,13 @@ class AgentToCanonical {
         if (terminalMetadata?['reason'] != null)
           'reason': terminalMetadata!['reason'],
         if (terminalMetadata?['started_at'] != null)
-          'started_at': terminalMetadata!['started_at'],
+          'started_at': WireInstant.normalizeOrNull(
+            terminalMetadata!['started_at'],
+          ),
         if (terminalMetadata?['terminal_at'] != null)
-          'terminal_at': terminalMetadata!['terminal_at'],
+          'terminal_at': WireInstant.normalizeOrNull(
+            terminalMetadata!['terminal_at'],
+          ),
         if (terminalMetadata?['runtime_ms'] != null)
           'runtime_ms': terminalMetadata!['runtime_ms'],
         if (terminalMetadata?['cleanup_outcome'] != null)
@@ -130,7 +138,7 @@ class AgentToCanonical {
         'id': 'msg_${DateTime.now().millisecondsSinceEpoch}',
         'content': response.message.content,
         'status': 'done',
-        'timestamp': DateTime.now().toIso8601String(),
+        'timestamp': WireInstant.encode(DateTime.now()),
         if (response.runId != null) 'run_id': response.runId,
         if (response.turnId != null) 'turn_id': response.turnId,
         if (response.modelStepId != null) 'model_step_id': response.modelStepId,

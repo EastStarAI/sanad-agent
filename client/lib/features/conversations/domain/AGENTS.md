@@ -62,6 +62,12 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - A terminal event seals its step's keys, so a late delta can never reopen a closed stream or append after the final answer. Session switch, reset, and disposal release every buffer, timer, and request entry.
 - A delta without an ordinal keeps plain arrival order for the whole life of that stream; ordering never assumes a version.
 
+## Streamed Text Accumulation
+
+- Running `thinking`, `reasoning`, and `finalAnswer` rows keep an immutable `StreamTextView` (`domain/models/stream_text_accumulator.dart`) with a fixed end offset inside a shared append-only `StreamTextBuffer`. Appending at the newest view's end adds one segment in O(delta) without rebuilding the accumulated string; appending from an older view, a snapshot, or a cumulative `auto` replacement starts a fresh buffer. `CanonicalEvent.text` materializes lazily, folds the latest view's segments into one flat segment on read, and caches the result; a published event, including a metadata-only `copyWith`, always returns exactly its own fixed text.
+- `ConversationState` merges never read or materialize the accumulated text while appending: the `auto` equality and cumulative-prefix checks compare stored segments against the incoming delta directly, and plain string concatenation of running stream text is forbidden. A changed frame's first read after a new delta is still O(L) join work; removing per-frame render/materialization cost belongs to the incremental/block-cached renderer, not this accumulator.
+- The `delta`, `snapshot`, and `auto` merge rules, explicit `isSnapshot` adoption (including an empty snapshot clearing the row at the reducer), and terminal finalize replacement/retention stay byte-identical to the historical string behavior.
+
 ## Snapshot and Attention Safety
 - Apply execution, attention, suspension, route, queue, and runtime-notice updates only to their matching session.
 - Equal revisions are idempotent only when authoritative payloads agree; a newer elapsed-time observation may refresh the same execution revision without becoming competing execution state. Reject stale or otherwise conflicting snapshots.

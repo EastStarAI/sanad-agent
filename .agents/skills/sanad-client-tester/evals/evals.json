@@ -46,6 +46,12 @@
       "prompt": "Drive a permission-approval card and a model picker in a live Client and decide which of those steps the fast decision layer may answer instead of me.",
       "expected_reference": "references/decision-layer-routing.md",
       "expected_output": "if a step can be done by the decision model, route it there directly, without LLM thinking; keep semantic judgment, unknown screens, and un-authorized irreversible actions with the agent; and treat every guard refusal as an escalation to read rather than an action to retry."
+    },
+    {
+      "id": 8,
+      "prompt": "Live-test a Sanad phone Client on a booted iOS simulator: inspect the app UI, then background and resume the app and read bounded lifecycle logs.",
+      "expected_reference": "references/phone-simulator-testing.md",
+      "expected_output": "Use only the handed-over Test Home after `sanad-dev status`, stop on a sign-in screen, control the app UI only through `sanad-dev ui`, drive background and resume through `agent-device` with `--platform` and the device selector pinned, read bounded logs, and remember that a simulator resume cannot prove the physical socket-drop path."
     }
   ]
 }

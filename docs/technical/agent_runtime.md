@@ -548,6 +548,17 @@ original call order and contains exactly one tool result for every call before
 the provider is invoked again. Automatic startup recovery does not enable this
 manual repair and remains fail-closed for ambiguous unsafe execution.
 
+Checkpoint completion state is per tool: each settled call records its
+completed result and leaves `currently_executing_tools` immediately, so a
+restarted runner reuses completed siblings and applies the applicable recovery
+policy to unfinished calls: replay when permitted, otherwise record an unknown
+outcome when authorized or remain blocked. The
+aggregate batch guard and the tool-result history commit stay per group, so
+history rows always land in original call order once the whole batch settles.
+Live parallel non-media completion events follow each call's own checkpoint
+write and may arrive in settlement order before the batch completes; media
+completion stays deferred until the batch-guarded result is durable in history.
+
 All user-facing restart entry points share this checkpoint-preserving path. `daemon` and `start` commands always launch a supervisor parent in source and compiled-executable deployments; no environment setting enables or disables it. The terminal restart trigger sends the same controlled `/restart` request used by developer tooling and waits for the daemon child to exit; the supervisor then starts a replacement. Forced child termination is only a bounded fallback when the endpoint cannot respond.
 
 Exit status carries three distinct meanings, and each one owns a different outcome:

@@ -72,7 +72,11 @@ class SocketConnectionController {
   int _accessTokenRevision = 0;
   int _attemptRevision = -1;
   int? _connectedRevision;
-  final Set<String> _loggedIncomingRunEvents = <String>{};
+
+  /// One INFO line per streamed kind and model step, keyed by
+  /// `(kind, session_id, model_step_id ?? run_id)`.
+  final Set<(String, String, String)> _loggedStreamSteps = <(String, String, String)>{};
+  bool _dictationEventLogged = false;
   String? _lastOutgoingEventName;
 
   RelayEventHandler? onRelayEvent;
@@ -235,7 +239,8 @@ class SocketConnectionController {
   }
 
   Future<void> _connectInternal(int revision) async {
-    _loggedIncomingRunEvents.clear();
+    _loggedStreamSteps.clear();
+    _dictationEventLogged = false;
     _lastOutgoingEventName = null;
     if (!isLocalTransport && _authToken == null) {
       _logger.warning('[${hashCode}]: ⚠️ No auth token provided. Waiting...');
@@ -714,17 +719,24 @@ class SocketConnectionController {
     _logOutgoingSocketEvent(event, data);
   }
 
-  /// Events that may arrive hundreds of times per second.
+  /// Streamed reasoning surfaces whose payload is delta text.
   ///
-  /// A streamed answer is deltas; a dictation install is progress. Logging every
-  /// one of them produced 150-250 INFO lines/s during a model download, which
-  /// buries every other line and violates the project's clean-logging law, so
-  /// each kind logs its first event of a run instead of every event.
-  static const Set<String> _rateLimitedEventNames = {
+  /// They arrive hundreds of times per second, so each kind logs once per
+  /// model step instead of once per delta. Interleaved tool events and other
+  /// sessions never reset the budget; only a new model step or reconnect does.
+  static const Set<String> _streamedEventNames = {
     'thought_stream',
     'reasoning_stream',
-    'dictation_event',
   };
+
+  /// A dictation install is progress; logging every frame produced 150-250
+  /// INFO lines/s during a model download. It logs once per run, and any
+  /// non-stream event ends that run.
+  static const Set<String> _rateLimitedEventNames = {'dictation_event'};
+
+  /// Upper bound for remembered stream steps so a long-lived Client does not
+  /// grow this set without limit.
+  static const int _maxLoggedStreamSteps = 256;
 
   /// Outgoing events that repeat for the whole length of one action.
   ///
@@ -746,25 +758,18 @@ class SocketConnectionController {
         currentEventName = eventName.toString();
       }
 
-      if (_rateLimitedEventNames.contains(currentEventName)) {
-        // One line per streamed kind per run: interleaved kinds keep their own
-        // budget instead of alternating past a single previous-name check.
-        if (_loggedIncomingRunEvents.contains(currentEventName)) {
-          return;
-        }
-        _loggedIncomingRunEvents.add(currentEventName);
+      if (_streamedEventNames.contains(currentEventName)) {
+        if (!_shouldLogStreamStep(currentEventName, data)) return;
+      } else if (_rateLimitedEventNames.contains(currentEventName)) {
+        if (_dictationEventLogged) return;
+        _dictationEventLogged = true;
       } else {
-        // A non-stream event ends the run, so the next run logs again.
-        _loggedIncomingRunEvents.clear();
+        // A non-stream event ends a dictation run, so the next install logs
+        // once again. It does not reset model-step stream budgets.
+        _dictationEventLogged = false;
       }
 
-      final debugData = _formatDebugData(
-        _boundedSocketLogData(
-          event,
-          data,
-          effectiveEventName: currentEventName,
-        ),
-      );
+      final debugData = _formatDebugData(_boundedSocketLogData(event, data));
       _logger.info('$logMessage: $debugData');
     } catch (_) {
       _logger.severe('Logging error for incoming event');
@@ -796,19 +801,30 @@ class SocketConnectionController {
     }
   }
 
-  /// Streamed reasoning surfaces whose payload is delta text and ordering
-  /// metadata; their log line adds bounded identity and size metadata to the
-  /// existing bounded field count/code filter, never delta text.
-  static const Set<String> _streamLogEventNames = {
-    'thought_stream',
-    'reasoning_stream',
-  };
+  bool _shouldLogStreamStep(String eventName, dynamic data) {
+    final key = _streamLogKey(eventName, data);
+    if (!_loggedStreamSteps.add(key)) return false;
+    if (_loggedStreamSteps.length > _maxLoggedStreamSteps) {
+      _loggedStreamSteps.remove(_loggedStreamSteps.first);
+    }
+    return true;
+  }
 
-  Map<String, dynamic> _boundedSocketLogData(
-    String event,
-    dynamic data, {
-    String? effectiveEventName,
-  }) {
+  (String, String, String) _streamLogKey(String eventName, dynamic data) {
+    final envelope = data is Map ? data : const <String, dynamic>{};
+    final nested = envelope['payload'];
+    final payload = nested is Map ? nested : const <String, dynamic>{};
+    String field(String key) {
+      final value = payload[key] ?? envelope[key];
+      return value is String ? value : '';
+    }
+
+    final modelStepId = field('model_step_id');
+    final step = modelStepId.isNotEmpty ? modelStepId : field('run_id');
+    return (eventName, field('session_id'), step);
+  }
+
+  Map<String, dynamic> _boundedSocketLogData(String event, dynamic data) {
     final payload = data is Map ? data : const <String, dynamic>{};
     if ({
       'get_account_lifecycle',
@@ -826,44 +842,11 @@ class SocketConnectionController {
     // A typed error code is a short identifier, never content; log it so a
     // rejected command is diagnosable.
     final nested = payload['payload'];
-    final nestedPayload = nested is Map ? nested : null;
-    final code = payload['code'] ?? nestedPayload?['code'];
-    final bounded = <String, dynamic>{
+    final code = payload['code'] ?? (nested is Map ? nested['code'] : null);
+    return {
       'field_count': payload.length,
       if (code is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(code)) 'code': code,
     };
-    if (_streamLogEventNames.contains(effectiveEventName ?? event)) {
-      final streamPayload = nestedPayload ?? payload;
-      Object? streamField(String key) =>
-          streamPayload[key] ?? payload[key];
-      final sessionId = _boundedLogIdentifier(
-        streamField('session_id'),
-        maxLength: 16,
-      );
-      if (sessionId != null) bounded['session_id'] = sessionId;
-      final modelStepId = _boundedLogIdentifier(
-        streamField('model_step_id'),
-        maxLength: 32,
-      );
-      if (modelStepId != null) bounded['model_step_id'] = modelStepId;
-      final streamSeq = streamField('stream_seq');
-      if (streamSeq is int) bounded['stream_seq'] = streamSeq;
-      final delta = streamField('content') ??
-          streamField('delta') ??
-          streamField('text');
-      if (delta is String) bounded['delta_length'] = delta.length;
-    }
-    return bounded;
-  }
-
-  String? _boundedLogIdentifier(Object? value, {required int maxLength}) {
-    if (value is! String) return null;
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return null;
-    if (!RegExp(r'^[A-Za-z0-9_.:-]+$').hasMatch(trimmed)) return null;
-    return trimmed.length <= maxLength
-        ? trimmed
-        : trimmed.substring(0, maxLength);
   }
 
   String _formatDebugData(dynamic data, {int maxLength = 500}) {

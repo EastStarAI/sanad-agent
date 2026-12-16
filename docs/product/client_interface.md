@@ -264,12 +264,15 @@ typed with Shift+Enter stay visible as line breaks in the user message instead
 of collapsing into spaces, and `file://` file references render as inert
 icon-and-name chips (full path in the tooltip) that never navigate, while
 ordinary `http`/`https` links keep their existing style and open behavior.
-Chips, inline code spans, and links flow inline with the surrounding paragraph;
-in right-to-left messages inline code renders as highlighted monospace text
-inside that flow so the surrounding sentence keeps its reading order, and the
-collapsed "Read more" measure counts a file reference by its displayed
-name rather than its raw URI. Internal agent
-paths and media credentials are never displayed.
+Chips, inline code spans, and links flow inline with the surrounding paragraph.
+Inline code that fits on one line renders as a compact chip, while long code
+spans wrap inline as highlighted monospace text without overlapping following
+lines; in right-to-left messages inline code stays in that inline flow so the
+surrounding sentence keeps its reading order. The collapsed "Read more" measure
+counts a file reference by its displayed name rather than its raw URI. A
+collapsed user message keeps the compact bubble width and start-aligned text
+while clipping vertically, then expands to the full message on demand. Internal
+agent paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on

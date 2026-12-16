@@ -152,21 +152,23 @@ artifact is built. It refuses on every state that is not proof:
 
 Two details matter for reading the failure:
 
-- **A cancelled newer run does not un-prove the commit.** `macos-full-suite.yml`
-  cancels a superseded `main` run, so the newest run for a commit can be
-  `cancelled` while an earlier run on the same commit succeeded. Any successful
-  run on that commit is accepted; the failure message names the newest run so the
-  operator can see what happened.
+- **A cancelled run does not un-prove the commit.** Any successful run on the
+  commit is accepted even when a later run on the same commit was cancelled.
+  `macos-full-suite.yml` keys every run by ref and commit SHA with
+  `cancel-in-progress: false`, so a later `main` push cannot cancel an earlier
+  commit's suite; the failure message names the newest run so the operator can
+  see what happened.
 - **"Still running" is a refusal, not a wait.** The gate does not poll, because a
   release candidate's macOS jobs compete with that suite for the same five-job
   account cap. Wait for the suite to finish, then re-run the workflow: the same
   refusal is what keeps a candidate from being dispatched on top of a running
   suite.
-- **No surviving run on the commit.** When every run on the release commit was
-  cancelled because `main` moved on, dispatch the suite on a ref whose head is
-  exactly that commit (the release tag itself, `gh workflow run
-  macos-full-suite.yml --ref <tag>`); its concurrency group is per ref, so later
-  `main` pushes do not cancel it. Then re-run the release workflow.
+- **No successful run on the commit.** A failed suite stays failed, and a commit
+  that never got a push run has no run at all. Dispatch the suite on a ref whose
+  head is exactly that commit (the release tag itself, `gh workflow run
+  macos-full-suite.yml --ref <tag>`); its concurrency group includes the commit
+  SHA, so it cannot replace or be cancelled by another `main` push. Then re-run
+  the release workflow.
 
 `validation_only` dispatches publish nothing and are the normal way to build the
 matrix before a tag exists, so for them the same evidence is reported as a
@@ -515,6 +517,22 @@ profile name from the export options, so the reviewed profile has a single
 declaration. Enable the capability on `UC2824B99G.com.eaststarai.sanad`,
 regenerate the `Sanad App Store` profile, and update
 `IOS_APP_STORE_PROFILE_BASE64` before the next upload.
+
+The iOS and macOS Client build jobs and `Internal TestFlight` run on the
+GitHub-hosted `xcode-27` image. `.github/actions/select-xcode` reads
+`client/release/ios/sdk-requirement.txt` (minimum Xcode 27 and iOS 27 SDK),
+selects the newest installed Xcode that satisfies it, exports `DEVELOPER_DIR`,
+and fails closed when the image carries no qualifying Xcode, so an image update
+cannot silently downgrade the SDK. `client/release/ios/ios_sdk_assertion.sh`
+proves the exported app's `DTXcode` is at least `2700` and its `DTSDKName` is an
+`iphoneos` SDK with major version at least `27` (a numeric minimum, so
+`iphoneos27.0` and later SDKs such as `iphoneos28.0` pass) in both
+`build_signed_ipa.sh` (before artifact upload) and `upload_ipa.sh` (before
+`xcrun altool`), catching an App Store Connect `ITMS-90725` rejection before
+upload. `MinimumOSVersion` remains `15.0`. The offline guards
+`client/release/ios/test_ios_sdk_guard.sh` and
+`client/release/ios/test_select_xcode_guard.sh` run in the `release-security`
+CI lane.
 
 ## Apple publisher
 

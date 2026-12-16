@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
@@ -186,18 +187,21 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
         ? (lines.take(5).fold(0.0, (sum, line) => sum + line.height) + 6.0)
         : tp.size.height;
 
-    final markdownWidget = MarkdownBody(
-      data: widget.event.text,
-      softLineBreak: true,
-      styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(p: textStyle),
-      onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
-      builders: {
-        'code': AppInlineCodeBuilder(
-          context,
-          hasRtlText: TextUtils.containsRtl(widget.event.text),
-        ),
-        'a': UserMessageLinkBuilder(context, onOpenUrl: _handleOpenUrl),
-      },
+    final markdownWidget = LayoutBuilder(
+      builder: (markdownContext, constraints) => MarkdownBody(
+        data: widget.event.text,
+        softLineBreak: true,
+        styleSheet: MarkdownStyleHelper.getStyleSheet(markdownContext).copyWith(p: textStyle),
+        onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
+        builders: {
+          'code': AppInlineCodeBuilder(
+            markdownContext,
+            hasRtlText: TextUtils.containsRtl(widget.event.text),
+            maxWidth: constraints.maxWidth,
+          ),
+          'a': UserMessageLinkBuilder(markdownContext, onOpenUrl: _handleOpenUrl),
+        },
+      ),
     );
 
     return Align(
@@ -257,9 +261,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                                           height: maxCollapsedHeight,
                                           child: ClipRect(
                                             child: OverflowBox(
+                                              fit: OverflowBoxFit.deferToChild,
                                               minHeight: 0,
                                               maxHeight: double.infinity,
-                                              alignment: Alignment.topCenter,
+                                              alignment: AlignmentDirectional.topStart,
                                               child: markdownWidget,
                                             ),
                                           ),

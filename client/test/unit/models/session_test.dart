@@ -22,8 +22,8 @@ void main() {
       expect(session.id, 'session-uuid-123');
       expect(session.title, 'My Session');
       expect(session.deviceId, 'device-uuid');
-      expect(session.createdAt, DateTime.parse('2026-02-28T10:00:00.000'));
-      expect(session.updatedAt, DateTime.parse('2026-02-28T11:30:00.000'));
+      expect(session.createdAt, DateTime.utc(2026, 2, 28, 10));
+      expect(session.updatedAt, DateTime.utc(2026, 2, 28, 11, 30));
       expect(session.lastMessageAt, isNotNull);
       expect(session.metadata?['key'], 'value');
     });

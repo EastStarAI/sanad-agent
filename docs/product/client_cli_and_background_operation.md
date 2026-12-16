@@ -101,6 +101,15 @@ leaving the caller waiting.
 On macOS and Windows, closing the main window hides it: the Client keeps its
 connections, background work, and CLI endpoint available.
 
+On Windows, launching the Client again while it is running does not open a
+second window, process, or tray icon: the existing window is restored and
+brought to the front. The single-instance guard is scoped to the executable
+path, so a development or source build from another path runs independently of
+the installed Client.
+
+Because the window close button only hides the window, the only way to exit the
+Windows Client is to right-click the tray icon and choose `Quit`.
+
 The tray menu offers:
 
 ```text

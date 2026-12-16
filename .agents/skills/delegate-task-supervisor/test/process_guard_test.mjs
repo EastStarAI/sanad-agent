@@ -108,3 +108,21 @@ test('the sweep stays inside the fixture families its caller declares', () => {
     foreignPid.kill('SIGKILL');
   }
 });
+
+test('the sweep reports the command line of a live process it would reap', () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-guard-command-test-')));
+  const fixture = join(base, 'fixture-run');
+  const runDir = join(fixture, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', fixture], { stdio: 'ignore' });
+  try {
+    writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({ supervisorPid: child.pid, tasks: {} }), 'utf8');
+    const result = sweepOrphanedFixtures({ root: base, prefix: 'fixture-run', dryRun: true });
+    const entry = result.reaped.find((item) => item.pid === child.pid);
+    assert.ok(entry, 'the dry-run sweep reports the live fixture process');
+    assert.equal(typeof entry.command, 'string', 'the reaped entry carries its command line');
+    assert.ok(entry.command.includes(fixture), 'the command line proves which fixture the process belongs to');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
