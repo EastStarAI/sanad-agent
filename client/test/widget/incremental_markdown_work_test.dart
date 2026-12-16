@@ -1,0 +1,688 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/driver/ui_inspection_text.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
+
+const String _scopeKey = 'device-1|session-1|0|user-1';
+
+CanonicalEvent _event({
+  String id = 'thinking_step-1',
+  EventKind kind = EventKind.thinking,
+  EventStatus status = EventStatus.running,
+  String? text,
+  StreamTextView? view,
+  Map<String, dynamic>? metadata,
+}) {
+  final base = CanonicalEvent(
+    id: id,
+    kind: kind,
+    status: status,
+    timestamp: DateTime.utc(2026, 12, 17),
+    sessionId: 'session-1',
+    runId: 'run-1',
+    modelStepId: 'step-1',
+    metadata: metadata,
+  );
+  if (view != null) return base.copyWith(textView: view);
+  return base.copyWith(text: text ?? '');
+}
+
+Future<void> _pumpAssistant(
+  WidgetTester tester, {
+  required MarkdownRenderProbe probe,
+  required CanonicalEvent event,
+  MarkdownBlockCache? cache,
+  String scopeKey = _scopeKey,
+  Key? tileKey,
+  Widget? sibling,
+}) {
+  return tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SizedBox(
+          width: 600,
+          child: MarkdownRenderScope(
+            scopeKey: scopeKey,
+            probe: probe,
+            cache: cache,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (sibling != null) sibling,
+                EventTile(
+                  key: tileKey ?? ValueKey('tile-${event.id}'),
+                  event: event,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+String _normalized(String value) =>
+    value.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+Future<String> _pumpBaselineText(WidgetTester tester, String source) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SizedBox(
+          width: 600,
+          child: SelectionArea(
+            child: Directionality(
+              textDirection: TextUtils.getTextDirection(source),
+              child: AppMarkdownRenderer(data: source, isFinal: true),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  final element = tester.element(find.byType(AppMarkdownRenderer));
+  return _normalized(allInspectableDescendantText(element));
+}
+
+String _assistantText(WidgetTester tester, String eventId) {
+  final element = tester.element(
+    find.byKey(Key('assistant_message_body:$eventId')),
+  );
+  return _normalized(allInspectableDescendantText(element));
+}
+
+void main() {
+  testWidgets(
+    'safe streaming fixture processes each committed block source once across rendered revisions',
+    (tester) async {
+      final probe = MarkdownRenderProbe();
+      final accumulator = StreamTextAccumulator();
+      final chunks = <String>[
+        'Alpha paragraph.\n\n',
+        '# Heading\n\n',
+        '```\nline one\n```\n\n',
+      ];
+
+      for (final chunk in chunks) {
+        accumulator.append(chunk);
+        await _pumpAssistant(
+          tester,
+          probe: probe,
+          event: _event(view: accumulator.view),
+        );
+      }
+
+      expect(probe.parseCalls, 3, reason: 'each completed block parses once');
+      expect(probe.buildCalls, 3, reason: 'each completed block builds once');
+      expect(probe.completedBlockBuilds, 3);
+      expect(probe.tailBuilds, 0);
+
+      final parsedBefore = probe.parsedSourceUnits;
+      final builtBefore = probe.builtSourceUnits;
+      final tailBefore = probe.tailBuilds;
+
+      final tailChunks = <String>['Tail ', 'word ', 'word ', 'word ', 'word '];
+      var expectedTailUnits = 0;
+      var tailLength = 0;
+      for (final chunk in tailChunks) {
+        accumulator.append(chunk);
+        tailLength += chunk.length;
+        expectedTailUnits += tailLength;
+        await _pumpAssistant(
+          tester,
+          probe: probe,
+          event: _event(view: accumulator.view),
+        );
+      }
+
+      expect(
+        probe.parsedSourceUnits - parsedBefore,
+        expectedTailUnits,
+        reason: 'only the trailing block reparses as it grows',
+      );
+      expect(
+        probe.builtSourceUnits - builtBefore,
+        expectedTailUnits,
+        reason: 'only the trailing block rebuilds as it grows',
+      );
+      expect(probe.parseCalls - 3, tailChunks.length);
+      expect(probe.completedBlockBuilds, 3);
+      expect(probe.tailBuilds - tailBefore, tailChunks.length);
+    },
+  );
+
+  testWidgets('fixed-input pins do zero eligible rework', (tester) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    final event = _event(
+      status: EventStatus.done,
+      kind: EventKind.finalAnswer,
+      id: 'answer_step-1',
+      text: 'Intro paragraph.\n\nSecond paragraph.\n\nTail paragraph.',
+    );
+    final tick = ValueNotifier<int>(0);
+    addTearDown(tick.dispose);
+
+    Future<void> pumpWithTick() {
+      return tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SizedBox(
+              width: 600,
+              child: MarkdownRenderScope(
+                scopeKey: _scopeKey,
+                probe: probe,
+                cache: cache,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ValueListenableBuilder<int>(
+                      valueListenable: tick,
+                      builder: (_, value, _) => Text('unrelated $value'),
+                    ),
+                    EventTile(
+                      key: const ValueKey('answer_step-1'),
+                      event: event,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    await pumpWithTick();
+    final parse = probe.parseCalls;
+    final builds = probe.buildCalls;
+    final parsedUnits = probe.parsedSourceUnits;
+
+    // (a) unrelated row publication / parent rebuild with identical text+style.
+    tick.value = 1;
+    await tester.pump();
+    expect(probe.parseCalls, parse);
+    expect(probe.buildCalls, builds);
+    expect(probe.parsedSourceUnits, parsedUnits);
+
+    // (b) re-pump of the same rendered revision.
+    await pumpWithTick();
+    expect(probe.parseCalls, parse);
+    expect(probe.buildCalls, builds);
+
+    // (c) viewport remount within scope and budget: parse hit, build allowed.
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            width: 600,
+            child: MarkdownRenderScope(
+              scopeKey: _scopeKey,
+              probe: probe,
+              cache: cache,
+              child: EventTile(
+                key: const ValueKey('answer_step-1-remounted'),
+                event: event,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(probe.parseCalls, parse, reason: 'in-budget remount parses nothing');
+    expect(probe.cacheHits, greaterThan(0));
+
+    // (e) exact distinct-ID settle with identical final text under budget.
+    final thinkingProbe = MarkdownRenderProbe();
+    await _pumpAssistant(
+      tester,
+      probe: thinkingProbe,
+      event: _event(
+        id: 'thinking_step-1',
+        kind: EventKind.thinking,
+        status: EventStatus.running,
+        text: 'Completed paragraph.\n\nTail paragraph.',
+      ),
+    );
+    final thinkingParses = thinkingProbe.parseCalls;
+    expect(thinkingParses, greaterThan(0));
+    await _pumpAssistant(
+      tester,
+      probe: thinkingProbe,
+      tileKey: const ValueKey('answer_step-1'),
+      event: _event(
+        id: 'answer_step-1',
+        kind: EventKind.finalAnswer,
+        status: EventStatus.done,
+        text: 'Completed paragraph.\n\nTail paragraph.',
+      ),
+    );
+    expect(
+      thinkingProbe.parseCalls,
+      thinkingParses,
+      reason: 'settle must not re-parse eligible unchanged blocks',
+    );
+    expect(
+      find.byKey(const Key('assistant_message_body:answer_step-1')),
+      findsOneWidget,
+    );
+    expect(find.byType(CopyButton), findsWidgets);
+    expect(_assistantText(tester, 'answer_step-1'), contains('Tail paragraph.'));
+  });
+
+  testWidgets('unchanged tail promotion adds zero parse/build', (tester) async {
+    final probe = MarkdownRenderProbe();
+    final accumulator = StreamTextAccumulator();
+    accumulator.append('Promoted paragraph');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.buildCalls, 1);
+    expect(probe.tailBuilds, 1);
+    expect(probe.completedBlockBuilds, 0);
+
+    accumulator.append('\n');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.buildCalls, 1);
+
+    accumulator.append('\n');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.buildCalls, 1);
+    expect(probe.promotions, 1);
+    expect(probe.completedBlockBuilds, 0);
+    expect(_assistantText(tester, 'thinking_step-1'), contains('Promoted paragraph'));
+  });
+
+  testWidgets(
+    'changed, truncated, out-of-budget finals and fallback miss correctly with parity',
+    (tester) async {
+      // Changed final: completed block hits, changed tail parses once.
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(probe: probe);
+      await _pumpAssistant(
+        tester,
+        probe: probe,
+        cache: cache,
+        event: _event(text: 'Intro block.\n\nTail one.'),
+      );
+      final before = probe.parseCalls;
+      await _pumpAssistant(
+        tester,
+        probe: probe,
+        cache: cache,
+        tileKey: const ValueKey('answer_step-1'),
+        event: _event(
+          id: 'answer_step-1',
+          kind: EventKind.finalAnswer,
+          status: EventStatus.done,
+          text: 'Intro block.\n\nTail two.',
+        ),
+      );
+      expect(probe.parseCalls - before, 1);
+      expect(_assistantText(tester, 'answer_step-1'), contains('Tail two.'));
+      expect(_assistantText(tester, 'answer_step-1'), isNot(contains('Tail one.')));
+
+      // Truncated/changed final does not reuse stale rendered text.
+      await _pumpAssistant(
+        tester,
+        probe: probe,
+        cache: cache,
+        tileKey: const ValueKey('answer_step-1-more'),
+        event: _event(
+          id: 'answer_step-1-more',
+          kind: EventKind.finalAnswer,
+          status: EventStatus.done,
+          text: 'Intro block. Short',
+        ),
+      );
+      expect(_assistantText(tester, 'answer_step-1-more'), contains('Intro block. Short'));
+      expect(_assistantText(tester, 'answer_step-1-more'), isNot(contains('Tail two.')));
+
+      // Out-of-budget blocks bypass cache and still render correctly.
+      final boundedProbe = MarkdownRenderProbe();
+      final boundedCache = MarkdownBlockCache(
+        maxSourceChars: 12,
+        probe: boundedProbe,
+      );
+      const longText = 'This completed block is long.\n\nTail.';
+      await _pumpAssistant(
+        tester,
+        probe: boundedProbe,
+        cache: boundedCache,
+        event: _event(text: longText),
+      );
+      expect(
+        boundedProbe.missReasons[MarkdownBlockCache.missOversize],
+        greaterThan(0),
+      );
+      expect(
+        _assistantText(tester, 'thinking_step-1'),
+        _normalized(await _pumpBaselineText(tester, longText)),
+      );
+
+      // Unsafe fallback records per-revision work and preserves output parity.
+      final fallbackProbe = MarkdownRenderProbe();
+      final accumulator = StreamTextAccumulator();
+      accumulator.append('Intro paragraph.\n\n');
+      await _pumpAssistant(
+        tester,
+        probe: fallbackProbe,
+        event: _event(view: accumulator.view),
+      );
+      final fallbackBefore = fallbackProbe.fallbackRevisions;
+      accumulator.append('- bullet one');
+      await _pumpAssistant(
+        tester,
+        probe: fallbackProbe,
+        event: _event(view: accumulator.view),
+      );
+      expect(fallbackProbe.fallbackRevisions, greaterThan(fallbackBefore));
+      final parsedBeforeFallbackGrowth = fallbackProbe.parsedSourceUnits;
+      final sourceBeforeGrowth = accumulator.materialize();
+      accumulator.append(' more');
+      await _pumpAssistant(
+        tester,
+        probe: fallbackProbe,
+        event: _event(view: accumulator.view),
+      );
+      final sourceAfterGrowth = accumulator.materialize();
+      expect(
+        fallbackProbe.parsedSourceUnits - parsedBeforeFallbackGrowth,
+        sourceAfterGrowth.length,
+        reason: 'fallback reparses the changing whole document each revision',
+      );
+      expect(sourceBeforeGrowth, isNotEmpty);
+      final fallbackText = _assistantText(tester, 'thinking_step-1');
+      final baselineFallback = await _pumpBaselineText(tester, sourceAfterGrowth);
+      expect(fallbackText, baselineFallback);
+    },
+  );
+
+  testWidgets('T3 append proof and replacement matrix', (tester) async {
+    final probe = MarkdownRenderProbe();
+    final accumulator = StreamTextAccumulator();
+    accumulator.append('Buffer block.\n\nTail');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(_assistantText(tester, 'thinking_step-1'), contains('Buffer block.'));
+
+    // Same end with identical buffer is an unchanged revision.
+    final parseAfterFirst = probe.parseCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.parseCalls, parseAfterFirst);
+
+    // Older view / lower end is not an append proof.
+    final olderView = accumulator.view;
+    final olderSource = accumulator.materialize();
+    accumulator.append(' longer');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(_assistantText(tester, 'thinking_step-1'), contains('Tail longer'));
+    final parseWithLonger = probe.parseCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: olderView),
+    );
+    expect(probe.parseCalls, greaterThan(parseWithLonger));
+    final olderText = _assistantText(tester, 'thinking_step-1');
+    expect(olderText, isNot(contains('longer')));
+    expect(olderText, contains('Tail'));
+
+    // Different buffer with the same text is not an append proof.
+    final otherBuffer = StreamTextAccumulator();
+    otherBuffer.append(olderSource);
+    final parseBeforeOther = probe.parseCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: otherBuffer.view),
+    );
+    expect(probe.parseCalls, greaterThan(parseBeforeOther));
+
+    // Equal-length plain replacement (snapshot/auto replacement path).
+    final parseBeforeReplacement = probe.parseCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(text: 'Buffer block.\n\nTail X'),
+    );
+    expect(probe.parseCalls, greaterThan(parseBeforeReplacement));
+    expect(_assistantText(tester, 'thinking_step-1'), contains('Tail X'));
+
+    // Plain views with the same string are an unchanged revision.
+    final parseAfterPlain = probe.parseCalls;
+    final buildAfterPlain = probe.buildCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(text: 'Buffer block.\n\nTail X'),
+    );
+    expect(probe.parseCalls, parseAfterPlain);
+    expect(probe.buildCalls, buildAfterPlain);
+
+    // Real T3 store modes keep output text intact across replacement modes.
+    for (final mode in [
+      ThinkingStreamMode.delta,
+      ThinkingStreamMode.snapshot,
+      ThinkingStreamMode.auto,
+    ]) {
+      final state = ConversationState(thinkingStreamMode: mode);
+      final modeProbe = MarkdownRenderProbe();
+      final chunks = <String>['Alpha ', 'Beta ', 'Gamma'];
+      for (final chunk in chunks) {
+        state.apply(
+          CanonicalEvent(
+            id: 'thinking_step-1',
+            kind: EventKind.thinking,
+            status: EventStatus.running,
+            timestamp: DateTime.utc(2026, 12, 17),
+            sessionId: 'session-1',
+            modelStepId: 'step-1',
+            text: chunk,
+          ),
+        );
+        final storeEvent = state.events.single;
+        await _pumpAssistant(
+          tester,
+          probe: modeProbe,
+          event: storeEvent,
+        );
+        expect(
+          _assistantText(tester, storeEvent.id),
+          _normalized(storeEvent.text),
+          reason: 'mode ${mode.name}',
+        );
+      }
+    }
+  });
+
+  testWidgets('whole-message direction and RTL predicate are exact and memoized', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final accumulator = StreamTextAccumulator();
+    accumulator.append('English intro.');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.directionScans, 1);
+
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.directionScans, 1, reason: 'identical view must not rescan');
+
+    accumulator.append(' أهلاً');
+    final fullText = accumulator.materialize();
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(probe.directionScans, 2);
+    final directionality = tester.widget<Directionality>(
+      find.descendant(
+        of: find.byType(SelectionArea),
+        matching: find.byType(Directionality),
+      ).first,
+    );
+    expect(directionality.textDirection, TextUtils.getTextDirection(fullText));
+    expect(TextUtils.containsRtl(fullText), isTrue);
+  });
+
+  testWidgets('duplicate equal blocks share parse data but never widget identity', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    final event = _event(
+      id: 'answer_step-1',
+      kind: EventKind.finalAnswer,
+      status: EventStatus.done,
+      text: 'Same\n\nSame',
+    );
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      cache: cache,
+      tileKey: const ValueKey('answer_step-1'),
+      event: event,
+    );
+    Finder sameBlocks() => find.byWidgetPredicate(
+      (widget) => widget is RichText && widget.text.toPlainText() == 'Same',
+    );
+    expect(sameBlocks(), findsNWidgets(2));
+    final first = tester.widget<RichText>(sameBlocks().at(0));
+    final second = tester.widget<RichText>(sameBlocks().at(1));
+    expect(identical(first, second), isFalse);
+    expect(cache.entryCount, 1);
+    expect(cache.entries.single.cloneCount, 2);
+    expect(probe.parseCalls, 1);
+    expect(probe.completedBlockBuilds, 1);
+    expect(probe.tailBuilds, 1);
+
+    final parse = probe.parseCalls;
+    final builds = probe.buildCalls;
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      cache: cache,
+      tileKey: const ValueKey('answer_step-1'),
+      event: event,
+    );
+    expect(probe.parseCalls, parse);
+    expect(probe.buildCalls, builds);
+    expect(sameBlocks(), findsNWidgets(2));
+  });
+
+  testWidgets('trailing block stays live markdown with no plain-text phase', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final accumulator = StreamTextAccumulator();
+    accumulator.append('**open bold');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    final bold = find.byWidgetPredicate(
+      (widget) =>
+          widget is RichText && widget.text.toPlainText() == 'open bold',
+    );
+    expect(bold, findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText && widget.text.toPlainText().contains('**'),
+      ),
+      findsNothing,
+    );
+
+    accumulator.append(' done**');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(view: accumulator.view),
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText && widget.text.toPlainText() == 'open bold done',
+      ),
+      findsOneWidget,
+    );
+
+    // Completed heading and unclosed fence tail both render as Markdown.
+    final second = StreamTextAccumulator();
+    second.append('# Title\n\n```\nline one\nline two');
+    await _pumpAssistant(
+      tester,
+      probe: MarkdownRenderProbe(),
+      event: _event(view: second.view),
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText() == 'Title',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(AppCodeBlock), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText && widget.text.toPlainText().contains('```'),
+      ),
+      findsNothing,
+    );
+  });
+}

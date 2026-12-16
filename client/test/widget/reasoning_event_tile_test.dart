@@ -1,45 +1,135 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/incremental_markdown_body.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+TextStyle? _firstSpanStyle(InlineSpan span) {
+  if (span is TextSpan) {
+    if (span.style != null) return span.style;
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      final style = _firstSpanStyle(child);
+      if (style != null) return style;
+    }
+  }
+  return null;
+}
+
+bool _containsWidgetSpan(InlineSpan span) {
+  if (span is WidgetSpan) return true;
+  if (span is TextSpan) {
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      if (_containsWidgetSpan(child)) return true;
+    }
+  }
+  return false;
+}
+
+class _RenderedStyleSnapshot {
+  _RenderedStyleSnapshot({
+    required this.paragraphStyle,
+    required this.codeblockDecoration,
+    required this.blockquoteDecoration,
+    required this.hasInlineCodeChip,
+  });
+
+  final TextStyle? paragraphStyle;
+  final Decoration? codeblockDecoration;
+  final Decoration? blockquoteDecoration;
+  final bool hasInlineCodeChip;
+}
+
+_RenderedStyleSnapshot _captureStyles(WidgetTester tester) {
+  final richTexts = tester.widgetList<RichText>(find.byType(RichText)).toList();
+  final paragraph = richTexts.firstWhere(
+    (widget) => widget.text.toPlainText().contains('Shared paragraph'),
+  );
+  final hasInlineCodeChip = richTexts.any(
+    (widget) =>
+        widget.text.toPlainText().contains('inline') &&
+        _containsWidgetSpan(widget.text),
+  );
+  final decorations = tester
+      .widgetList<Container>(find.byType(Container))
+      .map((container) => container.decoration)
+      .whereType<Decoration>()
+      .toList();
+  final decoratedBoxes = tester
+      .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+      .map((box) => box.decoration)
+      .toList();
+  final allDecorations = [...decorations, ...decoratedBoxes];
+  final context = tester.element(find.byType(EventTile));
+  final effective = MarkdownStyleHelper.effectiveStyleSheet(
+    context,
+    isFinal: true,
+  );
+  return _RenderedStyleSnapshot(
+    paragraphStyle: _firstSpanStyle(paragraph.text),
+    codeblockDecoration: allDecorations.firstWhere(
+      (decoration) => decoration == effective.codeblockDecoration,
+      orElse: () => const BoxDecoration(),
+    ),
+    blockquoteDecoration: allDecorations.firstWhere(
+      (decoration) => decoration == effective.blockquoteDecoration,
+      orElse: () => const BoxDecoration(),
+    ),
+    hasInlineCodeChip: hasInlineCodeChip,
+  );
+}
+
 void main() {
   testWidgets(
-    'running thinking uses the final-answer Markdown renderer and styling',
+    'running and completed thinking use the block renderer with final-answer styling',
     (tester) async {
+      const text = 'Shared paragraph\n\nUse `inline` code.\n\n```\ncode line\n```\n\n> quoted line';
       await _pumpEvent(
         tester,
         _event(
           kind: EventKind.thinking,
           status: EventStatus.running,
-          text: '### Shared heading',
+          text: text,
         ),
       );
-      final rendererFinder = find.byType(MarkdownBody);
-      final rendererContext = tester.element(rendererFinder);
-      final finalStyle = MarkdownStyleHelper.getStyleSheet(
-        rendererContext,
+      expect(find.byType(MarkdownBlockBody), findsOneWidget);
+      final running = _captureStyles(tester);
+      final context = tester.element(find.byType(EventTile));
+      final effective = MarkdownStyleHelper.effectiveStyleSheet(
+        context,
         isFinal: true,
       );
-      final renderer = tester.widget<MarkdownBody>(rendererFinder);
-      expect(renderer.data, '### Shared heading');
-      expect(renderer.styleSheet, finalStyle);
-      expect(renderer.builders, isNotNull);
-      expect(renderer.builders.keys, contains('code'));
+      expect(running.paragraphStyle, effective.p);
+      expect(running.codeblockDecoration, effective.codeblockDecoration);
+      expect(running.blockquoteDecoration, effective.blockquoteDecoration);
+      expect(running.hasInlineCodeChip, isTrue);
+      expect(find.byType(CopyButton), findsOneWidget);
       expect(
         find.byKey(const Key('assistant_message_body:event-1')),
         findsOneWidget,
       );
+
+      await _pumpEvent(
+        tester,
+        _event(
+          kind: EventKind.thinking,
+          status: EventStatus.done,
+          text: text,
+        ),
+      );
+      final completed = _captureStyles(tester);
+      expect(completed.paragraphStyle, running.paragraphStyle);
+      expect(completed.codeblockDecoration, running.codeblockDecoration);
+      expect(completed.blockquoteDecoration, running.blockquoteDecoration);
+      expect(completed.hasInlineCodeChip, running.hasInlineCodeChip);
     },
   );
 
   testWidgets(
-    'running and completed text use the same MarkdownBody configuration',
+    'running and completed text share the same markdown style values',
     (tester) async {
       await _pumpEvent(
         tester,
@@ -49,9 +139,14 @@ void main() {
           text: '**Shared content**',
         ),
       );
-      final runningRenderer = tester.widget<MarkdownBody>(
-        find.byType(MarkdownBody),
+      expect(find.byType(MarkdownBlockBody), findsOneWidget);
+      final context = tester.element(find.byType(EventTile));
+      final effective = MarkdownStyleHelper.effectiveStyleSheet(
+        context,
+        isFinal: true,
       );
+      final runningStyle = effective.p;
+      final runningCodeblock = effective.codeblockDecoration;
 
       await _pumpEvent(
         tester,
@@ -61,24 +156,15 @@ void main() {
           text: '**Shared content**',
         ),
       );
-      final completedRenderer = tester.widget<MarkdownBody>(
-        find.byType(MarkdownBody),
+      final completedEffective = MarkdownStyleHelper.effectiveStyleSheet(
+        tester.element(find.byType(EventTile)),
+        isFinal: true,
       );
-      final runningStyle = runningRenderer.styleSheet!;
-      final completedStyle = completedRenderer.styleSheet!;
-
-      expect(runningStyle.p, completedStyle.p);
-      expect(runningStyle.code, completedStyle.code);
-      expect(runningStyle.blockquote, completedStyle.blockquote);
-      expect(
-        runningStyle.codeblockDecoration,
-        completedStyle.codeblockDecoration,
-      );
-      expect(runningRenderer.builders.keys, completedRenderer.builders.keys);
-      expect(
-        runningRenderer.builders['code'].runtimeType,
-        completedRenderer.builders['code'].runtimeType,
-      );
+      expect(completedEffective.p, runningStyle);
+      expect(completedEffective.code, effective.code);
+      expect(completedEffective.blockquote, effective.blockquote);
+      expect(completedEffective.codeblockDecoration, runningCodeblock);
+      expect(completedEffective.codeblockDecoration, effective.codeblockDecoration);
     },
   );
 
@@ -114,7 +200,7 @@ void main() {
     expect(find.byType(CopyButton), findsOneWidget);
   });
 
-  testWidgets('reasoning renders a transient tool-like row, not a markdown bubble', (tester) async {
+  testWidgets('reasoning never enters assistant Markdown at all', (tester) async {
     await _pumpEvent(
       tester,
       _event(
@@ -131,12 +217,14 @@ void main() {
     expect(rowText, contains('Thinking:'));
     expect(rowText, contains('the quick brown fox jumps'));
     expect(rowText, isNot(contains('lazy dog')));
-    // Not a full markdown bubble.
+    // Provider reasoning never enters assistant Markdown: no block renderer,
+    // single-document MarkdownBody, SelectionArea, or assistant body key.
     expect(
       find.byKey(const Key('assistant_message_body:event-1')),
       findsNothing,
     );
-    expect(find.byType(MarkdownBody), findsNothing);
+    expect(find.byType(MarkdownBlockBody), findsNothing);
+    expect(find.byType(SelectionArea), findsNothing);
     // No copy action on the transient reasoning row.
     expect(find.byType(CopyButton), findsNothing);
   });

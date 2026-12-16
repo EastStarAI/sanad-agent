@@ -105,22 +105,27 @@ parity against today's single-document renderer.
       `type/performance`, `comp/client`, `size/medium`.
 
 ### G1 — Red-first verification gate
-- [ ] Add symmetric work probe (`MarkdownRenderProbe`) counting parse/build
+- [x] Add symmetric work probe (`MarkdownRenderProbe`) counting parse/build
       calls and source units at actual parse/builder execution sites, plus
       materialization reads, direction/RTL scans, fallback revisions,
       promotions, cache hits/misses with reasons, and per-occurrence builds.
-- [ ] Add splitter differential/unit tests, cache lifetime/caps/collision/
+- [x] Add splitter differential/unit tests, cache lifetime/caps/collision/
       clone tests, incremental work/cost tests, render/invalidation/parity/
       interaction tests, and #566/#570 timeline/replay/fork/scroll acceptance
       tests (one test file per owning boundary).
-- [ ] Run the new tests against the pre-fix base before implementation and
+- [x] Run the new tests against the pre-fix base before implementation and
       record exact red-before evidence lines; distinguish API-missing unit
       tests from executable behavioral red (no invented red/green results).
-- [ ] Update `client/test/widget/reasoning_event_tile_test.dart` expectations:
+      Evidence: executable behavioral red
+      `incremental_markdown_reuse_test.dart: completed block must not rebuild
+      when only the tail grows` (line 67); API-missing compile red
+      `markdown_block_splitter_test.dart: Error: Couldn't find constructor
+      'MarkdownParserConfig'` / `Method not found: 'parseMarkdownSource'`.
+- [x] Update `client/test/widget/reasoning_event_tile_test.dart` expectations:
       running/completed thinking render through the block renderer with the
       same effective style values and owner keys; reasoning never enters
       assistant Markdown at all (not merely absence of `MarkdownBody`).
-- [ ] Commit and push the red test gate.
+- [x] Commit and push the red test gate.
 
 ### G2 — Splitter and parser identity
 - [ ] Implement
