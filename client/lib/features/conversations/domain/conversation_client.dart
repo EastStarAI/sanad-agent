@@ -80,6 +80,8 @@ abstract class ConversationClient {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   });
   Future<String?> sendPendingSteerNow({
     required String sessionId,

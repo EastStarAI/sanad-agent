@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
@@ -29,8 +30,18 @@ void main() {
   late DeviceConfig agent1;
   late DeviceConfig agent2;
   late Session session;
+  late Session session2;
   late SessionCubit sessionCubit;
   late SessionMessagesCubit messagesCubit;
+  var cacheFlushCalls = 0;
+
+  Future<void> waitFor(bool Function() condition, {String? reason}) async {
+    for (var i = 0; i < 500; i++) {
+      if (condition()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    fail('Timed out waiting${reason == null ? '' : ' for $reason'}');
+  }
 
   setUp(() {
     socket = FakeSanadSocketService();
@@ -44,9 +55,13 @@ void main() {
     );
     conversationRepository = FakeConversationRepository();
     conversationCacheStore = ConversationCacheStore();
+    cacheFlushCalls = 0;
     conversationCacheRepository = ConversationCacheRepository(
       cache: conversationCacheStore,
       transport: conversationRepository,
+      flushPersistence: () async {
+        cacheFlushCalls++;
+      },
     );
     preferencesRepository = FakeDevicePreferencesRepository();
     final resolver = createTestResolver(cloudSocket: socket, localSocket: socket);
@@ -64,7 +79,14 @@ void main() {
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
-    conversationRepository.seedSessions(agent1, [session]);
+    session2 = Session(
+      id: 'session-2',
+      title: 'Session 2',
+      deviceId: agent1.id,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent1, [session, session2]);
 
     agentCubit.emitState(DeviceActive(activeAgent: agent1, agents: [agent1, agent2]));
     sessionCubit = SessionCubit(
@@ -218,6 +240,326 @@ void main() {
 
       // Should be rejected because alreadyApplied == true
       expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(0));
+    });
+  });
+
+  group('SessionMessagesCubit pending steer delete recovery', () {
+    test('cancelPendingSteer persists its recovery marker before sending the command', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      Map<String, String?>? sentRequest;
+      var markerAtSend = false;
+      var flushesAtSend = 0;
+      conversationRepository.beforeCancelPendingSteer = (request) async {
+        sentRequest = request;
+        final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+        final commandId = request['command_request_id'];
+        final ownerToken = request['recovery_owner_token'];
+        markerAtSend =
+            commandId != null &&
+            ownerToken != null &&
+            draft?.pendingStopRecoveryIds.contains(commandId) == true &&
+            draft?.stopRecoveryOwnerTokens[commandId] == ownerToken;
+        flushesAtSend = cacheFlushCalls;
+      };
+      final flushesBefore = cacheFlushCalls;
+
+      await messagesCubit.cancelPendingSteer(requestId: 'steer-1');
+
+      expect(sentRequest, isNotNull);
+      final request = sentRequest!;
+      expect(request['request_id'], 'steer-1');
+      expect(request['session_id'], session.id);
+      expect(request['command_request_id'], isNotNull);
+      expect(request['command_request_id'], isNotEmpty);
+      expect(request['recovery_owner_token'], isNotNull);
+      expect(request['recovery_owner_token'], isNotEmpty);
+      expect(request['command_request_id'], isNot(request['recovery_owner_token']));
+      expect(markerAtSend, isTrue);
+      expect(flushesAtSend, greaterThan(flushesBefore));
+      expect(messagesCubit.state.pendingSteerCancellationRequestIds, contains('steer-1'));
+    });
+
+    test('disconnected pending delete clears the persisted owner marker and intent', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.cancelPendingSteerDisconnected = true;
+
+      await messagesCubit.cancelPendingSteer(requestId: 'steer-disconnected');
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id);
+      expect(draft?.pendingStopRecoveryIds ?? const <String>{}, isEmpty);
+      expect(draft?.stopRecoveryOwnerTokens ?? const <String, String>{}, isEmpty);
+      expect(messagesCubit.state.pendingSteerCancellationRequestIds, isNot(contains('steer-disconnected')));
+    });
+
+    test('pending_delete recovery prepends deleted text, acknowledges once by token, and dedupes', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestId = 'delete-cmd-1';
+      const ownerToken = 'delete-owner-1';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+
+      final recovery = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestId,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'steer-1',
+            source: 'pending_steer',
+            text: 'U1',
+            receivedAt: null,
+          ),
+        ],
+      );
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'pending delete recovery acknowledgment',
+      );
+
+      final draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.text, 'U1\nE');
+      expect(draft.appliedStopRecoveryIds, contains(stopRequestId));
+      expect(draft.stopRecoveryOwnerTokens.containsKey(stopRequestId), isFalse);
+      expect(conversationRepository.acknowledgedStopRecoveries.single, {
+        'sessionId': session.id,
+        'stopRequestId': stopRequestId,
+        'claimantId': null,
+        'recoveryOwnerToken': ownerToken,
+      });
+
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 1);
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+    });
+
+    test('pending_delete recovery ignores an outcome this client does not own', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        'another-command',
+        ownerToken: 'another-owner',
+      );
+
+      conversationRepository.emitStopRecovery(
+        const StopDraftRecovery(
+          sessionId: 'session-1',
+          stopRequestId: 'foreign-delete-cmd',
+          recoveryReason: 'pending_delete',
+          inputs: [
+            RecoveredInput(
+              requestId: 'steer-1',
+              source: 'pending_steer',
+              text: 'Foreign text',
+              receivedAt: null,
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'E',
+      );
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 0);
+    });
+
+    test('pending_delete recovery updates its target draft while another conversation is selected', () async {
+      await sessionCubit.selectSession(session2);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session2.id,
+        ConversationDraft.empty().copyWith(text: 'current conversation draft'),
+      );
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestId = 'delete-cmd-background';
+      const ownerToken = 'delete-owner-background';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+
+      conversationRepository.emitStopRecovery(
+        StopDraftRecovery(
+          sessionId: session.id,
+          stopRequestId: stopRequestId,
+          recoveryReason: 'pending_delete',
+          inputs: const [
+            RecoveredInput(
+              requestId: 'steer-bg',
+              source: 'pending_steer',
+              text: 'U1',
+              receivedAt: null,
+            ),
+          ],
+        ),
+      );
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'background pending delete acknowledgment',
+      );
+
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session2.id)!.text,
+        'current conversation draft',
+      );
+      expect(messagesCubit.state.activeSessionId, session2.id);
+      expect(conversationRepository.acknowledgedStopRecoveries.single['sessionId'], session.id);
+      expect(conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'], ownerToken);
+    });
+
+    test('pending_delete recovery applies while no conversation is selected', () async {
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        'delete-cmd-none',
+        ownerToken: 'delete-owner-none',
+      );
+
+      conversationRepository.emitStopRecovery(
+        const StopDraftRecovery(
+          sessionId: 'session-1',
+          stopRequestId: 'delete-cmd-none',
+          recoveryReason: 'pending_delete',
+          inputs: [
+            RecoveredInput(
+              requestId: 'steer-none',
+              source: 'pending_steer',
+              text: 'U1',
+              receivedAt: null,
+            ),
+          ],
+        ),
+      );
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'no-selection pending delete acknowledgment',
+      );
+
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+      expect(messagesCubit.state.activeSessionId, isNull);
+      expect(conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'], 'delete-owner-none');
+    });
+
+    test('restart before opening restores a persisted pending delete exactly once on history load', () async {
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestId = 'delete-cmd-restart';
+      const ownerToken = 'delete-owner-restart';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+
+      await messagesCubit.close();
+      await sessionCubit.close();
+      sessionCubit = SessionCubit(
+        agentCubit: agentCubit,
+        socketService: socket,
+        conversationRepository: conversationRepository,
+        conversationCacheRepository: conversationCacheRepository,
+      );
+      messagesCubit = SessionMessagesCubit(
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        conversationRepository: conversationRepository,
+        conversationCacheRepository: conversationCacheRepository,
+        preferencesRepository: preferencesRepository,
+        capabilitiesStore: capabilitiesStore,
+        workspaceRuntimeContext: workspaceRuntimeContext,
+      );
+      conversationRepository.onLoadSessionHistory = (agent, sessionId) async {
+        if (sessionId == session.id) {
+          conversationRepository.emitStopRecovery(
+            StopDraftRecovery(
+              sessionId: session.id,
+              stopRequestId: stopRequestId,
+              recoveryReason: 'pending_delete',
+              inputs: const [
+                RecoveredInput(
+                  requestId: 'steer-restart',
+                  source: 'pending_steer',
+                  text: 'U1',
+                  receivedAt: null,
+                ),
+              ],
+            ),
+          );
+        }
+      };
+
+      await sessionCubit.selectSession(session);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'restart history pending delete acknowledgment',
+      );
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+      expect(conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'], ownerToken);
+
+      await sessionCubit.selectSession(session2);
+      await sessionCubit.selectSession(session);
+      await waitFor(
+        () => conversationRepository.loadedHistorySessionIds.where((id) => id == session.id).length >= 2,
+        reason: 'second history load after reopen',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 1);
     });
   });
 }

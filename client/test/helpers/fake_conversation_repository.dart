@@ -80,6 +80,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   /// client work in tests.
   Future<void> Function()? beforeAttachmentAdmission;
   final List<Map<String, String?>> steerMessageRequests = [];
+  final List<Map<String, String?>> cancelPendingSteerRequests = [];
+  bool cancelPendingSteerDisconnected = false;
+  Future<void> Function(Map<String, String?> request)? beforeCancelPendingSteer;
+  Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
   final List<Map<String, String>> sendPendingSteerNowRequests = [];
   bool sendPendingSteerNowDisconnected = false;
   final List<String?> stoppedSessionIds = [];
@@ -393,7 +397,21 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) async => 'cancel-$requestId';
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async {
+    final request = <String, String?>{
+      'device_id': agent.id,
+      'request_id': requestId,
+      'session_id': sessionId,
+      'command_request_id': commandRequestId,
+      'recovery_owner_token': recoveryOwnerToken,
+    };
+    cancelPendingSteerRequests.add(request);
+    await beforeCancelPendingSteer?.call(request);
+    if (cancelPendingSteerDisconnected) return null;
+    return commandRequestId ?? 'cancel-$requestId';
+  }
 
   @override
   Future<String?> sendPendingSteerNow(
@@ -840,6 +858,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   @override
   Future<List<CanonicalEvent>> loadSessionHistory(DeviceConfig agent, String sessionId) async {
     loadedHistorySessionIds.add(sessionId);
+    await onLoadSessionHistory?.call(agent, sessionId);
     return const [];
   }
 

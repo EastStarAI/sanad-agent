@@ -42,6 +42,10 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_control_command_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -455,6 +459,45 @@ void main() {
           ),
         )
         .toList(growable: false);
+  }
+
+  Future<void> cancelPendingSteerViaHandler({
+    required String targetRequestId,
+    required String commandRequestId,
+    String? recoveryOwnerToken,
+  }) {
+    final handler = SessionControlCommandHandler(
+      orchestrator: orchestrator,
+      persistedState: runtime,
+    );
+    return handler.handle(
+      CanonicalEvent(
+        type: CanonicalEventTypes.sessionPendingSteerCancel,
+        sessionId: sessionId,
+        payload: {
+          'session_id': sessionId,
+          'request_id': targetRequestId,
+          'command_request_id': commandRequestId,
+          'recovery_owner_token': ?recoveryOwnerToken,
+        },
+      ),
+      (_) async {},
+    );
+  }
+
+  Map<String, dynamic> historyPayload() {
+    final envelope = SessionQueryHandler(
+      sessionManager: sessions,
+      bridge: _EnvelopeBridge(),
+      persistedState: runtime,
+    ).buildHistoryEnvelope(
+      CanonicalEvent(
+        type: CanonicalEventTypes.getSessionHistory,
+        sessionId: sessionId,
+        payload: const {'request_id': 'pending-delete-history'},
+      ),
+    );
+    return Map<String, dynamic>.from(envelope['payload'] as Map);
   }
 
   test(
@@ -2210,4 +2253,313 @@ void main() {
       expect(batchWork.single.state, SessionWorkState.completed);
     },
   );
+
+  test(
+    'pending delete cancel with owner token persists and publishes durable recovery until token ack',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-pending-delete', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-pending-delete', message: 'Pending delete text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-pending-delete') != null,
+        reason: 'pending steer persisted',
+      );
+
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-pending-delete',
+        commandRequestId: 'cmd-pending-delete',
+        recoveryOwnerToken: 'owner-pending-delete',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final cancelled = runtime.pendingInputs.find(
+        sessionId,
+        'req-pending-delete',
+      )!;
+      expect(cancelled.state, PendingSteerState.cancelled);
+      expect(
+        canonical('session.pending_steer_cancel_result').single['outcome'],
+        'cancelled',
+      );
+      final outcome = runtime.pendingInputs.findStopOutcome(
+        'cmd-pending-delete',
+      );
+      expect(outcome, isNotNull);
+      expect(outcome!.recoveryReason, 'pending_delete');
+      expect(outcome.stopRequestId, 'cmd-pending-delete');
+      expect(outcome.claimRequired, isFalse);
+      expect(outcome.items, hasLength(1));
+      expect(outcome.items.single.requestId, 'req-pending-delete');
+      expect(outcome.items.single.source, 'pending_steer');
+      expect(outcome.items.single.text, 'Pending delete text');
+
+      final payload = outcome.toPayload();
+      expect(payload['recovery_reason'], 'pending_delete');
+      expect(payload['stop_request_id'], 'cmd-pending-delete');
+      expect(payload['items'], [
+        {
+          'request_id': 'req-pending-delete',
+          'source': 'pending_steer',
+          'text': 'Pending delete text',
+          'received_at': outcome.items.single.receivedAt.toIso8601String(),
+        },
+      ]);
+      expect(payload, isNot(contains('claimed_by')));
+
+      final liveEvents = canonical('session.stop_draft_recovery');
+      expect(liveEvents, hasLength(1));
+      expect(liveEvents.single, outcome.toPayload());
+
+      final historyBeforeAck = historyPayload();
+      expect(historyBeforeAck['stop_draft_recovery'], outcome.toPayload());
+
+      expect(
+        runtime.pendingInputs.acknowledgeStopOutcome(
+          sessionId,
+          'cmd-pending-delete',
+          claimantId: 'claimant',
+        ),
+        isFalse,
+      );
+      expect(
+        runtime.pendingInputs.acknowledgeStopOutcome(
+          sessionId,
+          'cmd-pending-delete',
+          recoveryOwnerToken: 'wrong-owner',
+        ),
+        isFalse,
+      );
+      expect(runtime.pendingInputs.findUnacknowledgedForSession(sessionId), isNotNull);
+      expect(
+        orchestrator.acknowledgeStopRecovery(
+          sessionId,
+          'cmd-pending-delete',
+          recoveryOwnerToken: 'owner-pending-delete',
+        ),
+        isTrue,
+      );
+      expect(runtime.pendingInputs.findUnacknowledgedForSession(sessionId), isNull);
+      expect(historyPayload().containsKey('stop_draft_recovery'), isFalse);
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'session idle after pending delete',
+      );
+    },
+  );
+
+  test(
+    'pending delete recovery requires cancellation and an owner token',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-pending-delete-negative', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-pending-delete-seed', message: 'Seed pending text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-pending-delete-seed') != null,
+        reason: 'seed pending steer persisted',
+      );
+      final seed = runtime.pendingInputs.find(sessionId, 'req-pending-delete-seed')!;
+      final receivedAt = DateTime.utc(2026, 10, 22, 12);
+      void seedPending(
+        String requestId, {
+        String? runId,
+        int? generation,
+        String text = 'seed',
+      }) {
+        runtime.pendingInputs.insertPending(
+          sessionId: sessionId,
+          requestId: requestId,
+          runId: runId ?? seed.runId,
+          generation: generation ?? seed.generation,
+          text: text,
+          receivedAt: receivedAt,
+        );
+      }
+
+      seedPending('req-no-token', text: 'No token text');
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-no-token',
+        commandRequestId: 'cmd-no-token',
+      );
+
+      seedPending('req-already-cancelled', text: 'Already cancelled text');
+      runtime.pendingInputs.cancel(
+        sessionId: sessionId,
+        requestId: 'req-already-cancelled',
+        runId: seed.runId,
+        generation: seed.generation,
+      );
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-already-cancelled',
+        commandRequestId: 'cmd-already-cancelled',
+        recoveryOwnerToken: 'owner-already-cancelled',
+      );
+
+      seedPending('req-delivered', text: 'Delivered text');
+      runtime.pendingInputs.reserve(
+        sessionId: sessionId,
+        requestId: 'req-delivered',
+        runId: seed.runId,
+        generation: seed.generation,
+      );
+      runtime.pendingInputs.markDelivered(
+        sessionId: sessionId,
+        requestId: 'req-delivered',
+        runId: seed.runId,
+        generation: seed.generation,
+        messageId: 'message-delivered',
+      );
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-delivered',
+        commandRequestId: 'cmd-delivered',
+        recoveryOwnerToken: 'owner-delivered',
+      );
+
+      seedPending('req-delivery-progress', text: 'Delivery progress text');
+      runtime.pendingInputs.reserve(
+        sessionId: sessionId,
+        requestId: 'req-delivery-progress',
+        runId: seed.runId,
+        generation: seed.generation,
+      );
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-delivery-progress',
+        commandRequestId: 'cmd-delivery-progress',
+        recoveryOwnerToken: 'owner-delivery-progress',
+      );
+
+      seedPending(
+        'req-stale-owner',
+        runId: 'stale-run',
+        generation: seed.generation + 10,
+        text: 'Stale owner text',
+      );
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-stale-owner',
+        commandRequestId: 'cmd-stale-owner',
+        recoveryOwnerToken: 'owner-stale-owner',
+      );
+
+      await cancelPendingSteerViaHandler(
+        targetRequestId: 'req-missing',
+        commandRequestId: 'cmd-missing',
+        recoveryOwnerToken: 'owner-missing',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        canonical(
+          'session.pending_steer_cancel_result',
+        ).map((result) => result['outcome']).toList(),
+        [
+          'cancelled',
+          'already_cancelled',
+          'already_delivered',
+          'delivery_in_progress',
+          'stale_owner',
+          'not_found',
+        ],
+      );
+      for (final commandRequestId in const [
+        'cmd-no-token',
+        'cmd-already-cancelled',
+        'cmd-delivered',
+        'cmd-delivery-progress',
+        'cmd-stale-owner',
+        'cmd-missing',
+      ]) {
+        expect(
+          runtime.pendingInputs.findStopOutcome(commandRequestId),
+          isNull,
+          reason: 'non-cancelled or unowned outcome $commandRequestId',
+        );
+      }
+      expect(canonical('session.stop_draft_recovery'), isEmpty);
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'session idle after non-cancelled pending deletes',
+      );
+    },
+  );
+
+  test(
+    'pending delete recovery commits atomically with cancel',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-pending-delete-atomic', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-pending-delete-atomic', message: 'Rollback pending text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-pending-delete-atomic') != null,
+        reason: 'atomic pending steer persisted',
+      );
+      state.db.execute('''
+        CREATE TRIGGER fail_pending_delete_recovery
+        BEFORE INSERT ON session_stop_recovery_outcomes
+        BEGIN
+          SELECT RAISE(ABORT, 'pending delete recovery failure');
+        END;
+      ''');
+
+      await expectLater(
+        cancelPendingSteerViaHandler(
+          targetRequestId: 'req-pending-delete-atomic',
+          commandRequestId: 'cmd-pending-delete-atomic',
+          recoveryOwnerToken: 'owner-pending-delete-atomic',
+        ),
+        throwsA(anything),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-pending-delete-atomic',
+      )!;
+      expect(pending.state, PendingSteerState.pending);
+      expect(pending.text, 'Rollback pending text');
+      expect(
+        runtime.pendingInputs.findStopOutcome('cmd-pending-delete-atomic'),
+        isNull,
+      );
+      expect(canonical('session.stop_draft_recovery'), isEmpty);
+      expect(canonical('session.pending_steer_cancel_result'), isEmpty);
+
+      state.db.execute('DROP TRIGGER fail_pending_delete_recovery');
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-pending-delete-atomic')?.state != PendingSteerState.pending && !orchestrator.isSessionBusy(sessionId),
+        reason: 'session settles after transactional rollback',
+      );
+    },
+  );
+}
+
+/// Minimal bridge so the history projection is read through the same payload
+/// shape the local transport publishes.
+class _EnvelopeBridge extends SanadProtocolBridge {
+  @override
+  Map<String, dynamic> buildAgentEventEnvelope(CanonicalEvent canonicalEvent) {
+    return {
+      'event': canonicalEvent.type,
+      'payload': canonicalEvent.payload,
+      'session_id': canonicalEvent.sessionId,
+    };
+  }
 }

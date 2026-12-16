@@ -191,11 +191,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
     return _pendingSteerCommands.cancelPendingSteer(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,
+      recoveryOwnerToken: recoveryOwnerToken,
     );
   }
 

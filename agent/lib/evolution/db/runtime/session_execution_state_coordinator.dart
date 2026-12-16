@@ -162,15 +162,14 @@ class SessionExecutionStateCoordinator {
     return result;
   }
 
+  /// Exposes the extracted atomic Stop/pending-delete recovery capture owner.
+  StopDraftRecoveryCapture get stopDraftRecovery => _stopDraftRecovery;
+
   StopRecoveryOutcome captureStopRecovery({
     required String sessionId,
     required String stopRequestId,
     required String recoveryOwnerToken,
-  }) => _stopDraftRecovery.capture(
-    sessionId: sessionId,
-    stopRequestId: stopRequestId,
-    recoveryOwnerToken: recoveryOwnerToken,
-  );
+  }) => _stopDraftRecovery.capture(sessionId: sessionId, stopRequestId: stopRequestId, recoveryOwnerToken: recoveryOwnerToken);
 
   SessionExecutionMutation<SessionWorkItem> enqueueWorkItem({
     required String workItemId,

@@ -2,6 +2,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'package:sanad_agent/evolution/models/stop_recovery_outcome.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 /// Shapes the canonical events a session command answers with and hands them to
@@ -62,6 +63,22 @@ class SessionCommandOutcomePublisher {
         ),
         isComplete: true,
         runId: record.runId,
+      ),
+    );
+  }
+
+  void stopDraftRecovery(StopRecoveryOutcome outcome) {
+    _emit(
+      GatewayResponse(
+        sessionId: outcome.sessionId,
+        message: Message(
+          role: MessageRole.system,
+          metadata: {
+            'canonical_event_type': 'session.stop_draft_recovery',
+            'canonical_payload': outcome.toPayload(),
+          },
+        ),
+        isComplete: true,
       ),
     );
   }

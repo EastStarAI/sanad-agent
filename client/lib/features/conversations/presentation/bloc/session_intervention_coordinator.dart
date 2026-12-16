@@ -183,6 +183,19 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
+    final commandRequestId = const Uuid().v4();
+    final recoveryOwnerToken = const Uuid().v4();
+    final cache = sessionCubit.conversationCacheRepository;
+    try {
+      await cache?.markStopRecoveryPendingAndFlush(
+        agent.id,
+        sessionId,
+        commandRequestId,
+        ownerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      return;
+    }
     emit(
       getState().copyWith(
         pendingSteerCancellationRequestIds: {
@@ -191,12 +204,26 @@ class SessionInterventionCoordinator {
         },
       ),
     );
-    final operationId = await conversationRepository.cancelPendingSteer(
-      agent,
-      requestId: requestId,
-      sessionId: sessionId,
-    );
+    String? operationId;
+    try {
+      operationId = await conversationRepository.cancelPendingSteer(
+        agent,
+        requestId: requestId,
+        sessionId: sessionId,
+        commandRequestId: commandRequestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      operationId = null;
+    }
     if (operationId == null) {
+      try {
+        await cache?.unmarkStopRecoveryPendingAndFlush(
+          agent.id,
+          sessionId,
+          commandRequestId,
+        );
+      } catch (_) {}
       emit(
         getState().copyWith(
           pendingSteerCancellationRequestIds: {
@@ -320,6 +347,9 @@ class SessionInterventionCoordinator {
               recoveryOwnerToken.isNotEmpty &&
               !alreadyApplied);
     if (!isOwned) return;
+    final ackByOwnerToken =
+        recovery.recoveryReason == 'user_stop' ||
+        recovery.recoveryReason == 'pending_delete';
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
     try {
@@ -342,8 +372,7 @@ class SessionInterventionCoordinator {
       sessionId: recovery.sessionId,
       stopRequestId: recovery.stopRequestId,
       claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
-      recoveryOwnerToken:
-          recovery.recoveryReason == 'user_stop' ? recoveryOwnerToken : null,
+      recoveryOwnerToken: ackByOwnerToken ? recoveryOwnerToken : null,
     );
     _initiatedStopRequestIds.remove(recovery.stopRequestId);
     _stopRecoveryClaimIds.remove(recovery.stopRequestId);
@@ -354,7 +383,7 @@ class SessionInterventionCoordinator {
         recovery.stopRequestId,
       );
     } catch (_) {}
-    if (recovery.recoveryReason == 'user_stop') {
+    if (ackByOwnerToken) {
       try {
         await cache.clearStopRecoveryOwnerTokenAndFlush(
           agent.id,

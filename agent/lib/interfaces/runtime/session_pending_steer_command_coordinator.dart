@@ -1,5 +1,6 @@
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/db/runtime/stop_draft_recovery_capture.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 
 import 'session_command_outcome_publisher.dart';
@@ -35,23 +36,30 @@ class SessionPendingSteerCommandCoordinator {
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
     return _stopCoordinator.serializeSessionOperation<void>(
       sessionId,
       () async {
         final activeRun = _turnExecutor.getActiveRun(sessionId);
         final store = _persistedState();
-        final mutation = activeRun == null || store == null
-            ? const PendingSteerMutation(
-                PendingSteerCancelOutcome.notFound,
-                null,
+        final capture = activeRun == null || store == null
+            ? const PendingSteerDeleteCapture(
+                mutation: PendingSteerMutation(
+                  PendingSteerCancelOutcome.notFound,
+                  null,
+                ),
+                recoveryOutcome: null,
               )
-            : store.pendingInputs.cancel(
+            : store.executionState.stopDraftRecovery.capturePendingSteerDelete(
                 sessionId: sessionId,
-                requestId: targetRequestId,
+                targetRequestId: targetRequestId,
+                commandRequestId: commandRequestId,
                 runId: activeRun.runId,
                 generation: activeRun.generation,
+                recoveryOwnerToken: recoveryOwnerToken,
               );
+        final mutation = capture.mutation;
         if (mutation.outcome == PendingSteerCancelOutcome.cancelled ||
             mutation.outcome == PendingSteerCancelOutcome.alreadyCancelled) {
           activeRun?.agentRunner.cancelBufferedPendingSteer(targetRequestId);
@@ -66,6 +74,10 @@ class SessionPendingSteerCommandCoordinator {
             mutation.outcome.name,
           ),
         );
+        final recoveryOutcome = capture.recoveryOutcome;
+        if (recoveryOutcome != null) {
+          _outcomePublisher.stopDraftRecovery(recoveryOutcome);
+        }
       },
     );
   }

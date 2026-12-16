@@ -260,9 +260,12 @@ class SocketConversationClient
 
   @override
   Future<String?> cancelPendingSteer({
-    required String requestId,
-    required String sessionId,
-  }) => _commands!.cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+    required String requestId, required String sessionId,
+    String? commandRequestId, String? recoveryOwnerToken,
+  }) => _commands!.cancelPendingSteer(
+    requestId: requestId, sessionId: sessionId,
+    commandRequestId: commandRequestId, recoveryOwnerToken: recoveryOwnerToken,
+  );
 
   @override
   Future<String?> sendPendingSteerNow({

@@ -338,7 +338,12 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) async => null;
 
   @override
-  Future<String?> cancelPendingSteer({required String requestId, required String sessionId}) async => null;
+  Future<String?> cancelPendingSteer({
+    required String requestId,
+    required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async => null;
 
   @override
   Future<String?> sendPendingSteerNow({

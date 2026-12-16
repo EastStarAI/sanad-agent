@@ -141,8 +141,11 @@ class PendingInputRepository {
     required String requestId,
     required String runId,
     required int generation,
+    AgentStateTransaction? transaction,
   }) {
-    return _state.transaction((tx) {
+    PendingSteerMutation<PendingSteerCancelOutcome> commit(
+      AgentStateTransaction tx,
+    ) {
       final current = find(sessionId, requestId, transaction: tx);
       if (current == null) {
         return const PendingSteerMutation(
@@ -172,7 +175,11 @@ class PendingInputRepository {
         outcome,
         _transition(current, PendingSteerState.cancelled, tx),
       );
-    });
+    }
+
+    return transaction == null
+        ? _state.transaction(commit)
+        : commit(transaction);
   }
 
   PendingSteerRecord? markDelivered({
@@ -549,7 +556,9 @@ class PendingInputRepository {
     return _state.transaction((tx) {
       final current = findStopOutcome(stopRequestId, transaction: tx);
       if (current == null || current.sessionId != sessionId) return false;
-      final presentedOwner = current.recoveryReason == 'user_stop'
+      final presentedOwner =
+          current.recoveryReason == 'user_stop' ||
+              current.recoveryReason == 'pending_delete'
           ? recoveryOwnerToken
           : claimantId;
       if (current.claimedBy == null || current.claimedBy != presentedOwner) {

@@ -1,9 +1,22 @@
+import '../../models/pending_steer_record.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../../models/stop_recovery_outcome.dart';
 import '../agent_state_database.dart';
 import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
 import 'session_work_item_repository.dart';
+
+/// Result of atomically cancelling one pending steer and, when requested and
+/// actually cancelled, durably capturing its text as draft recovery.
+class PendingSteerDeleteCapture {
+  final PendingSteerMutation<PendingSteerCancelOutcome> mutation;
+  final StopRecoveryOutcome? recoveryOutcome;
+
+  const PendingSteerDeleteCapture({
+    required this.mutation,
+    required this.recoveryOutcome,
+  });
+}
 
 /// Atomic owner of Stop draft-recovery capture.
 ///
@@ -86,6 +99,69 @@ class StopDraftRecoveryCapture {
         items: items,
         recoveryOwnerToken: recoveryOwnerToken,
         transaction: tx,
+      );
+    });
+  }
+
+  /// Cancels one pending steer and, in the same transaction, captures its text
+  /// as a `pending_delete` recovery outcome when the cancel wins and a recovery
+  /// owner token was supplied.
+  ///
+  /// Non-cancelled outcomes (`already_delivered`, `already_cancelled`,
+  /// `not_found`, `stale_owner`, `delivery_in_progress`) and token-less
+  /// legacy commands persist no outcome.
+  PendingSteerDeleteCapture capturePendingSteerDelete({
+    required String sessionId,
+    required String targetRequestId,
+    required String commandRequestId,
+    required String runId,
+    required int generation,
+    String? recoveryOwnerToken,
+  }) {
+    final pendingInputs = _pendingInputs;
+    if (pendingInputs == null) {
+      return const PendingSteerDeleteCapture(
+        mutation: PendingSteerMutation(
+          PendingSteerCancelOutcome.notFound,
+          null,
+        ),
+        recoveryOutcome: null,
+      );
+    }
+    return _state.transaction((tx) {
+      final mutation = pendingInputs.cancel(
+        sessionId: sessionId,
+        requestId: targetRequestId,
+        runId: runId,
+        generation: generation,
+        transaction: tx,
+      );
+      final token = recoveryOwnerToken;
+      final record = mutation.record;
+      final StopRecoveryOutcome? recoveryOutcome =
+          mutation.outcome == PendingSteerCancelOutcome.cancelled &&
+              token != null &&
+              token.isNotEmpty &&
+              record != null
+          ? pendingInputs.saveStopOutcome(
+              sessionId: sessionId,
+              stopRequestId: commandRequestId,
+              items: [
+                StopRecoveryItem(
+                  requestId: record.requestId,
+                  source: 'pending_steer',
+                  text: record.text,
+                  receivedAt: record.receivedAt,
+                ),
+              ],
+              recoveryReason: 'pending_delete',
+              recoveryOwnerToken: token,
+              transaction: tx,
+            )
+          : null;
+      return PendingSteerDeleteCapture(
+        mutation: mutation,
+        recoveryOutcome: recoveryOutcome,
       );
     });
   }

@@ -107,6 +107,41 @@ void main() {
     );
   });
 
+  test('cancelPendingSteer sends additive owner token with the caller command id', () async {
+    final commandRequestId = await commands.cancelPendingSteer(
+      requestId: 'steer-1',
+      sessionId: 'session-1',
+      commandRequestId: 'cancel-command-1',
+      recoveryOwnerToken: 'owner-secret-1',
+    );
+
+    expect(commandRequestId, 'cancel-command-1');
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_cancel');
+    expect(command['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'steer-1',
+      'command_request_id': 'cancel-command-1',
+      'recovery_owner_token': 'owner-secret-1',
+    });
+  });
+
+  test('cancelPendingSteer without token preserves legacy wire fields', () async {
+    final commandRequestId = await commands.cancelPendingSteer(
+      requestId: 'steer-2',
+      sessionId: 'session-1',
+    );
+
+    expect(commandRequestId, startsWith('req_'));
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_cancel');
+    expect(command['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'steer-2',
+      'command_request_id': commandRequestId,
+    });
+  });
+
   test('sendPendingSteerNow emits one intent-only command with exact fields', () async {
     final acceptedRequestId = await commands.sendPendingSteerNow(
       sessionId: 'session-1',
@@ -967,6 +1002,47 @@ void main() {
     expect(history, hasLength(1));
     expect(store.currentMessages.single.kind, EventKind.finalAnswer);
     expect(store.currentMessages.single.text, 'done');
+  });
+
+  test('history hydration emits pending_delete stop recovery for a deleted pending steer', () async {
+    store.activateSession('session-1');
+    final recoveryFuture = store.stopRecoveries.first;
+    final future = commands.loadSessionHistory('session-1');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'payload': {
+        'request_id': payload['request_id'],
+        'messages': const [],
+        'pending_steers': const [],
+        'stop_draft_recovery': {
+          'session_id': 'session-1',
+          'stop_request_id': 'delete-command-history',
+          'recovery_reason': 'pending_delete',
+          'claim_required': false,
+          'items': [
+            {
+              'request_id': 'pending-history-1',
+              'source': 'pending_steer',
+              'text': 'Restore from history',
+              'received_at': '2026-07-15T10:00:00Z',
+            },
+          ],
+        },
+      },
+    });
+
+    await future;
+    final recovery = await recoveryFuture;
+    expect(recovery.sessionId, 'session-1');
+    expect(recovery.stopRequestId, 'delete-command-history');
+    expect(recovery.recoveryReason, 'pending_delete');
+    expect(recovery.claimRequired, isFalse);
+    expect(recovery.inputs, hasLength(1));
+    expect(recovery.inputs.single.requestId, 'pending-history-1');
+    expect(recovery.inputs.single.source, 'pending_steer');
+    expect(recovery.inputs.single.text, 'Restore from history');
   });
 
   test('history hydration reconciles a delivered steer by request id', () async {

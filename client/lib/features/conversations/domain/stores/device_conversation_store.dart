@@ -543,9 +543,9 @@ class DeviceConversationStore {
 
   void applyStopRecovery(StopDraftRecovery recovery) {
     _pendingSteerProjection.recoverStoppedInputs(recovery);
-    // The daemon clears the queue atomically during stop; mirror that in the
-    // client projection so queued messages disappear with the recovery event.
-    removeQueuedMessagesForSession(recovery.sessionId);
+    if (recovery.recoveryReason != 'pending_delete') {
+      removeQueuedMessagesForSession(recovery.sessionId);
+    }
     if (!_stopRecoveryController.isClosed) {
       _stopRecoveryController.add(recovery);
     }

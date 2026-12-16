@@ -318,6 +318,60 @@ void main() {
     expect(store.currentQueuedMessages, isEmpty);
   });
 
+  test('pending delete recovery preserves queued messages and removes only its pending steer', () async {
+    store.apply(
+      CanonicalEvent(
+        id: 'queued-keep',
+        kind: EventKind.userMessage,
+        text: 'queued message',
+        sessionId: 'session-1',
+        metadata: {'queued': true, 'request_id': 'queued-request'},
+        timestamp: DateTime.parse('2026-07-15T10:30:00Z'),
+      ),
+    );
+    socket.eventRouter.routeEvent(
+      _envelope('session.pending_steer_changed', {
+        'session_id': 'session-1',
+        'request_id': 'pending-delete-1',
+        'run_id': 'run-1',
+        'generation': 1,
+        'text': 'delete me into the draft',
+        'received_at': '2026-07-15T10:00:00Z',
+        'state': 'pending',
+        'revision': 1,
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages.single.id, 'user_pending-delete-1');
+    expect(store.currentQueuedMessages, hasLength(1));
+
+    final recoveryFuture = store.stopRecoveries.first;
+    socket.eventRouter.routeEvent(
+      _envelope('session.stop_draft_recovery', {
+        'session_id': 'session-1',
+        'stop_request_id': 'delete-command-1',
+        'recovery_reason': 'pending_delete',
+        'claim_required': false,
+        'items': [
+          {
+            'request_id': 'pending-delete-1',
+            'source': 'pending_steer',
+            'text': 'delete me into the draft',
+            'received_at': '2026-07-15T10:00:00Z',
+          },
+        ],
+      }),
+    );
+    final recovery = await recoveryFuture;
+
+    expect(recovery.recoveryReason, 'pending_delete');
+    expect(recovery.inputs.single.source, 'pending_steer');
+    expect(recovery.inputs.single.text, 'delete me into the draft');
+    expect(store.currentMessages, isEmpty);
+    expect(store.currentQueuedMessages, hasLength(1));
+    expect(store.currentQueuedMessages.single.requestId, 'queued-request');
+  });
+
   test('stop draft recovery removes its pending steer bubble and blocks stale replay', () async {
     Map<String, dynamic> pendingSteerPayload({required int revision}) => {
       'session_id': 'session-1',

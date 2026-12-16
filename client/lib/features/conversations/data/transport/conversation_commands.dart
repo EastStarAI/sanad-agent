@@ -226,18 +226,21 @@ class ConversationCommands {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final commandRequestId = generateConversationRequestId();
+    final effectiveCommandRequestId = commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.pending_steer_cancel',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
-        'command_request_id': commandRequestId,
+        'command_request_id': effectiveCommandRequestId,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
-    return commandRequestId;
+    return effectiveCommandRequestId;
   }
 
   /// Sends one explicit atomic send-now intent for a pending steer.
