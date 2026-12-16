@@ -12,6 +12,7 @@ import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.d
 import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
@@ -561,6 +562,7 @@ class SessionRecoveryRestorer {
             request: request,
             isResume: resumableWorkItemIds.contains(item.workItemId),
             workItemId: item.workItemId,
+            restored: true,
           ),
         );
         restoredQueuedCount++;
@@ -579,11 +581,14 @@ class SessionRecoveryRestorer {
         if (nextRun != null) {
           _busySessions.add(sessionId);
           Future.microtask(
-            () => _runTurnCallback(
-              event: nextRun.event,
-              turnRequest: nextRun.request,
-              agentRunner: getIt<AgentRunner>(param1: sessionId),
-              isResume: nextRun.isResume,
+            () => TurnStageTrace.runIn(
+              nextRun.trace,
+              () => _runTurnCallback(
+                event: nextRun.event,
+                turnRequest: nextRun.request,
+                agentRunner: getIt<AgentRunner>(param1: sessionId),
+                isResume: nextRun.isResume,
+              ),
             ),
           );
         } else {

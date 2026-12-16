@@ -31,6 +31,7 @@ This contract applies to `client/lib/features/conversations/data/`.
 ## Hydration and Event Parity
 - History repositories return canonical events directly; never round-trip them through legacy integer-id chat models.
 - Preserve opaque string event ids and log only redacted correlation when hydration fails.
+- History `tool_use` rows carry the daemon's `running|done` status and the mapper must honor it; an absent status keeps the `running` fallback for older daemons. A terminal `tool_result` still enriches an already-terminal `tool_use` (status precedence stays monotonic, output merges), so a reopened conversation never loses a completed tool's output.
 - Reconnect and re-announce invalidate the session snapshot first, then dispatch the session-list refresh and the open conversation's `reconcileTail` history refresh concurrently with independent error isolation and a per-re-sync generation token, so events emitted while disconnected become visible without waiting for any list reply. Every proven-ready trigger runs this recovery kernel; earlier list success never suppresses a later Online re-announce, and cross-trigger coalescing within one connection episode is deferred. A superseded default-list reply does not publish. A session resolved by a list/query/create response or explicit activation refreshes history concurrently; only an unresolved identity-placeholder stays list-first. A transport transition to `ready` is sufficient to trigger this reconciliation; never gate it on the stale `DeviceConfig.isOnline` value captured while the daemon was absent. Desktop reconnect and mobile resume share this one path; do not add a desktop resume hook.
 - `ConversationOpenHistoryRefreshClient` / `ConversationOpenHistoryRefreshSource` are optional capabilities that let presentation await the open conversation's resume refresh outcome and retry its `reconcileTail` history only, without issuing a session-list request or replacing the loaded window.
 - That reconciliation hydrates with `HistoryHydrationIntent.reconcileTail`; a real conversation switch, an anchored open, and replay hydration stay on `HistoryHydrationIntent.navigate` and keep replace semantics. Decide on the response, never on `activateSession`'s same-session return.
@@ -51,6 +52,10 @@ This contract applies to `client/lib/features/conversations/data/`.
 - A live `session.stream_state_result` is the ordering owner's repair reply, not a timeline row; an in-flight history snapshot maps like a live snapshot and replaces the store's arrival-order watermark instead of extending it.
 - `stream_sequence_v1` is advisory: it enables the repair query only. The ordinal on a delta decides ordering, so an undeclared peer never loses an event.
 - The transport never reorders events itself and no second ordering layer may exist above the store's gate.
+
+## Wire Instants
+- Wire timestamps are absolute UTC ISO-8601 instants with a `Z` suffix. `UnifiedDeviceMapper` reads a zone-less legacy string as UTC through `WireInstant.tryParse` (appending `Z`), never as the Client's local time; explicit `Z` and numeric offsets preserve their instant, and epoch numbers remain UTC.
+- The mapper parses canonical event timestamps and `started_at`/`terminal_at` through that parser and normalizes metadata copies (`received_at`, `started_at`, `terminal_at`) to UTC `Z` before presentation; display formatting still converts the parsed instant with `.toLocal()`.
 
 ## Thin-Client Dispatch
 - Treat workspace UUID as identity; path, display name, and availability are authoritative mutable daemon projections.

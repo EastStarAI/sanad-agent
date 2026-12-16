@@ -51,19 +51,48 @@ void main() {
   test('overlapping bind/release cycles always keep the port exclusive', () async {
     ServerSocket? previous;
     addTearDown(() async => previous?.close());
-    final ports = <int>[];
+    final heldPorts = <int>{};
 
     for (var cycle = 0; cycle < 12; cycle++) {
       final current = await bindOnReservedLoopbackPort(
         (port) => ServerSocket.bind(InternetAddress.loopbackIPv4, port),
       );
-      ports.add(current.port);
+      expect(heldPorts, isNot(contains(current.port)));
+      heldPorts.add(current.port);
       final released = previous;
       previous = current;
       await released?.close();
+      heldPorts.remove(released?.port);
     }
+  });
 
-    expect(ports.toSet(), hasLength(ports.length));
+  test('a port released in an earlier cycle may be bound again', () async {
+    final seedA = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final seedB = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final first = seedA.port;
+    final second = seedB.port;
+    await seedA.close();
+    await seedB.close();
+    final scripted = <int>[first, second, first];
+    var next = 0;
+    ServerSocket? previous;
+    addTearDown(() async => previous?.close());
+    final heldPorts = <int>{};
+
+    for (var cycle = 0; cycle < scripted.length; cycle++) {
+      final current = await bindOnReservedLoopbackPort(
+        (port) => ServerSocket.bind(InternetAddress.loopbackIPv4, port),
+        reserve: () async => next < scripted.length
+            ? scripted[next++]
+            : reserveFreeLoopbackPort(),
+      );
+      expect(heldPorts, isNot(contains(current.port)));
+      heldPorts.add(current.port);
+      final released = previous;
+      previous = current;
+      await released?.close();
+      heldPorts.remove(released?.port);
+    }
   });
 
   test('simultaneous reservations never hand the same port out twice', () async {

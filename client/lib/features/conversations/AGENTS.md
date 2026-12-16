@@ -25,6 +25,7 @@ Incoming events follow:
 
 ## Session Identity
 - Represent sessions with `Session` from `client/lib/features/conversations/domain/models/session.dart`.
+- Wire session timestamps (`created_at`, `updated_at`, `last_user_message_at`) and event-order timestamps are parsed through `WireInstant.tryParse`: a zone-less legacy string is UTC, never Client local time. Display formatting converts the parsed instant to local only at presentation.
 - A session may carry `deviceId` for routing context but must not carry agent/device runtime-type discriminators.
 - Route commands by explicit `device_id`; Local uses the represented hardware id and Cloud uses the represented account device id. Do not reintroduce type-based routing.
 - Create the session eagerly before the first dispatch, with or without a workspace, then activate and select it. Do not send client-generated placeholder session ids to `think`.

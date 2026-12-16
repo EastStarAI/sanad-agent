@@ -25,6 +25,11 @@ import { tmpdir } from 'node:os';
 // one is exactly the bug this module exists to prevent.
 const FORBIDDEN_KILL = /\b(pkill|killall|taskkill|kill-pattern)\b/i;
 
+// Reaped entries carry a bounded command line so a teardown reap can name the
+// exact process that was signalled without flooding logs.
+const COMMAND_LIMIT = 400;
+const boundedCommand = (value) => String(value ?? '').slice(0, COMMAND_LIMIT);
+
 export function assertNoPatternKill(value) {
   const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
   if (FORBIDDEN_KILL.test(text)) {
@@ -248,10 +253,11 @@ export function sweepOrphanedFixtures({
   const sweep = (pid, needle) => {
     if (!Number.isInteger(pid) || pid <= 0) return;
     if (!processIsAlive(pid)) return;
-    const command = processCommand(pid);
-    if (!command || !command.includes(needle)) return;
+    const fullCommand = processCommand(pid);
+    if (!fullCommand || !fullCommand.includes(needle)) return;
+    const command = boundedCommand(fullCommand);
     if (dryRun) {
-      reaped.push({ pid, needle, dryRun: true });
+      reaped.push({ pid, needle, command, dryRun: true });
       return;
     }
     try {
@@ -271,7 +277,7 @@ export function sweepOrphanedFixtures({
         // Already gone.
       }
     }
-    reaped.push({ pid, needle, dryRun: false });
+    reaped.push({ pid, needle, command, dryRun: false });
   };
   /**
    * Kill one process group whose ownership is proven, member by member.
@@ -286,8 +292,9 @@ export function sweepOrphanedFixtures({
     const members = groupMembers(pgid);
     if (!members.length) return;
     if (members.some((member) => !member.command.includes(needle))) return;
+    const commands = members.map((member) => boundedCommand(member.command));
     if (isDryRun) {
-      collected.push({ pid: pgid, needle, group: true, members: members.length, dryRun: true });
+      collected.push({ pid: pgid, needle, group: true, members: members.length, commands, dryRun: true });
       return;
     }
     const signalGroup = (signal) => {
@@ -305,7 +312,7 @@ export function sweepOrphanedFixtures({
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
     if (groupMembers(pgid).length) signalGroup('SIGKILL');
-    collected.push({ pid: pgid, needle, group: true, members: members.length, dryRun: false });
+    collected.push({ pid: pgid, needle, group: true, members: members.length, commands, dryRun: false });
   };
   let scanned = 0;
   for (const entry of candidates) {
