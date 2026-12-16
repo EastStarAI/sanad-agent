@@ -371,7 +371,7 @@ class ConversationState {
             );
           }
           return existing.copyWith(
-            textAccumulator: _mergeBufferedThinkingText(existing, incomingText),
+            textView: _mergeBufferedThinkingText(existing, incomingText).view,
             status: EventStatus.running,
             timestamp: incoming.timestamp,
             runId: incoming.runId ?? existing.runId,
@@ -417,10 +417,11 @@ class ConversationState {
         // Streaming final answers append; finalized replace.
         final incomingText = incoming.text;
         if (incoming.status == EventStatus.running) {
-          final accumulator = existing.streamTextAccumulator ?? StreamTextAccumulator(existing.text);
-          accumulator.append(incomingText);
+          final accumulator = StreamTextAccumulator.fromView(
+            existing.mergeTextView,
+          )..append(incomingText);
           return existing.copyWith(
-            textAccumulator: accumulator,
+            textView: accumulator.view,
             status: EventStatus.running,
             timestamp: incoming.timestamp,
             runId: incoming.runId ?? existing.runId,
@@ -517,7 +518,7 @@ class ConversationState {
     CanonicalEvent existing,
     String incomingText,
   ) {
-    final accumulator = existing.streamTextAccumulator ?? StreamTextAccumulator(existing.text);
+    final accumulator = StreamTextAccumulator.fromView(existing.mergeTextView);
     switch (_thinkingStreamMode) {
       case ThinkingStreamMode.delta:
         accumulator.append(incomingText);

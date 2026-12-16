@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 
 const int _chunkSize = 4096;
@@ -49,6 +50,14 @@ CanonicalEvent _answer(
   );
 }
 
+CanonicalEvent _chunkEvent(EventKind kind, String text) => CanonicalEvent(
+  id: 'same-row',
+  timestamp: DateTime.utc(2026, 12, 1),
+  status: EventStatus.running,
+  kind: kind,
+  text: text,
+);
+
 String _referenceMerge(
   String existing,
   String incoming,
@@ -69,8 +78,78 @@ String _referenceMerge(
 }
 
 void main() {
+  group('Published events stay immutable', () {
+    for (final kind in [
+      EventKind.thinking,
+      EventKind.reasoning,
+      EventKind.finalAnswer,
+    ]) {
+      test('${kind.name}: prior publication preserves its text', () {
+        final store = ConversationState(
+          thinkingStreamMode: ThinkingStreamMode.delta,
+        )
+          ..apply(_chunkEvent(kind, 'A'))
+          ..apply(_chunkEvent(kind, 'B'));
+        final previous = SessionMessagesState().copyWith(
+          messages: store.events,
+        );
+        final priorRow = previous.messages.single;
+        final metadataCopy = priorRow.copyWith(metadata: {'fixture': true});
+        final painted = priorRow.text;
+        expect(painted, 'AB');
+        store.apply(_chunkEvent(kind, 'C'));
+        final current = previous.copyWith(messages: store.events);
+        expect(previous == current, isFalse);
+        expect(current.messages.single.text, 'ABC');
+        expect([priorRow.text, metadataCopy.text], [painted, painted]);
+      });
+    }
+
+    for (final mode in [
+      ThinkingStreamMode.snapshot,
+      ThinkingStreamMode.auto,
+    ]) {
+      test('${mode.name}: replacement is not retroactive', () {
+        final store = ConversationState(thinkingStreamMode: mode)
+          ..apply(_chunkEvent(EventKind.thinking, 'A'))
+          ..apply(_chunkEvent(EventKind.thinking, 'AB'));
+        final previous = store.events.single;
+        store.apply(_chunkEvent(EventKind.thinking, 'ABC'));
+        expect(store.events.single.text, 'ABC');
+        expect(previous.text, 'AB');
+      });
+    }
+
+    test('an old revision first read after append returns its own text', () {
+      final store = ConversationState(
+        thinkingStreamMode: ThinkingStreamMode.delta,
+      )
+        ..apply(_chunkEvent(EventKind.thinking, 'A'))
+        ..apply(_chunkEvent(EventKind.thinking, 'B'));
+      final prior = store.events.single;
+      store.apply(_chunkEvent(EventKind.thinking, 'C'));
+      expect(prior.text, 'AB');
+      expect(store.events.single.text, 'ABC');
+    });
+
+    test('metadata-only copyWith shares only a fixed revision', () {
+      final store = ConversationState(
+        thinkingStreamMode: ThinkingStreamMode.delta,
+      )
+        ..apply(_chunkEvent(EventKind.thinking, 'A'))
+        ..apply(_chunkEvent(EventKind.thinking, 'B'));
+      final prior = store.events.single;
+      final metadataCopy = prior.copyWith(metadata: {'fixture': true});
+      expect(metadataCopy.text, 'AB');
+      store.apply(_chunkEvent(EventKind.thinking, 'C'));
+      expect(prior.text, 'AB');
+      expect(metadataCopy.text, 'AB');
+      expect(store.events.single.text, 'ABC');
+    });
+  });
+
   group('StreamTextAccumulator', () {
-    test('materializes only on read and caches per accumulated length', () {
+    test('materializes only on read and caches the flat prefix', () {
       final accumulator = StreamTextAccumulator()
         ..append('ab')
         ..append('cd');
@@ -89,19 +168,24 @@ void main() {
       expect(accumulator.materializationCount, 2);
     });
 
-    test('replace invalidates the cache even at the same length', () {
+    test('replace starts a fresh plain view even at the same length', () {
       final accumulator = StreamTextAccumulator('wxyz');
       expect(accumulator.materialize(), 'wxyz');
-      expect(accumulator.materializationCount, 1);
+      expect(accumulator.materializationCount, 0);
       accumulator.replace('abcd');
       expect(accumulator.materialize(), 'abcd');
-      expect(accumulator.materializationCount, 2);
+      expect(accumulator.view.isBuffered, isFalse);
+      expect(accumulator.materializationCount, 0);
     });
 
-    test('empty append keeps the cached string', () {
-      final accumulator = StreamTextAccumulator('seed');
+    test('empty append keeps the same view and cached string', () {
+      final accumulator = StreamTextAccumulator()
+        ..append('se')
+        ..append('ed');
       final first = accumulator.materialize();
+      final viewBefore = accumulator.view;
       accumulator.append('');
+      expect(identical(accumulator.view, viewBefore), isTrue);
       expect(identical(accumulator.materialize(), first), isTrue);
       expect(accumulator.materializationCount, 1);
     });
@@ -117,6 +201,33 @@ void main() {
       expect(accumulator.isPrefixOf('abc'), isFalse);
       expect(accumulator.materializationCount, 0);
     });
+
+    test('appending from an older view starts a fresh buffer', () {
+      final builder = StreamTextAccumulator()..append('A');
+      final older = builder.view;
+      builder.append('B');
+      final newer = builder.view;
+      expect(identical(older.buffer, newer.buffer), isTrue);
+      final continued = StreamTextAccumulator.fromView(older)..append('C');
+      expect(continued.materialize(), 'AC');
+      expect(identical(continued.view.buffer, older.buffer), isFalse);
+      expect(older.materialize(), 'A');
+      expect(newer.materialize(), 'AB');
+    });
+
+    test('reading the latest view folds segments for later joins', () {
+      final builder = StreamTextAccumulator();
+      for (var index = 0; index < 64; index++) {
+        builder.append('x');
+      }
+      final view = builder.view;
+      expect(view.materialize(), 'x' * 64);
+      expect(view.materializationCount, 1);
+      builder.append('y');
+      expect(view.materialize(), 'x' * 64);
+      expect(builder.materialize(), '${'x' * 64}y');
+      expect(builder.view.materializationCount, 2);
+    });
   });
 
   test(
@@ -125,37 +236,50 @@ void main() {
       final chunks = List<String>.generate(_largeChunkCount, _chunk);
       for (final mode in ThinkingStreamMode.values) {
         final state = ConversationState(thinkingStreamMode: mode);
+        StreamTextBuffer? sharedBuffer;
         final stopwatch = Stopwatch()..start();
-        for (final chunk in chunks) {
-          state.apply(_thinking(chunk));
+        for (var index = 0; index < chunks.length; index++) {
+          state.apply(_thinking(chunks[index]));
+          if (index == 1) {
+            sharedBuffer = state.events.single.textView?.buffer;
+          }
         }
         stopwatch.stop();
         final expected = mode == ThinkingStreamMode.snapshot ? chunks.last : chunks.join();
-        final buffered = state.events.single.streamTextAccumulator;
+        final event = state.events.single;
+        final isBuffered = mode != ThinkingStreamMode.snapshot;
         expect(
-          buffered,
-          isNotNull,
+          event.textView?.isBuffered ?? false,
+          isBuffered,
           reason: '${mode.name} keeps streamed text buffered',
         );
         expect(
-          buffered!.materializationCount,
+          event.textView!.materializationCount,
           0,
           reason: '${mode.name} never materializes while appending',
         );
-        expect(buffered.length, expected.length);
+        if (isBuffered) {
+          expect(
+            identical(event.textView!.buffer, sharedBuffer),
+            isTrue,
+            reason: '${mode.name} extends one shared append-only buffer',
+          );
+          expect(event.textView!.length, expected.length);
+        }
         expect(
           stopwatch.elapsed,
           lessThan(const Duration(seconds: 5)),
           reason: '${mode.name} linear-work guard',
         );
 
-        final event = state.events.single;
         final firstRead = event.text;
         expect(firstRead.length, expected.length);
         expect(firstRead, expected);
-        expect(event.streamTextAccumulator!.materializationCount, 1);
-        expect(identical(event.text, firstRead), isTrue);
-        expect(event.streamTextAccumulator!.materializationCount, 1);
+        if (isBuffered) {
+          expect(event.textView!.materializationCount, 1);
+          expect(identical(event.text, firstRead), isTrue);
+          expect(event.textView!.materializationCount, 1);
+        }
       }
     },
   );
@@ -171,20 +295,20 @@ void main() {
       }
       final events = state.events;
       final event = events.single;
-      expect(event.streamTextAccumulator, isNotNull);
-      expect(event.streamTextAccumulator!.materializationCount, 0);
+      expect(event.textView, isNotNull);
+      expect(event.textView!.materializationCount, 0);
 
       final firstRead = events.single.text;
       expect(firstRead, chunks.join());
-      expect(event.streamTextAccumulator!.materializationCount, 1);
+      expect(event.textView!.materializationCount, 1);
       expect(identical(events.single.text, firstRead), isTrue);
-      expect(event.streamTextAccumulator!.materializationCount, 1);
+      expect(event.textView!.materializationCount, 1);
 
       state.apply(_thinking('tail'));
       final afterTail = state.events.single;
-      expect(afterTail.streamTextAccumulator!.materializationCount, 1);
+      expect(afterTail.textView!.materializationCount, 1);
       expect(afterTail.text, '${chunks.join()}tail');
-      expect(afterTail.streamTextAccumulator!.materializationCount, 2);
+      expect(afterTail.textView!.materializationCount, 2);
     });
 
     test('final answer deltas stay lazy until read', () {
@@ -193,10 +317,10 @@ void main() {
       state.apply(_answer('second '));
       state.apply(_answer('third'));
       final event = state.events.single;
-      expect(event.streamTextAccumulator, isNotNull);
-      expect(event.streamTextAccumulator!.materializationCount, 0);
+      expect(event.textView, isNotNull);
+      expect(event.textView!.materializationCount, 0);
       expect(event.text, 'first second third');
-      expect(event.streamTextAccumulator!.materializationCount, 1);
+      expect(event.textView!.materializationCount, 1);
     });
 
     test('auto mode equality and prefix checks do not materialize', () {
@@ -209,10 +333,10 @@ void main() {
       state.apply(_thinking('ABxx')); // cumulative snapshot
       state.apply(_thinking('XY')); // equal length, different content
       final event = state.events.single;
-      expect(event.streamTextAccumulator, isNotNull);
-      expect(event.streamTextAccumulator!.materializationCount, 0);
+      expect(event.textView, isNotNull);
+      expect(event.textView!.materializationCount, 0);
       expect(event.text, 'ABxxXY');
-      expect(event.streamTextAccumulator!.materializationCount, 1);
+      expect(event.textView!.materializationCount, 1);
     });
   });
 
@@ -256,7 +380,7 @@ void main() {
       state.apply(_thinking('SNAP', isSnapshot: true));
 
       final snapEvent = state.events.single;
-      expect(snapEvent.streamTextAccumulator, isNull);
+      expect(snapEvent.textView, isNull);
       expect(snapEvent.text, 'SNAP');
 
       state.apply(_thinking('!'));
@@ -264,6 +388,7 @@ void main() {
 
       state.apply(_thinking('', isSnapshot: true));
       expect(state.events.single.text, '');
+      expect(state.events.single.textView, isNull);
       state.apply(_thinking('next'));
       expect(state.events.single.text, 'next');
     });
@@ -275,19 +400,22 @@ void main() {
       thinking.apply(_thinking('acc'));
       thinking.apply(_thinking('umulated'));
       final beforeDone = thinking.events.single;
-      expect(beforeDone.streamTextAccumulator, isNotNull);
-      expect(beforeDone.streamTextAccumulator!.materializationCount, 0);
+      expect(beforeDone.textView, isNotNull);
+      expect(beforeDone.textView!.materializationCount, 0);
 
       thinking.apply(_thinking('', status: EventStatus.done));
       expect(thinking.events.single.status, EventStatus.done);
       expect(thinking.events.single.text, 'accumulated');
-      expect(thinking.events.single.streamTextAccumulator, isNotNull);
+      expect(thinking.events.single.textView, isNotNull);
+      expect(beforeDone.text, 'accumulated');
+      expect(beforeDone.status, EventStatus.running);
 
       thinking.apply(
         _thinking('Final thought', status: EventStatus.done),
       );
       expect(thinking.events.single.text, 'Final thought');
-      expect(thinking.events.single.streamTextAccumulator, isNull);
+      expect(thinking.events.single.textView, isNull);
+      expect(beforeDone.text, 'accumulated');
     });
 
     test('final answer appends while running and finalizes without double append', () {
@@ -302,7 +430,7 @@ void main() {
 
       answer.apply(_answer('Done', status: EventStatus.done));
       expect(answer.events.single.text, 'Done');
-      expect(answer.events.single.streamTextAccumulator, isNull);
+      expect(answer.events.single.textView, isNull);
     });
 
     test('thinking and final answer streams keep independent accumulators', () {
@@ -324,13 +452,13 @@ void main() {
       expect(answer.text, 'answer more');
       expect(
         identical(
-          thinking.streamTextAccumulator,
-          answer.streamTextAccumulator,
+          thinking.textView,
+          answer.textView,
         ),
         isFalse,
       );
-      expect(thinking.streamTextAccumulator!.materializationCount, 1);
-      expect(answer.streamTextAccumulator!.materializationCount, 1);
+      expect(thinking.textView!.materializationCount, 1);
+      expect(answer.textView!.materializationCount, 1);
     });
 
     test('completing a thinking step preserves its lazy accumulator', () {
@@ -339,6 +467,9 @@ void main() {
       );
       state.apply(_thinking('step '));
       state.apply(_thinking('text'));
+      final priorThinking = state.events.firstWhere(
+        (event) => event.kind == EventKind.thinking,
+      );
       state.apply(
         CanonicalEvent(
           id: 'tool-1',
@@ -357,10 +488,12 @@ void main() {
         (event) => event.kind == EventKind.thinking,
       );
       expect(thinking.status, EventStatus.done);
-      expect(thinking.streamTextAccumulator, isNotNull);
-      expect(thinking.streamTextAccumulator!.materializationCount, 0);
+      expect(thinking.textView, isNotNull);
+      expect(thinking.textView!.materializationCount, 0);
       expect(thinking.text, 'step text');
-      expect(thinking.streamTextAccumulator!.materializationCount, 1);
+      expect(thinking.textView!.materializationCount, 1);
+      expect(priorThinking.status, EventStatus.running);
+      expect(priorThinking.text, 'step text');
     });
   });
 }

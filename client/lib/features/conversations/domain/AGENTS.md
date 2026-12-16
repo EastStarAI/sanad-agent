@@ -62,9 +62,9 @@ This contract applies to `client/lib/features/conversations/domain/`.
 
 ## Streamed Text Accumulation
 
-- Running `thinking`, `reasoning`, and `finalAnswer` rows accumulate their visible text in a `StreamTextAccumulator` (`domain/models/stream_text_accumulator.dart`). Appending a delta adds one segment in O(delta) without rebuilding the accumulated string, and `CanonicalEvent.text` materializes the buffer lazily, caching the result for the current accumulated length until the next delta, snapshot, or finalize mutation.
-- `ConversationState` merges never read or materialize the accumulated text while appending: the `auto` equality and cumulative-prefix checks compare stored segments against the incoming delta directly, and plain string concatenation of running stream text is forbidden.
-- The `delta`, `snapshot`, and `auto` merge rules, explicit `isSnapshot` adoption (including an empty snapshot clearing the row), and terminal finalize replacement/retention stay byte-identical to the historical string behavior.
+- Running `thinking`, `reasoning`, and `finalAnswer` rows keep an immutable `StreamTextView` (`domain/models/stream_text_accumulator.dart`) with a fixed end offset inside a shared append-only `StreamTextBuffer`. Appending at the newest view's end adds one segment in O(delta) without rebuilding the accumulated string; appending from an older view, a snapshot, or a cumulative `auto` replacement starts a fresh buffer. `CanonicalEvent.text` materializes lazily, folds the latest view's segments into one flat segment on read, and caches the result; a published event, including a metadata-only `copyWith`, always returns exactly its own fixed text.
+- `ConversationState` merges never read or materialize the accumulated text while appending: the `auto` equality and cumulative-prefix checks compare stored segments against the incoming delta directly, and plain string concatenation of running stream text is forbidden. A changed frame's first read after a new delta is still O(L) join work; removing per-frame render/materialization cost belongs to the incremental/block-cached renderer, not this accumulator.
+- The `delta`, `snapshot`, and `auto` merge rules, explicit `isSnapshot` adoption (including an empty snapshot clearing the row at the reducer), and terminal finalize replacement/retention stay byte-identical to the historical string behavior.
 
 ## Snapshot and Attention Safety
 - Apply execution, attention, suspension, route, queue, and runtime-notice updates only to their matching session.

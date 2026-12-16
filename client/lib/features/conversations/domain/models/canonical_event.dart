@@ -28,7 +28,7 @@ class CanonicalEvent {
   final EventKind kind;
   final EventStatus status;
   final String _text;
-  final StreamTextAccumulator? _textAccumulator;
+  final StreamTextView? _textView;
   final Map<String, dynamic>? tool;
   final Map<String, dynamic>? plan;
   final DateTime timestamp;
@@ -120,14 +120,17 @@ class CanonicalEvent {
 
   /// Visible text of this event.
   ///
-  /// A running streamed row keeps its text in a growable
-  /// [StreamTextAccumulator] and builds the string only when a reader asks for
-  /// it; every other event carries a plain string. The materialized string is
-  /// cached until the next delta.
-  String get text => _textAccumulator?.materialize() ?? _text;
+  /// A running streamed row keeps an immutable [StreamTextView] with a fixed
+  /// length inside a shared append-only buffer and builds the string only when
+  /// a reader asks for it; every other event carries a plain string. Extending
+  /// the buffer for a newer revision never changes this event's text.
+  String get text => _textView?.materialize() ?? _text;
 
-  /// The lazy accumulator backing a running streamed row, or `null`.
-  StreamTextAccumulator? get streamTextAccumulator => _textAccumulator;
+  /// Immutable text revision backing this event, or `null` for a plain string.
+  StreamTextView? get textView => _textView;
+
+  /// Fixed text revision for merge extension without materializing [text].
+  StreamTextView get mergeTextView => _textView ?? StreamTextView.plain(_text);
 
   CanonicalEvent({
     required this.id,
@@ -155,7 +158,7 @@ class CanonicalEvent {
     this.streamSeq,
     this.isSnapshot = false,
   }) : _text = text,
-       _textAccumulator = null;
+       _textView = null;
 
   CanonicalEvent._copy({
     required CanonicalEvent source,
@@ -163,7 +166,7 @@ class CanonicalEvent {
     EventKind? kind,
     EventStatus? status,
     String? text,
-    StreamTextAccumulator? textAccumulator,
+    StreamTextView? textView,
     Map<String, dynamic>? tool,
     Map<String, dynamic>? plan,
     DateTime? timestamp,
@@ -187,8 +190,8 @@ class CanonicalEvent {
   }) : id = id ?? source.id,
        kind = kind ?? source.kind,
        status = status ?? source.status,
-       _text = textAccumulator != null ? '' : (text ?? source._text),
-       _textAccumulator = textAccumulator ?? (text == null ? source._textAccumulator : null),
+       _text = textView != null ? '' : (text ?? source._text),
+       _textView = textView ?? (text == null ? source._textView : null),
        tool = tool ?? source.tool,
        plan = plan ?? source.plan,
        timestamp = timestamp ?? source.timestamp,
@@ -231,15 +234,15 @@ class CanonicalEvent {
 
   /// Create a copy of this event with some fields updated.
   ///
-  /// When [text] is omitted the copy keeps the same text source, including a
-  /// lazy stream accumulator, without materializing it. Passing [textAccumulator]
-  /// installs a different accumulator (used by streamed-text merging).
+  /// When [text] is omitted the copy keeps the same text source, including an
+  /// immutable stream view, without materializing it. Passing [textView]
+  /// installs a different fixed view (used by streamed-text merging).
   CanonicalEvent copyWith({
     String? id,
     EventKind? kind,
     EventStatus? status,
     String? text,
-    StreamTextAccumulator? textAccumulator,
+    StreamTextView? textView,
     Map<String, dynamic>? tool,
     Map<String, dynamic>? plan,
     DateTime? timestamp,
@@ -267,7 +270,7 @@ class CanonicalEvent {
       kind: kind,
       status: status,
       text: text,
-      textAccumulator: textAccumulator,
+      textView: textView,
       tool: tool,
       plan: plan,
       timestamp: timestamp,

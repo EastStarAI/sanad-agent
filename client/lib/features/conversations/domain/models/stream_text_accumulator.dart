@@ -1,80 +1,212 @@
-/// Growable buffer holding the visible text of one running streamed row.
+/// Append-only segment storage shared by immutable [StreamTextView]s of one
+/// running streamed row.
 ///
-/// Appending a delta costs O(delta) and never rebuilds the text accumulated so
-/// far. The string is materialized only when a reader asks for it, and the
-/// result is cached until the next mutation, so repeated reads at the same
-/// length return the same materialized string. Equality and prefix checks scan
-/// the stored segments against the candidate without materializing anything.
-class StreamTextAccumulator {
-  StreamTextAccumulator([String seed = ''])
-    : _segments = seed.isEmpty ? <String>[] : <String>[seed],
-      _length = seed.length;
+/// Appending at the buffer's current end adds one segment in O(delta) without
+/// rebuilding the accumulated string. Each view fixes its own end offset, so
+/// extending the shared buffer never changes text an earlier view returns.
+/// Reading the latest end folds the prefix into one flat segment, so a later
+/// read or append joins at most the folded prefix plus the new delta.
+class StreamTextBuffer {
+  StreamTextBuffer(String seed) : _length = seed.length {
+    if (seed.isNotEmpty) _segments.add(seed);
+  }
 
-  final List<String> _segments;
+  final List<String> _segments = <String>[];
   int _length;
-  String? _materialized;
-  int _materializedLength = -1;
-  int _materializationCount = 0;
+  String? _cachedText;
+  int _cachedEnd = -1;
+  int _joinCount = 0;
+
+  int get length => _length;
+
+  /// How many times a reader built text by joining buffer segments.
+  int get joinCount => _joinCount;
+
+  void _appendAtEnd(String delta) {
+    if (delta.isEmpty) return;
+    _segments.add(delta);
+    _length += delta.length;
+  }
+
+  String _materializePrefix(int end) {
+    final cached = _cachedText;
+    if (cached != null) {
+      if (end == _cachedEnd) return cached;
+      if (end < _cachedEnd) return cached.substring(0, end);
+    }
+    if (end == _length) {
+      final value = _segments.join();
+      _joinCount += 1;
+      _cachedText = value;
+      _cachedEnd = end;
+      if (_segments.length > 1) {
+        _segments
+          ..clear()
+          ..add(value);
+      }
+      return value;
+    }
+    // An older view is read while newer content exists; build just its prefix
+    // without disturbing the shared buffer or its newer segments.
+    final prefix = StringBuffer();
+    var remaining = end;
+    for (final segment in _segments) {
+      if (remaining <= 0) break;
+      if (segment.length <= remaining) {
+        prefix.write(segment);
+        remaining -= segment.length;
+      } else {
+        prefix.write(segment.substring(0, remaining));
+        remaining = 0;
+      }
+    }
+    _joinCount += 1;
+    return prefix.toString();
+  }
+
+  bool _equalsText(String candidate, int end) {
+    if (candidate.length != end) return false;
+    var offset = 0;
+    var remaining = end;
+    for (final segment in _segments) {
+      if (remaining == 0) break;
+      final take = segment.length <= remaining ? segment : segment.substring(0, remaining);
+      if (!candidate.startsWith(take, offset)) return false;
+      offset += take.length;
+      remaining -= take.length;
+    }
+    return remaining == 0;
+  }
+
+  bool _isPrefixOf(String candidate, int end) {
+    if (candidate.length < end) return false;
+    var offset = 0;
+    var remaining = end;
+    for (final segment in _segments) {
+      if (remaining == 0) break;
+      final take = segment.length <= remaining ? segment : segment.substring(0, remaining);
+      if (!candidate.startsWith(take, offset)) return false;
+      offset += take.length;
+      remaining -= take.length;
+    }
+    return remaining == 0;
+  }
+}
+
+/// Immutable fixed-length view of a [StreamTextBuffer] or a plain string.
+///
+/// A published event holds one of these, never the mutable builder. Appending
+/// from the newest view extends the shared buffer and returns a new view;
+/// appending from an older view starts a fresh buffer, so no earlier view's
+/// visible text can change.
+class StreamTextView {
+  StreamTextView._plain(String text)
+    : _plainText = text,
+      _buffer = null,
+      _length = text.length,
+      _end = text.length;
+
+  StreamTextView._shared(StreamTextBuffer buffer, int end)
+    : _plainText = null,
+      _buffer = buffer,
+      _length = end,
+      _end = end;
+
+  final String? _plainText;
+  final StreamTextBuffer? _buffer;
+  final int _length;
+  final int _end;
+
+  /// Builds a plain view for [text].
+  factory StreamTextView.plain(String text) => StreamTextView._plain(text);
 
   int get length => _length;
 
   bool get isEmpty => _length == 0;
 
-  /// How many times [materialize] built a string from the buffer.
-  int get materializationCount => _materializationCount;
+  /// Whether this view reads from an append-only shared buffer.
+  bool get isBuffered => _buffer != null;
 
-  /// Appends [delta] to the accumulated text without rebuilding it.
-  void append(String delta) {
-    if (delta.isEmpty) return;
-    _segments.add(delta);
-    _length += delta.length;
-    _invalidate();
+  /// The shared append-only storage backing this view, or `null` for plain text.
+  StreamTextBuffer? get buffer => _buffer;
+
+  /// The fixed end offset of this view inside its backing buffer.
+  int get end => _end;
+
+  /// How many times text was built from the backing buffer for readers.
+  int get materializationCount => _buffer?.joinCount ?? 0;
+
+  /// Returns this view's visible text, materializing it on first read.
+  String materialize() {
+    final plain = _plainText;
+    if (plain != null) return plain;
+    return _buffer!._materializePrefix(_end);
   }
 
-  /// Replaces the accumulated text with [value].
-  void replace(String value) {
-    if (value.isEmpty && _length == 0) return;
-    _segments.clear();
-    if (value.isNotEmpty) _segments.add(value);
-    _length = value.length;
-    _invalidate();
+  /// Returns a new view with [delta] appended.
+  StreamTextView append(String delta) {
+    if (delta.isEmpty) return this;
+    final buffer = _buffer;
+    if (buffer != null && _end == buffer.length) {
+      buffer._appendAtEnd(delta);
+      return StreamTextView._shared(buffer, buffer.length);
+    }
+    final next = StreamTextBuffer(materialize()).._appendAtEnd(delta);
+    return StreamTextView._shared(next, next.length);
   }
 
-  /// Whether the accumulated text equals [candidate], without materializing.
+  /// Whether this view's text equals [candidate], without materializing.
   bool equalsText(String candidate) {
     if (candidate.length != _length) return false;
-    var offset = 0;
-    for (final segment in _segments) {
-      if (!candidate.startsWith(segment, offset)) return false;
-      offset += segment.length;
-    }
-    return true;
+    final plain = _plainText;
+    if (plain != null) return candidate == plain;
+    return _buffer!._equalsText(candidate, _end);
   }
 
-  /// Whether [candidate] starts with the accumulated text, without materializing.
+  /// Whether [candidate] starts with this view's text, without materializing.
   bool isPrefixOf(String candidate) {
     if (candidate.length < _length) return false;
-    var offset = 0;
-    for (final segment in _segments) {
-      if (!candidate.startsWith(segment, offset)) return false;
-      offset += segment.length;
-    }
-    return true;
+    final plain = _plainText;
+    if (plain != null) return candidate.startsWith(plain);
+    return _buffer!._isPrefixOf(candidate, _end);
+  }
+}
+
+/// Builds immutable streamed-text views for one merge step.
+///
+/// The builder is local to the merge; published events keep only the resulting
+/// immutable [view]. Appending at the newest view's end extends its shared
+/// append-only buffer in O(delta). Appending from an older view, replacing
+/// text, or adopting a snapshot starts a fresh buffer.
+class StreamTextAccumulator {
+  StreamTextAccumulator([String seed = '']) : _view = StreamTextView.plain(seed);
+
+  StreamTextAccumulator.fromView(StreamTextView view) : _view = view;
+
+  StreamTextView _view;
+
+  StreamTextView get view => _view;
+
+  int get length => _view.length;
+
+  bool get isEmpty => _view.isEmpty;
+
+  /// How many times reader text was built from the backing buffer.
+  int get materializationCount => _view.materializationCount;
+
+  String materialize() => _view.materialize();
+
+  void append(String delta) {
+    if (delta.isEmpty) return;
+    _view = _view.append(delta);
   }
 
-  /// Returns the accumulated text, building and caching it when needed.
-  String materialize() {
-    final cached = _materialized;
-    if (cached != null && _materializedLength == _length) return cached;
-    final value = _segments.join();
-    _materialized = value;
-    _materializedLength = _length;
-    _materializationCount += 1;
-    return value;
+  void replace(String value) {
+    if (value.isEmpty && _view.isEmpty) return;
+    _view = StreamTextView.plain(value);
   }
 
-  void _invalidate() {
-    _materialized = null;
-    _materializedLength = -1;
-  }
+  bool equalsText(String candidate) => _view.equalsText(candidate);
+
+  bool isPrefixOf(String candidate) => _view.isPrefixOf(candidate);
 }
