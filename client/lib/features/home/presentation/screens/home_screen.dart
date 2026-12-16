@@ -924,8 +924,8 @@ class _MainContent extends StatelessWidget {
       onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
           ? null
           : messagesCubit.loadAnchoredHistory,
-      onSendMessage: (text, {intent = MessageDeliveryIntent.auto}) async {
-        await inputCubit.sendMessage(text, intent: intent);
+      onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
+        await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
       },
       onStop: () async {
         await inputCubit.stop();

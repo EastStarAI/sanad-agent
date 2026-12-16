@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
@@ -307,6 +308,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     sentMessages.add(message);
     sentMessageRequests.add({
@@ -334,6 +336,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     sentAttachmentRequests.add(attachments);
     await beforeAttachmentAdmission?.call();

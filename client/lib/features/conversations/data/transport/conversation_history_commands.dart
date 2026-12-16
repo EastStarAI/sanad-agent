@@ -5,6 +5,7 @@ import 'package:sanad_client/features/conversations/data/mappers/device_event_ma
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
@@ -113,7 +114,11 @@ class ConversationHistoryCommands {
       final messagesData = payload['messages'] as List? ?? [];
       final queuedMessagesData = payload['queued_messages'] as List? ?? [];
       final pendingSteersData = payload['pending_steers'] as List? ?? [];
-      _conversationStore.hydrateSessionState(payload, sessionId: sessionId);
+      _conversationStore.hydrateSessionState(
+        payload,
+        sessionId: sessionId,
+        source: ExecutionApplySource.reconciliation,
+      );
       for (final raw in messagesData.whereType<Map>()) {
         final row = Map<String, dynamic>.from(raw);
         final type = row['type']?.toString();

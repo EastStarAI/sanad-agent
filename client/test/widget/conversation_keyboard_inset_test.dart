@@ -358,7 +358,7 @@ Future<void> _pumpTimeline(
       child: BrainActivityView(
         messagesStream: messagesController.stream,
         initialMessages: initialMessages,
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         sessionId: 'session-1',
         composerSessionId: 'session-1',
         initialViewportAnchorEventId: initialViewportAnchorEventId,
@@ -388,7 +388,7 @@ Future<void> _pumpNewConversationTimeline(
       width: 800,
       height: 600,
       child: BrainActivityView(
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         visualState: ConversationVisualState.newConversation,
       ),
     ),
