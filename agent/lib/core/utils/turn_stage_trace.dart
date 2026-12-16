@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
@@ -122,11 +123,20 @@ class TurnStageTrace {
   /// Derives a short privacy-safe request correlation digest only for IDs
   /// that fit the bounded input. Out-of-range IDs are omitted (`request=-`)
   /// so distinct long IDs never share hash input; the daemon trace number
-  /// remains the correlation identity.
+  /// remains the correlation identity. UTF-16 code units are hashed
+  /// losslessly as little-endian byte pairs so distinct lone surrogates never
+  /// collapse to the same UTF-8 replacement bytes.
   static String? _digestRequestId(String? value) {
     if (value == null || value.isEmpty) return null;
     if (value.length > _maxDigestInputChars) return null;
-    return _digestId(value);
+    final bytes = Uint8List(value.length * 2);
+    for (var index = 0; index < value.length; index++) {
+      final unit = value.codeUnitAt(index);
+      bytes[index * 2] = unit & 0xff;
+      bytes[index * 2 + 1] = unit >> 8;
+    }
+    final digest = sha256.convert(bytes).toString();
+    return digest.substring(0, 16);
   }
 
   static TurnStageClock _monotonicClock() {

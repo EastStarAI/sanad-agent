@@ -1,6 +1,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
@@ -397,6 +398,35 @@ void main() {
           isNot(equals(parsed[1].$2['trace'])),
         );
         expect(capture.lines.join('\n'), isNot(contains('SENTINEL')));
+      },
+    );
+
+    test(
+      'distinct lone-surrogate request ids hash losslessly to distinct digests',
+      () {
+        final firstId = jsonDecode(r'"\ud800"') as String;
+        final secondId = jsonDecode(r'"\ud801"') as String;
+        expect(firstId, isNot(equals(secondId)));
+        final first = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'lone-surrogate-session',
+          requestId: firstId,
+        )!;
+        final second = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'lone-surrogate-session',
+          requestId: secondId,
+        )!;
+        first.stage('first');
+        second.stage('first');
+        final parsed = _parseLines(capture.lines);
+        expect(parsed, hasLength(2));
+        expect(parsed[0].$2['request'], matches(RegExp(r'^[0-9a-f]{16}$')));
+        expect(parsed[1].$2['request'], matches(RegExp(r'^[0-9a-f]{16}$')));
+        expect(
+          parsed[0].$2['request'],
+          isNot(equals(parsed[1].$2['request'])),
+        );
       },
     );
 
