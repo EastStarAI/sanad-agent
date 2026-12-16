@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
@@ -202,6 +203,7 @@ class SocketConversationClient
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     return _commands!.sendMessage(
       message,
@@ -212,6 +214,7 @@ class SocketConversationClient
       model: model,
       thinkingMode: thinkingMode,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
@@ -226,6 +229,7 @@ class SocketConversationClient
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -236,6 +240,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     attachments: attachments,
     intent: intent,
+    sendStamp: sendStamp,
   );
 
   @override
@@ -478,8 +483,10 @@ class SocketConversationClient
     final generation = _sessionQueryGeneration;
     final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
     final future = _commands!.getSessions(query: query).then((result) {
+      // An authoritative list reply resolves its rows even when a concurrent
+      // snapshot invalidation already superseded this cache generation.
+      _resyncCoordinator.markSessionsResolved(result.sessions);
       if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
-        _resyncCoordinator.markSessionsResolved(result.sessions);
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -521,8 +528,10 @@ class SocketConversationClient
       }
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    // A superseded default reply does not publish, but its sessions are still
+    // authoritative for resume resolution.
+    _resyncCoordinator.markSessionsResolved(sessions);
     if (generation == _defaultRefreshGeneration) {
-      _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
@@ -779,6 +788,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,
@@ -817,7 +827,11 @@ class SocketConversationClient
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.hydrateSessionState(sessionPayload, sessionId: sessionId);
+          _store.hydrateSessionState(
+            sessionPayload,
+            sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
+          );
         }
         return Session.fromJson(sessionPayload);
       }).toList();

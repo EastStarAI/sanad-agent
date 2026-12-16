@@ -99,6 +99,12 @@ class Capability {
   final List<SlashCommand> slashCommandsList;
   final Map<String, dynamic>? appearance;
 
+  /// Running Agent release version reported by the Agent (`agent_version`).
+  ///
+  /// Absent on older Agents: callers must show a localized unknown state
+  /// instead of substituting any Client-owned version.
+  final String? agentVersion;
+
   const Capability({
     this.supportsModelChange = false,
     this.supportsThinkingModeChange = false,
@@ -142,6 +148,7 @@ class Capability {
     this.workplacesList = const [],
     this.slashCommandsList = const [],
     this.appearance,
+    this.agentVersion,
   });
 
   factory Capability.fromJson(Map<String, dynamic> json) {
@@ -225,6 +232,9 @@ class Capability {
           .map((e) => SlashCommand.fromJson(e as Map<String, dynamic>))
           .toList(),
       appearance: appearanceMap,
+      agentVersion: _parseAgentVersion(
+        caps['agent_version'] ?? json['agent_version'],
+      ),
     );
   }
 
@@ -277,7 +287,8 @@ class Capability {
         other.thinkingModeSource == thinkingModeSource &&
         _listEquals(other.thinkingModesList, thinkingModesList) &&
         _listEquals(other.workplacesList, workplacesList) &&
-        _listEquals(other.slashCommandsList, slashCommandsList);
+        _listEquals(other.slashCommandsList, slashCommandsList) &&
+        other.agentVersion == agentVersion;
   }
 
   @override
@@ -322,6 +333,7 @@ class Capability {
     Object.hashAll(thinkingModesList),
     Object.hashAll(workplacesList),
     Object.hashAll(slashCommandsList),
+    agentVersion,
   ]);
 
   static bool _listEquals<T>(List<T> a, List<T> b) {
@@ -453,6 +465,16 @@ class Capability {
       default:
         return LocalToolRuntimeScope.none;
     }
+  }
+
+  /// Parses the additive `agent_version` capability.
+  ///
+  /// Older Agents omit the key; empty or whitespace values are treated as
+  /// absent so the UI can fall through to its localized unknown state.
+  static String? _parseAgentVersion(dynamic raw) {
+    if (raw == null) return null;
+    final value = raw.toString().trim();
+    return value.isEmpty ? null : value;
   }
 
   /// Reads the `stream_sequence_v1` declaration.

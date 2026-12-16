@@ -297,6 +297,43 @@ void main() {
     );
   });
 
+  test('a recorded install failure blocks a complete stale runtime', () async {
+    final target = SttNativeTarget.tryCurrent();
+    if (target == null) {
+      markTestSkipped('no native dictation runtime target for this ABI');
+      return;
+    }
+    final directory = Directory(
+      '${workdir.path}/native/${target.nativeDirectory}',
+    )..createSync(recursive: true);
+    for (final name in target.requiredLibraries) {
+      File('${directory.path}/$name').writeAsBytesSync(
+        name == target.shimFileName
+            ? nativeBinaryFor(target.os, target.cpu)
+            : const [0],
+      );
+    }
+    final modelDir = Directory('${workdir.path}/manual-model')
+      ..createSync(recursive: true);
+    File('${modelDir.path}/ggml-trial.bin').writeAsBytesSync([0, 0, 0, 0]);
+    final nativeRoot = Directory('${home.path}/native');
+    await NativeRuntimeInstall.record(
+      nativeRoot,
+      NativeRuntimeInstall.layoutRejected,
+      detail: 'the runtime archive contained an unexpected member.',
+    );
+
+    final readiness = service(
+      nativeRuntimeRoot: nativeRoot.path,
+      modelPath: modelDir.path,
+    ).readiness();
+
+    expect(WhisperCppLibrary.isAvailable, isTrue);
+    expect(readiness.isReady, isFalse);
+    expect(readiness.reason, NativeRuntimeInstall.readinessReason);
+    expect(readiness.isSupported, isTrue);
+  });
+
   test('a packaged install failure outranks a preparation verdict', () async {
     final nativeRoot = Directory('${home.path}/native')
       ..createSync(recursive: true);

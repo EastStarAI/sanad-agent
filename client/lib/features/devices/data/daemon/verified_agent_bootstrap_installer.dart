@@ -41,6 +41,7 @@ enum AgentRuntimeBundleStatus {
   checksumFailed,
   trustFailed,
   layoutRejected,
+  extractFailed,
   replaceFailed;
 
   /// True when this status has to be reported as a dictation problem.
@@ -50,6 +51,7 @@ enum AgentRuntimeBundleStatus {
     checksumFailed ||
     trustFailed ||
     layoutRejected ||
+    extractFailed ||
     replaceFailed => true,
   };
 
@@ -60,6 +62,7 @@ enum AgentRuntimeBundleStatus {
     checksumFailed => NativeRuntimeInstall.checksumFailed,
     trustFailed => NativeRuntimeInstall.trustFailed,
     layoutRejected => NativeRuntimeInstall.layoutRejected,
+    extractFailed => NativeRuntimeInstall.extractFailed,
     replaceFailed => NativeRuntimeInstall.replaceFailed,
     notPublished || installed => null,
   };
@@ -338,7 +341,11 @@ class VerifiedAgentBootstrapInstaller {
     );
     final cause = outcome.status.failureCause;
     if (cause != null) {
-      await NativeRuntimeInstall.record(nativeRoot, cause);
+      await NativeRuntimeInstall.record(
+        nativeRoot,
+        cause,
+        detail: outcome.message,
+      );
     } else {
       await NativeRuntimeInstall.clear(nativeRoot);
     }
@@ -416,7 +423,9 @@ class VerifiedAgentBootstrapInstaller {
       );
       if (rejection != null) {
         return _RuntimeOutcome(
-          AgentRuntimeBundleStatus.layoutRejected,
+          rejection == 'invalid_archive'
+              ? AgentRuntimeBundleStatus.extractFailed
+              : AgentRuntimeBundleStatus.layoutRejected,
           'The runtime archive was refused: $rejection.',
         );
       }

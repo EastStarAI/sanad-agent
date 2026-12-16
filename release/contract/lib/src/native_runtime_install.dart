@@ -16,11 +16,22 @@ import 'dart:io';
 /// [readinessReason] while that marker exists, the Client localizes it, and any
 /// later successful runtime install clears it. The file is one plain line so the
 /// POSIX and PowerShell installers can write it without a JSON writer.
+///
+/// A bounded single-line diagnostic lives beside it in
+/// [failureDetailFileName]. Older readers keep reading the one-line marker, while
+/// the newer components preserve the human-readable rejection message that used
+/// to be dropped. Both files are removed together on a successful install.
 class NativeRuntimeInstall {
   const NativeRuntimeInstall._();
 
   /// Marker file name inside the native root (`<exe dir>/native`).
   static const String failureMarkerName = '.runtime-install-failed';
+
+  /// Bounded single-line diagnostic sidecar beside the cause marker.
+  static const String failureDetailFileName = '.runtime-install-failed.detail';
+
+  /// Upper bound on a stored diagnostic line, matching the update result bound.
+  static const int maxDetailLength = 1000;
 
   /// The single readiness reason the daemon reports for a failed runtime
   /// install. It is a stable machine code: the precise cause stays in
@@ -39,6 +50,11 @@ class NativeRuntimeInstall {
   /// The archive members were refused before extraction.
   static const String layoutRejected = 'runtime_layout_rejected';
 
+  /// The host archive tool could not list or extract the archive, or produced
+  /// no runtime root. Distinct from [layoutRejected], which names a member
+  /// layout violation only.
+  static const String extractFailed = 'runtime_extract_failed';
+
   /// The verified directory could not be swapped into place.
   static const String replaceFailed = 'runtime_replace_failed';
 
@@ -53,6 +69,7 @@ class NativeRuntimeInstall {
     checksumFailed,
     trustFailed,
     layoutRejected,
+    extractFailed,
     replaceFailed,
     installFailed,
   ];
@@ -61,6 +78,9 @@ class NativeRuntimeInstall {
 
   static File markerFile(Directory nativeRoot) =>
       File('${nativeRoot.path}/$failureMarkerName');
+
+  static File detailFile(Directory nativeRoot) =>
+      File('${nativeRoot.path}/$failureDetailFileName');
 
   /// The recorded cause, or null when no failure is recorded or the marker is
   /// not a known code.
@@ -75,14 +95,39 @@ class NativeRuntimeInstall {
     }
   }
 
-  /// Records [cause] for the next readiness report.
+  /// The recorded diagnostic, or null when none is present.
+  static String? readDetail(Directory nativeRoot) {
+    try {
+      final file = detailFile(nativeRoot);
+      if (!file.existsSync()) return null;
+      final value = file.readAsStringSync().trim();
+      return value.isEmpty ? null : value;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Records [cause] for the next readiness report, with an optional bounded
+  /// single-line [detail] diagnostic.
   ///
   /// Best effort on purpose: a marker that cannot be written must never turn a
-  /// dictation problem into an install failure.
-  static Future<void> record(Directory nativeRoot, String cause) async {
+  /// dictation problem into an install failure. A null or blank [detail] removes
+  /// any stale sidecar so it cannot be paired with the new cause.
+  static Future<void> record(
+    Directory nativeRoot,
+    String cause, {
+    String? detail,
+  }) async {
     try {
       await nativeRoot.create(recursive: true);
       await markerFile(nativeRoot).writeAsString('$cause\n', flush: true);
+      final sanitized = _sanitizeDetail(detail);
+      final sidecar = detailFile(nativeRoot);
+      if (sanitized == null) {
+        if (sidecar.existsSync()) await sidecar.delete();
+      } else {
+        await sidecar.writeAsString('$sanitized\n', flush: true);
+      }
     } on Object {
       // Reporting only.
     }
@@ -93,10 +138,24 @@ class NativeRuntimeInstall {
   /// failure).
   static Future<void> clear(Directory nativeRoot) async {
     try {
-      final file = markerFile(nativeRoot);
-      if (file.existsSync()) await file.delete();
+      final marker = markerFile(nativeRoot);
+      if (marker.existsSync()) await marker.delete();
+      final detail = detailFile(nativeRoot);
+      if (detail.existsSync()) await detail.delete();
     } on Object {
       // Reporting only.
     }
+  }
+
+  static String? _sanitizeDetail(String? detail) {
+    if (detail == null) return null;
+    final collapsed = detail
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (collapsed.isEmpty) return null;
+    return collapsed.length <= maxDetailLength
+        ? collapsed
+        : collapsed.substring(0, maxDetailLength);
   }
 }
