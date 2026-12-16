@@ -1,8 +1,8 @@
 ---
 title: "Derive Provider Display Names from the Model Snapshot Owner (Issue 614)"
 status: "in_progress"
-current_gate: "G1 — Owner entry and catalog plumbing"
-remaining_estimate: "Tests, contracts, guards, and draft PR delivery"
+current_gate: "G2 — Cubit facade and canonical presentation identity"
+remaining_estimate: "Failing-first tests, contracts, guards, and draft PR delivery"
 ---
 
 # Goal
@@ -36,7 +36,7 @@ Scope exclusions: no `ProviderSetupCubit` growth, no `ProviderSetupClientImpl` c
 - [x] Add owner authoritative display-name sync storing names in the same entry and retiring snapshot authority (epochs/cutoff) with `snapshotRevision` kept at 0.
 - [x] Add targetless capability-update invalidation and owner clear/removal invalidation covering snapshot and names together.
 - [x] Verify analyzer is clean on changed source paths.
-- [ ] Update `ProviderModelSnapshotCache`/`ProviderModelSnapshotOwner` tests for removed APIs and new owner behavior.
+- [x] Update `ProviderModelSnapshotCache`/`ProviderModelSnapshotOwner` tests for removed APIs and new owner behavior.
 
 ### G2 — Cubit facade and canonical presentation identity
 - [x] Delete cubit catalog maps, retry cooldown, invalidation flags, catalog revisions, and parallel load/derive methods; delegate ensure/invalidate/update/clear/removal through the owner.

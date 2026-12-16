@@ -3,16 +3,27 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_owner.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 
 class _FakeOwnerClient implements ProviderSetupClient {
   int modelSnapshotCalls = 0;
+  int listInstancesCalls = 0;
+  List<ProviderInstanceDto> listInstancesResult = const [];
+  Future<List<ProviderInstanceDto>> Function()? listInstancesLatency;
   int _sequence = 0;
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
   final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+
+  @override
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    listInstancesCalls += 1;
+    await listInstancesLatency?.call();
+    return listInstancesResult;
+  }
 
   @override
   int get modelSnapshotStartSequence => _sequence;
@@ -334,5 +345,301 @@ void main() {
       entries['device-1']?.snapshot?.instances.single.models.single.id,
       'attributed-model',
     );
+  });
+
+  test('thinking-only ensure never triggers the empty-snapshot list fallback', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+    expect(client.listInstancesCalls, 0);
+    expect(entries['device-1']?.displayNames, isEmpty);
+  });
+
+  test('empty snapshot fallback suppresses blank/failing list once per authority until force or Online', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 1);
+    expect(client.listInstancesCalls, 1, reason: 'one list fallback for the empty snapshot');
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    for (var i = 0; i < 3; i++) {
+      await owner.ensureDisplayNames(agent: _device('device-1'));
+    }
+    expect(client.modelSnapshotCalls, 1);
+    expect(client.listInstancesCalls, 1, reason: 'failure suppression holds without force/invalidation');
+    expect(entries['device-1']?.snapshot, isNotNull);
+    expect(entries['device-1']?.snapshotRevision, 1);
+
+    client.listInstancesResult = const [
+      ProviderInstanceDto(
+        id: 'provider',
+        templateId: 't',
+        displayName: 'Fallback Provider',
+        protocol: 'http',
+        authMethod: 'api_key',
+        status: 'ready',
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+      ),
+    ];
+    await owner.ensureDisplayNames(agent: _device('device-1'), force: true);
+    expect(client.modelSnapshotCalls, 2);
+    expect(client.listInstancesCalls, 2);
+    expect(entries['device-1']?.displayNames, {'provider': 'Fallback Provider'});
+    expect(
+      entries['device-1']?.snapshotRevision,
+      1,
+      reason: 'fallback names and identical snapshot acceptance never bump snapshotRevision',
+    );
+  });
+
+  test('Offline->Online recovers a failed targetless catalog snapshot once', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = _nonEmptySnapshot('model'); // non-empty succeeds first
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 1);
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+
+    owner.invalidate(agent: _device('device-1'));
+    // Simulate a failing empty catalog snapshot without a fallback completion.
+    client.snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+    client.listInstancesResult = const [];
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 2);
+    expect(client.listInstancesCalls, 1);
+    expect(entries['device-1']?.hasError, isFalse);
+
+    // The fallback failure is suppressed, and an Online edge retries once.
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1);
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.modelSnapshotCalls, 2, reason: 'snapshot itself succeeded; no snapshot refetch');
+    expect(client.listInstancesCalls, 2, reason: 'Online clears suppression and retries fallback once');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 2, reason: 'suppressed again after the retry');
+  });
+
+  test('publication accepted by the owner updates projected display names', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.modelSnapshotsController.add(
+      ModelSnapshotPublication(
+        deviceId: 'device-1',
+        snapshot: _nonEmptySnapshot('published-model'),
+        transportKey: 'binding-device-1',
+        startSequence: 1,
+      ),
+    );
+    await pumpEventQueue();
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'published-model');
+    expect(client.modelSnapshotCalls, 0);
+  });
+
+  test('authoritative display-name sync is request-free and identical names are a zero-emit no-op', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final emitted = <ProviderModelSnapshotState?>[];
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) {
+        entries[key] = entry;
+        emitted.add(entry);
+      },
+    );
+    addTearDown(owner.dispose);
+
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {'a': 'Provider A'},
+    );
+    expect(entries['device-1']?.displayNames, {'a': 'Provider A'});
+    expect(entries['device-1']?.snapshot, isNull);
+    expect(entries['device-1']?.snapshotRevision, 0);
+    expect(client.modelSnapshotCalls, 0);
+    expect(client.listInstancesCalls, 0);
+
+    final before = emitted.length;
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {'a': 'Provider A'},
+    );
+    expect(emitted.length, before, reason: 'identical names with no active work emit nothing');
+  });
+
+  test('clearDevice-style invalidation removes names and snapshot together', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) {
+        if (entry == null) {
+          entries.remove(key);
+        } else {
+          entries[key] = entry;
+        }
+      },
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = _nonEmptySnapshot('model');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+    expect(entries['device-1']?.snapshot, isNotNull);
+
+    expect(owner.invalidate(agent: _device('device-1')), isTrue);
+    expect(entries.containsKey('device-1'), isFalse);
+  });
+
+  test('provider mutation retires thinking authority and next ensure updates both together', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = _nonEmptySnapshot('model-1');
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-1',
+    );
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+    expect(entries['device-1']?.snapshot, isNotNull);
+    expect(client.modelSnapshotCalls, 1);
+
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {'provider': 'Renamed Provider'},
+    );
+    expect(entries['device-1']?.displayNames, {'provider': 'Renamed Provider'});
+    expect(entries['device-1']?.snapshot, isNull, reason: 'thinking authority is retired with the name change');
+    expect(client.modelSnapshotCalls, 1);
+    expect(client.listInstancesCalls, 0);
+
+    client.snapshotResult = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider',
+          displayName: 'Fresh Provider',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'model-1')],
+        ),
+      ],
+      recent: const [],
+    );
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 2);
+    expect(entries['device-1']?.displayNames, {'provider': 'Fresh Provider'});
+    expect(entries['device-1']?.snapshot?.instances.single.displayName, 'Fresh Provider');
+  });
+
+  test('targetless capability update invalidates names and snapshot until next ensure', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = _nonEmptySnapshot('model');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+    expect(entries['device-1']?.snapshot, isNotNull);
+
+    client.modelUpdatesController.add(
+      const ModelCacheUpdateEvent(
+        providerInstanceId: 'provider',
+        status: 'updated',
+        deviceId: 'device-1',
+      ),
+    );
+    await pumpEventQueue();
+    expect(entries['device-1']?.snapshot, isNull);
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 2);
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+  });
+
+  test('closed device clear rejects a late fallback list result', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    final gate = Completer<List<ProviderInstanceDto>>();
+    client
+      ..listInstancesResult = const []
+      ..listInstancesLatency = (() => gate.future);
+    final load = owner.ensureDisplayNames(agent: _device('device-1'));
+    await pumpEventQueue();
+    owner.invalidate(agent: _device('device-1'));
+    gate.complete(const [
+      ProviderInstanceDto(
+        id: 'provider',
+        templateId: 't',
+        displayName: 'Stale Provider',
+        protocol: 'http',
+        authMethod: 'api_key',
+        status: 'ready',
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+      ),
+    ]);
+    await load;
+    expect(entries['device-1']?.displayNames ?? const {}, isEmpty);
   });
 }

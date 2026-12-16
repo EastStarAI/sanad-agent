@@ -27,6 +27,7 @@ class ProviderDisplayNameFallback {
   final bool Function() _isClosed;
 
   final Map<String, Future<void>> _inFlight = {};
+  final Map<String, String> _inFlightVersion = {};
   final Map<String, String> _suppressed = {};
   final Set<String> _retryAfterFlight = {};
 
@@ -67,8 +68,23 @@ class ProviderDisplayNameFallback {
     if (!force && _suppressed[key] == version) return;
     final existing = _inFlight[key];
     if (existing != null) {
-      if (force) _retryAfterFlight.add(key);
-      return await existing;
+      if (_inFlightVersion[key] == version) {
+        if (force) _retryAfterFlight.add(key);
+        return await existing;
+      }
+      await existing;
+      if (identical(_inFlight[key], existing)) {
+        _inFlight.remove(key);
+        _inFlightVersion.remove(key);
+      }
+      if (_closed || !_cache.isTokenCurrent(token)) return;
+      if (slot.snapshotState.displayNames.isNotEmpty) return;
+      return ensure(
+        slot: slot,
+        agent: agent,
+        token: token,
+        force: force,
+      );
     }
     final future = _run(
       slot: slot,
@@ -78,10 +94,12 @@ class ProviderDisplayNameFallback {
       version: version,
     );
     _inFlight[key] = future;
+    _inFlightVersion[key] = version;
     unawaited(
       future.whenComplete(() {
         if (identical(_inFlight[key], future)) {
           unawaited(_inFlight.remove(key));
+          _inFlightVersion.remove(key);
         }
       }),
     );
@@ -145,6 +163,7 @@ class ProviderDisplayNameFallback {
 
   void dispose() {
     _inFlight.clear();
+    _inFlightVersion.clear();
     _suppressed.clear();
     _retryAfterFlight.clear();
   }

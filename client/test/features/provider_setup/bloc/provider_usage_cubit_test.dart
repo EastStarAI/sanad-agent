@@ -79,6 +79,7 @@ class _FakeUsageClient implements ProviderSetupClient {
   @override
   Stream<ModelSnapshotPublication> get modelSnapshots => modelSnapshotsController.stream;
   Future<void> Function()? listInstancesLatency;
+  int listInstancesCalls = 0;
   List<ProviderInstanceDto> scriptedListInstances = const [];
   bool captureSnapshotAtStart = false;
   bool failModelSnapshot = false;
@@ -171,6 +172,7 @@ class _FakeUsageClient implements ProviderSetupClient {
 
   @override
   Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    listInstancesCalls += 1;
     await listInstancesLatency?.call();
     return scriptedListInstances;
   }
@@ -562,7 +564,7 @@ void main() {
   );
 
   test(
-    'display-name catalog keeps row-id keys and an old alias timeout does not cool down the new row',
+    'display names and thinking share one canonical entry across cloud alias and merged local row',
     () async {
       final client = _FakeUsageClient()..failModelSnapshot = true;
       final cubit = ProviderUsageCubit(
@@ -585,19 +587,44 @@ void main() {
         metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
+      client.scriptedInstances = _snapshotWithModel('model-1').instances;
 
       await cubit.ensureProviderDisplayNames(agent: cloudAlias);
       expect(client.modelSnapshotCalls, 1);
       expect(cubit.state.displayNamesFor('cloud-owner-1'), isEmpty);
+      expect(cubit.state.hasModelSnapshotError('cloud-owner-1'), isTrue);
 
       client.failModelSnapshot = false;
-      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
+      await cubit.ensureModelSnapshot(
+        agent: mergedLocal,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
       expect(
         client.modelSnapshotCalls,
-        2,
-        reason: 'the failed cloud row cooldown must not cover the merged local row-id key',
+        1,
+        reason: 'the merged local alias shares the failed canonical entry until forced/invalidated',
       );
-      expect(cubit.state.displayNamesFor(_localDeviceId), containsPair('a', 'Provider A'));
+
+      await cubit.ensureModelSnapshot(
+        agent: mergedLocal,
+        providerId: 'a',
+        modelId: 'model-1',
+        force: true,
+      );
+      expect(client.modelSnapshotCalls, 2);
+      final canonicalKey = mergedLocal.canonicalDeviceKey;
+      expect(canonicalKey, 'cloud-owner-1');
+      expect(cubit.state.displayNamesFor(canonicalKey), containsPair('a', 'Provider A'));
+      expect(
+        cubit.state.modelSnapshotFor(canonicalKey)?.instances.single.models.single.id,
+        'model-1',
+      );
+      expect(
+        cubit.state.modelSnapshots.containsKey(_localDeviceId),
+        isFalse,
+        reason: 'the merged local row shares the canonical cloud key instead of a separate row entry',
+      );
     },
   );
 
@@ -691,10 +718,11 @@ void main() {
 
       expect(
         cubit.state.displayNamesFor('cloud-owner-1'),
-        isEmpty,
-        reason: 'the retired cloud completion is rejected as authority after local takeover',
+        containsPair('a', 'Local Name'),
+        reason: 'the retired cloud completion shares the canonical owner entry updated by local takeover',
       );
-      expect(cubit.state.displayNamesFor(_localDeviceId), containsPair('a', 'Local Name'));
+      expect(cubit.state.displayNamesFor(mergedLocal.canonicalDeviceKey), containsPair('a', 'Local Name'));
+      expect(cubit.state.displayNamesFor(_localDeviceId), isEmpty);
     },
   );
 
@@ -798,7 +826,7 @@ void main() {
   );
 
   test(
-    'regression: updateProviderDisplayNames authoritatively updates display names and prunes missing instances',
+    'provider mutation updates names through the owner without extra requests and retires thinking authority',
     () async {
       final client = _FakeUsageClient();
       final cubit = ProviderUsageCubit(
@@ -808,14 +836,18 @@ void main() {
       );
       addTearDown(cubit.close);
 
-      await cubit.ensureProviderDisplayNames(agent: _local);
-      expect(
-        cubit.state.displayNamesFor(_localDeviceId),
-        {'a': 'Provider A'},
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
       );
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
       expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
+      expect(cubit.state.modelSnapshots[_localDeviceId]?.displayNames, {'a': 'Provider A'});
 
-      // Setup mutates and renames/adds providers authoritatively
+      // Setup mutates and renames/adds providers authoritatively.
       cubit.updateProviderDisplayNames(
         agent: _local,
         displayNames: {
@@ -823,7 +855,6 @@ void main() {
           'b': 'Anthropic Compatible',
         },
       );
-
       expect(
         cubit.state.displayNamesFor(_localDeviceId),
         {
@@ -831,15 +862,19 @@ void main() {
           'b': 'Anthropic Compatible',
         },
       );
-
-      // Repeated ensure does not re-fetch since catalog is already updated
-      await cubit.ensureProviderDisplayNames(agent: _local);
-      expect(client.modelSnapshotCalls, 1);
+      expect(
+        client.modelSnapshotCalls + client.listInstancesCalls,
+        1,
+        reason: 'authoritative names come from the setup snapshot without a request',
+      );
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
+      expect(cubit.state.displayNamesFor(_localDeviceId), isNotEmpty);
+      expect(cubit.state.modelSnapshots[_localDeviceId]?.snapshotRevision, 0);
     },
   );
 
   test(
-    'regression: onInstanceRemoved removes instance from providerDisplayNames',
+    'following ensure after mutation would issue one snapshot if requested, but names stay request-free until invalidated',
     () async {
       final client = _FakeUsageClient();
       final cubit = ProviderUsageCubit(
@@ -849,25 +884,69 @@ void main() {
       );
       addTearDown(cubit.close);
 
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.modelSnapshotCalls, 1);
+
       cubit.updateProviderDisplayNames(
         agent: _local,
-        displayNames: {
-          'a': 'Provider A',
-          'b': 'OpenAi Compatible',
-        },
+        displayNames: const {'a': 'Provider A Renamed'},
       );
-      expect(
-        cubit.state.displayNamesFor(_localDeviceId),
-        {
-          'a': 'Provider A',
-          'b': 'OpenAi Compatible',
-        },
-      );
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A Renamed'});
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
 
-      cubit.onInstanceRemoved(agent: _local, instanceId: 'b');
+      cubit.invalidateProviderDisplayNames(agent: _local);
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(client.modelSnapshotCalls, 2);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
+    },
+  );
+
+  test(
+    'regression: onInstanceRemoved invalidates names and snapshot through owner, next accepted snapshot reflects remaining instances',
+    () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+      );
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
+
+      cubit.onInstanceRemoved(agent: _local, instanceId: 'a');
+      expect(cubit.state.displayNamesFor(_localDeviceId), isEmpty);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
+
+      client.scriptedInstances = const [
+        ModelCacheInstanceDto(
+          id: 'remaining',
+          displayName: 'Remaining Provider',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [],
+        ),
+      ];
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.modelSnapshotCalls, 2);
       expect(
         cubit.state.displayNamesFor(_localDeviceId),
-        {'a': 'Provider A'},
+        {'remaining': 'Remaining Provider'},
+      );
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.id,
+        'remaining',
       );
     },
   );
@@ -1979,9 +2058,10 @@ void main() {
 
       expect(
         cubit.state.displayNamesFor(_localDeviceId),
-        {'a': 'Provider A'},
+        {'a': 'New Name'},
         reason: 'newer accepted authority must discard the pending list fallback names',
       );
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
     });
 
     test('delayed binding lookup does not join a new-binding same-target caller', () async {

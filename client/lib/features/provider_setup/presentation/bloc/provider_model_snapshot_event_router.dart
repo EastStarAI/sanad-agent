@@ -106,6 +106,7 @@ class ProviderModelSnapshotEventRouter {
       if (hasAnyTarget && !_slotMatchesProvider(slot, providerId)) continue;
       if (hasAnyTarget ||
           slot.snapshotState.snapshot != null ||
+          slot.snapshotState.displayNames.isNotEmpty ||
           slot.snapshotState.isLoading ||
           slot.snapshotState.hasError ||
           slot.hasActiveWork) {

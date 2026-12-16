@@ -182,7 +182,7 @@ class ProviderModelSnapshotOwner {
       final hadError = slot.snapshotState.hasError;
       final fallbackSuppressed = _fallback.isSuppressed(logicalKey);
       _fallback.noteDeviceCameOnline(logicalKey);
-      if (slot.snapshotState.isLoading || slot.pendingLookups > 0) {
+      if (slot.hasActiveWork) {
         _catalogOnlineRetry.add(logicalKey);
         return;
       }
@@ -292,10 +292,13 @@ class ProviderModelSnapshotOwner {
             entry.key: entry.value,
       },
     );
-    if (_fallback.isInFlight(logicalKey)) return;
+    final pendingFallback = _fallback.isInFlight(logicalKey);
     final slot = _cache.peekSlot(logicalKey);
-    final sameNames = slot != null && _sameDisplayNames(slot.snapshotState.displayNames, names);
-    if (sameNames && !_cache.hasActiveCatalogWork(logicalKey, slot)) return;
+    if (!pendingFallback) {
+      if (slot == null && names.isEmpty) return;
+      final sameNames = slot != null && _sameDisplayNames(slot.snapshotState.displayNames, names);
+      if (sameNames && !_cache.hasActiveCatalogWork(logicalKey, slot)) return;
+    }
     final targetSlot = slot ?? _cache.obtainSlot(logicalKey, agent: agent);
     _fallback.onSlotInvalidated(logicalKey);
     _catalogOnlineRetry.remove(logicalKey);
