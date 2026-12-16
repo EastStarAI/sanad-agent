@@ -475,4 +475,69 @@ void main() {
       expect(restarted.pendingInputs.reconcileAfterRestart(), isEmpty);
     },
   );
+
+  test(
+    'pending steer persists ordered attachment ids across lifecycle and restart recovery',
+    () {
+      seedSession('session-attachment-ids');
+      final inserted = runtime.pendingInputs.insertPending(
+        sessionId: 'session-attachment-ids',
+        requestId: 'request-attachment-1',
+        runId: 'run-1',
+        generation: 2,
+        text: 'inspect the file',
+        receivedAt: DateTime.utc(2026, 12, 17, 10),
+        attachmentIds: const ['attachment-a', 'attachment-b', 'attachment-a'],
+      );
+      expect(inserted.attachmentIds, ['attachment-a', 'attachment-b']);
+      expect(inserted.toPayload()['attachment_ids'], [
+        'attachment-a',
+        'attachment-b',
+      ]);
+
+      final reserved = runtime.pendingInputs.reserve(
+        sessionId: 'session-attachment-ids',
+        requestId: 'request-attachment-1',
+        runId: 'run-1',
+        generation: 2,
+      );
+      expect(reserved.record!.attachmentIds, ['attachment-a', 'attachment-b']);
+
+      final delivered = runtime.pendingInputs.markDelivered(
+        sessionId: 'session-attachment-ids',
+        requestId: 'request-attachment-1',
+        runId: 'run-1',
+        generation: 2,
+        messageId: 'message-attachment-1',
+        turnId: 'turn-1',
+        historyRevision: 4,
+        deliveryMode: 'user_row',
+      );
+      expect(delivered!.attachmentIds, ['attachment-a', 'attachment-b']);
+      expect(delivered.toPayload()['attachment_ids'], [
+        'attachment-a',
+        'attachment-b',
+      ]);
+
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-attachment-ids',
+        requestId: 'request-attachment-2',
+        runId: 'run-1',
+        generation: 2,
+        text: 'recover the file',
+        receivedAt: DateTime.utc(2026, 12, 17, 11),
+        attachmentIds: const ['attachment-c'],
+      );
+      final restarted = PersistedRuntimeStateRepository(state.db);
+      final outcomes = restarted.pendingInputs.reconcileAfterRestart();
+      final recovered = restarted.pendingInputs.find(
+        'session-attachment-ids',
+        'request-attachment-2',
+      )!;
+      expect(recovered.state, PendingSteerState.recovered);
+      expect(recovered.attachmentIds, ['attachment-c']);
+      expect(outcomes, hasLength(1));
+      expect(outcomes.single.items.single.requestId, 'request-attachment-2');
+    },
+  );
 }

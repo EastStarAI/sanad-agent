@@ -59,9 +59,15 @@ class SteerCoordinator {
     DateTime? receivedAt,
     String? messageId,
     String? turnId,
+    List<String> attachmentIds = const [],
   }) {
-    if (text.trim().isEmpty) return;
     final cleaned = text.trim();
+    final admittedAttachments = _normalizedAttachmentIds(attachmentIds);
+    if (cleaned.isEmpty && admittedAttachments.isEmpty) return;
+    if (admittedAttachments.isNotEmpty &&
+        (requestId == null || requestId.isEmpty)) {
+      throw StateError('Attachment steer requires an admission identity.');
+    }
     if (requestId != null &&
         _pendingSteers.any((pending) => pending.requestId == requestId)) {
       return;
@@ -73,9 +79,21 @@ class SteerCoordinator {
         receivedAt: receivedAt ?? DateTime.now(),
         messageId: messageId,
         turnId: turnId,
+        attachmentIds: admittedAttachments,
       ),
     );
     _logger.fine('Stashed pending steer for session $sessionId');
+  }
+
+  static List<String> _normalizedAttachmentIds(List<String> raw) {
+    final seen = <String>{};
+    final ordered = <String>[];
+    for (final value in raw) {
+      final id = value.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      ordered.add(id);
+    }
+    return List<String>.unmodifiable(ordered);
   }
 
   /// Drains pending steers into separate user rows at the post-tool boundary
@@ -268,6 +286,7 @@ class PendingSteer {
     this.requestId,
     this.messageId,
     this.turnId,
+    this.attachmentIds = const [],
   });
 
   final String text;
@@ -276,11 +295,18 @@ class PendingSteer {
   final String? messageId;
   final String? turnId;
 
+  /// Ordered admitted attachment ids linked by the same admission identity as
+  /// [requestId]. Empty for a text-only steer.
+  final List<String> attachmentIds;
+
+  bool get hasAttachments => attachmentIds.isNotEmpty;
+
   Map<String, dynamic> toMetadata() => {
     'text': text,
     if (requestId != null) 'request_id': requestId,
     if (messageId != null) 'message_id': messageId,
     if (turnId != null) 'turn_id': turnId,
+    if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
     'received_at': receivedAt.toIso8601String(),
   };
 }

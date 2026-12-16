@@ -45,6 +45,34 @@ void main() {
     expect(callbacks.released, ['request-2']);
     expect(coordinator.snapshot(), hasLength(1));
   });
+
+  test(
+    'attachment-only steer keeps ordered attachment ids and requires an identity',
+    () {
+      final coordinator = SteerCoordinator(sessionId: 'session-attachment');
+      coordinator.steerEvent(
+        '',
+        requestId: 'request-attachment',
+        receivedAt: DateTime.utc(2026, 12, 17),
+        attachmentIds: const ['attachment-b', 'attachment-a', 'attachment-b', ' '],
+      );
+      final steer = coordinator.snapshot().single;
+      expect(steer.text, isEmpty);
+      expect(steer.attachmentIds, ['attachment-b', 'attachment-a']);
+      expect(steer.hasAttachments, isTrue);
+      expect(steer.toMetadata()['attachment_ids'], [
+        'attachment-b',
+        'attachment-a',
+      ]);
+      expect(
+        () => coordinator.steerEvent(
+          'no identity',
+          attachmentIds: const ['attachment-x'],
+        ),
+        throwsStateError,
+      );
+    },
+  );
 }
 
 class _FailingCallbacks implements SteerCallbacks {

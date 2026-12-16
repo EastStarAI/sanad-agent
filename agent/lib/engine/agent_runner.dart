@@ -953,6 +953,7 @@ class AgentRunner
     DateTime? receivedAt,
     String? messageId,
     String? turnId,
+    List<String> attachmentIds = const [],
   }) {
     _steerCoordinator.steerEvent(
       text,
@@ -960,6 +961,7 @@ class AgentRunner
       receivedAt: receivedAt,
       messageId: messageId,
       turnId: turnId,
+      attachmentIds: attachmentIds,
     );
   }
 

@@ -198,6 +198,13 @@ class RuntimeWorkSchema {
       db,
       'ALTER TABLE session_pending_steers ADD COLUMN send_now_request_id TEXT',
     );
+    // Plan 621: ordered admitted attachment ids linked by the steer request id
+    // (which is also the attachment admission id). Null/absent for text-only
+    // and legacy rows.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_pending_steers ADD COLUMN attachment_ids TEXT',
+    );
     db.execute('''
       CREATE INDEX IF NOT EXISTS idx_session_pending_steers_message
       ON session_pending_steers(session_id, message_id);

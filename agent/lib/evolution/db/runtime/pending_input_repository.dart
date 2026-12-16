@@ -21,16 +21,18 @@ class PendingInputRepository {
     required String text,
     required DateTime receivedAt,
     String? messageId,
+    List<String> attachmentIds = const [],
     AgentStateTransaction? transaction,
   }) {
     PendingSteerRecord insert(AgentStateTransaction tx) {
       final allocatedMessageId = messageId ?? _uuid.v4();
+      final orderedAttachmentIds = _orderedAttachmentIds(attachmentIds);
       tx.db.execute(
         '''
         INSERT INTO session_pending_steers (
           session_id, request_id, run_id, generation, text, received_at,
-          state, revision, updated_at, message_id
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?)
+          state, revision, updated_at, message_id, attachment_ids
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)
         ON CONFLICT(session_id, request_id) DO NOTHING
         ''',
         [
@@ -42,6 +44,9 @@ class PendingInputRepository {
           receivedAt.toUtc().toIso8601String(),
           DateTime.now().toUtc().toIso8601String(),
           allocatedMessageId,
+          orderedAttachmentIds.isEmpty
+              ? null
+              : jsonEncode(orderedAttachmentIds),
         ],
       );
       return find(sessionId, requestId, transaction: tx)!;
@@ -656,6 +661,9 @@ class PendingInputRepository {
     PendingSteerState next,
     AgentStateTransaction tx,
   ) {
+    // The SQL transition below leaves attachment_ids untouched: a pending,
+    // delivering, delivered, cancelled, or recovered row keeps the ordered
+    // admission link for recovery and audit.
     final now = DateTime.now().toUtc();
     tx.db.execute(
       '''UPDATE session_pending_steers
@@ -674,5 +682,16 @@ class PendingInputRepository {
       throw StateError('Pending steer changed concurrently');
     }
     return find(current.sessionId, current.requestId, transaction: tx)!;
+  }
+
+  static List<String> _orderedAttachmentIds(List<String> raw) {
+    final seen = <String>{};
+    final ordered = <String>[];
+    for (final value in raw) {
+      final id = value.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      ordered.add(id);
+    }
+    return ordered;
   }
 }

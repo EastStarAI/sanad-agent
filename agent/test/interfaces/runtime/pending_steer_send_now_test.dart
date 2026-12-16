@@ -376,6 +376,7 @@ void main() {
     String requestId, {
     required String message,
     bool queue = false,
+    List<String> attachmentIds = const [],
   }) => AgentTurnRequest(
     sessionId: sessionId,
     message: message,
@@ -385,19 +386,28 @@ void main() {
     deliveryIntent: queue
         ? MessageDeliveryIntent.queue
         : MessageDeliveryIntent.auto,
+    metadata: {
+      if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+    },
   );
 
   GatewayEvent think(
     String requestId, {
     required String message,
     bool queue = false,
+    List<String> attachmentIds = const [],
   }) => GatewayEvent(
     sessionId: sessionId,
     platformId: 'cli_client',
     type: 'think',
     message: Message(role: MessageRole.user, content: message),
     runId: requestId,
-    turnRequest: turnRequest(requestId, message: message, queue: queue),
+    turnRequest: turnRequest(
+      requestId,
+      message: message,
+      queue: queue,
+      attachmentIds: attachmentIds,
+    ),
     metadata: {
       'command': 'think',
       'payload': {
@@ -405,6 +415,7 @@ void main() {
         'request_id': requestId,
         'message': message,
         if (queue) 'delivery_intent': 'queue',
+        if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
       },
     },
   );
@@ -2546,6 +2557,63 @@ void main() {
       await waitFor(
         () => runtime.pendingInputs.find(sessionId, 'req-pending-delete-atomic')?.state != PendingSteerState.pending && !orchestrator.isSessionBusy(sessionId),
         reason: 'session settles after transactional rollback',
+      );
+    },
+  );
+
+  test(
+    'auto-intent attachment input steers with ordered ids, including attachment-only text',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-attachment', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+
+      await orchestrator.handleEvent(
+        think(
+          'req-steer-files',
+          message: 'check this file',
+          attachmentIds: const ['attachment-1', 'attachment-2'],
+        ),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-steer-files-only',
+          message: '',
+          attachmentIds: const ['attachment-3'],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-steer-files') != null &&
+            runtime.pendingInputs.find(sessionId, 'req-steer-files-only') !=
+                null,
+        reason: 'attachment steer pending rows',
+      );
+      final withText = runtime.pendingInputs.find(sessionId, 'req-steer-files')!;
+      final onlyFile = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-files-only',
+      )!;
+      expect(withText.attachmentIds, ['attachment-1', 'attachment-2']);
+      expect(withText.toPayload()['attachment_ids'], [
+        'attachment-1',
+        'attachment-2',
+      ]);
+      expect(onlyFile.text, isEmpty);
+      expect(onlyFile.attachmentIds, ['attachment-3']);
+      expect(
+        canonical('session.message_classified')
+            .where((payload) => payload['request_id'] == 'req-steer-files')
+            .map((payload) => payload['classification']),
+        contains('steer'),
+      );
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'gated turn settles',
       );
     },
   );

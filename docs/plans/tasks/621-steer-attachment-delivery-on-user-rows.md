@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
 status: in_progress
-current_gate: G0
-remaining: "G1-G4"
+current_gate: G2
+remaining: "G2-G4"
 ---
 
 # 621 — Steer attachment delivery and refusal on first-class user rows
@@ -43,10 +43,12 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G1 — Pending-steer attachment identity and admission
 
-- [ ] Red-first tests fail before implementation for: ordered `attachment_ids` round-trip on `insertPending`/`find` and `toPayload`; attachment-only auto-intent input remains steer-actionable; queued promotion copies ids from the work-item payload; schema snapshot reflects the additive column.
-- [ ] Add additive `attachment_ids` column to `session_pending_steers`; add `attachmentIds` to `PendingSteerRecord` (row parse + additive payload); write on `insertPending` and `promoteQueuedToPendingSteer`.
-- [ ] Resolve steer ids from `turnRequest.metadata['attachment_ids']` for auto-intent steers and from the queued work-item payload for queue promotion (`steerFiles` helper in `session_queue_coordinator.dart`); include attachments in `steerActionable`; pass ids through `SessionSteerAdmissionCoordinator.admit` to `steerEvent`.
-- [ ] Regenerate the four agent schema snapshot fixtures; focused tests green; tick and commit/push.
+- [x] Red-first tests fail before implementation for: ordered `attachment_ids` round-trip on `insertPending`/`find` and `toPayload`; attachment-only auto-intent input remains steer-actionable; queued promotion copies ids from the work-item payload; schema snapshot reflects the additive column.
+  - Red-before (lib stashed, tests kept): `pending_input_repository_test.dart:490 No named parameter with the name 'attachmentIds'`; `steer_coordinator_test.dart:57 No named parameter with the name 'attachmentIds'`; `session_execution_state_coordinator_test.dart:257 Method not found: 'queuedSteerAttachmentIds'`; `pending_steer_send_now_test.dart:2598 The getter 'attachmentIds' isn't defined for the type 'PendingSteerRecord'` (all exit 1).
+- [x] Add additive `attachment_ids` column to `session_pending_steers`; add `attachmentIds` to `PendingSteerRecord` (row parse + additive payload); write on `insertPending` and `promoteQueuedToPendingSteer`.
+- [x] Resolve steer ids from `turnRequest.metadata['attachment_ids']` for auto-intent steers and from the queued work-item payload for queue promotion (`steerFiles` helper in `session_queue_coordinator.dart`); include attachments in `steerActionable`; pass ids through `SessionSteerAdmissionCoordinator.admit` to `steerEvent`.
+- [x] Regenerate the four agent schema snapshot fixtures; focused tests green; tick and commit/push.
+  - Green: `fvm dart analyze` clean; `agent_state_schema_snapshot_test.dart` 11 passed; focused tests `pending_input_repository_test.dart` 9, `steer_coordinator_test.dart` 3, `session_execution_state_coordinator_test.dart` 4, `pending_steer_send_now_test.dart` 21 passed; `file_size_ratchet_guard_test.dart` 3 passed.
 
 ### G2 — Atomic delivery claim on #566 root rows
 
@@ -103,4 +105,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in_progress** — G0 closed with this plan and the Draft PR. Next: G1 red-first tests, implementation, and gate commit.
+Status: **in_progress** — G0 and G1 closed. Next: G2 atomic claim on #566 root rows.

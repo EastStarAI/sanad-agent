@@ -86,7 +86,7 @@
   table session_pending_steer_send_now_receipts (on session_pending_steer_send_now_receipts)
     CREATE TABLE session_pending_steer_send_now_receipts ( session_id TEXT NOT NULL, request_id TEXT NOT NULL, target_message_id TEXT NOT NULL, outcome TEXT NOT NULL, interrupted_turn_id TEXT, stopped_tool_call_ids TEXT NOT NULL DEFAULT '[]', promoted_json TEXT NOT NULL DEFAULT '[]', error_code TEXT, error_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, request_id), FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
   table session_pending_steers (on session_pending_steers)
-    CREATE TABLE session_pending_steers ( session_id TEXT NOT NULL, request_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, text TEXT NOT NULL, received_at TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('pending', 'delivering', 'delivered', 'cancelled', 'recovered')), revision INTEGER NOT NULL CHECK (revision > 0), updated_at TEXT NOT NULL, message_id TEXT, turn_id TEXT, anchor_message_id TEXT, anchor_tool_call_id TEXT, history_revision INTEGER, delivery_mode TEXT, send_now_request_id TEXT, PRIMARY KEY (session_id, request_id), FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
+    CREATE TABLE session_pending_steers ( session_id TEXT NOT NULL, request_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, text TEXT NOT NULL, received_at TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('pending', 'delivering', 'delivered', 'cancelled', 'recovered')), revision INTEGER NOT NULL CHECK (revision > 0), updated_at TEXT NOT NULL, message_id TEXT, turn_id TEXT, anchor_message_id TEXT, anchor_tool_call_id TEXT, history_revision INTEGER, delivery_mode TEXT, send_now_request_id TEXT, attachment_ids TEXT, PRIMARY KEY (session_id, request_id), FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
   table session_route_transitions (on session_route_transitions)
     CREATE TABLE session_route_transitions ( session_id TEXT NOT NULL, route_revision INTEGER NOT NULL CHECK (route_revision > 0), event_id TEXT NOT NULL UNIQUE, source TEXT NOT NULL CHECK (source IN ('user', 'recovery', 'auto_failover')), previous_provider_instance_id TEXT, provider_instance_id TEXT NOT NULL, previous_provider_display_name TEXT, provider_display_name TEXT, model TEXT NOT NULL, reason TEXT, request_id TEXT, created_at TEXT NOT NULL, anchor_message_id TEXT, PRIMARY KEY (session_id, route_revision), FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE)
   table session_runtime_notices (on session_runtime_notices)
@@ -352,6 +352,7 @@
   history_revision|type=INTEGER|notnull=0|default=<none>|pk=0
   delivery_mode|type=TEXT|notnull=0|default=<none>|pk=0
   send_now_request_id|type=TEXT|notnull=0|default=<none>|pk=0
+  attachment_ids|type=TEXT|notnull=0|default=<none>|pk=0
 [index_list] session_pending_steers
   idx_session_pending_steers_active|unique=0|origin=c|partial=0|columns=session_id,state,received_at
   idx_session_pending_steers_message|unique=0|origin=c|partial=0|columns=session_id,message_id
