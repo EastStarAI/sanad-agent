@@ -74,6 +74,19 @@ not start, does not protect a fork, and a flow-style `on: {schedule: ...}` is
 still a schedule. `scripts/ci/test_workflow_fork_guards.sh` proves each of those
 rejections, so a new timer cannot merge and then fail in every fork.
 
+### Active plan-number guard
+
+Active task plans under `docs/plans/tasks/` share one numbering namespace, so
+the `Validate docs and governance` lane runs
+`scripts/ci/check_plan_numbers.rb` to reject two active top-level `*.md` plans
+claiming the same bare number. Only a `<digits>-` prefix counts: letter-suffixed
+siblings such as `54a-` and `460b-` are distinct plans, non-numeric names carry
+no number, and the `done/` archive keeps historical numbers as recorded and is
+not scanned. Each conflicting file gets a runner annotation naming every file
+in its duplicate group. `scripts/ci/test_plan_numbers.sh` proves the duplicate
+failure, the letter-suffix and non-numeric passes, the real tree, and the
+archive exemption, so a renumbering cannot reintroduce a collision.
+
 ### Supervisor Skill Tests
 
 `.agents/skills/delegate-task-supervisor/` is Node code, so no Dart lane can

@@ -32,7 +32,7 @@ aggregate check is removed.
 4. **Settings are the owner's.** This task delivers the procedure, the docs, and
    the guard; it does not call the settings API. The coordinator flips the two
    settings, in order, after this change merges.
-5. **Out of scope:** candidate promotion on tag (item A, task 171), Workflows
+5. **Out of scope:** candidate promotion on tag (item A, task 170), Workflows
    permissions, pull-request template changes, and any lane selection change.
 
 ## Gates

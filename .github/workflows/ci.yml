@@ -1014,6 +1014,10 @@ jobs:
       - uses: actions/checkout@v6
       - name: Validate community manifests and skills
         run: ruby scripts/community/validate_governance.rb
+      - name: Validate unique active plan numbers
+        run: |
+          ruby scripts/ci/check_plan_numbers.rb
+          scripts/ci/test_plan_numbers.sh
       - name: Validate tracked VS Code configuration
         run: |
           test "$(git ls-files '.vscode/*.json' | sort)" = $'.vscode/extensions.json\n.vscode/launch.json\n.vscode/tasks.json'
