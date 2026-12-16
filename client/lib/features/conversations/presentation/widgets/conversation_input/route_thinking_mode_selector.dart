@@ -172,7 +172,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   void _refetchWhenDeviceCameOnline(DeviceConfig? previous) {
     final current = widget.activeAgent;
     if (!_hasFetchError || _isLoading || current == null || previous == null) return;
-    if (previous.id != current.id || previous.isOnline || !current.isOnline) return;
+    if (previous.canonicalDeviceKey != current.canonicalDeviceKey || previous.isOnline || !current.isOnline) return;
     if (!widget.capabilities.usesModelThinkingControls) return;
     unawaited(_loadSnapshot());
   }
@@ -209,7 +209,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       session: session,
       inputSlice: widget.inputSlice,
     );
-    final activeDevice = activeAgent?.id;
+    final activeDevice = activeAgent?.canonicalDeviceKey;
 
     if (activeDevice != _snapshotAgentId) {
       _snapshot = null;
@@ -289,7 +289,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       if (!mounted || _loadToken != token) {
         return;
       }
-      final sameDevice = widget.activeAgent?.id == _snapshotAgentId;
+      final sameDevice = widget.activeAgent?.canonicalDeviceKey == _snapshotAgentId;
       setState(() {
         if (!sameDevice) {
           _snapshot = null;

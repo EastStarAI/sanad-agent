@@ -12,9 +12,13 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 
 class _FakeProviderRuntimeClient extends ProviderSetupClient {
   final List<bool> manualRefreshCalls = [];
+  final List<String> callOrder = [];
+  int modelSnapshotCalls = 0;
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    modelSnapshotCalls++;
+    callOrder.add('snapshot');
     return const ModelCacheSnapshotDto(
       instances: [
         ModelCacheInstanceDto(
@@ -40,6 +44,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     manualRefreshCalls.add(manual);
+    callOrder.add('refresh');
   }
 
   @override
@@ -194,5 +199,16 @@ void main() {
 
     expect(client.manualRefreshCalls, isNotEmpty);
     expect(client.manualRefreshCalls, everyElement(isTrue));
+  });
+
+  test('startup reads one snapshot before the first refresh and one fresh snapshot after', () async {
+    final client = _FakeProviderRuntimeClient();
+    final cubit = ProviderRuntimeCubit(client: client);
+    addTearDown(cubit.close);
+
+    await pumpEventQueue();
+
+    expect(client.modelSnapshotCalls, 2);
+    expect(client.callOrder, ['snapshot', 'refresh', 'snapshot']);
   });
 }

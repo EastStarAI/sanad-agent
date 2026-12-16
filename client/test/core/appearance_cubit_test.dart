@@ -345,5 +345,56 @@ void main() {
       final getCmd = fakeSocket.capturedCommands.firstWhere((cmd) => cmd['command'] == 'get_appearance');
       expect(getCmd, isNotNull);
     });
+
+    test('repeated same-device DeviceActive emissions pull appearance once per online episode', () async {
+      final fakeSocket = FakeSanadSocketService(hardwareId: 'device-1');
+      fakeSocket.setConnected(true);
+      final coordinator = createTestResolver(
+        localSocket: fakeSocket,
+        cloudSocket: fakeSocket,
+        currentDeviceId: 'device-1',
+      );
+      final cubit = AppearanceCubit(const AppearanceState(), connectionCoordinator: coordinator);
+
+      await cubit.setActiveAgent(testAgent1);
+      for (var i = 0; i < 4; i++) {
+        await cubit.setActiveAgent(testAgent1.copyWith(name: 'MacBook Local $i'));
+      }
+      await pumpEventQueue();
+
+      List<Map<String, dynamic>> pulls() =>
+          fakeSocket.capturedCommands.where((cmd) => cmd['command'] == 'get_appearance').toList();
+      expect(pulls(), hasLength(1));
+      expect(cubit.activeAgent?.name, 'MacBook Local 3');
+
+      // Pushed appearance events stay authoritative with zero additional pulls.
+      fakeSocket.debugEmitEvent({
+        'type': 'event',
+        'event': 'appearance_updated',
+        'device_id': 'device-1',
+        'payload': {
+          'appearance': {
+            'theme_style': 'midnight',
+            'primary_color': 'teal',
+          },
+        },
+      });
+      await pumpEventQueue();
+      expect(cubit.state.themeStyle, AppThemeStyle.midnight);
+      expect(cubit.state.primaryColor, AppPrimaryColor.teal);
+      expect(pulls(), hasLength(1));
+
+      // Offline -> Online starts a new online episode with one pull.
+      await cubit.setActiveAgent(testAgent1.copyWith(isOnline: false));
+      expect(pulls(), hasLength(1));
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+      expect(pulls(), hasLength(2));
+
+      // Switching to another device pulls once for that device.
+      await cubit.setActiveAgent(testAgent2);
+      await pumpEventQueue();
+      expect(pulls(), hasLength(3));
+    });
   });
 }

@@ -25,6 +25,8 @@ class ConversationResyncCoordinator {
   final Set<String> _resolvedSessionIds = {};
   int _generation = 0;
   _ResyncRun? _currentRun;
+  Completer<void> _listSettled = Completer<void>();
+  bool _lastListSucceeded = false;
 
   ConversationResyncCoordinator({
     required Future<SessionQueryResult> Function() listSessions,
@@ -46,17 +48,28 @@ class ConversationResyncCoordinator {
     }
   }
 
+  /// Settles when the current run's session-list task succeeds or fails.
+  Future<void> get currentResyncListSettled => _listSettled.future;
+
+  /// Whether the current run's session-list task succeeded.
+  bool get lastResyncListSucceeded => _lastListSucceeded;
+
   /// Invalidates the list first (the caller owns that statement), then starts
   /// the session-list refresh and the open conversation's history refresh
   /// concurrently with independent error isolation.
   Future<void> synchronize() {
     final generation = ++_generation;
     _completeCurrentRun();
+    final previousListSettled = _listSettled;
+    if (!previousListSettled.isCompleted) previousListSettled.complete();
+    final listSettled = Completer<void>();
+    _listSettled = listSettled;
+    _lastListSucceeded = false;
     final activeSessionId = _activeSessionId();
     final canRefreshOpen = activeSessionId != null && activeSessionId.isNotEmpty && _isConnected();
     final run = _ResyncRun(generation, canRefreshOpen ? activeSessionId : null);
     _currentRun = canRefreshOpen ? run : null;
-    final listTask = _issueList(generation);
+    final listTask = _issueList(generation, listSettled);
     if (!canRefreshOpen) return listTask;
 
     final Future<void> historyTask;
@@ -92,6 +105,7 @@ class ConversationResyncCoordinator {
     }
     final generation = ++_generation;
     _completeCurrentRun();
+    _lastListSucceeded = false;
     final run = _ResyncRun(generation, sessionId);
     _currentRun = run;
     unawaited(_dispatchHistory(run, sessionId));
@@ -101,17 +115,25 @@ class ConversationResyncCoordinator {
   void dispose() {
     _generation++;
     _completeCurrentRun();
+    if (!_listSettled.isCompleted) _listSettled.complete();
+    _lastListSucceeded = false;
     _resolvedSessionIds.clear();
   }
 
-  Future<void> _issueList(int generation) async {
+  Future<void> _issueList(int generation, Completer<void> listSettled) async {
+    var succeeded = false;
     try {
       await _listSessions();
+      succeeded = true;
     } catch (error) {
       if (generation == _generation) {
         _logger.fine('Session-list re-sync failed: ${error.runtimeType}');
       }
     }
+    if (generation == _generation) {
+      _lastListSucceeded = succeeded;
+    }
+    if (!listSettled.isCompleted) listSettled.complete();
   }
 
   Future<void> _dispatchHistory(_ResyncRun run, String sessionId) async {

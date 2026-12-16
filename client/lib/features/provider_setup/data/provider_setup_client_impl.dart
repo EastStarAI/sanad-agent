@@ -376,7 +376,7 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) {
-    final key = agent?.id ?? _connectionCoordinator.currentDeviceId;
+    final key = agent?.canonicalDeviceKey ?? _connectionCoordinator.currentDeviceId;
     final inFlight = _snapshotsInFlight[key];
     if (inFlight != null) return inFlight;
     final future = _request(

@@ -20,6 +20,8 @@ class AppearanceCubit extends Cubit<AppearanceState> {
 
   String? _activeDeviceId;
   DeviceConfig? _activeAgent;
+  String? _appearanceDeviceId;
+  bool _appearanceDeviceOnline = false;
   DeviceConnectionCoordinator? _connectionCoordinator;
   final List<StreamSubscription> _socketSubscriptions = [];
 
@@ -93,8 +95,13 @@ class AppearanceCubit extends Cubit<AppearanceState> {
       deviceId != null && deviceId.isNotEmpty ? '${prefix}_$deviceId' : prefix;
 
   Future<void> setActiveAgent(DeviceConfig agent, {Map<String, dynamic>? remoteAppearance}) async {
+    final isNewDevice = _appearanceDeviceId != agent.id;
+    final cameOnline = !isNewDevice && !_appearanceDeviceOnline && agent.isOnline;
+    _appearanceDeviceId = agent.id;
+    _appearanceDeviceOnline = agent.isOnline;
     _activeDeviceId = agent.id;
     _activeAgent = agent;
+    if (!isNewDevice && !cameOnline) return;
 
     if (remoteAppearance != null && remoteAppearance.isNotEmpty) {
       final remoteState = AppearanceState.fromJson(remoteAppearance);

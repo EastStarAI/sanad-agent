@@ -14,6 +14,8 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   final Map<String, ConnectionScope> _scopeByAgentId = {};
   final Map<String, bool> _lastConnectedState = {};
   final Map<String, bool> _lastOnlineState = {};
+  final Map<String, int> _resyncAttempts = {};
+  final Map<String, bool> _transportReadyResyncSucceeded = {};
   final Map<String, DateTime> _localFallbackDeadlines = {};
   final Map<String, Timer> _localFallbackTimers = {};
   final Duration localReconnectGracePeriod;
@@ -38,6 +40,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         _lastConnectedState[config.id] = false;
+        _transportReadyResyncSucceeded.remove(config.id);
         continue;
       }
 
@@ -53,19 +56,35 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
         _scopeByAgentId[config.id] = endpoint.scope;
         _lastConnectedState[config.id] = isNowConnected;
 
-        if (isNowConnected) _synchronize(client);
+        if (isNowConnected) _synchronize(client, fromTransportReady: true);
       } else {
         _lastConnectedState[config.id] = isNowConnected;
       }
     }
   }
 
-  void _synchronize(SocketConversationClient client) {
+  void _synchronize(SocketConversationClient client, {required bool fromTransportReady}) {
+    final agentId = client.config.id;
+    final attempt = (_resyncAttempts[agentId] ?? 0) + 1;
+    _resyncAttempts[agentId] = attempt;
+    if (fromTransportReady) {
+      _transportReadyResyncSucceeded[agentId] = false;
+    }
     _notifyResynchronized(client);
     unawaited(
       client.synchronizeAfterReconnect().catchError((Object error) {
         // Reconnect reconciliation is best-effort; retained snapshots
         // remain visible until the next successful synchronization.
+      }),
+    );
+    if (!fromTransportReady) return;
+    final listSettled = client.currentResyncListSettled;
+    unawaited(
+      listSettled.then((_) {
+        if (_resyncAttempts[agentId] != attempt || !_clientsByAgentId.containsKey(agentId)) return;
+        if (client.lastResyncListSucceeded) {
+          _transportReadyResyncSucceeded[agentId] = true;
+        }
       }),
     );
   }
@@ -86,7 +105,8 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     if (wasOnline != false || !agent.isOnline) return;
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
-    _synchronize(client);
+    if (_transportReadyResyncSucceeded.remove(agent.id) == true) return;
+    _synchronize(client, fromTransportReady: false);
   }
 
   @override
@@ -133,6 +153,8 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       _scopeByAgentId.remove(id);
       _lastConnectedState.remove(id);
       _lastOnlineState.remove(id);
+      _resyncAttempts.remove(id);
+      _transportReadyResyncSucceeded.remove(id);
       _localFallbackDeadlines.remove(id);
       _localFallbackTimers.remove(id)?.cancel();
     }
@@ -147,6 +169,8 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     _scopeByAgentId.clear();
     _lastConnectedState.clear();
     _lastOnlineState.clear();
+    _resyncAttempts.clear();
+    _transportReadyResyncSucceeded.clear();
     _localFallbackDeadlines.clear();
     for (final timer in _localFallbackTimers.values) {
       timer.cancel();

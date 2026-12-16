@@ -86,6 +86,20 @@ void main() {
           payload,
   ];
 
+  bool isLegacyDefault(Map<String, dynamic> payload) =>
+      payload['workspace_id'] == null &&
+      payload['unscoped_only'] == null &&
+      payload['limit'] == 100 &&
+      payload['cursor'] == null;
+
+  List<Map<String, dynamic>> legacyDefaultRequests() => [
+    for (final entry in cloudSocket.capturedCommands)
+      if (entry['command'] == 'get_sessions')
+        if (Map<String, dynamic>.from(entry['payload'] as Map) case final payload
+            when isLegacyDefault(payload))
+          payload,
+  ];
+
   String stampFor(int index) {
     final day = (28 - index).toString().padLeft(2, '0');
     return '2026-12-${day}T00:00:00Z';
@@ -237,6 +251,64 @@ void main() {
 
     await answerAll(unscopedIds: ['unscoped-2', 'unscoped-1']);
     expect(scopedUnscopedRequests(), hasLength(baselineScoped + 1));
+    expect(store.snapshot.contexts[deviceId]!.unscopedConversations.state, ConversationResourceState.ready);
+    expect(unscopedIds(), ['unscoped-2', 'unscoped-1']);
+  });
+
+  test('one reconnect emits one resync kernel and one bounded request pair', () async {
+    await loadReadySidebar();
+    cloudSocket.clearCaptured();
+    final baselineResyncs = resynchronizations.length;
+
+    cloudSocket.setConnected(false);
+    await pumpEventQueue();
+    cloudSocket.setConnected(true);
+    await pumpEventQueue();
+
+    expect(resynchronizations, hasLength(baselineResyncs + 1));
+    expect(legacyDefaultRequests(), hasLength(1));
+    expect(scopedUnscopedRequests(), hasLength(1));
+
+    await answerAll(unscopedIds: ['unscoped-2', 'unscoped-1']);
+    expect(store.snapshot.contexts[deviceId]!.unscopedConversations.state, ConversationResourceState.ready);
+    expect(unscopedIds(), ['unscoped-2', 'unscoped-1']);
+
+    // The same-episode Online re-announce collapses into the settled kernel.
+    registry.retainClientsFor([device.copyWith(isOnline: false)]);
+    await pumpEventQueue();
+    registry.retainClientsFor([device.copyWith(isOnline: true)]);
+    await pumpEventQueue();
+
+    expect(resynchronizations, hasLength(baselineResyncs + 1));
+    expect(legacyDefaultRequests(), hasLength(1));
+    expect(scopedUnscopedRequests(), hasLength(1));
+    expect(pending('get_sessions'), isEmpty);
+  });
+
+  test('an Online re-announce after an unanswered resync runs the recovery kernel', () async {
+    await loadReadySidebar();
+    cloudSocket.clearCaptured();
+    final baselineResyncs = resynchronizations.length;
+
+    cloudSocket.setConnected(false);
+    await pumpEventQueue();
+    cloudSocket.setConnected(true);
+    await pumpEventQueue();
+
+    expect(resynchronizations, hasLength(baselineResyncs + 1));
+    expect(legacyDefaultRequests(), hasLength(1));
+    expect(scopedUnscopedRequests(), hasLength(1));
+    // Leave the transport-ready kernel unanswered; the re-announce recovers.
+    registry.retainClientsFor([device.copyWith(isOnline: false)]);
+    await pumpEventQueue();
+    registry.retainClientsFor([device.copyWith(isOnline: true)]);
+    await pumpEventQueue();
+
+    expect(resynchronizations, hasLength(baselineResyncs + 2));
+    expect(legacyDefaultRequests(), hasLength(2));
+    expect(scopedUnscopedRequests(), hasLength(1));
+
+    await answerAll(unscopedIds: ['unscoped-2', 'unscoped-1']);
     expect(store.snapshot.contexts[deviceId]!.unscopedConversations.state, ConversationResourceState.ready);
     expect(unscopedIds(), ['unscoped-2', 'unscoped-1']);
   });

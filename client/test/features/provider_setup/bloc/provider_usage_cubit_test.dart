@@ -480,6 +480,66 @@ void main() {
   );
 
   test(
+    'display-name catalog is keyed by canonical hardware id across device aliases',
+    () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+      );
+      addTearDown(cubit.close);
+
+      final mergedLocal = DeviceConfig(
+        id: _localDeviceId,
+        name: 'This device',
+        hardwareId: _localDeviceId,
+        isOnline: true,
+      );
+      final cloudAlias = DeviceConfig(
+        id: 'cloud-owner-1',
+        name: 'This device',
+        hardwareId: _localDeviceId,
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
+        isOnline: true,
+      );
+
+      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
+      await cubit.ensureProviderDisplayNames(agent: cloudAlias);
+
+      expect(client.modelSnapshotCalls, 1, reason: 'aliases of one device share one catalog request');
+      expect(cubit.deviceKeyFor(mergedLocal), _localDeviceId);
+      expect(cubit.deviceKeyFor(cloudAlias), _localDeviceId);
+      expect(cubit.state.displayNamesFor(cubit.deviceKeyFor(cloudAlias)), containsPair('a', 'Provider A'));
+
+      // A distinct hardware device keeps its own isolated catalog.
+      final other = DeviceConfig(
+        id: 'remote-1',
+        name: 'Remote',
+        hardwareId: 'remote-hardware',
+        isOnline: true,
+      );
+      await cubit.ensureProviderDisplayNames(agent: other);
+      expect(client.modelSnapshotCalls, 2);
+      expect(cubit.deviceKeyFor(other), 'remote-hardware');
+      expect(cubit.state.displayNamesFor(cubit.deviceKeyFor(other)), containsPair('a', 'Provider A'));
+
+      cubit.invalidateProviderDisplayNames(agent: cloudAlias);
+      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
+      expect(client.modelSnapshotCalls, 3);
+
+      cubit.updateProviderDisplayNames(
+        agent: cloudAlias,
+        displayNames: {'a': 'Provider A Renamed'},
+      );
+      expect(
+        cubit.state.displayNamesFor(cubit.deviceKeyFor(mergedLocal)),
+        {'a': 'Provider A Renamed'},
+      );
+    },
+  );
+
+  test(
     'regression: creating custom provider updates display names after invalidation without restart',
     () async {
       final client = _FakeUsageClient();

@@ -66,7 +66,7 @@ class ProviderPickerHeaderDelegate extends SliverPersistentHeaderDelegate {
           const SizedBox(width: 8),
           BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
             builder: (context, usageState) {
-              final deviceId = agent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
+              final deviceId = getIt<ProviderUsageCubit>().deviceKeyFor(agent);
               final entry = usageState.entry(deviceId, providerId);
               final supports = usageState.support.supports(deviceId, providerId);
 

@@ -1026,4 +1026,89 @@ void main() {
     replyError(requestIdOf(commandsNamed('get_session_history').single));
     await expectLater(failedRetry, throwsStateError);
   });
+
+  test('a scoped section refresh does not discard an in-flight default list reply', () async {
+    socket.clearCaptured();
+    final published = <List<String>>[];
+    final subscription = client.sessions.listen(
+      (sessions) => published.add(sessions.map((session) => session.id).toList()),
+    );
+    final defaultFetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    final defaultPayload = (commandsNamed('get_sessions').single['payload'] as Map).cast<String, dynamic>();
+    expect(defaultPayload['limit'], 100);
+    expect(defaultPayload.containsKey('unscoped_only'), isFalse);
+    final defaultRequestId = defaultPayload['request_id'] as String;
+
+    // A scoped unscoped section refresh starts while the default request is
+    // still in flight; it must not supersede the default snapshot.
+    final scopedRefresh = client.refreshSessions(
+      query: SessionQueryRequest(unscopedOnly: true, limit: 6),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final scopedRequests = commandsNamed('get_sessions');
+    expect(scopedRequests, hasLength(2));
+    final scopedPayload = (scopedRequests.last['payload'] as Map).cast<String, dynamic>();
+    expect(scopedPayload['unscoped_only'], isTrue);
+    expect(scopedPayload['limit'], 6);
+
+    replySessions(scopedPayload['request_id'] as String, [sessionRow('scoped-1', 'Scoped')]);
+    expect((await scopedRefresh).sessions.single.id, 'scoped-1');
+
+    replySessions(defaultRequestId, [sessionRow('default-1', 'Default')]);
+    expect((await defaultFetch).sessions.single.id, 'default-1');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(published, [
+      ['default-1'],
+    ]);
+
+    socket.clearCaptured();
+    final cachedFetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    expect((await cachedFetch).sessions.single.id, 'default-1');
+    await subscription.cancel();
+  });
+
+  test('a scoped refresh supersedes only its own in-flight query identity', () async {
+    socket.clearCaptured();
+    final queryA = SessionQueryRequest(workspaceId: 'workspace-a', limit: 6);
+    final queryB = SessionQueryRequest(workspaceId: 'workspace-b', limit: 6);
+    final firstA = client.getSessions(query: queryA);
+    final firstB = client.getSessions(query: queryB);
+    await Future<void>.delayed(Duration.zero);
+    final initialRequests = commandsNamed('get_sessions');
+    expect(initialRequests, hasLength(2));
+    final requestAId = requestIdOf(
+      initialRequests.firstWhere((entry) => (entry['payload'] as Map)['workspace_id'] == 'workspace-a'),
+    );
+    final requestBId = requestIdOf(
+      initialRequests.firstWhere((entry) => (entry['payload'] as Map)['workspace_id'] == 'workspace-b'),
+    );
+
+    final refreshedA = client.refreshSessions(query: queryA);
+    await Future<void>.delayed(Duration.zero);
+    final refreshedRequests = commandsNamed('get_sessions');
+    expect(refreshedRequests, hasLength(3));
+    final refreshedPayload = (refreshedRequests.last['payload'] as Map).cast<String, dynamic>();
+    expect(refreshedPayload['workspace_id'], 'workspace-a');
+    final refreshedAId = refreshedPayload['request_id'] as String;
+
+    // The superseded A reply still resolves its caller but is never cached.
+    replySessions(requestAId, [sessionRow('stale-a', 'Stale A')]);
+    expect((await firstA).sessions.single.id, 'stale-a');
+
+    // The unrelated in-flight B query is untouched and still caches its page.
+    replySessions(requestBId, [sessionRow('b-session', 'B')]);
+    expect((await firstB).sessions.single.id, 'b-session');
+
+    replySessions(refreshedAId, [sessionRow('fresh-a', 'Fresh A')]);
+    expect((await refreshedA).sessions.single.id, 'fresh-a');
+
+    socket.clearCaptured();
+    expect((await client.getSessions(query: queryB)).sessions.single.id, 'b-session');
+    expect((await client.getSessions(query: queryA)).sessions.single.id, 'fresh-a');
+    expect(commandsNamed('get_sessions'), isEmpty);
+  });
 }

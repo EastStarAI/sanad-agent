@@ -587,6 +587,58 @@ void main() {
     expect(fakeClient.callCount, callsAfterFailure + 1);
   });
 
+  testWidgets('an alias flip for the same hardware device keeps the loaded snapshot', (tester) async {
+    final cloudRow = DeviceConfig(
+      id: 'cloud-agent-1',
+      name: 'Agent',
+      hardwareId: 'device-a',
+      isOnline: true,
+    );
+    final mergedRow = DeviceConfig(
+      id: 'device-a',
+      name: 'Agent',
+      hardwareId: 'device-a',
+      metadata: {'cloud_device_id': 'cloud-agent-1'},
+      isOnline: true,
+    );
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'P1',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [
+            ModelCacheModelDto(
+              id: 'model-a',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+              ),
+            ),
+          ],
+        ),
+      ],
+      recent: [],
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: cloudRow));
+    await tester.pumpAndSettle();
+    expect(fakeClient.callCount, 1);
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: mergedRow));
+    await tester.pumpAndSettle();
+
+    expect(fakeClient.callCount, 1, reason: 'an alias flip for the same hardware device keeps the snapshot');
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+  });
+
   testWidgets(
     'renders a distinct unknown chip without Off label',
     (tester) async {

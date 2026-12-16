@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
@@ -83,6 +84,57 @@ void main() {
       expect(publications.single.deviceId, 'this-hardware');
       expect(publications.single.isCurrentDevice, isTrue);
       await sub.cancel();
+    });
+
+    test('alias-equivalent local and cloud device rows share one wire snapshot', () async {
+      final mergedLocal = DeviceConfig(
+        id: 'this-hardware',
+        name: 'Local',
+        hardwareId: 'this-hardware',
+        isOnline: true,
+      );
+      final cloudRow = DeviceConfig(
+        id: 'cloud-owner-1',
+        name: 'Cloud',
+        hardwareId: 'this-hardware',
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
+        isOnline: true,
+      );
+
+      final first = client.modelSnapshot(agent: mergedLocal);
+      final second = client.modelSnapshot(agent: cloudRow);
+      await pumpEventQueue();
+
+      expect(snapshotCommands(), hasLength(1));
+      answer(snapshotCommands().single, 'inst-shared');
+      final results = await Future.wait([first, second]);
+      expect(results.map((snapshot) => snapshot.instances.single.id), ['inst-shared', 'inst-shared']);
+
+      final other = DeviceConfig(
+        id: 'other-1',
+        name: 'Other',
+        hardwareId: 'other-hardware',
+        isOnline: true,
+      );
+      final third = client.modelSnapshot(agent: other);
+      await pumpEventQueue();
+      final cloudCommands = cloud.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      expect(snapshotCommands(), hasLength(1));
+      expect(cloudCommands, hasLength(1));
+      final requestId = (cloudCommands.single['payload'] as Map)['request_id'] as String;
+      cloud.debugEmitEvent({
+        'device_id': 'other-1',
+        'event': 'model.snapshot_result',
+        'request_id': requestId,
+        'payload': {
+          'request_id': requestId,
+          'instances': [
+            {'id': 'inst-other', 'display_name': 'inst-other', 'models': <Object>[]},
+          ],
+          'recent': <Object>[],
+        },
+      });
+      expect((await third).instances.single.id, 'inst-other');
     });
   });
 

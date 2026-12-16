@@ -85,16 +85,16 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
   /// each instance group in the background.
   Future<void> _loadStaleWhileRevalidate() async {
     // Step 1 — instant: load cached snapshot and recent list with no spinner.
-    await _loadSnapshot();
+    final snapshot = await _loadSnapshot();
 
     // Step 2 — background: silently refresh all instances and update UI.
-    if (!isClosed) {
-      await _refreshAll();
+    if (!isClosed && snapshot != null) {
+      await _refreshAll(initialSnapshot: snapshot);
     }
   }
 
-  Future<void> _loadSnapshot() async {
-    if (isClosed) return;
+  Future<ModelCacheSnapshotDto?> _loadSnapshot() async {
+    if (isClosed) return null;
     emit(state.copyWith(loading: true, error: null));
 
     try {
@@ -114,6 +114,7 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
           ),
         );
       }
+      return snapshot;
     } catch (e) {
       if (!isClosed) {
         emit(
@@ -124,16 +125,17 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
           ),
         );
       }
+      return null;
     }
   }
 
-  Future<void> _refreshAll({bool manual = false}) async {
+  Future<void> _refreshAll({bool manual = false, ModelCacheSnapshotDto? initialSnapshot}) async {
     if (isClosed) return;
     emit(state.copyWith(isRefreshing: true, error: null));
 
     try {
       // Refresh all instances that have cached models.
-      final snapshot = await _client.modelSnapshot(agent: _agent);
+      final snapshot = initialSnapshot ?? await _client.modelSnapshot(agent: _agent);
       for (final inst in snapshot.instances) {
         if (!isClosed) {
           try {
@@ -149,16 +151,20 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
       }
 
       if (!isClosed) {
+        if (snapshot.instances.isEmpty) {
+          emit(state.copyWith(isRefreshing: false));
+          return;
+        }
         final fresh = await Future.wait([
           _client.modelSnapshot(agent: _agent),
           _client.modelRecentList(agent: _agent),
         ]);
-        final snapshot = fresh[0] as ModelCacheSnapshotDto;
+        final freshSnapshot = fresh[0] as ModelCacheSnapshotDto;
         final recent = fresh[1] as List<RecentModelDto>;
 
         emit(
           state.copyWith(
-            groups: _buildGroups(snapshot),
+            groups: _buildGroups(freshSnapshot),
             recent: recent,
             isRefreshing: false,
           ),

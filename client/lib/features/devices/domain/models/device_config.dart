@@ -37,6 +37,10 @@ class DeviceConfig {
   /// The account-owned id that can be used for inventory mutations.
   String? get accountDeviceId => cloudDeviceId ?? (isLocalInventoryDevice ? null : id);
 
+  /// Stable key shared by the merged local row and its cloud row: the hardware
+  /// id when known, otherwise the device id.
+  String get canonicalDeviceKey => hardwareId != null && hardwareId!.isNotEmpty ? hardwareId! : id;
+
   bool representsDeviceId(String deviceId) =>
       id == deviceId ||
       cloudDeviceId == deviceId ||
