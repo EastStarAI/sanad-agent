@@ -526,6 +526,100 @@ void main() {
   );
 
   test(
+    'one accepted snapshot future and publication update names and thinking together with one request',
+    () async {
+      final client = _FakeUsageClient()
+        ..scriptedInstances = _snapshotWithModel('model-1').instances;
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+      );
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'model-1',
+      );
+
+      client.modelSnapshotsController.add(
+        ModelSnapshotPublication(
+          deviceId: null,
+          snapshot: _snapshotWithModel('model-2', displayName: 'Provider A Updated'),
+        ),
+      );
+      await _flushMicrotasks();
+
+      expect(client.modelSnapshotCalls, 1, reason: 'the publication is not a new request');
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        {'a': 'Provider A Updated'},
+        reason: 'the accepted publication projects display names from the same owner entry',
+      );
+      final published = cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single;
+      expect(published?.displayName, 'Provider A Updated');
+      expect(
+        published?.models.single.thinkingControl?.defaultOptionId,
+        'model-2',
+        reason: 'the same accepted publication updates thinking options and names together',
+      );
+    },
+  );
+
+  test(
+    'thinking-only ensure never requests the list fallback while catalog ensure does once',
+    () async {
+      final client = _FakeUsageClient()
+        ..scriptedInstances = const []
+        ..scriptedListInstances = const [
+          ProviderInstanceDto(
+            id: 'a',
+            templateId: 't',
+            displayName: 'Fallback Name',
+            protocol: 'http',
+            authMethod: 'api_key',
+            status: 'ready',
+            isDefault: true,
+            configRevision: 1,
+            credentialRevision: 1,
+          ),
+        ];
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(client.modelSnapshotCalls, 1);
+      expect(client.listInstancesCalls, 0, reason: 'thinking-only ensure has no list fallback');
+      expect(cubit.state.displayNamesFor(_localDeviceId), isEmpty);
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.modelSnapshotCalls, 1, reason: 'the accepted empty snapshot is reused');
+      expect(client.listInstancesCalls, 1);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Fallback Name'});
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances,
+        isEmpty,
+        reason: 'the owner snapshot stays the accepted empty snapshot',
+      );
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.listInstancesCalls, 1, reason: 'resolved names are reused without a request');
+    },
+  );
+
+  test(
     'catalog model.snapshot load is shared and not re-issued per rebuild/remount',
     () async {
       final client = _FakeUsageClient();
@@ -750,7 +844,9 @@ void main() {
         isOnline: true,
       );
 
+      client.scriptedInstances = _snapshotWithModel('model-a').instances;
       await cubit.ensureProviderDisplayNames(agent: accountA);
+      client.scriptedInstances = _snapshotWithModel('model-b', displayName: 'Provider B').instances;
       await cubit.ensureProviderDisplayNames(agent: accountB);
 
       expect(
@@ -761,10 +857,11 @@ void main() {
       expect(
         cubit.state.displayNamesFor('account-device-a'),
         containsPair('a', 'Provider A'),
+        reason: 'the second account device must not overwrite the first entry',
       );
       expect(
         cubit.state.displayNamesFor('account-device-b'),
-        containsPair('a', 'Provider A'),
+        containsPair('a', 'Provider B'),
       );
     },
   );
@@ -870,6 +967,12 @@ void main() {
       expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
       expect(cubit.state.displayNamesFor(_localDeviceId), isNotEmpty);
       expect(cubit.state.modelSnapshots[_localDeviceId]?.snapshotRevision, 0);
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.modelSnapshotCalls, 2);
+      expect(client.listInstancesCalls, 0);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
     },
   );
 
@@ -1642,8 +1745,11 @@ void main() {
       cubit.invalidateProviderDisplayNames(agent: _local);
       await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
       expect(client.modelSnapshotCalls, 2);
+      expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
 
       cubit.clearDevice(_local);
+      expect(cubit.state.displayNamesFor(_localDeviceId), isEmpty);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
       await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
       expect(client.modelSnapshotCalls, 3);
       expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
@@ -1682,6 +1788,11 @@ void main() {
         cubit.state.modelSnapshotFor(_localDeviceId),
         isNull,
         reason: 'late publication/future from retired generation must be rejected',
+      );
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        isEmpty,
+        reason: 'late publication/future must not repopulate names on a cleared device',
       );
     });
 

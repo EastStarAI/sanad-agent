@@ -180,7 +180,10 @@ class ProviderModelSnapshotCache {
     provenance.capabilityEpoch += 1;
     provenance.authorityVersion += 1;
     if (slot == null) return false;
-    final hadEntry = slot.snapshotState.snapshot != null || slot.snapshotState.isLoading || slot.snapshotState.hasError;
+    final hadEntry = slot.snapshotState.snapshot != null ||
+        slot.snapshotState.displayNames.isNotEmpty ||
+        slot.snapshotState.isLoading ||
+        slot.snapshotState.hasError;
     slot.needsCapabilityRefresh = false;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
@@ -215,7 +218,10 @@ class ProviderModelSnapshotCache {
       return;
     }
     final state = slot.snapshotState;
-    if (state.snapshot != null || state.isLoading || state.hasError) {
+    if (state.snapshot != null ||
+        state.displayNames.isNotEmpty ||
+        state.isLoading ||
+        state.hasError) {
       slot.snapshotState = const ProviderModelSnapshotState();
       _emit(slot);
     }

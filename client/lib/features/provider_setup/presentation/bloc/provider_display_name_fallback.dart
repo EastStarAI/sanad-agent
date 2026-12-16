@@ -74,7 +74,7 @@ class ProviderDisplayNameFallback {
       }
       await existing;
       if (identical(_inFlight[key], existing)) {
-        _inFlight.remove(key);
+        unawaited(_inFlight.remove(key));
         _inFlightVersion.remove(key);
       }
       if (_closed || !_cache.isTokenCurrent(token)) return;

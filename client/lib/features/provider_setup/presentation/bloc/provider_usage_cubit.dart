@@ -9,12 +9,12 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 
 /// Owns the per-instance account usage snapshots for the provider setup
-/// surface (Task 55 Gate C) and — since 97h — the provider display-name
-/// catalog (`model.snapshot`) used by composer widgets.
+/// surface (Task 55 Gate C) and delegates provider display-name projection
+/// and thinking snapshots to the app-scoped [ProviderModelSnapshotOwner].
 ///
 /// Design laws enforced here (Task 55 §3.5, §3.6 + Plan 97h §G1):
-///   • Each snapshot is keyed by `device + provider_instance_id` so usage
-///     never crosses accounts or devices.
+///   • Each usage snapshot is keyed by `device + provider_instance_id` so
+///     usage never crosses accounts or devices.
 ///   • Usage fetch is non-blocking: opening Providers renders the instances
 ///     immediately, usage is loaded afterwards and in parallel.
 ///   • Freshness window is one minute; re-entering within the minute keeps
@@ -28,15 +28,17 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 ///   • `unsupported` instances hide the section; the cubit still records the
 ///     outcome so a later support re-query can flip it.
 ///   • (97h) Request ownership lives here, not in widgets: identical
-///     (device, instance-set) loads share one in-flight Agent request and a
-///     completed load is not re-issued for the same key, so rebuilds,
-///     theme changes and responsive remounts produce zero extra requests.
-///     Different devices or queries never share or cancel each other
-///     (per-device revision). `Refresh` and `clearDevice`/`onInstanceRemoved`
-///     remain the authoritative invalidation paths.
-///   • (97h) The provider display-name catalog for a device is owned here and
-///     shared across consumers; empty/failed catalogs are bounded by a
-///     30-second retry cooldown instead of hot-looping on rebuilds.
+///     (device, instance-set) usage/support loads share one in-flight Agent
+///     request and a completed load is not re-issued for the same key, so
+///     rebuilds, theme changes and responsive remounts produce zero extra
+///     requests. Different devices or queries never share or cancel each
+///     other (per-device revision). `Refresh` and
+///     `clearDevice`/`onInstanceRemoved` remain the authoritative usage
+///     invalidation paths.
+///   • Provider display names project from the single accepted
+///     [ProviderModelSnapshotOwner] entry per canonical logical device; the
+///     cubit keeps no parallel catalog state machine, and empty-snapshot list
+///     fallback is owned once inside the owner.
 class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   ProviderUsageCubit({
     required ProviderSetupClient client,
@@ -251,8 +253,8 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     _snapshotOwner.noteDeviceCameOnline(agent: agent);
   }
 
-  /// Owns the complete `model.snapshot` cache, transport admission and
-  /// [ProviderModelSnapshotOwner] is independently testable.
+  /// Ensures the complete `model.snapshot` entry for [agent]'s canonical
+  /// logical device through the independent [ProviderModelSnapshotOwner].
   Future<ModelCacheSnapshotDto?> ensureModelSnapshot({
     DeviceConfig? agent,
     String? providerId,

@@ -154,6 +154,7 @@ void main() {
     );
     await owner.ensureDisplayNames(agent: _device('device-1'));
     expect(client.modelSnapshotCalls, 0);
+    expect(client.listInstancesCalls, 0);
     expect(owner.cachedDeviceCount, 0);
   });
 
@@ -177,6 +178,7 @@ void main() {
     );
     await owner.ensureDisplayNames(agent: _device('device-1'));
     expect(client.modelSnapshotCalls, 0);
+    expect(client.listInstancesCalls, 0);
     expect(entries, isEmpty);
   });
 
@@ -368,7 +370,31 @@ void main() {
   });
 
   test('empty snapshot fallback suppresses blank/failing list once per authority until force or Online', () async {
-    final client = _FakeOwnerClient();
+    final client = _FakeOwnerClient()
+      ..listInstancesResult = const [
+        ProviderInstanceDto(
+          id: ' ',
+          templateId: 't',
+          displayName: ' ',
+          protocol: 'http',
+          authMethod: 'api_key',
+          status: 'ready',
+          isDefault: true,
+          configRevision: 1,
+          credentialRevision: 1,
+        ),
+        ProviderInstanceDto(
+          id: 'provider',
+          templateId: 't',
+          displayName: '   ',
+          protocol: 'http',
+          authMethod: 'api_key',
+          status: 'ready',
+          isDefault: false,
+          configRevision: 1,
+          credentialRevision: 1,
+        ),
+      ];
     final entries = <String, ProviderModelSnapshotState?>{};
     final owner = _owner(
       client,

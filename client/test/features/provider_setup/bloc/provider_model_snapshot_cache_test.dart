@@ -88,9 +88,11 @@ void main() {
 
     cache.markLoading(slot, resetAuthoritative: false);
     expect(cache.isTokenCurrent(secondToken), isTrue);
+    expect(cache.applyDisplayNamesForToken(firstToken, const {'provider': 'Stale'}), isFalse);
 
     expect(cache.invalidateDevice(logicalKey: 'local', cutoff: 2), isTrue);
     expect(cache.isTokenCurrent(secondToken), isFalse);
+    expect(cache.applyDisplayNamesForToken(secondToken, const {'provider': 'Stale'}), isFalse);
   });
 
   test('ordered acceptance rejects an older sequence after a newer authority', () {

@@ -1218,6 +1218,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
       expect(providerClient.modelSnapshotCalls, 1);
 
       final selector = find.byKey(const Key('route_thinking_mode_selector_button'));
@@ -1252,6 +1253,7 @@ void main() {
         expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
       }
 
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
       expect(
         providerClient.modelSnapshotCalls,
         1,

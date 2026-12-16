@@ -1,8 +1,8 @@
 ---
 title: "Derive Provider Display Names from the Model Snapshot Owner (Issue 614)"
 status: "in_progress"
-current_gate: "G2 — Cubit facade and canonical presentation identity"
-remaining_estimate: "Failing-first tests, contracts, guards, and draft PR delivery"
+current_gate: "G5 — Delivery"
+remaining_estimate: "Commit, push, and open the draft PR"
 ---
 
 # Goal
@@ -41,48 +41,48 @@ Scope exclusions: no `ProviderSetupCubit` growth, no `ProviderSetupClientImpl` c
 ### G2 — Cubit facade and canonical presentation identity
 - [x] Delete cubit catalog maps, retry cooldown, invalidation flags, catalog revisions, and parallel load/derive methods; delegate ensure/invalidate/update/clear/removal through the owner.
 - [x] Resolve composer/model-chip and bottom-action display names from `activeAgent?.canonicalDeviceKey ?? localDeviceId` while keeping usage/support row-keyed.
-- [ ] Verify `ProviderUsageCubit` line count shrinks by responsibility removal and remains below ratchet bound.
-- [ ] Confirm `provider_setup_cubit.dart` stays at or below its allowlisted size.
+- [x] Verify `ProviderUsageCubit` line count shrinks by responsibility removal and remains below ratchet bound (662 lines from 907 before; 338 lines under the 1000 bound, with clarifying comments included).
+- [x] Confirm `provider_setup_cubit.dart` stays at or below its allowlisted size (1111 vs 1113).
 
 ### G3 — Failing-first and regression tests
-- [ ] 1. Single acceptance (future and publication) updates names and thinking together from one request; mounted chip + thinking selector stay at one snapshot request.
-- [ ] 2. Provider mutation sync updates names through the owner without extra snapshot/list requests, retires thinking authority, next ensure refetches once, and identical names remain a zero-emit no-op.
-- [ ] 3. `clearDevice` removes names and thinking snapshot; late pre-clear future/fallback cannot repopulate either.
-- [ ] 4. `onInstanceRemoved` invalidates both through the owner and a later accepted snapshot reflects remaining instances.
-- [ ] 5. Cold empty-snapshot list fallback publishes names, newer accepted publication/capability update discards pending fallback, blank/empty fallback fails closed with once-per-authority suppression + Online retry, and thinking-only ensure issues no list request.
-- [ ] 6. Canonical logical identity shares names/thinking between cloud alias and merged local row while distinct account devices with coincident hardware id stay separate.
-- [ ] 7. Cache/owner tests verify publication-derived names, stale ordering rejection, closed/disposed no requests, and token-authoritative fallback behavior.
-- [ ] 8. Existing widget regressions pass: `provider_setup_flow_test`, `conversation_input_panel_rebuild_test` (20-cycle zero request + immediate rename/removal), and `route_thinking_mode_selector_test` invalidation path.
-- [ ] Run each changed test file separately with bounded output and preserve exit status.
+- [x] 1. Single acceptance (future and publication) updates names and thinking together from one request; mounted chip + thinking selector stay at one snapshot request (`provider_usage_cubit_test.dart:529`, `conversation_input_composer_toggle_test.dart:1123`).
+- [x] 2. Provider mutation sync updates names through the owner without extra snapshot/list requests, retires thinking authority, next ensure refetches once, and identical names remain a zero-emit no-op (`provider_usage_cubit_test.dart:923`, `provider_model_snapshot_owner_test.dart:476`).
+- [x] 3. `clearDevice` removes names and thinking snapshot; late pre-clear future/fallback cannot repopulate either (`provider_usage_cubit_test.dart:1727`, `1759`, `provider_model_snapshot_owner_test.dart:508`, `612`).
+- [x] 4. `onInstanceRemoved` invalidates both through the owner and a later accepted snapshot reflects remaining instances (`provider_usage_cubit_test.dart:1000`).
+- [x] 5. Cold empty-snapshot list fallback publishes names, newer accepted publication/capability update discards pending fallback, blank/empty fallback fails closed with once-per-authority suppression + Online retry, and thinking-only ensure issues no list request (`provider_usage_cubit_test.dart:573`, `2077`, `2105`, `1835`; `provider_model_snapshot_owner_test.dart:350`, `370`, `417`, `581`).
+- [x] 6. Canonical logical identity shares names/thinking between cloud alias and merged local row while distinct account devices with coincident hardware id stay separate (`provider_usage_cubit_test.dart:658`, `820`).
+- [x] 7. Cache/owner tests verify publication-derived names, stale ordering rejection, closed/disposed no requests, and token-authoritative fallback behavior (`provider_model_snapshot_cache_test.dart`, `provider_model_snapshot_owner_test.dart:136-648`).
+- [x] 8. Existing widget regressions pass: `provider_setup_flow_test`, `conversation_input_panel_rebuild_test` (20-cycle zero request + immediate rename/removal), and `route_thinking_mode_selector_test` invalidation path.
+- [x] Run each changed test file separately with bounded output and preserve exit status.
 
 ### G4 — Contracts, documentation, and repository guards
-- [ ] Update `client/lib/features/provider_setup/AGENTS.md` catalog/owner wording to the single canonical logical-device owner entry, fallback owner, mutation sync, and unified invalidation.
-- [ ] Update `client/AGENTS.md` Provider and Configuration Ownership bullets to remove row-keyed catalog/acceptance-token duplication language.
-- [ ] Rewrite `docs/technical/provider_protocol.md` catalog freshness section for canonical owner authority and fallback behavior.
-- [ ] Review and update stale request-ownership wording in `docs/qa_maintenance/windows_first_performance_qa.md` if needed.
-- [ ] Run client analyze cleanly, file-size ratchet guard, and locale/other relevant guards.
-- [ ] Update Graphify index after code changes.
+- [x] Update `client/lib/features/provider_setup/AGENTS.md` catalog/owner wording to the single canonical logical-device owner entry, fallback owner, mutation sync, and unified invalidation.
+- [x] Update `client/AGENTS.md` Provider and Configuration Ownership bullets to remove row-keyed catalog/acceptance-token duplication language.
+- [x] Rewrite `docs/technical/provider_protocol.md` catalog freshness section for canonical owner authority and fallback behavior.
+- [x] Review and update stale request-ownership wording in `docs/qa_maintenance/windows_first_performance_qa.md` if needed.
+- [x] Run client analyze cleanly, file-size ratchet guard, and locale/other relevant guards.
+- [x] Update Graphify index after code changes (`graphify update .`: 55167 nodes, 78683 edges, 1553 communities).
 
 ### G5 — Delivery
 - [ ] Commit changes with no attribution lines, push `refactor/614-provider-names-from-owner`, and open a draft PR titled `refactor(client): derive provider display names from the model snapshot owner` with `Closes #614.`, required labels, red-before evidence, gates, and responsibility moves.
 
 ## Acceptance Criteria
 
-- [ ] One accepted `model.snapshot` snapshot (future or stream publication) updates provider display names and thinking-control snapshots from the same owner entry, with no extra `model.snapshot` or `provider.instances.list` requests.
-- [ ] Provider mutation sync, device clear, and instance removal invalidate names and thinking snapshots through the owner without a parallel cubit catalog state machine.
-- [ ] Empty-snapshot list fallback is owned once, validates owner acceptance authority, suppresses failures once per authority until force/invalidation/Online, and is never triggered by thinking-only ensure.
-- [ ] Display names resolve by canonical logical device identity in composer surfaces; usage/support entries remain row-keyed.
-- [ ] Name-only updates (fallback/authoritative sync) do not bump `snapshotRevision`.
-- [ ] `ProviderModelSnapshotCache`/`Owner`, `ProviderUsageCubit`, and widget regressions cover tests 1–8 and pass without behavior regressions.
-- [ ] `ProviderUsageCubit` shrinks by removing catalog responsibilities; no ratchet allowlist bound is raised.
-- [ ] Client analyzer, file-size ratchet guard, and locale/other relevant guards pass.
-- [ ] Contracts/docs listed in G4 reflect the owner-derived display-name model.
+- [x] One accepted `model.snapshot` snapshot (future or stream publication) updates provider display names and thinking-control snapshots from the same owner entry, with no extra `model.snapshot` or `provider.instances.list` requests.
+- [x] Provider mutation sync, device clear, and instance removal invalidate names and thinking snapshots through the owner without a parallel cubit catalog state machine.
+- [x] Empty-snapshot list fallback is owned once, validates owner acceptance authority, suppresses failures once per authority until force/invalidation/Online, and is never triggered by thinking-only ensure.
+- [x] Display names resolve by canonical logical device identity in composer surfaces; usage/support entries remain row-keyed.
+- [x] Name-only updates (fallback/authoritative sync) do not bump `snapshotRevision`.
+- [x] `ProviderModelSnapshotCache`/`Owner`, `ProviderUsageCubit`, and widget regressions cover tests 1–8 and pass without behavior regressions.
+- [x] `ProviderUsageCubit` shrinks by removing catalog responsibilities; no ratchet allowlist bound is raised (662 lines vs 907 before; no new allowlist entry).
+- [x] Client analyzer, file-size ratchet guard, and locale/other relevant guards pass.
+- [x] Contracts/docs listed in G4 reflect the owner-derived display-name model.
 
 ## Definition of Done
 
-- [ ] Focused changed test files run separately and pass with bounded verification output.
-- [ ] `fvm flutter analyze` clean for client changes.
-- [ ] `file_size_ratchet_guard_test` and locale/other relevant guards pass.
-- [ ] Documentation and local contracts updated in the same change.
-- [ ] Graphify updated.
+- [x] Focused changed test files run separately and pass with bounded verification output.
+- [x] `fvm flutter analyze` clean for client changes.
+- [x] `file_size_ratchet_guard_test` and locale/other relevant guards pass.
+- [x] Documentation and local contracts updated in the same change.
+- [x] Graphify updated.
 - [ ] Changes committed (no attribution lines), branch pushed, and draft PR opened with required title, `Closes #614.`, labels, PR URL/head, red-before lines, gate results, and responsibility moves reported.
