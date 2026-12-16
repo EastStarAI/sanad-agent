@@ -273,13 +273,14 @@ The poll journals the same events an attached worker produces: `needs_input` and
 
 | Control | Default | Meaning |
 |---|---|---|
-| `--follow-poll-ms` | `30000` | How often the durable session is read |
+| `--follow-poll-ms` | `30000` | Base cadence; one-shot follow polling doubles the interval while the live snapshot is unchanged |
+| `--follow-poll-max-ms` | `120000` | Idle-backoff ceiling (`30s → 60s → 120s`); cadence resets to base on activity, transition, retry, or an unreadable probe |
 | `--follow-deadline-ms` | `3600000`, or the task's own `--timeout` | How long a followed turn may stay in flight before the task ends `timeout` |
 | `--follow-lost-polls` | `3` | Consecutive unreadable reads that, together with the window below, end the task `follow_lost` |
 | `--follow-unreadable-grace-ms` | `300000` | How long a confirmed follow tolerates an unreachable daemon (a restart) before `follow_lost` |
 | `--cancel-force-kill-ms` | `10000` | Grace between the cancelling `SIGTERM` and the forced `SIGKILL`, both sent to the process group |
 
-Start the run with `--follow-poll-ms 5000` when a question must reach a human quickly, and set the task's `--timeout` when the work has a known bound: that timeout becomes the follow window.
+Start the run with `--follow-poll-ms 5000` when a question must reach a human quickly, and set the task's `--timeout` when the work has a known bound: that timeout becomes the follow window. The follower uses a one-shot timer chain and persists `idlePolls`, `nextPollAt`, `nextPollMs`, and `maxPollMs`; `status` and `status --brief` expose the next-poll and backoff state, so a quiet followed turn polls far fewer times than a fixed 30s cadence without delaying a new question or completion beyond the capped interval.
 
 **A restart is not a lost session.** An unreadable probe is classified before it is allowed to end anything, because "the session is gone" and "the daemon is not answering" are different facts:
 
@@ -338,7 +339,7 @@ node "<skill-dir>/scripts/supervisor.mjs" logs --run <run-directory> --task <tas
 node "<skill-dir>/scripts/supervisor.mjs" inspect --run <run-directory> --task <task-id>
 ```
 
-`status`, `timeline`, and `logs` human outputs include a bounded **Session Observability** footer reporting true session state (`working`, `waiting for input`, `waiting for permission`, `waiting`, `retrying (n/N)`, `resuming`, `blocked`, `stopped`, `completed`, `following the daemon turn`, `follow lost`, or `unknown`), the daemon session this task resumes when its arguments pin one, error cause (`provider_timeout`, `rate_limit`, `network_error`, `provider_quota`, `auth_error`), state-since, last progress timestamp, elapsed duration, observation source, current time, and — for a followed task — the follow start, deadline, poll count, and last poll. PID liveness is shown only as observation metadata and never establishes `working`; without persisted progress the state is `unknown`. Timelines strictly display full ISO timestamps with timezone (`YYYY-MM-DDTHH:mm:ss.sssZ`), distinguish stream receipt time (`(received: <ISO>)`), and label missing historical timestamps as `[unknown time]` without manufacturing fake times from file mtime. Observer attachments persist timing records in `observers/<pid>.json`, tracking start and cancellation cleanly without manufacturing durations when hard kills occur.
+`status`, `timeline`, and `logs` human outputs include a bounded **Session Observability** footer reporting true session state (`working`, `waiting for input`, `waiting for permission`, `waiting`, `retrying (n/N)`, `resuming`, `blocked`, `stopped`, `completed`, `following the daemon turn`, `follow lost`, or `unknown`), the daemon session this task resumes when its arguments pin one, error cause (`provider_timeout`, `rate_limit`, `network_error`, `provider_quota`, `auth_error`), state-since, last progress timestamp, elapsed duration, observation source, current time, and — for a followed task — the follow start, deadline, poll count, last poll, next poll, and idle-backoff state. PID liveness is shown only as observation metadata and never establishes `working`; without persisted progress the state is `unknown`. Timelines strictly display full ISO timestamps with timezone (`YYYY-MM-DDTHH:mm:ss.sssZ`), distinguish stream receipt time (`(received: <ISO>)`), and label missing historical timestamps as `[unknown time]` without manufacturing fake times from file mtime. Observer attachments persist timing records in `observers/<pid>.json`, tracking start and cancellation cleanly without manufacturing durations when hard kills occur.
 
 Default `watch-once` wakes on blocked, waiting, retrying, resuming, intervention, and terminal transitions; use `--all` only when routine transitions are also relevant. Use `--follow` only in a human-owned terminal. Agent tool calls use bounded reads or `watch-once`, never an indefinite follow stream. A task that is `following` a daemon-owned turn is observed through the session, so `status` reports where the observation came from instead of implying a live worker; plain progress still never wakes a watcher.
 

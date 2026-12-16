@@ -59,6 +59,7 @@ const FIXTURE_PREFIXES = [
   'delegate-continue-test-',
   'delegate-continue-unpinned-log-',
   'delegate-continue-unpinned-test-',
+  'delegate-follow-backoff-test-',
   'delegate-follow-completed-test-',
   'delegate-follow-exhausted-test-',
   'delegate-follow-input-test-',
@@ -4274,7 +4275,7 @@ function followEnv(root, extra = {}) {
 function startFollowedRun(runDir, specPath, env, extraArgs = []) {
   return JSON.parse(runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-probe-timeout-ms', '5000',
+    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-poll-max-ms', '400', '--follow-probe-timeout-ms', '5000',
     ...extraArgs,
   ], env));
 }
@@ -4429,6 +4430,7 @@ test('a worker that exits while the daemon owns the turn is followed and its que
   // The follow policy is part of the handshake, never a hidden default.
   assert.deepEqual(started.follow, {
     pollMs: 100,
+    maxPollMs: 400,
     deadlineMs: 3_600_000,
     lostAfterPolls: 3,
     unreadableGraceMs: 300_000,
@@ -4515,6 +4517,102 @@ test('a worker that exits while the daemon owns the turn is followed and its que
   assert.match(finished.note, /daemon session/);
   assert.equal(finished.follow.active, false);
   assert.equal(readJournal(runDir).some((event) => event.to === 'failed'), false);
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('follow polling backs off while idle, persists next-poll state, and resets on attention', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-follow-backoff-test-')));
+  const runDir = join(root, 'run');
+  const env = followEnv(root);
+  const sessionFile = env.MOCK_SESSION_FILE;
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: sessionSummary({ users: 1, replies: 0 }),
+  });
+  writeBrief(root, 'brief.md', 'brief');
+  const specPath = writeSpec(root, [sanadTask(root, 'backoff')], 'tasks-follow-backoff.json');
+  const started = JSON.parse(runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--verify-ms', '0', '--follow-poll-ms', '80', '--follow-poll-max-ms', '320',
+    '--follow-probe-timeout-ms', '5000',
+  ], env));
+  assert.equal(started.follow.pollMs, 80);
+  assert.equal(started.follow.maxPollMs, 320);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const following = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.confirmed === true ? state : null;
+  }, 15_000);
+  assert.equal(following.follow.idlePolls, 0);
+  assert.equal(following.follow.maxPollMs, 320);
+  assert.ok(following.follow.nextPollAt, 'the next poll time is persisted');
+
+  const backedOff = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.idlePolls >= 3 ? state : null;
+  }, 6_000);
+  assert.equal(backedOff.follow.nextPollMs, 320, 'idle cadence is capped at maxPollMs');
+  assert.ok(backedOff.follow.nextPollAt);
+
+  const shows = readFileSync(env.MOCK_LOG, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'show');
+  assert.ok(shows.length >= 4, 'the immediate probe plus three idle polls');
+  const secondGap = shows[2].time - shows[1].time;
+  const thirdGap = shows[3].time - shows[2].time;
+  assert.ok(secondGap >= 120, `expected the 160ms idle gap, saw ${secondGap}ms`);
+  assert.ok(thirdGap >= 260, `expected the 320ms capped gap, saw ${thirdGap}ms`);
+  const windowMs = shows.at(-1).time - shows[0].time;
+  const fixedPollCount = 1 + Math.floor(windowMs / 80);
+  assert.ok(shows.length < fixedPollCount, 'backoff polls fewer times than a fixed 80ms cadence');
+
+  const briefJson = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief', '--json'], env));
+  const followView = briefJson.runs[0].tasks.find((task) => task.id === 'backoff').follow;
+  assert.ok(followView.idlePolls >= 3);
+  assert.equal(followView.maxPollMs, 320);
+  assert.equal(followView.nextPollMs, 320);
+  assert.ok(followView.nextPollAt);
+  const briefText = runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env);
+  assert.match(briefText, /next-poll /);
+
+  // A pending question is still observed promptly after the idle cadence backed off.
+  const askedAt = Date.now();
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'needs_input',
+    updated_at: new Date().toISOString(),
+    execution_snapshot: { state: 'waiting', updated_at: new Date().toISOString() },
+    summary: sessionSummary({ users: 1, replies: 0 }),
+    pending_permission_request: {
+      request_id: 'req-backoff-question',
+      tool_name: 'system_ask_user',
+      questions: [{ question: 'Continue after backoff?' }],
+    },
+  });
+  const asked = await waitForCondition(
+    () => readJournal(runDir).find((event) => event.to === 'needs_input'),
+    3_000,
+  );
+  assert.ok(Date.now() - askedAt < 2_000, 'the pending question must not wait for the capped cadence');
+  assert.equal(asked.intervention.request_id, 'req-backoff-question');
+  const askedState = readJsonFile(manifestPath).tasks.backoff;
+  assert.equal(askedState.follow.idlePolls, 0, 'a transition resets idle backoff');
+  assert.equal(askedState.follow.nextPollMs, 80, 'a transition restores base cadence');
+
+  // An intervention also resets the cadence, so completion is observed promptly.
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: sessionSummary({ users: 1, replies: 1 }),
+  });
+  const finished = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return TERMINAL_STATUSES.has(state?.status) ? state : null;
+  }, 3_000);
+  assert.equal(finished.status, 'completed');
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 

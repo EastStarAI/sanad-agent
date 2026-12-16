@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_FOLLOW_DEADLINE_MS,
   DEFAULT_FOLLOW_LOST_POLLS,
+  DEFAULT_FOLLOW_MAX_POLL_MS,
   DEFAULT_FOLLOW_POLL_MS,
   DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
   DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
@@ -90,7 +91,7 @@ import { createRequestHandler } from './supervisor-worker/requests.mjs';
 const HELP = `delegate-task-supervisor
 
 Usage:
-  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
+  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
@@ -145,11 +146,14 @@ with backoff before it counts as failed.
 
 \`follow\`: when a Sanad worker exits while the daemon still owns its turn, the
 task becomes \`following\` instead of \`failed\`. The worker polls
-\`sanad session show <id> --json\` every --follow-poll-ms (default
-${DEFAULT_FOLLOW_POLL_MS}ms) and journals the same transitions an attached
-worker produces (needs_input, needs_permission, blocked, waiting, resuming,
-completed, failed), so the automatic retry policy applies to a followed task
-too. The follow window is the task's own --timeout, or --follow-deadline-ms
+\`sanad session show <id> --json\` with a one-shot timer that starts at
+--follow-poll-ms (default ${DEFAULT_FOLLOW_POLL_MS}ms) and doubles after each
+unchanged idle poll up to --follow-poll-max-ms (default
+${DEFAULT_FOLLOW_MAX_POLL_MS}ms), resetting to the base interval on activity,
+transition, retry, or an unreadable probe. Every readable poll journals the same
+transitions an attached worker produces (needs_input, needs_permission, blocked,
+waiting, resuming, completed, failed), so the automatic retry policy applies to
+a followed task too. The follow window is the task's own --timeout, or --follow-deadline-ms
 (default ${DEFAULT_FOLLOW_DEADLINE_MS}ms). After --follow-lost-polls (default
 ${DEFAULT_FOLLOW_LOST_POLLS}) consecutive unreadable session reads, and only once
 the restart window of --follow-unreadable-grace-ms (default
@@ -266,6 +270,7 @@ async function startCommand(options) {
   // and cadence are reported by the handshake instead of living in the worker.
   const follow = followPolicy({
     pollMs: integerOption(options, 'follow-poll-ms', DEFAULT_FOLLOW_POLL_MS, '--follow-poll-ms', 1),
+    maxPollMs: integerOption(options, 'follow-poll-max-ms', DEFAULT_FOLLOW_MAX_POLL_MS, '--follow-poll-max-ms', 1),
     deadlineMs: integerOption(options, 'follow-deadline-ms', DEFAULT_FOLLOW_DEADLINE_MS, '--follow-deadline-ms', 1),
     lostAfterPolls: integerOption(options, 'follow-lost-polls', DEFAULT_FOLLOW_LOST_POLLS, '--follow-lost-polls', 1),
     unreadableGraceMs: integerOption(options, 'follow-unreadable-grace-ms', DEFAULT_FOLLOW_UNREADABLE_GRACE_MS, '--follow-unreadable-grace-ms', 1),

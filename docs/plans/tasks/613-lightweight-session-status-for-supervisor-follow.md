@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
 status: in-progress
-current_gate: G3
-remaining: "G3 supervisor backoff; G4 quiet logs; G5 docs/verification/PR"
+current_gate: G4
+remaining: "G4 quiet logs; G5 docs/verification/PR"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -65,10 +65,10 @@ Out of scope:
 
 ### G3 — Supervisor follow backoff and policy handshake
 
-- [ ] Add `DEFAULT_FOLLOW_MAX_POLL_MS`, `maxPollMs` in `followPolicy`/handshake, `--follow-poll-max-ms` wiring (start and worker context/Windows args), pure `nextFollowPollMs` (30→60→120s cap, reset, base cadence while unreadable), and help/usage text.
-- [ ] Replace follower `setInterval` with a one-shot timer chain, persist `idlePolls`/`nextPollAt`/`nextPollMs`/`maxPollMs`, compute snapshot activity fingerprint to reset on change/transition/retry, keep base cadence while unreadable, and expose persisted state in views.
-- [ ] Add failing-first pure backoff/policy tests and compressed follow-boundary tests proving growing idle gaps/fewer polls per window, persisted next-poll state, and prompt pending-question/blocked/completion detection; capture red-before lines; update handshake assertions and compressed test args.
-- [ ] Update delegate relay and supervisor skill docs; run node tests and bounded verification.
+- [x] Add `DEFAULT_FOLLOW_MAX_POLL_MS`, `maxPollMs` in `followPolicy`/handshake, `--follow-poll-max-ms` wiring (start and worker context/Windows args), pure `nextFollowPollMs` (30→60→120s cap, reset, base cadence while unreadable), and help/usage text.
+- [x] Replace follower `setInterval` with a one-shot timer chain, persist `idlePolls`/`nextPollAt`/`nextPollMs`/`maxPollMs`, compute snapshot activity fingerprint to reset on change/transition/retry, keep base cadence while unreadable, and expose persisted state in views.
+- [x] Add failing-first pure backoff/policy tests and compressed follow-boundary tests proving growing idle gaps/fewer polls per window, persisted next-poll state, and prompt pending-question/blocked/completion detection; capture red-before lines; update handshake assertions and compressed test args.
+- [x] Update delegate relay and supervisor skill docs; run node tests and bounded verification.
 
 ### G4 — Quiet FINE logging for anonymous probe lifecycle and read-only commands
 
@@ -97,7 +97,7 @@ Out of scope:
 - [ ] `get_session_status` answers a bounded `session_status` payload with no `messages`, never calls `getPersistedMessagePage` or `SessionHistoryProjector`, preserves pending/notice/snapshot/route/timestamp fields, omits identity for unknown sessions, and returns whole-session `summary`/`message_count` plus latest compaction matching existing `session show` semantics.
 - [x] CLI default `session show` calls `getSessionStatus` with zero history calls; `--include-messages` uses history; `session retry` pre-check makes zero history calls on a current daemon; fallback to history occurs once per process on unknown/unsupported response or no-response timeout without masking transport failures.
 - [x] Session query extraction lowers `local_gateway_cli_client.dart`'s allowlist entry and ratchet guard stays green.
-- [ ] Follow policy exposes `maxPollMs`; pure `nextFollowPollMs` yields 30→60→120s cap, resets on activity/transition/retry, and uses base cadence while unreadable; follower uses one-shot timers and persists idle/next-poll state; compressed tests prove fewer polls than fixed 30s and prompt pending/blocked/completion detection.
+- [x] Follow policy exposes `maxPollMs`; pure `nextFollowPollMs` yields 30→60→120s cap, resets on activity/transition/retry, and uses base cadence while unreadable; follower uses one-shot timers and persists idle/next-poll state; compressed tests prove fewer polls than fixed 30s and prompt pending/blocked/completion detection.
 - [ ] Anonymous status probe produces zero INFO connect/register/command/response/disconnect logs; hello-identified client lifecycle keeps concise INFO connect/disconnect; mutating commands remain INFO (including `tool_permission_response`).
 - [ ] All gates have red-before/green-after evidence; analyzer, focused required suites, ratchet, and supervisor node tests pass; docs/contracts updated; commits pushed per gate; draft PR body uses `Closes #613`; follow-ups (`run --attach` re-attach and stop/steer pre-checks) remain listed.
 
@@ -111,4 +111,4 @@ Out of scope:
 
 ## Current status
 
-Current gate: **G3** — supervisor follow backoff and policy handshake. G0–G2 closed; G3–G5 in progress.
+Current gate: **G4** — quiet FINE logging for anonymous probe lifecycle and read-only commands. G0–G3 closed; G4–G5 in progress.
