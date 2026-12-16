@@ -60,6 +60,12 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - A terminal event seals its step's keys, so a late delta can never reopen a closed stream or append after the final answer. Session switch, reset, and disposal release every buffer, timer, and request entry.
 - A delta without an ordinal keeps plain arrival order for the whole life of that stream; ordering never assumes a version.
 
+## Streamed Text Accumulation
+
+- Running `thinking`, `reasoning`, and `finalAnswer` rows accumulate their visible text in a `StreamTextAccumulator` (`domain/models/stream_text_accumulator.dart`). Appending a delta adds one segment in O(delta) without rebuilding the accumulated string, and `CanonicalEvent.text` materializes the buffer lazily, caching the result for the current accumulated length until the next delta, snapshot, or finalize mutation.
+- `ConversationState` merges never read or materialize the accumulated text while appending: the `auto` equality and cumulative-prefix checks compare stored segments against the incoming delta directly, and plain string concatenation of running stream text is forbidden.
+- The `delta`, `snapshot`, and `auto` merge rules, explicit `isSnapshot` adoption (including an empty snapshot clearing the row), and terminal finalize replacement/retention stay byte-identical to the historical string behavior.
+
 ## Snapshot and Attention Safety
 - Apply execution, attention, suspension, route, queue, and runtime-notice updates only to their matching session.
 - Equal revisions are idempotent only when authoritative payloads agree; a newer elapsed-time observation may refresh the same execution revision without becoming competing execution state. Reject stale or otherwise conflicting snapshots.
