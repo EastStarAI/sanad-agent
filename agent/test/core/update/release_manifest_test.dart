@@ -817,6 +817,49 @@ void main() {
       },
     );
 
+    test(
+      'buildWindowsReplacementScript clears the runtime failure marker after commit',
+      () {
+        final script = AgentUpdateService.buildWindowsReplacementScript(
+          target: r"C:\path\sanad.exe",
+          staged: r"C:\path\sanad.1.1.0.staged",
+          runtimeStaged: r"C:\path\native\windows-x64.staged",
+          runtimeTarget: r"C:\path\native\windows-x64",
+        );
+        expect(
+          script,
+          contains(
+            r'Move-Item -LiteralPath $runtimeStaged -Destination $runtimeTarget -Force',
+          ),
+        );
+        expect(script, contains(r"$runtimeFailureMarker = ''"));
+        expect(
+          script,
+          contains(
+            r"Join-Path (Split-Path -Parent $runtimeTarget) '.runtime-install-failed'",
+          ),
+        );
+        expect(
+          script,
+          contains(r'$runtimeFailureDetail = "$runtimeFailureMarker.detail"'),
+        );
+        final markerCleanup = script.indexOf(
+          r'Remove-Item -LiteralPath $runtimeFailureMarker -Force',
+        );
+        final detailCleanup = script.indexOf(
+          r'Remove-Item -LiteralPath $runtimeFailureDetail -Force',
+        );
+        final serviceInstall = script.indexOf(r'& $target service install');
+        expect(markerCleanup, greaterThan(serviceInstall));
+        expect(detailCleanup, greaterThan(serviceInstall));
+        expect(
+          script,
+          contains(r'-ErrorAction SilentlyContinue'),
+          reason: 'cleanup must not turn a committed replacement into a rollback',
+        );
+      },
+    );
+
     test('check offers an update from a manifest with an unknown target', () async {
       final executable = File('${temporaryDirectory.path}/sanad')
         ..writeAsStringSync('old');

@@ -21,8 +21,16 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../mocks/mock_socket_service.dart';
+
+class _NoopConnectSocket extends FakeSanadSocketService {
+  _NoopConnectSocket({super.hardwareId});
+
+  @override
+  Future<void> connect() async {}
+}
 
 /// Reads the option ids of the built thinking menu without opening it, so route
 /// resolution can be asserted without tapping (and without mutating selection).
@@ -585,6 +593,159 @@ void main() {
     await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online.copyWith(name: 'A2')));
     await tester.pumpAndSettle();
     expect(fakeClient.callCount, callsAfterFailure + 1);
+  });
+
+  testWidgets('an alias flip for the same hardware device keeps the loaded snapshot', (tester) async {
+    final cloudRow = DeviceConfig(
+      id: 'cloud-agent-1',
+      name: 'Agent',
+      hardwareId: 'device-a',
+      isOnline: true,
+    );
+    final mergedRow = DeviceConfig(
+      id: 'device-a',
+      name: 'Agent',
+      hardwareId: 'device-a',
+      metadata: {'cloud_device_id': 'cloud-agent-1'},
+      isOnline: true,
+    );
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'P1',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [
+            ModelCacheModelDto(
+              id: 'model-a',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+              ),
+            ),
+          ],
+        ),
+      ],
+      recent: [],
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: cloudRow));
+    await tester.pumpAndSettle();
+    expect(fakeClient.callCount, 1);
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: mergedRow));
+    await tester.pumpAndSettle();
+
+    expect(fakeClient.callCount, 1, reason: 'an alias flip for the same hardware device keeps the snapshot');
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+  });
+
+  testWidgets('distinct account devices that report the same hardware id reload separately', (tester) async {
+    final accountA = DeviceConfig(
+      id: 'account-a',
+      name: 'Agent A',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    final accountB = DeviceConfig(
+      id: 'account-b',
+      name: 'Agent B',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'P1',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [
+            ModelCacheModelDto(
+              id: 'model-a',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+              ),
+            ),
+          ],
+        ),
+      ],
+      recent: [],
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountA));
+    await tester.pumpAndSettle();
+    expect(fakeClient.callCount, 1);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountB));
+    await tester.pumpAndSettle();
+
+    expect(
+      fakeClient.callCount,
+      2,
+      reason: 'an unproven hardware-id overlap must not retain another account device snapshot',
+    );
+  });
+
+  testWidgets('a publication keyed only by another device hardware id does not clear failure', (tester) async {
+    fakeClient.shouldThrow = true;
+    final accountB = DeviceConfig(
+      id: 'account-b',
+      name: 'Agent B',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountB));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+
+    fakeClient.modelSnapshotsController.add(
+      const ModelSnapshotPublication(
+        deviceId: 'shared-hardware',
+        snapshot: ModelCacheSnapshotDto(
+          instances: [
+            ModelCacheInstanceDto(
+              id: 'provider-1',
+              displayName: 'P1',
+              status: 'ready',
+              isDefault: true,
+              cacheStatus: 'fetched',
+              models: [
+                ModelCacheModelDto(
+                  id: 'model-a',
+                  thinkingControl: ThinkingControlDescriptorDto(
+                    status: ThinkingCapabilityStatus.supported,
+                    options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          recent: [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
   });
 
   testWidgets(
@@ -2343,6 +2504,117 @@ void main() {
 
       expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+    });
+
+    testWidgets('a delayed cloud completion after local takeover does not clear local Retry', (
+      tester,
+    ) async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final localDown = _NoopConnectSocket(hardwareId: 'this-hardware');
+      final cloudReady = FakeSanadSocketService(hardwareId: 'this-hardware')..setConnected(true);
+      final coord = DeviceConnectionCoordinator(
+        cloudSocketService: cloudReady,
+        localSocketService: localDown,
+        currentDeviceId: 'this-hardware',
+      );
+      addTearDown(() {
+        coord.dispose();
+        localDown.dispose();
+        cloudReady.dispose();
+      });
+      final impl = ProviderSetupClientImpl(connectionCoordinator: coord);
+      await getIt.unregister<ProviderSetupClient>();
+      getIt.registerSingleton<ProviderSetupClient>(impl);
+      final mergedLocal = DeviceConfig(
+        id: 'this-hardware',
+        name: 'Local',
+        hardwareId: 'this-hardware',
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
+        isOnline: true,
+      );
+      final inputSlice = createInputSlice(
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-a',
+      );
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      String requestIdOf(Map<String, dynamic> command) =>
+          (command['payload'] as Map)['request_id'] as String;
+
+      final oldCloud = impl.modelSnapshot(agent: mergedLocal);
+      await tester.pump();
+      await tester.pump();
+      expect(snapshotsOn(cloudReady), hasLength(1));
+      final cloudCommand = snapshotsOn(cloudReady).single;
+      expect(cloudCommand['device_id'], 'cloud-owner-1');
+
+      localDown.setConnected(true);
+      await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: mergedLocal));
+      await tester.pump();
+      expect(snapshotsOn(localDown), hasLength(1));
+      final localCommand = snapshotsOn(localDown).single;
+      expect(localCommand['device_id'], 'this-hardware');
+
+      localDown.debugEmitEvent({
+        'device_id': 'this-hardware',
+        'event': 'error',
+        'request_id': requestIdOf(localCommand),
+        'payload': {
+          'request_id': requestIdOf(localCommand),
+          'code': 'internal',
+          'message': 'local read failed',
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+
+      Object? retiredError;
+      final oldOutcome = oldCloud.then<String>(
+        (snapshot) => 'published',
+        onError: (Object error) {
+          retiredError = error;
+          return 'retired';
+        },
+      );
+      cloudReady.debugEmitEvent({
+        'device_id': 'cloud-owner-1',
+        'event': 'model.snapshot_result',
+        'request_id': requestIdOf(cloudCommand),
+        'payload': {
+          'request_id': requestIdOf(cloudCommand),
+          'instances': [
+            {
+              'id': 'provider-1',
+              'display_name': 'P1',
+              'status': 'ready',
+              'is_default': true,
+              'cache_status': 'fetched',
+              'models': [
+                {
+                  'id': 'model-a',
+                  'thinking_control': {
+                    'status': 'supported',
+                    'options': [
+                      {'id': 'high', 'label': 'High'},
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+          'recent': <Object>[],
+        },
+      });
+      expect(await oldOutcome, 'retired');
+      expect(retiredError, isA<StateError>());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('route_thinking_mode_fetch_failure')),
+        findsOneWidget,
+        reason: 'the retired cloud reply must not clear the local binding failure',
+      );
     });
 
     testWidgets(

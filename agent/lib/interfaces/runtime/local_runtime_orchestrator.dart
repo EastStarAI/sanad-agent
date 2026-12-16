@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
@@ -148,6 +149,7 @@ class LocalRuntimeOrchestrator {
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
   }) {
+    final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
     final receivedAt = _readReceivedAt(request);
     final rawAttachmentIds = request.metadata['attachment_ids'];
@@ -158,6 +160,7 @@ class LocalRuntimeOrchestrator {
         (request.requestId == null || request.requestId!.isEmpty)) {
       throw StateError('Attachment admission requires a request identity.');
     }
+    final admissionWatch = trace?.begin();
     final attachments = attachmentIds.isEmpty
         ? const <UserAttachment>[]
         : getIt<AttachmentStore>().loadAdmission(
@@ -166,6 +169,16 @@ class LocalRuntimeOrchestrator {
             attachmentIds: attachmentIds,
           );
     agentRunner.configureUserAttachments(attachments);
+    if (attachmentIds.isNotEmpty) {
+      trace?.stage(
+        'attachments_admission',
+        watch: admissionWatch,
+        fields: {
+          'requested': attachmentIds.length,
+          'loaded': attachments.length,
+        },
+      );
+    }
     return Stream.fromFuture(
       _runtimeCatalog.buildTools(
         registry: agentRunner.registry,
@@ -176,9 +189,15 @@ class LocalRuntimeOrchestrator {
       ),
     ).asyncExpand((tools) {
       agentRunner.registry.registerTools(tools);
+      final contextWatch = trace?.begin();
       return Stream.fromFuture(
         buildRuntimeContext(request, registry: agentRunner.registry),
       ).asyncExpand((runtimeContext) {
+        trace?.stage(
+          'build_runtime_context',
+          watch: contextWatch,
+          fields: {'has_context': runtimeContext != null},
+        );
         final effectiveProviderId = request.effectiveProviderInstanceId;
         if (runtimeContext == null &&
             effectiveProviderId == null &&

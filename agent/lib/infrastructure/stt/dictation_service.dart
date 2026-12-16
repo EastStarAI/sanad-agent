@@ -160,6 +160,12 @@ class DictationService implements DictationControlHost {
       files = null;
     }
     final engine = files?.engine ?? selectedEntry?.engine;
+    // A recorded packaged-runtime failure (or an in-flight retry) blocks a
+    // complete but stale runtime from reporting ready: the files a previous
+    // release installed still load beside the new executable.
+    if (_runtimeRetryInFlight || NativeRuntimeInstall.read(_nativeRoot) != null) {
+      return SttReadiness.unavailable(_nativeRuntimeReason(), isSupported: true);
+    }
     // The runtime comes before the model: a missing engine makes every model
     // useless, and it is the reason with a build/download action behind it.
     if (engine == SttEngineKind.sherpa && sherpaNativeDirectory == null) {
@@ -209,7 +215,7 @@ class DictationService implements DictationControlHost {
     }
     final cause = NativeRuntimeInstall.read(_nativeRoot);
     if (cause != null) {
-      _logger.warning('dictation runtime install failed: $cause');
+      _logRuntimeProblemOnce('dictation runtime install failed: $cause');
       return NativeRuntimeInstall.readinessReason;
     }
     // The durable log is the only surviving record of an attempt that ran in a
