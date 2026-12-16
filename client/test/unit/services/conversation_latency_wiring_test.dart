@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -391,6 +392,137 @@ void main() {
     expect(idles[1], contains('last_chunk_to_idle_ms=-1'));
   });
 
+  test('retained running reconciliation logs conflicting and newer idle dispositions with source', () async {
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 7,
+        requestId: 'req-reconcile',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final liveLine = marker('execution.apply').single;
+    expect(liveLine, contains('disposition=applied'));
+    expect(liveLine, contains('source=live'));
+    final requestToken = RegExp(r'request_id=([0-9a-f]{8})')
+        .firstMatch(liveLine)!
+        .group(1)!;
+    logs.messages.clear();
+
+    // Equal-revision conflicting idle from reconciliation is rejected and
+    // explained; the retained running state remains.
+    store.hydrateSessionState(
+      {
+        'execution_snapshot': _executionPayload(
+          sessionId,
+          state: 'idle',
+          revision: 7,
+        ),
+      },
+      sessionId: sessionId,
+      source: ExecutionApplySource.reconciliation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final conflict = marker('execution.apply').single;
+    expect(conflict, contains('state=idle'));
+    expect(conflict, contains('disposition=rejectedConflictingRevision'));
+    expect(conflict, contains('source=reconciliation'));
+    expect(conflict, contains('current_state=running'));
+    expect(marker('completion.idle'), isEmpty);
+    expect(
+      store.attentionStateFor(sessionId).executionSnapshot.state,
+      SessionExecutionState.running,
+    );
+
+    // Newer idle from reconciliation applies visibly; the completion is
+    // attributed to the prior accepted running execution and tagged with its
+    // reconciliation source.
+    logs.messages.clear();
+    store.hydrateSessionState(
+      {
+        'execution_snapshot': _executionPayload(
+          sessionId,
+          state: 'idle',
+          revision: 8,
+        ),
+      },
+      sessionId: sessionId,
+      source: ExecutionApplySource.reconciliation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final applied = marker('execution.apply').single;
+    expect(applied, contains('disposition=applied'));
+    expect(applied, contains('source=reconciliation'));
+    expect(applied, contains('state=idle'));
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('request_id=$requestToken'));
+    expect(idle, contains('revision=8'));
+    expect(idle, contains('source=reconciliation'));
+    clock.advanceMs(20);
+    trace.recordCompletionPaint(sessionId, revision: 8);
+    await Future<void>.delayed(Duration.zero);
+    final paint = marker('completion.paint').single;
+    expect(paint, contains('source=reconciliation'));
+    expect(paint, contains('request_id=$requestToken'));
+  });
+
+  test('hydrated running baseline is quiet and attributes the following live idle', () async {
+    store.hydrateSessionState(
+      {
+        'execution_snapshot': _executionPayload(
+          sessionId,
+          state: 'running',
+          revision: 4,
+          requestId: 'req-hydrated',
+        ),
+      },
+      sessionId: sessionId,
+      source: ExecutionApplySource.hydration,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(logs.messages, isEmpty);
+
+    clock.advanceMs(25);
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 5),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final idle = marker('completion.idle').single;
+    expect(idle, matches(RegExp(r'request_id=[0-9a-f]{8} ')));
+    expect(idle, isNot(contains('request_id=unattributed')));
+    expect(idle, matches(RegExp(r'turn_id=[0-9a-f]{8} ')));
+    expect(idle, contains('revision=5'));
+    expect(idle, contains('source=live'));
+    expect(idle, contains('chunks=0'));
+  });
+
+  test('reconciliation over virtual idle seeds quietly and stays unattributed only when unknown', () async {
+    store.hydrateSessionState(
+      {
+        'execution_snapshot': _executionPayload(
+          sessionId,
+          state: 'running',
+          revision: 2,
+          requestId: 'req-seeded',
+        ),
+      },
+      sessionId: sessionId,
+      source: ExecutionApplySource.reconciliation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(logs.messages, isEmpty);
+
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 3),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final idle = marker('completion.idle').single;
+    expect(idle, matches(RegExp(r'request_id=[0-9a-f]{8} ')));
+    expect(idle, isNot(contains('request_id=unattributed')));
+    expect(idle, contains('source=live'));
+  });
+
   test('live execution events log conflicting, stale, and refreshed dispositions once each', () async {
     handler.handleIncomingEvent(
       _executionEnvelope(sessionId, state: 'running', revision: 3),
@@ -466,7 +598,26 @@ Map<String, dynamic> _executionEnvelope(
   String? requestId,
   int? elapsedMs,
   String? turnStartedAt,
-}) => _envelope('session.execution_state_changed', {
+}) => _envelope(
+  'session.execution_state_changed',
+  _executionPayload(
+    sessionId,
+    state: state,
+    revision: revision,
+    requestId: requestId,
+    elapsedMs: elapsedMs,
+    turnStartedAt: turnStartedAt,
+  ),
+);
+
+Map<String, dynamic> _executionPayload(
+  String sessionId, {
+  required String state,
+  required int revision,
+  String? requestId,
+  int? elapsedMs,
+  String? turnStartedAt,
+}) => {
   'session_id': sessionId,
   'state': state,
   'work_item_id': state == 'idle' ? null : 'work-$sessionId',
@@ -475,4 +626,4 @@ Map<String, dynamic> _executionEnvelope(
   'updated_at': '2026-07-15T10:00:00Z',
   if (turnStartedAt != null) 'turn_started_at': turnStartedAt,
   if (elapsedMs != null) 'elapsed_ms': elapsedMs,
-});
+};

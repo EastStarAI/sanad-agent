@@ -823,7 +823,11 @@ class SocketConversationClient
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.hydrateSessionState(sessionPayload, sessionId: sessionId);
+          _store.hydrateSessionState(
+            sessionPayload,
+            sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
+          );
         }
         return Session.fromJson(sessionPayload);
       }).toList();

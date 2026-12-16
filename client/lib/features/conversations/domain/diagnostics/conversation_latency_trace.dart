@@ -16,6 +16,11 @@ class SendLatencyStamp {
   const SendLatencyStamp(this.atMicros);
 }
 
+/// Where an execution snapshot apply came from: a live wire event, an
+/// authoritative reconciliation (history tail or session refresh), or initial
+/// hydration/seed/restore.
+enum ExecutionApplySource { live, reconciliation, hydration }
+
 /// Bounded diagnostic trace for perceived send and completion latency.
 ///
 /// Emits at most one INFO line per send/completion stage:
@@ -193,18 +198,25 @@ class ConversationLatencyTrace {
   void recordExecutionApply(
     SessionExecutionApplyResult result, {
     int? arrivedAtMicros,
+    ExecutionApplySource source = ExecutionApplySource.live,
+    bool hadRetainedState = true,
   }) {
     if (!enabled) return;
     final incoming = result.incoming;
     final sessionKey = _idKey(incoming.sessionId);
     final sessionToken = _idToken(incoming.sessionId);
-    if (result.disposition != SessionExecutionApplyDisposition.idempotent) {
+    final isSeed = source == ExecutionApplySource.hydration ||
+        (source == ExecutionApplySource.reconciliation && !hadRetainedState);
+    final shouldLogDisposition =
+        result.disposition != SessionExecutionApplyDisposition.idempotent && !isSeed;
+    if (shouldLogDisposition) {
       _logger.info(
         _singleLine(
           'marker=execution.apply session_id=$sessionToken '
           'revision=${incoming.revision} '
           'state=${_safeField(incoming.state.name)} '
           'disposition=${_safeField(result.disposition.name)} '
+          'source=${source.name} '
           'current_revision=${result.current.revision} '
           'current_state=${_safeField(result.current.state.name)} '
           'request_id=${_idToken(incoming.requestId)}',
@@ -220,6 +232,9 @@ class ConversationLatencyTrace {
       _syncActiveTurn(sessionKey, incoming);
       return;
     }
+    // Initial seed/restore hydration and reconciliation over virtual idle stay
+    // quiet and never fabricate a completion.
+    if (isSeed) return;
     if (result.disposition != SessionExecutionApplyDisposition.applied) return;
 
     final active = _activeTurns.remove(sessionKey);
@@ -240,6 +255,7 @@ class ConversationLatencyTrace {
         sessionToken: sessionToken,
         turnToken: turnToken,
         requestToken: requestToken,
+        source: source,
         revision: incoming.revision,
         lastChunkAtMicros: chunk?.atMicros,
         chunkCount: chunkCount,
@@ -250,7 +266,7 @@ class ConversationLatencyTrace {
         'marker=completion.idle session_id=$sessionToken '
         'request_id=$requestToken turn_id=$turnToken '
         'revision=${incoming.revision} '
-        'state=idle disposition=applied '
+        'state=idle disposition=applied source=${source.name} '
         'last_chunk_to_idle_ms=$lastChunkToIdleMs chunks=$chunkCount',
       ),
     );
@@ -304,7 +320,8 @@ class ConversationLatencyTrace {
         'marker=completion.paint session_id=${pending.sessionToken} '
         'request_id=${pending.requestToken} turn_id=${pending.turnToken} '
         'revision=${pending.revision} '
-        'state=idle idle_to_paint_ms=$idleToPaintMs '
+        'state=idle source=${pending.source.name} '
+        'idle_to_paint_ms=$idleToPaintMs '
         'last_chunk_to_paint_ms=$lastChunkToPaintMs '
         'chunks=${pending.chunkCount}',
       ),
@@ -462,6 +479,7 @@ class _PendingCompletion {
   final String sessionToken;
   final String turnToken;
   final String requestToken;
+  final ExecutionApplySource source;
   final int revision;
   final int? lastChunkAtMicros;
   final int chunkCount;
@@ -471,6 +489,7 @@ class _PendingCompletion {
     required this.sessionToken,
     required this.turnToken,
     required this.requestToken,
+    required this.source,
     required this.revision,
     required this.lastChunkAtMicros,
     required this.chunkCount,

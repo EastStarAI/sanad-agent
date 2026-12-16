@@ -768,8 +768,12 @@ class DeviceConversationStore {
   }
 
   SessionExecutionApplyResult applyExecutionSnapshot(
-    SessionExecutionSnapshot snapshot,
-  ) {
+    SessionExecutionSnapshot snapshot, {
+    ExecutionApplySource source = ExecutionApplySource.live,
+    int? arrivedAtMicros,
+  }) {
+    final previous = _executionRegistry.snapshotFor(snapshot.sessionId);
+    final hadRetainedState = previous.revision > 0 || previous.updatedAt != null;
     final result = _executionRegistry.apply(snapshot);
     if (result.changed) {
       final notice = _runtimeNoticeBySessionId[snapshot.sessionId];
@@ -782,6 +786,12 @@ class DeviceConversationStore {
       _emitProcessingIfChanged(before);
       _emitAttention();
     }
+    _latencyTrace.recordExecutionApply(
+      result,
+      arrivedAtMicros: arrivedAtMicros,
+      source: source,
+      hadRetainedState: hadRetainedState,
+    );
     return result;
   }
 
@@ -790,34 +800,34 @@ class DeviceConversationStore {
     String? expectedSessionId,
   }) {
     final arrivalMicros = _latencyTrace.captureArrivalMicros();
-    final result = applyExecutionSnapshot(
+    return applyExecutionSnapshot(
       SessionExecutionSnapshot.fromJson(
         payload,
         expectedSessionId: expectedSessionId,
       ),
-    );
-    _latencyTrace.recordExecutionApply(
-      result,
       arrivedAtMicros: arrivalMicros,
     );
-    return result;
   }
 
   SessionExecutionApplyResult hydrateExecutionSnapshot(
     Map<String, dynamic>? payload, {
     required String sessionId,
+    ExecutionApplySource source = ExecutionApplySource.hydration,
   }) => applyExecutionSnapshot(
     SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId),
+    source: source,
   );
 
   void hydrateSessionState(
     Map<String, dynamic> payload, {
     required String sessionId,
+    ExecutionApplySource source = ExecutionApplySource.hydration,
   }) {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
       executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
       sessionId: sessionId,
+      source: source,
     );
 
     final rawRoute = payload['route_snapshot'];

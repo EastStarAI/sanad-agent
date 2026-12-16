@@ -589,6 +589,7 @@ class ConversationCommands {
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
           );
         }
         return Session.fromJson(sessionMap);
