@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -1075,7 +1076,11 @@ void main() {
               runtimeNotice: null,
               queuedMessages: [],
             ),
-            capabilities: const Capability(supportsModelChange: true, supportsThinkingModeChange: true),
+            capabilities: const Capability(
+              supportsModelChange: true,
+              supportsThinkingModeChange: true,
+              thinkingModeSource: ThinkingModeSource.model,
+            ),
             dimTextColor: Colors.black,
             chipBgColor: Colors.white,
             borderColor: Colors.black12,
@@ -1090,7 +1095,7 @@ void main() {
       final initialSnapshot = countingClient.modelSnapshotCalls;
       final initialSupport = countingClient.usageSupportCalls;
       final initialGets = countingClient.usageGetCalls;
-      expect(initialSnapshot, 1, reason: 'one catalog load for initial mount');
+      expect(initialSnapshot, 1, reason: 'one catalog/snapshot load shared with the model thinking control');
       expect(initialSupport, 1, reason: 'one usage.support for initial mount');
       expect(initialGets, 1, reason: 'one usage.get for initial mount');
 
@@ -1098,7 +1103,7 @@ void main() {
       // (ProviderUsageCubit) must keep it at zero extra Agent requests.
       for (var i = 0; i < 20; i++) {
         final narrow = i.isEven;
-        await tester.binding.setSurfaceSize(Size(narrow ? 900 : 1400, 860));
+        await tester.binding.setSurfaceSize(Size(narrow ? 560 : 900, 860));
         await pumpTestApp(
           tester,
           sessionCubit: sessionCubit,
@@ -1110,9 +1115,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(countingClient.modelSnapshotCalls, initialSnapshot, reason: 'no catalog re-fetch on rebuild/remount');
+      expect(countingClient.modelSnapshotCalls, initialSnapshot, reason: 'no catalog or thinking snapshot re-fetch on rebuild/remount');
       expect(countingClient.usageSupportCalls, initialSupport, reason: 'no support re-query on rebuild/remount');
       expect(countingClient.usageGetCalls, initialGets, reason: 'no usage re-fetch on rebuild/remount');
+      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
       await tester.binding.setSurfaceSize(null);
     },
   );
@@ -1402,7 +1408,21 @@ class _CountingProviderClient extends ProviderSetupClient {
           status: 'ready',
           isDefault: true,
           cacheStatus: 'fetched',
-          models: [ModelCacheModelDto(id: 'glm-5.2')],
+          models: [
+            ModelCacheModelDto(
+              id: 'glm-5.2',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                kind: ThinkingControlKind.effort,
+                defaultOptionId: 'medium',
+                options: [
+                  ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ThinkingControlOptionDto(id: 'medium', label: 'Medium'),
+                  ThinkingControlOptionDto(id: 'high', label: 'High'),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
       recent: [],

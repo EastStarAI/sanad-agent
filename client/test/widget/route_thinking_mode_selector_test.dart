@@ -19,6 +19,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -112,11 +113,24 @@ class _TestRealProviderSetupClient extends ProviderSetupClientImpl {
 
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
   int snapshotCallCount = 0;
+  int _snapshotSequence = 0;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _snapshotSequence;
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    return (await readModelSnapshot(agent: agent)).snapshot;
+  }
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
     snapshotCallCount++;
-    return snapshotResult;
+    _snapshotSequence += 1;
+    return ModelSnapshotReadResult(
+      snapshot: snapshotResult,
+      startSequence: _snapshotSequence,
+    );
   }
 }
 
@@ -129,6 +143,9 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
   bool shouldThrow = false;
 
   int callCount = 0;
+  int _snapshotStartSequence = 0;
+  @override
+  int get modelSnapshotStartSequence => _snapshotStartSequence;
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
 
   @override
@@ -142,6 +159,7 @@ class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     callCount++;
+    _snapshotStartSequence++;
     if (shouldThrow) {
       throw Exception('Network error');
     }
@@ -275,6 +293,19 @@ ConversationInputSlice createInputSlice({
 
 void main() {
   late _FakeProviderSetupClient fakeClient;
+  ProviderUsageCubit? usageCubit;
+
+  Future<void> installUsageCubit(ProviderSetupClient client) async {
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      await getIt.unregister<ProviderUsageCubit>();
+    }
+    final previous = usageCubit;
+    if (previous != null) {
+      await previous.close();
+    }
+    usageCubit = ProviderUsageCubit(client: client, localDeviceId: 'hardware-1');
+    getIt.registerSingleton<ProviderUsageCubit>(usageCubit!);
+  }
 
   setUp(() async {
     if (getIt.isRegistered<ProviderSetupClient>()) {
@@ -282,9 +313,15 @@ void main() {
     }
     fakeClient = _FakeProviderSetupClient();
     getIt.registerSingleton<ProviderSetupClient>(fakeClient);
+    await installUsageCubit(fakeClient);
   });
 
   tearDown(() async {
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      await getIt.unregister<ProviderUsageCubit>();
+    }
+    await usageCubit?.close();
+    usageCubit = null;
     await fakeClient.modelUpdatesController.close();
     await fakeClient.modelSnapshotsController.close();
     if (getIt.isRegistered<ProviderSetupClient>()) {
@@ -536,6 +573,10 @@ void main() {
         ),
       ),
     );
+    // The owner subscribes from setUp outside the test's fake-async zone;
+    // yield through runAsync so its publication callback and Bloc state
+    // emission complete before rebuilding the selector.
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
@@ -590,9 +631,76 @@ void main() {
     expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
 
     // Staying Online issues no further request.
-    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online.copyWith(name: 'A2')));
+    await tester.pumpWidget(
+      createWidget(
+        inputSlice: inputSlice,
+        activeAgent: online.copyWith(name: 'A2'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(fakeClient.callCount, callsAfterFailure + 1);
+  });
+
+  testWidgets('Online arriving before the pending refresh fails retries once', (tester) async {
+    final online = DeviceConfig(id: 'device-a', name: 'A', isOnline: true);
+    final offline = online.copyWith(isOnline: false);
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+    final first = Completer<ModelCacheSnapshotDto>();
+    fakeClient.pendingSnapshotCompleter = first;
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online));
+    await tester.pump();
+    expect(fakeClient.callCount, 1);
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: offline));
+    await tester.pump();
+    final retry = Completer<ModelCacheSnapshotDto>();
+    fakeClient.pendingSnapshotCompleter = retry;
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online));
+    await tester.pump();
+    expect(
+      fakeClient.callCount,
+      1,
+      reason: 'Online while the first refresh is still pending cannot issue a parallel read',
+    );
+
+    first.completeError(StateError('pre-online failure'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      fakeClient.callCount,
+      2,
+      reason: 'the pre-failure Online edge must recover the failed request once',
+    );
+    retry.complete(
+      const ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
   });
 
   testWidgets('an alias flip for the same hardware device keeps the loaded snapshot', (tester) async {
@@ -1635,6 +1743,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         // The previously admitted Medium is gone with rev-2, so the refresh
@@ -1749,6 +1858,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(inputCubit.admitCount, 1);
@@ -1771,7 +1881,8 @@ void main() {
         expect(
           find.byKey(const Key('chip_Provider default')),
           findsOneWidget,
-          reason: 'a removed choice with no known default shows the selected '
+          reason:
+              'a removed choice with no known default shows the selected '
               'Provider default state, never an empty selection',
         );
         expect(find.byKey(const Key('chip_Not selected')), findsNothing);
@@ -1871,6 +1982,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(inputCubit.selectCount, 0);
@@ -1938,6 +2050,7 @@ void main() {
             status: 'failed',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
@@ -2013,6 +2126,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(fakeClient.callCount, countAfterInit);
 
@@ -2024,6 +2138,7 @@ void main() {
             deviceId: 'other-agent',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(fakeClient.callCount, countAfterInit);
       },
@@ -2110,6 +2225,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('route_thinking_mode_unknown')), findsOneWidget);
@@ -2200,6 +2316,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('route_thinking_mode_no_control')), findsOneWidget);
@@ -2298,6 +2415,7 @@ void main() {
             status: 'updated',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
@@ -2387,6 +2505,7 @@ void main() {
             deviceId: 'device-1',
           ),
         );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
 
         // Preserves prior same-device options and selection
@@ -2436,6 +2555,7 @@ void main() {
         await getIt.unregister<ProviderSetupClient>();
       }
       getIt.registerSingleton<ProviderSetupClient>(realClient);
+      await installUsageCubit(realClient);
     });
 
     tearDown(() async {
@@ -2453,7 +2573,13 @@ void main() {
       final impl = ProviderSetupClientImpl(connectionCoordinator: coordinator);
       await getIt.unregister<ProviderSetupClient>();
       getIt.registerSingleton<ProviderSetupClient>(impl);
-      final currentDevice = DeviceConfig(id: 'this-hardware', name: 'This device', hardwareId: 'this-hardware', isOnline: true);
+      await installUsageCubit(impl);
+      final currentDevice = DeviceConfig(
+        id: 'this-hardware',
+        name: 'This device',
+        hardwareId: 'this-hardware',
+        isOnline: true,
+      );
 
       await tester.pumpWidget(
         createWidget(
@@ -2526,6 +2652,7 @@ void main() {
       final impl = ProviderSetupClientImpl(connectionCoordinator: coord);
       await getIt.unregister<ProviderSetupClient>();
       getIt.registerSingleton<ProviderSetupClient>(impl);
+      await installUsageCubit(impl);
       final mergedLocal = DeviceConfig(
         id: 'this-hardware',
         name: 'Local',
@@ -2539,8 +2666,7 @@ void main() {
       );
       List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
           socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
-      String requestIdOf(Map<String, dynamic> command) =>
-          (command['payload'] as Map)['request_id'] as String;
+      String requestIdOf(Map<String, dynamic> command) => (command['payload'] as Map)['request_id'] as String;
 
       final oldCloud = impl.modelSnapshot(agent: mergedLocal);
       await tester.pump();
@@ -2687,6 +2813,7 @@ void main() {
             'status': 'updated',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls);
 
@@ -2699,6 +2826,7 @@ void main() {
             'status': 'updated',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls);
 
@@ -2711,6 +2839,7 @@ void main() {
             'status': 'updated',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls);
 
@@ -2723,6 +2852,7 @@ void main() {
             'status': 'pending_approval',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls);
 
@@ -2735,6 +2865,7 @@ void main() {
             'status': 'updated',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls + 1);
 
@@ -2747,6 +2878,7 @@ void main() {
             'status': 'updated',
           },
         });
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pumpAndSettle();
         expect(realClient.snapshotCallCount, initialCalls + 2);
       },
@@ -4535,9 +4667,11 @@ void main() {
         Future<(_TestConversationInputCubit, _TestSessionCubit)> openStoredNull(
           ThinkingControlDescriptorDto descriptor,
         ) async {
-          fakeClient.snapshotResult = snapshotFor('glm-5.2', descriptor);
-          // A fresh mount per scenario: the previous control is disposed.
+          // A fresh mount per scenario: the previous control is disposed and
+          // the cached device snapshot is invalidated for the new model result.
           await tester.pumpWidget(const SizedBox());
+          usageCubit!.invalidateProviderDisplayNames();
+          fakeClient.snapshotResult = snapshotFor('glm-5.2', descriptor);
           final sessionCubit = _TestSessionCubit(
             Session(
               id: 'session-glm',
@@ -4715,7 +4849,8 @@ void main() {
       expect(
         find.text('Provider default'),
         findsOneWidget,
-        reason: 'only the closed chip names the Provider default state; an '
+        reason:
+            'only the closed chip names the Provider default state; an '
             'unknown default must never mark an arbitrary option',
       );
       for (final optionId in supportedOptions.map((option) => option.id)) {
@@ -4833,6 +4968,292 @@ void main() {
           <String>['deep', 'balanced', 'quick'],
           reason: 'the legacy device list reverses for display too',
         );
+      },
+    );
+  });
+
+  group('thinking selector owner snapshot reuse (#544)', () {
+    ModelCacheSnapshotDto snapshotWith({
+      String providerId = 'provider-1',
+      String modelId = 'model-a',
+      String optionLabel = 'High',
+    }) {
+      return ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: providerId,
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: modelId,
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'high', label: optionLabel),
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: const [],
+      );
+    }
+
+    testWidgets(
+      'unmounting and remounting the same fresh target sends one model.snapshot',
+      (tester) async {
+        fakeClient.snapshotResult = snapshotWith();
+        final slice = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+
+        await tester.pumpWidget(createWidget(inputSlice: slice));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsOneWidget,
+        );
+        expect(fakeClient.callCount, 1, reason: 'first mount loads one snapshot');
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(createWidget(inputSlice: slice));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsOneWidget,
+          reason: 'remount resolves from the fresh owner snapshot',
+        );
+        expect(
+          fakeClient.callCount,
+          1,
+          reason: 'a remount of the unchanged logical target is not a new fetch intent',
+        );
+      },
+    );
+
+    testWidgets(
+      'concurrent mounts for the same target share one in-flight model.snapshot',
+      (tester) async {
+        final pending = Completer<ModelCacheSnapshotDto>();
+        fakeClient.pendingSnapshotCompleter = pending;
+        fakeClient.snapshotResult = snapshotWith();
+        final slice = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+        const capabilities = Capability(
+          supportsThinkingModeChange: true,
+          thinkingModeSource: ThinkingModeSource.model,
+        );
+
+        Widget chip(context, label, {required enabled}) => Text(label, key: Key('chip_$label'));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  RouteThinkingModeSelector(
+                    capabilities: capabilities,
+                    inputSlice: slice,
+                    activeAgent: null,
+                    chipBuilder: chip,
+                  ),
+                  RouteThinkingModeSelector(
+                    capabilities: capabilities,
+                    inputSlice: slice,
+                    activeAgent: null,
+                    chipBuilder: chip,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(
+          fakeClient.callCount,
+          1,
+          reason: 'two concurrent mounts share the single in-flight owner request',
+        );
+
+        pending.complete(snapshotWith());
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsNWidgets(2),
+        );
+        expect(fakeClient.callCount, 1);
+      },
+    );
+
+    testWidgets(
+      'provider/model target changes and stale snapshots still issue a fresh request',
+      (tester) async {
+        var now = DateTime.utc(2026, 12, 16, 12);
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        final controlledOwner = ProviderUsageCubit(
+          client: fakeClient,
+          localDeviceId: 'hardware-1',
+          freshness: const Duration(minutes: 1),
+          now: () => now,
+        );
+        getIt.registerSingleton<ProviderUsageCubit>(controlledOwner);
+        addTearDown(() async {
+          if (getIt.isRegistered<ProviderUsageCubit>()) {
+            await getIt.unregister<ProviderUsageCubit>();
+          }
+          await controlledOwner.close();
+        });
+
+        fakeClient.snapshotResult = snapshotWith();
+        final sliceA = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+
+        await tester.pumpWidget(createWidget(inputSlice: sliceA));
+        await tester.pumpAndSettle();
+        expect(fakeClient.callCount, 1);
+
+        // Model identity change: exactly one fresh request.
+        fakeClient.snapshotResult = snapshotWith(modelId: 'model-b');
+        final sliceB = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-b',
+        );
+        await tester.pumpWidget(createWidget(inputSlice: sliceB));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          2,
+          reason: 'model identity change issues exactly one fresh snapshot',
+        );
+        expect(find.byKey(const Key('chip_High')), findsOneWidget);
+
+        // Provider identity change: exactly one fresh request.
+        fakeClient.snapshotResult = snapshotWith(
+          providerId: 'provider-2',
+          modelId: 'model-b',
+        );
+        final sliceProvider = createInputSlice(
+          nextMessageProviderId: 'provider-2',
+          nextMessageModel: 'model-b',
+        );
+        await tester.pumpWidget(createWidget(inputSlice: sliceProvider));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          3,
+          reason: 'provider identity change issues exactly one fresh snapshot',
+        );
+
+        // Elapsed freshness window: remounting the same target fetches once.
+        now = now.add(const Duration(minutes: 2));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(createWidget(inputSlice: sliceProvider));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          4,
+          reason: 'an expired owner snapshot is revalidated on the next mount',
+        );
+      },
+    );
+
+    testWidgets(
+      'owner observes model updates mounted once and unmounted before the next mount',
+      (tester) async {
+        fakeClient.snapshotResult = snapshotWith(optionLabel: 'Initial');
+        final slice = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+        final inputCubit = _TestConversationInputCubit();
+        addTearDown(inputCubit.close);
+
+        await tester.pumpWidget(
+          createWidget(inputSlice: slice, inputCubit: inputCubit),
+        );
+        await tester.pumpAndSettle();
+        expect(fakeClient.callCount, 1);
+        expect(find.byKey(const Key('chip_Initial')), findsOneWidget);
+        expect(inputCubit.selectCount, 0);
+
+        fakeClient.snapshotResult = snapshotWith(optionLabel: 'Mounted Update');
+        fakeClient.modelUpdatesController.add(
+          const ModelCacheUpdateEvent(
+            providerInstanceId: 'provider-1',
+            status: 'updated',
+          ),
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          2,
+          reason: 'mounted owner update issues one follow-up, not a duplicate selector subscription',
+        );
+        expect(find.byKey(const Key('chip_Mounted Update')), findsOneWidget);
+        expect(inputCubit.selectCount, 0);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        fakeClient.snapshotResult = snapshotWith(optionLabel: 'Unmounted Update');
+        fakeClient.modelUpdatesController.add(
+          const ModelCacheUpdateEvent(
+            providerInstanceId: 'provider-1',
+            status: 'updated',
+          ),
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          3,
+          reason: 'app-scoped owner observes capability updates with no selector mounted',
+        );
+
+        await tester.pumpWidget(
+          createWidget(inputSlice: slice, inputCubit: inputCubit),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          3,
+          reason: 'plain fresh remount reuses the owner-refreshed snapshot with zero commands',
+        );
+        expect(find.byKey(const Key('chip_Unmounted Update')), findsOneWidget);
+        expect(inputCubit.selectCount, 0);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          createWidget(inputSlice: slice, inputCubit: inputCubit),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          3,
+          reason: 'fresh plain remount issues no model.snapshot command',
+        );
+        expect(inputCubit.selectCount, 0);
       },
     );
   });
