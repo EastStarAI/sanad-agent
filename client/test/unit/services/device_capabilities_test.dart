@@ -102,6 +102,18 @@ void main() {
     localSocket.dispose();
   });
 
+  test('pending steer send-now capability parses strictly and participates in equality', () {
+    final supported = Capability.fromJson({'pending_steer_send_now_v1': true});
+    final absent = Capability.fromJson({'pending_steer_send_now_v1': false});
+    final legacy = Capability.fromJson(const {});
+
+    expect(supported.supportsPendingSteerSendNow, isTrue);
+    expect(absent.supportsPendingSteerSendNow, isFalse);
+    expect(legacy.supportsPendingSteerSendNow, isFalse);
+    expect(supported, isNot(absent));
+    expect(absent, legacy);
+  });
+
   test('capability equality includes list content', () {
     const first = Capability(
       supportsStop: true,

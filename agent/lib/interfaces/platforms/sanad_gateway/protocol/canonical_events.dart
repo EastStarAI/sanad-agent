@@ -379,6 +379,11 @@ class CanonicalEventTypes {
       'session.pending_steer_cancel';
   static const String sessionPendingSteerCancelResult =
       'session.pending_steer_cancel_result';
+  // Plan 566: atomic send-now promotion of pending steers.
+  static const String sessionPendingSteerSendNow =
+      'session.pending_steer_send_now';
+  static const String sessionPendingSteerSendNowResult =
+      'session.pending_steer_send_now_result';
   static const String sessionQueuedMessageDelete =
       'session.queued_message_delete';
   static const String sessionQueuedMessageDeleteResult =

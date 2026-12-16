@@ -13,6 +13,7 @@ class SessionMessagesState extends Equatable {
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
   final bool isProcessing;
   final String? error;
   final String? activeSessionId;
@@ -50,6 +51,7 @@ class SessionMessagesState extends Equatable {
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
     this.isProcessing = false,
     this.error,
     this.activeSessionId,
@@ -88,6 +90,7 @@ class SessionMessagesState extends Equatable {
     List<CanonicalEvent>? queuedMessages,
     Set<String>? queuedMutationRequestIds,
     Set<String>? pendingSteerCancellationRequestIds,
+    Set<String>? pendingSteerSendNowInFlightMessageIds,
     bool? isProcessing,
     String? error,
     String? activeSessionId,
@@ -142,6 +145,8 @@ class SessionMessagesState extends Equatable {
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
       pendingSteerCancellationRequestIds: pendingSteerCancellationRequestIds ?? this.pendingSteerCancellationRequestIds,
+      pendingSteerSendNowInFlightMessageIds:
+          pendingSteerSendNowInFlightMessageIds ?? this.pendingSteerSendNowInFlightMessageIds,
       isProcessing: isProcessing ?? this.isProcessing,
       error: error, // Can be nullified
       activeSessionId: clearActiveSessionId ? null : activeSessionId ?? this.activeSessionId,
@@ -204,6 +209,7 @@ class SessionMessagesState extends Equatable {
     queuedMessages,
     queuedMutationRequestIds,
     pendingSteerCancellationRequestIds,
+    pendingSteerSendNowInFlightMessageIds,
     isProcessing,
     error,
     activeSessionId,

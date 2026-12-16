@@ -9,8 +9,10 @@ description: "Regression coverage for daemon-owned delivery classification, pend
 
 This matrix verifies that the daemon, not the Flutter processing projection,
 classifies delivery; that queue and pending-steer mutations are durable and
-idempotent; and that Stop returns unexecuted input to the initiating client's
-draft without loss or duplication.
+idempotent; that explicit send-now executes one atomic promotion into
+first-class user rows of one batch turn; and that Stop and pending-row Delete
+return unexecuted input to the correct persisted target draft without loss or
+duplication.
 
 ## Delivery classification and identity
 
@@ -47,6 +49,32 @@ draft without loss or duplication.
 | Cancel with a stale run/generation | `stale_owner` does not remove or deliver a record owned by a newer run. |
 | Cancel an unknown request | `not_found` triggers authoritative hydration and does not mutate another steer. |
 
+## Atomic send-now and first-class steer rows (Plan 566)
+
+| Scenario | Expected result |
+|---|---|
+| Daemon capabilities include `pending_steer_send_now_v1` | The Client exposes the pressable localized `sendNow` action (`Send now`) on a pending row and keeps Delete pending available. |
+| Capability absent (old daemon) | The pending row renders the previous non-interactive `Pending` label; no send-now, stop, steer, draft-recovery, or send command is emitted. |
+| Press Send now on pending target M | Exactly one `session.pending_steer_send_now` command carries only `request_id`, `session_id`, and `message_id`; no text, attachments, flags, or resend fields. The button is disabled for that target while in flight. |
+| Active turn executes a slow tool when send-now arrives | Only the active turn is interrupted; executing tools terminalize as `cancelled` / `user_stop`, and ordinary FIFO queued messages remain intact. No stop-draft recovery outcome is created and the composer draft is untouched. |
+| Two pending steers A/B plus an older queued message exist | All pending rows promote in `received_at ASC, request_id ASC` order as separate `role: user`, `input_kind: root_turn`, `replay_eligible: true` rows reusing their admitted `message_id`s and own raw `request_id`s, sharing one fresh batch `turn_id`; the first receipt-order anchor owns the single promoted work item ahead of the older queued message, sibling rows never dispatch separately, and the batch produces one provider call and one assistant answer. |
+| Authoritative event order | Cancelled tool terminal(s) publish first, then `stopped` when an active turn existed (omitted when idle), then `session.pending_steer_changed` delivered updates, promoted canonical user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, and only then the single anchor-owned promoted batch turn dispatch. |
+| Exact retry with the same `(session_id, request_id)` | Returns the stored receipt outcome with no second interruption or promotion. |
+| Reuse a receipt `request_id` for another target | Returns `error` / `request_conflict` without mutating anything. |
+| Target is `delivering`/`delivered` or `cancelled`/`recovered` | Returns `already_delivered` or `already_cancelled` respectively with no mutation; unknown/other-session target returns `not_found`; no-op/error outcomes store no receipt. |
+| Promotion transaction fails mid-commit | Tool terminals, work cancellation, root rows, work items, snapshot, and receipt roll back together; the pending rows remain retryable and the result is `error` / `storage_unavailable` with the same command `request_id`. |
+| A second client or second concurrent intent targets the same pending row | Serialization produces one `promoted` outcome; the later intent returns `already_delivered` and every client reconciles to the same authoritative rows from events. |
+| New normal steer after a tool batch or at the final boundary | Non-interrupting append of a separate user row after the tool results; tool content is unchanged and contains no steer marker or steer text. |
+| Promoted/steered row edit or retry | The row is an ordinary replayable latest-root target; legacy embedded steer rows remain readable, `input_kind: steer`, and excluded from replay. Replaying one promoted row removes the superseded tail by exact row identity (`request_id`/`message_id`, null session allowed), never widens by the shared batch `turn_id`, keeps earlier same-turn siblings visible and exempt from turn/run tombstones, and adds only a message tombstone with authoritative hydration when the boundary is absent or ambiguous. |
+| Daemon restarts after promotion | Recovery never re-sends or re-promotes delivered rows; legacy embedded steer history remains readable. |
+| Stop after send-now promotion cancels queued promoted rows | The cancelled promoted roots stay visible as ordinary history with their batch `root_precommitted` markers cleared; Stop excludes them from draft-recovery items so they never return to the composer, while the next normal turn includes both roots in provider history and answers correctly. |
+| Delete a pending steer with a client `recovery_owner_token` | A winning `cancelled` outcome atomically stores a durable `pending_delete` outcome keyed by the cancel command request id with one `pending_steer` item and publishes `session.stop_draft_recovery` after the cancel result; queued messages stay intact. Non-cancelled outcomes and token-less legacy cancels store no outcome and publish no event. |
+| Delete pending outcome ownership and redelivery | The owning Client flushes its persisted owner marker before sending cancel, prepends the deleted text once to the target persisted draft, acknowledges once by matching owner token, and dedupes by request id across restart. An unacknowledged outcome is returned by history until ack; a wrong token or non-owning client is rejected/ignored, and rejection/disconnect clears the local marker. |
+| Delete pending while another conversation or no conversation is selected | Only the target session's persisted draft changes (`recovery_reason = pending_delete`); the currently selected composer/timeline stays untouched, and queued messages are not cleared. |
+| Delete a promoted queued message | Its queued work item and `root_precommitted` marker clear in the same transaction while the root row stays chronologically visible; the next normal turn includes the root. |
+| Restart/recovery cleanup drops queued promoted work | Cleanup clears each surviving promoted root's `root_precommitted` marker and bumps history revision; normal turns include the visible roots. |
+| Target becomes `already_delivered` while send-now is interrupting | Non-promoted finalization cancels active work, commits prepared tool terminals, publishes `stopped` and the `already_delivered` result, writes no receipt, and releases guards for the next turn. |
+
 ## Queue row actions
 
 | Scenario | Expected result |
@@ -78,6 +106,7 @@ draft without loss or duplication.
 | A losing restart claimant attempts to acknowledge the outcome | The daemon rejects the acknowledgement because `claimant_id` does not match durable `claimed_by`. |
 | The winning client restarts between claim and recovered payload | Its draft-persisted claim id still matches `claimed_by`, so it applies the outcome once and acknowledges it. |
 | A delivering steer is already present in durable history at daemon restart | Reconciliation marks it delivered instead of returning the same text to a draft. |
+| Stop after send-now promotion contains promoted batch roots | Stop excludes already-promoted batch roots from recovered draft items while still cancelling their non-terminal promoted work and clearing `root_precommitted`; roots remain visible ordinary history, and only genuinely pending steers and ordinary queued work return to the initiating composer. |
 | Recovery acknowledgement succeeds | The daemon timestamps the outcome and clears stored item text; repeating the acknowledgement is harmless. |
 
 ## Presentation and accessibility
@@ -86,7 +115,7 @@ draft without loss or duplication.
 |---|---|
 | Press Enter or click Send during running/resuming | Both send `auto`; the tooltip reads `Press Enter to steer`. After the matching pending-steer lifecycle accepts the request, the sent text is cleared from the composer while any newer edit remains intact. |
 | Press Control+Enter or Command+Enter | The composer sends `queue`; no newline is inserted. |
-| Render pending steer | `Pending` and `Delete pending message` are exposed in English semantics, and cancellation progress disables only that action. New tool activity stays above the unresolved projection. |
+| Render pending steer | `Delete pending message` remains available. With `pending_steer_send_now_v1` the waiting label is the pressable localized `sendNow` action (`Send now`), disabled only while that target is in flight; without the capability the non-interactive `Pending` label remains. Cancellation progress disables only the cancellation action, and new tool activity stays above the unresolved projection. |
 | Deliver a steer after later live activity | The delivered identity/revision replaces the temporary row once and moves it directly after its causal tool/message anchor; duplicate lifecycle and reconnect history preserve that order. |
 | A pending steer changes state after the user opens another session | Its session-scoped lifecycle is retained, but neither the lifecycle nor its cancellation outcome inserts a bubble into the currently visible session. |
 | Render a queued row | Steer and Delete are independently focusable and keep the row visible while awaiting daemon confirmation. |
@@ -97,24 +126,44 @@ draft without loss or duplication.
   unchanged: pending steer never becomes a second active work item.
 - Waiting/blocked recovery controls remain operable and an explicit queue intent
   does not accidentally inject text into an absent runner.
-- Tool-result steering markers remain model-only; neither logs nor visible tool
-  output reveal marker internals or pending user text.
+- New steers and promoted send-now rows never mutate tool results or inject
+  steer text into tool output. Legacy tool-result steering markers remain
+  readable/model-only; neither logs nor visible tool output reveal marker
+  internals or pending user text.
 - Live events, history hydration, navigation, reconnect, and restart converge on
   one queue/pending projection per raw request id.
 
 ## Automated coverage ownership
 
 - Agent persistence coverage owns lifecycle transitions, revision ordering,
-  stale owners, queue mutation transactions, Stop outcome retention, and
-  first-writer restart claims plus acknowledgement idempotency.
+  stale owners, queue mutation transactions, Stop outcome retention,
+  first-writer restart claims plus acknowledgement idempotency, pending-delete
+  atomic capture, and send-now receipt/idempotency/conflict/rollback
+  transactions (`pending_input_repository_test.dart`,
+  `pending_steer_send_now_coordinator_test.dart`).
+- Agent orchestration coverage owns send-now command routing and atomic runtime
+  behavior (`session_pending_steer_send_now_command_handler_test.dart`,
+  `pending_steer_send_now_test.dart`, `task36_protocol_test.dart`,
+  `agent_runner_test.dart`) including batch single-turn dispatch, Stop draft
+  exclusion, and pending-delete outcome rollback.
 - Agent orchestration and engine coverage owns active-run selection, safe tool
-  boundaries, history-save ordering, cancellation races, Stop barriers, and
-  restart recovery.
+  boundaries, history-save ordering, cancellation races, Stop barriers, atomic
+  send-now interruption/promotion ordering, separate steer user rows, batch
+  precommitted-root release, and restart recovery.
 - Protocol coverage owns typed intents, confirmations, lifecycle/mutation
-  outcomes, raw request-id parity, origin routing, and history hydration.
+  outcomes, raw request-id parity, additive cancel/recovery ownership,
+  origin routing, and history hydration.
 - Client store/model coverage owns revision reducers, per-session isolation,
-  history/live deduplication, and Stop draft correlation.
-- Client widget coverage owns keyboard intent, tooltips, queue actions, pending
-  presentation, progress, and English accessibility labels.
+  history/live deduplication, exact-row replay boundaries, and Stop/pending
+  delete draft correlation (`turn_replay_projection_test.dart`,
+  `device_conversation_event_handler_test.dart`,
+  `device_conversation_commands_test.dart`,
+  `socket_conversation_repository_test.dart`).
+- Client widget and cubit coverage owns keyboard intent, tooltips, queue
+  actions, pending presentation, the capability-gated `sendNow` action and
+  in-flight disablement, progress, composer draft preservation, localized
+  labels, and pending-delete target-draft restoration
+  (`pending_steer_event_tile_test.dart`, `pending_steer_send_now_cubit_test.dart`,
+  `session_messages_cubit_stop_recovery_test.dart`, `session_cubit_test.dart`).
 - Daemon-backed integration coverage owns long-tool cancel/delivery, restart,
   reconnect, and the complete A-through-E Stop recovery scenario.

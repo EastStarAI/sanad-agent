@@ -23,6 +23,7 @@ class ConversationState {
   final Set<String> _supersededTurnIds = <String>{};
   final Set<String> _supersededRunIds = <String>{};
   final Set<String> _supersededMessageIds = <String>{};
+  final Set<String> _retainedReplayRowKeys = <String>{};
   final Set<String> _legacyReplayBarrierSessionIds = <String>{};
 
   List<CanonicalEvent> get events => List.unmodifiable(_events);
@@ -34,6 +35,7 @@ class ConversationState {
     _supersededTurnIds.clear();
     _supersededRunIds.clear();
     _supersededMessageIds.clear();
+    _retainedReplayRowKeys.clear();
     _legacyReplayBarrierSessionIds.clear();
   }
 
@@ -138,6 +140,14 @@ class ConversationState {
     return _events.length != before;
   }
 
+  /// Hides the superseded replay tail at the exact target row and tombstones
+  /// its turn, run, and message identities against late events.
+  ///
+  /// The boundary matches only exact row identity (`request_id`/`message_id`),
+  /// never a shared turn id, and rows of the same turn that precede the
+  /// boundary stay visible live and across authoritative hydration. An absent
+  /// or ambiguous boundary mutates no visible row and leaves reconciliation to
+  /// authoritative history.
   bool hideSupersededTail({
     required String sessionId,
     required String targetRequestId,
@@ -145,30 +155,108 @@ class ConversationState {
     String? runId,
     String? messageId,
   }) {
-    if (turnId != null && turnId.isNotEmpty) {
-      _supersededTurnIds.add(turnId);
-    }
-    if (runId != null && runId.isNotEmpty) {
-      _supersededRunIds.add(runId);
-    }
-    if (messageId != null && messageId.isNotEmpty) {
-      _supersededMessageIds.add(messageId);
-    }
+    final normalizedTurnId = turnId != null && turnId.isNotEmpty ? turnId : null;
+    final normalizedRunId = runId != null && runId.isNotEmpty ? runId : null;
+    final normalizedMessageId =
+        messageId != null && messageId.isNotEmpty ? messageId : null;
     _legacyReplayBarrierSessionIds.add(sessionId);
-    final boundary = _events.indexWhere(
-      (event) =>
-          event.sessionId == sessionId &&
-          (event.requestId == targetRequestId ||
-              (turnId != null && event.turnId == turnId) ||
-              (messageId != null && event.messageId == messageId)),
-    );
-    final before = _events.length;
-    if (boundary >= 0) {
-      _events.removeRange(boundary, _events.length);
-    } else {
-      _events.removeWhere(_isSuperseded);
+    final rootIndices = <int>[
+      for (var index = 0; index < _events.length; index++)
+        if (_isExactReplayRoot(_events[index], sessionId)) index,
+    ];
+    var matches = <int>[];
+    if (normalizedMessageId != null) {
+      matches = <int>[
+        for (final index in rootIndices)
+          if (_events[index].messageId == normalizedMessageId) index,
+      ];
     }
+    if (matches.isEmpty && targetRequestId.isNotEmpty) {
+      matches = <int>[
+        for (final index in rootIndices)
+          if (_events[index].requestId == targetRequestId) index,
+      ];
+    }
+    if (matches.length != 1) {
+      if (normalizedMessageId != null) {
+        _supersededMessageIds.add(normalizedMessageId);
+      }
+      return false;
+    }
+    final boundary = matches.single;
+    final earlierRootTurnIds = <String>{
+      for (final event in _events.take(boundary))
+        if (event.kind == EventKind.userMessage &&
+            !event.isSteerInput &&
+            event.turnId != null)
+          event.turnId!,
+    };
+    final retained = _events.take(boundary).toList(growable: true);
+    final removedTail = <CanonicalEvent>[];
+    for (var index = boundary; index < _events.length; index++) {
+      final event = _events[index];
+      final eventTurnId = event.turnId;
+      final belongsToEarlierTurn =
+          eventTurnId != null &&
+          eventTurnId != normalizedTurnId &&
+          earlierRootTurnIds.contains(eventTurnId);
+      if (belongsToEarlierTurn) {
+        retained.add(event);
+      } else {
+        removedTail.add(event);
+      }
+    }
+    if (normalizedTurnId != null) {
+      _supersededTurnIds.add(normalizedTurnId);
+    }
+    if (normalizedRunId != null) {
+      _supersededRunIds.add(normalizedRunId);
+    }
+    if (normalizedMessageId != null) {
+      _supersededMessageIds.add(normalizedMessageId);
+    }
+    for (final event in removedTail) {
+      final removedMessageId = event.messageId;
+      if (removedMessageId != null) {
+        _supersededMessageIds.add(removedMessageId);
+      }
+      final removedRunId = event.runId;
+      if (removedRunId != null) {
+        _supersededRunIds.add(removedRunId);
+      }
+    }
+    for (final event in retained) {
+      _retainedReplayRowKeys.addAll(_replayRowKeys(event));
+    }
+    final before = _events.length;
+    _events
+      ..clear()
+      ..addAll(retained);
     return _events.length != before;
+  }
+
+  bool _isExactReplayRoot(CanonicalEvent event, String sessionId) {
+    if (event.kind != EventKind.userMessage || event.isSteerInput) return false;
+    return event.sessionId == null || event.sessionId == sessionId;
+  }
+
+  Iterable<String> _replayRowKeys(CanonicalEvent event) sync* {
+    final messageId = event.messageId;
+    if (messageId != null) yield 'message:$messageId';
+    final requestId = event.requestId;
+    if (requestId != null) yield 'request:$requestId';
+    if (event.id.isNotEmpty) yield 'event:${event.id}';
+    final toolCallId = event.toolCallId;
+    if (toolCallId != null && toolCallId.isNotEmpty) {
+      yield 'tool_call:$toolCallId';
+    }
+  }
+
+  bool _isRetainedReplayRow(CanonicalEvent event) {
+    for (final key in _replayRowKeys(event)) {
+      if (_retainedReplayRowKeys.contains(key)) return true;
+    }
+    return false;
   }
 
   void moveToEnd(String id) {
@@ -223,14 +311,15 @@ class ConversationState {
     if (event.metadata?['history_status']?.toString() == 'superseded') {
       return true;
     }
-    final turnId = event.turnId;
     final messageId = event.messageId;
-    final runId = event.runId;
-    if (turnId != null && _supersededTurnIds.contains(turnId)) return true;
-    if (runId != null && _supersededRunIds.contains(runId)) return true;
     if (messageId != null && _supersededMessageIds.contains(messageId)) {
       return true;
     }
+    if (_isRetainedReplayRow(event)) return false;
+    final turnId = event.turnId;
+    final runId = event.runId;
+    if (turnId != null && _supersededTurnIds.contains(turnId)) return true;
+    if (runId != null && _supersededRunIds.contains(runId)) return true;
     return false;
   }
 
@@ -284,7 +373,7 @@ class ConversationState {
         }
       }
 
-      _events.add(event);
+      _insertInTurnBlock(event);
       return;
     }
 
@@ -293,6 +382,38 @@ class ConversationState {
       return;
     }
     _events[index] = _merge(existing, event);
+  }
+
+  /// Places a new live row under the visible root row of its own `turn_id`,
+  /// ahead of any later root, so a pre-published promoted root never leaves an
+  /// earlier turn's rows after a later root. Rows without an identified visible
+  /// root keep arrival order.
+  void _insertInTurnBlock(CanonicalEvent event) {
+    final turnId = event.turnId;
+    if (turnId != null) {
+      final rootIndex = _events.indexWhere(
+        (existing) =>
+            existing.kind == EventKind.userMessage &&
+            !existing.isSteerInput &&
+            existing.turnId == turnId,
+      );
+      if (rootIndex >= 0) {
+        var insertAt = _events.length;
+        for (var index = rootIndex + 1; index < _events.length; index++) {
+          final candidate = _events[index];
+          if (candidate.kind == EventKind.userMessage &&
+              !candidate.isSteerInput &&
+              candidate.turnId != null &&
+              candidate.turnId != turnId) {
+            insertAt = index;
+            break;
+          }
+        }
+        _events.insert(insertAt, event);
+        return;
+      }
+    }
+    _events.add(event);
   }
 
   bool _isRunningAssistantStream(CanonicalEvent event) =>

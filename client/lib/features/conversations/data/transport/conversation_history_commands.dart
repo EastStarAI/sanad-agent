@@ -204,17 +204,30 @@ class ConversationHistoryCommands {
       );
       _conversationStore.setQueuedMessages(queuedEvents);
       final rawStopRecovery = payload['stop_draft_recovery'];
+      final hasRuntimeState =
+          payload.containsKey('execution_snapshot') ||
+          payload.containsKey('pending_steers') ||
+          payload.containsKey('queued_messages');
+      String? authoritativeStopRequestId;
+      var malformedStopRecovery = false;
       if (rawStopRecovery is Map) {
         try {
-          _conversationStore.applyStopRecovery(
-            StopDraftRecovery.fromJson({
-              ...Map<String, dynamic>.from(rawStopRecovery),
-              'session_id': sessionId,
-            }),
-          );
+          final recovery = StopDraftRecovery.fromJson({
+            ...Map<String, dynamic>.from(rawStopRecovery),
+            'session_id': sessionId,
+          });
+          _conversationStore.applyStopRecovery(recovery);
+          authoritativeStopRequestId = recovery.stopRequestId;
         } on FormatException {
           // The durable payload remains available for a later hydration retry.
+          malformedStopRecovery = true;
         }
+      }
+      if (hasRuntimeState && !malformedStopRecovery) {
+        _conversationStore.recordStopRecoveryHistory(
+          sessionId,
+          stopRequestId: authoritativeStopRequestId,
+        );
       }
       for (final event in transientEvents) {
         if (_isAlreadyRepresentedInHistory(event, resolved.events)) {

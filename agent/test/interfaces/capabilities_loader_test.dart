@@ -35,6 +35,15 @@ void main() {
     );
   });
 
+  test('AgentCapabilities advertises pending_steer_send_now_v1', () {
+    final capabilities = AgentCapabilities(displayName: 'Sanad Agent');
+
+    expect(
+      capabilities.toJson()['capabilities']['pending_steer_send_now_v1'],
+      isTrue,
+    );
+  });
+
   test('AgentCapabilities serializes agent_version inside nested capabilities', () {
     final capabilities = AgentCapabilities(
       displayName: 'Sanad Agent',

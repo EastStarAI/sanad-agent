@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -815,39 +815,187 @@ pending -> cancelled
 pending -> recovered
 ```
 
-- `pending` appears as one user bubble in the timeline with the English label
-  `Pending` and a `Delete pending message` action. It is not yet model history.
+- `pending` appears as one user bubble in the timeline with a
+  `Delete pending message` action. It is not yet model history. When the
+  daemon advertises `pending_steer_send_now_v1`, the waiting label is the
+  pressable localized `sendNow` action (English `Send now`, disabled while that
+  target is in flight); without the capability the non-interactive `Pending`
+  label remains and no command is sent.
 - Delivery first reserves `pending -> delivering` against the owning run and
   generation. History persistence, durable steer identity and anchor capture,
   history-revision bump, and `delivering -> delivered` commit in one database
-  transaction before publication.
+  transaction before publication. The committed root row's metadata persists
+  the transaction `history_revision`.
+- After commit, a normal `delivery_mode: user_row` delivery publishes the
+  canonical user-row event in addition to the delivered
+  `session.pending_steer_changed` update. The row carries the durable
+  `request_id`, `message_id`, `turn_id`, `input_kind: root_turn`,
+  `replay_eligible: true`, and `history_revision` (top-level and metadata),
+  with `isComplete: true`; the next model boundary does not echo a duplicate
+  user row.
 - While pending or delivering, the temporary bubble follows the latest live
   activity. `delivered` removes the badge and delete action, deduplicates by raw
   request id, and repositions the same bubble immediately after its causal
-  anchor. A legacy delivered event without an anchor preserves existing order
-  until authoritative history hydration.
+  anchor; a `user_row` delivery removes the transient projection once the
+  canonical user row arrives as its own event, never synthesizing over the
+  durable row. A legacy delivered event without an anchor preserves existing
+  order until authoritative history hydration.
 - `session.pending_steer_cancel` carries the session and steer request ids plus
-  its own command request id. The bubble remains visible with disabled progress
+  its own command request id and, from current Clients, an additive optional
+  `recovery_owner_token`. The bubble remains visible with disabled progress
   until one authoritative result arrives: `cancelled`,
   `delivery_in_progress`, `already_delivered`, `already_cancelled`,
   `stale_owner`, or `not_found`.
 - Cancellation and delivery reservation are one race with one winner. A
   cancelled steer never enters model context; a delivering or delivered steer
-  never reports false deletion success.
+  never reports false deletion success. Only a winning `cancelled` outcome with
+  a non-empty `recovery_owner_token` persists, in the same transaction, a
+  durable Stop draft-recovery outcome with `recovery_reason = pending_delete`,
+  `stop_request_id` equal to the cancel command request id, and one
+  `pending_steer` item carrying the deleted text; after commit the daemon
+  publishes `session.pending_steer_changed`, `session.pending_steer_cancel_result`,
+  and `session.stop_draft_recovery`. Non-cancelled outcomes and token-less legacy
+  cancels persist no outcome and publish no recovery event. `pending_delete`
+  never clears queued messages.
+- Before sending a pending-steer cancel, the initiating Client persists a random
+  recovery owner marker and flushes it, sends the token, and clears the marker
+  only when the command is rejected or disconnected. The owning Client treats
+  `pending_delete` like `user_stop`: only its persisted or matching
+  `recovery_owner_token` may apply or acknowledge the outcome, acknowledgement
+  is token-based, and an unacknowledged outcome is redelivered on the next
+  history load until acknowledged. Draft application uses the device-scoped
+  recovery subscription: it prepends the deleted text once to the target
+  session's persisted draft (deduping by request id across restart), works while
+  another conversation or no conversation is selected, updates only the target
+  persisted draft, and never mutates the currently selected composer.
 
-### 4.4. Safe delivery and history reconstruction
+#### Atomic send-now promotion (Plan 566)
 
-If tools are running, delivery waits for the complete tool batch and appends
-the established out-of-band steering marker to the last tool result before the
-next model request. A late steer after the final tool boundary becomes a user
-continuation and supersedes the pre-steer terminal assistant projection without
-releasing the session owner. Persisted `steer_messages` metadata reconstructs
-the chronology `tool_use/tool_result -> steer user_message -> post-steer
-final_answer`; internal marker text is never exposed in visible tool output.
+`session.pending_steer_send_now` is a session-scoped, intent-only command with
+the closed payload `{request_id, session_id, message_id}`. It carries no text,
+attachments, stop/steer flags, draft recovery, or resend fields. The daemon
+advertises `pending_steer_send_now_v1` in its capabilities; a Client without
+that capability renders the non-interactive pending label and never emulates
+the action with stop/steer/send commands.
+
+The command targets one pending steer and promotes **all** currently pending
+steers of that session in `received_at ASC, request_id ASC` order. It is
+serialized per session on the same operation chain as pending-steer cancel and
+full `requestStop`, so neither can interleave while send-now is interrupting,
+promoting, or finalizing, and performs one atomic transition:
+
+1. Reject receipt/idempotency/no-op cases before mutating anything: an exact
+   retry of a stored `(session_id, request_id)` receipt returns the stored
+   outcome; reusing the receipt's `request_id` for another target returns
+   `error` / `request_conflict`; `delivering`/`delivered` returns
+   `already_delivered`; `cancelled`/`recovered` returns `already_cancelled`;
+   unknown or other-session targets return `not_found` / error code
+   `pending_steer_not_found`; unknown sessions return `session_not_found`;
+   blank or missing identities return `invalid_request`; a runtime without
+   persistence support returns `pending_steer_unsupported`; commit failures
+   roll back and return `storage_unavailable` with the same `request_id`
+   retryable. No-op and error outcomes mutate nothing and store no receipt.
+2. Interrupt only the active turn when one exists. When a recovered
+   waiting/blocked session has no live `ActiveRun`, clear its suspended
+   recovery state (`_suspendedEvents`, `RuntimeRecoveryService` notice, persisted
+   runtime notice, and suspended checkpoints) so durable waiting/blocked work is
+   cancelled by promotion and the promoted turns can drain. Ordinary FIFO
+   queued work is left intact, the composer draft is untouched, and no
+   stop-draft recovery outcome is produced.
+3. Terminalize every executing tool call as `cancelled` with reason
+   `user_stop` and commit its paired tool result.
+4. In one SQLite transaction, commit those tool terminals, cancel active work
+   items, promote every pending steer to its own `role: user`,
+   `input_kind: root_turn`, `replay_eligible: true` root message (reusing its
+   admitted `message_id`, or allocating one, and its own raw `request_id`) with
+   one shared fresh batch `turn_id`; the first receipt-order row is the anchor
+   that owns the single matching queued work item, placed ahead of older queued
+   work using the current session route snapshot text-only. Sibling rows remain
+   durable history in the shared batch turn and never dispatch separately.
+   Recompute the execution snapshot and store the `(session_id, request_id)`
+   receipt.
+5. After commit, publish authoritative events in order: cancelled tool
+   terminal(s), the reused `stopped` acknowledgement when an active turn or
+   durable suspended recovery work was interrupted, `session.pending_steer_changed`
+   delivered updates (carrying `delivery_mode: user_row` and
+   `send_now_request_id`), the promoted canonical user rows in receipt order,
+   `session.pending_steer_send_now_result`, the execution snapshot, then one
+   anchor-owned promoted batch turn dispatch through normal queue drain.
+
+Promotion persists every root atomically in receipt order as one batch turn
+sharing the anchor's `turn_id`. Batch roots are marked `root_precommitted`;
+future roots are excluded from model-facing history until their batch
+dispatches, when the runner partitions the current batch roots behind the
+already-dispatched history in receipt order, clears the current batch's
+markers, and saves that chronological history. The single provider prompt for
+the batch therefore ends with every batch root in receipt order, producing one
+model call and one assistant answer. The marker is owned by the batch's single
+promoted queue item: Stop, queued-message delete, rollback/recovery cleanup, or
+any cancellation of that non-terminal work item cancels it and clears the
+batch's `root_precommitted` markers in place on the visible root rows once no
+member request id retains non-terminal work (preserving row order and bumping
+history revision), and later normal turns also reconcile orphaned markers
+against durable non-terminal work, so promoted roots remain visible ordinary
+history and enter future provider requests. Legacy promoted roots without a
+batch turn id keep singleton dispatch behavior. When the promotion
+transaction does not commit after an interruption (including the
+`storage_unavailable` rollback and an `already_delivered` race), a separate
+finalization transaction commits the prepared cancelled tool terminals, cancels
+the captured active work items, and recomputes the execution snapshot, retrying
+the minimal cancellation and snapshot in a fresh transaction after an
+unexpected cleanup failure so guards cannot stick; the daemon publishes
+committed cancelled terminals, the reused `stopped` acknowledgement when work
+was interrupted, the finalization snapshot, and the result, then releases
+busy/send-now/active-run guards and drains queued work so normal sends and
+same-`request_id` retries proceed.
+
+Pre-existing pending rows with null `message_id` are not backfilled: Clients
+cannot render `Send now` for them and a direct blank/unknown target returns
+`not_found` with no mutation. When another pending target promotes, each such
+sibling row receives a fresh UUID inside the promotion transaction and is
+delivered as an ordinary root row in the shared batch turn, with the delivered
+lifecycle event carrying the allocated `message_id`.
+
+`session.pending_steer_send_now_result` carries `request_id`, `session_id`,
+`target_message_id`, `outcome`
+(`promoted | already_delivered | already_cancelled | not_found | error`),
+optional `interrupted_turn_id`, `stopped_tool_call_ids`, `promoted[]` entries
+(`message_id`, `turn_id`, `request_id`, `role`, `input_kind`,
+`replay_eligible`; all entries of one batch share its fresh `turn_id`), and an
+`error` object with `code` and message. Error
+messages and logs never include pending steer text or secrets. Receipts are
+written only for `promoted` outcomes and are retained with the session until
+the session is deleted. A second concurrent intent for the same target
+serializes after the first and returns `already_delivered`.
+
+### 4.4. Separate steer rows and legacy reconstruction
+
+New normal steers are non-interrupting and, at a valid post-tool boundary,
+append each drained steer as its own `role: user`, `input_kind: root_turn`,
+`replay_eligible: true` message after the complete tool batch and before the
+next model request. Tool results are never mutated and contain only genuine
+tool output. A late steer after the final tool boundary appends its own user
+row and supersedes the pre-steer terminal assistant projection without
+releasing the session owner. Promoted send-now rows follow the same
+first-class root-row shape, so both are editable/retryable through latest-root
+`session.turn_replay`. A send-now batch gives all promoted rows one shared
+`turn_id`: removing a replayed root after acceptance matches the exact root row
+identity (`request_id`/`message_id`; a null session id is still eligible) and
+never widens the superseded tail by that shared `turn_id`; earlier retained
+rows sharing the turn stay visible and exempt from turn/run tombstones. An
+absent or ambiguous boundary adds only a message tombstone and requests
+authoritative tail hydration.
+
+Legacy embedded steer markers in tool results and `steer_messages` metadata
+remain read-only compatible for old history. Their `input_kind: steer`
+classification is legacy-only and those rows remain non-replayable; no history
+rewrite or backfill occurs.
 
 Reconnect/history hydration returns durable pending steers with their latest
 revision alongside delivered history. A stale run or generation cannot deliver,
-cancel, or resurrect a steer owned by a newer run.
+cancel, or resurrect a steer owned by a newer run. An older Client safely
+ignores the additive result event; every Client reconciles promoted rows from
+the authoritative pending lifecycle and canonical user-row events.
 
 ### 4.5. Stop draft recovery
 
@@ -856,6 +1004,10 @@ pending steers and queued work that existed before that barrier, orders pending
 steers by receipt time followed by queued work in FIFO order, cancels those
 inputs, and publishes a durable recovery outcome correlated to the Stop request
 id. Inputs admitted after the barrier are outside that outcome.
+Already-promoted batch roots are durable history, not draft items: Stop still
+cancels their non-terminal promoted work item and releases the batch's
+`root_precommitted` markers, but excludes those roots from recovered items so
+they stay visible history rather than returning to the composer.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and
@@ -877,7 +1029,28 @@ Before sending Stop, the initiating client persists a random
 payload. The daemon stores it as the private owner but omits it—and omits
 `claimed_by`—from every `user_stop` recovery payload. After the draft flush,
 `session.stop_recovery_ack` must carry the same `recovery_owner_token`; the
-public `stop_request_id` alone cannot acknowledge or clear the outcome.
+public `stop_request_id` alone cannot acknowledge or clear the outcome. Local
+dispatch is not daemon acknowledgement: the owner token stays persisted until a
+fresh authoritative history snapshot reports no outstanding outcome (proving the
+daemon committed every ack). Because history exposes only the newest
+unacknowledged outcome, any non-empty snapshot is inconclusive for other
+retained tokens and never clears them; applied tokens are cleared only when a
+fresh authoritative snapshot reports no outstanding outcome. Every redelivery
+while the token is retained re-sends the idempotent acknowledgement after
+flushing the draft; an already-applied outcome never prepends again, a failed
+draft flush never acknowledges, and an unsuccessful acknowledgement keeps the
+token for later redelivery retries.
+
+Stop-recovery outcomes also carry `recovery_reason = pending_delete` for a
+successful pending-steer Delete with a client-supplied `recovery_owner_token`.
+The outcome is keyed by the cancel command request id, contains exactly the
+deleted pending-steer item, and follows the same owner-token, acknowledgement,
+and history-redelivery rules as `user_stop` except that it never clears queued
+messages. The owning Client's persisted marker matches the token, so applying
+it updates only the target session's persisted draft once (including across
+restart and request-id dedupe), even while another conversation or no
+conversation is selected, without touching the current composer; non-owning
+Clients ignore it.
 
 A daemon restart has no surviving initiating socket, so recovered pending input
 uses an explicit first-writer claim instead of exposing text to every client:
@@ -903,7 +1076,10 @@ uses an explicit first-writer claim instead of exposing text to every client:
 `get_session_history` hydrates the latest unacknowledged outcome. Before a
 restart claim succeeds it therefore exposes only the claim-required marker;
 even after a claim, history never returns the protected text or claimant id.
-Only the direct response to the winning connection contains them.
+Only the direct response to the winning connection contains them. An
+unacknowledged `pending_delete` or `user_stop` outcome returned by history
+carries its item text and never the owner token; only the Client whose
+persisted marker matches the request id and token applies and acknowledges it.
 
 ### 4.6. Refused and blocked sends
 

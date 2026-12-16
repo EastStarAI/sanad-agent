@@ -28,6 +28,8 @@ class PendingSteerRecord extends Equatable {
   final String? anchorMessageId;
   final String? anchorToolCallId;
   final int? historyRevision;
+  final String? deliveryMode;
+  final String? sendNowRequestId;
 
   const PendingSteerRecord({
     required this.sessionId,
@@ -44,6 +46,8 @@ class PendingSteerRecord extends Equatable {
     this.anchorMessageId,
     this.anchorToolCallId,
     this.historyRevision,
+    this.deliveryMode,
+    this.sendNowRequestId,
   });
 
   factory PendingSteerRecord.fromJson(Map<String, dynamic> json) {
@@ -73,6 +77,36 @@ class PendingSteerRecord extends Equatable {
       anchorMessageId: _optionalId(json['anchor_message_id']),
       anchorToolCallId: _optionalId(json['anchor_tool_call_id']),
       historyRevision: json['history_revision'] == null ? null : _integer(json['history_revision'], 'history_revision'),
+      deliveryMode: _optionalId(json['delivery_mode']),
+      sendNowRequestId: _optionalId(json['send_now_request_id']),
+    );
+  }
+
+  PendingSteerRecord copyWith({
+    PendingSteerState? state,
+    int? revision,
+    String? messageId,
+    String? turnId,
+    String? deliveryMode,
+    String? sendNowRequestId,
+  }) {
+    return PendingSteerRecord(
+      sessionId: sessionId,
+      requestId: requestId,
+      runId: runId,
+      generation: generation,
+      text: text,
+      receivedAt: receivedAt,
+      state: state ?? this.state,
+      revision: revision ?? this.revision,
+      updatedAt: updatedAt,
+      messageId: messageId ?? this.messageId,
+      turnId: turnId ?? this.turnId,
+      anchorMessageId: anchorMessageId,
+      anchorToolCallId: anchorToolCallId,
+      historyRevision: historyRevision,
+      deliveryMode: deliveryMode ?? this.deliveryMode,
+      sendNowRequestId: sendNowRequestId ?? this.sendNowRequestId,
     );
   }
 
@@ -102,5 +136,7 @@ class PendingSteerRecord extends Equatable {
     anchorMessageId,
     anchorToolCallId,
     historyRevision,
+    deliveryMode,
+    sendNowRequestId,
   ];
 }

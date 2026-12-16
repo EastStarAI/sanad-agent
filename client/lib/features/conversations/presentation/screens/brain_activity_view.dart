@@ -33,6 +33,7 @@ import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/turn_replay_error_message.dart';
 import '../widgets/sidebar/sidebar_composition.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
@@ -66,6 +67,8 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   @override
   final SessionExecutionSnapshot? executionSnapshot;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
+  final bool supportsPendingSteerSendNow;
   final bool hasOlderHistory;
   final bool isOlderHistoryLoading;
   final String? olderHistoryError;
@@ -99,6 +102,8 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.activityEligible = false,
     this.executionSnapshot,
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
+    this.supportsPendingSteerSendNow = false,
     this.hasOlderHistory = false,
     this.isOlderHistoryLoading = false,
     this.olderHistoryError,
@@ -1035,7 +1040,8 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         final needsSteerDropConfirmation =
             (result.requiresSteerDropConfirmation || result.containsSteers) && !confirmedDropSteers;
         if (needsUnsafeConfirmation || needsSteerDropConfirmation) {
-          final confirmed = await _confirmReplay(
+          final confirmed = await showTurnReplayConfirmation(
+            context: context,
             action: action,
             safety: result.safety,
             confirmsUnsafe: needsUnsafeConfirmation,
@@ -1054,7 +1060,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       if (result.isAccepted) {
         _inlineEditor.cancel(notify: false);
       } else {
-        final error = _turnReplayError(result.outcome);
+        final error = turnReplayErrorMessage(result.outcome);
         BrainActivityView.debugOnReplayError?.call(error);
         ToastUtils.showError(context, error);
       }
@@ -1098,44 +1104,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       ToastUtils.showError(context, 'Could not fork this conversation.');
     }
   }
-
-  Future<bool> _confirmReplay({
-    required TurnReplayAction action,
-    required TurnReplaySafety safety,
-    required bool confirmsUnsafe,
-    required bool confirmsSteerDrop,
-  }) async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (_) => TurnReplayConfirmationDialog(
-            action: action,
-            safety: safety,
-            confirmsUnsafe: confirmsUnsafe,
-            confirmsSteerDrop: confirmsSteerDrop,
-          ),
-        ) ??
-        false;
-  }
-
-  String _turnReplayError(String outcome) => switch (outcome) {
-    'not_latest_turn' => 'Only the latest user turn can be edited or retried.',
-    'turn_boundary_not_found' => 'This message does not have a reliable turn boundary.',
-    'session_not_idle' => 'Sanad could not finish stopping the active turn.',
-    'already_in_progress' => 'A message edit or retry is already in progress.',
-    'target_not_replayable_input' => 'Steering messages cannot be edited or retried.',
-    'history_revision_mismatch' => 'This conversation changed before the edit could start.',
-    'target_precedes_compaction' => 'Messages before context compaction cannot be edited or retried.',
-    'identity_incomplete' => 'This message does not have a reliable turn boundary.',
-    'steer_reinjection_confirmation_required' => 'Retrying this turn will not send its steering messages again.',
-    'ownership_mismatch' => 'Attachment ownership could not be verified for replay.',
-    'attachments_unsupported' => 'Attachment replay is not supported on this connection.',
-    'missing_session' => 'No active conversation found for replay.',
-    'disconnected' => 'Disconnected from agent. Reconnect and check conversation history before retrying.',
-    'invalid_response' => 'Replay outcome could not be confirmed. Check conversation history before retrying.',
-    'timeout' => 'Replay request timed out. Check conversation history before retrying.',
-    'unconfirmed' => 'Replay outcome could not be confirmed. Check conversation history before retrying.',
-    _ => 'Sanad could not edit or retry this message.',
-  };
 
   void _handleSendMessage(String message,
       {MessageDeliveryIntent intent = MessageDeliveryIntent.auto, SendLatencyStamp? sendStamp}) {
@@ -1417,6 +1385,12 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
             context.read<ConversationInputCubit>().cancelPendingSteer(requestId: requestId),
         isCancellingPendingSteer:
             event.requestId != null && widget.pendingSteerCancellationRequestIds.contains(event.requestId),
+        onSendPendingSteerNow: (messageId) =>
+            context.read<ConversationInputCubit>().sendPendingSteerNow(messageId: messageId),
+        isSendNowInFlight:
+            event.messageId != null &&
+            widget.pendingSteerSendNowInFlightMessageIds.contains(event.messageId),
+        supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
         canReplay: canReplay,
         isEditing: _inlineEditor.isEditing(event.id),
         isReplayPending: _replayPendingEventId == event.id,
