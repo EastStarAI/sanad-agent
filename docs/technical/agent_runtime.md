@@ -501,13 +501,13 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (813 lines after the SRP Tier 2 split, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (956 lines after the SRP Tier 2 split and status-command addition, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
 | `ProviderCommandHandler` | provider templates/instances/credentials/auth/model commands | ~974 |
-| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~830 |
-| `SessionStatusHandler` | bounded `get_session_status` / `session_status` projection: session payload identity/route/timestamps, execution snapshot, in-flight snapshot, runtime notice, pending request, whole-session summary counts, latest visible compaction; never reads a history page or returns messages | ~110 |
+| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~912 |
+| `SessionStatusHandler` | bounded `get_session_status` / `session_status` projection: session payload identity/route/timestamps, execution snapshot, in-flight snapshot, runtime notice, pending request, whole-session summary counts, latest visible compaction; never reads a history page or returns messages | ~112 |
 | `SessionRecoveryCommandHandler` | Plan 30 `runtime_retry` / `runtime_stop` / `runtime_continue_with_provider`; route confirmation (single consumer, therefore kept inside this handler). When a resumed owner is rate-limit waiting, a new recovery command reroutes and wakes that same owner rather than attempting a second claim. | ~330 |
 | `WorkspaceCommandHandler` | workspace list/create/remove/tree, relocation, folder mutations, workspace security policy | ~541 |
 | `McpCommandHandler` | MCP configuration CRUD, import/export, Advanced JSON, OAuth, inspection; sole owner of the MCP confirmation-token salt | ~527 |

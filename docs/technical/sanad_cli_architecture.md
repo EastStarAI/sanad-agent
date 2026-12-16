@@ -451,7 +451,7 @@ The default envelope includes:
 - **Pending intervention** (`pending_permission_request`) and in-flight execution (`in_flight`, `execution_snapshot`).
 - **Effective route**: `model`, `model_display`, `provider_instance_id`, `model_provider`, `route_revision`, `route_updated_at`, and `thinking_mode`.
 - **Timestamps**: `created_at`, `updated_at`, `last_user_message_at`.
-- **Counts** (`message_count` + `summary`): total rows plus bounded `user_messages`, `final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and `thought_rows` counts derived from the message history without copying any content.
+- **Counts** (`message_count` + `summary`): total rows plus bounded `user_messages`, `final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and `thought_rows` counts derived from the whole-session history summary without copying any content (and without loading history pages on the default status path).
 - **Latest compaction** (`compaction`, when history has a lifecycle row): `compaction_id`, `status` (`started`, `completed`, `failed`) and `trigger`, so a caller can poll a compaction that outlived `sanad session compact` (Task 125).
 
 An unknown session id is a **not-found error**, never `idle`: the daemon omits the session's own identity fields (`title`, `created_at`) when it does not know the id, so the CLI reports `Error: Session <id> was not found.` and exits `1`, with `{"error_code": "session_not_found"}` in `--json` mode.

@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
-status: in-progress
-current_gate: G5
-remaining: "G5 docs/verification/PR"
+status: complete
+current_gate: closed
+remaining: "none"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -78,9 +78,9 @@ Out of scope:
 
 ### G5 — Documentation, verification, plan closure, draft PR body
 
-- [ ] Update `docs/technical/communication_protocols.md`, `docs/technical/sanad_cli_architecture.md`, `docs/technical/agent_runtime.md`, `docs/agent_engine/sanad_delegate_relay.md`, `.agents/skills/delegate-task-supervisor/SKILL.md`, `docs/qa_maintenance/cli_session_observability_intervention_qa.md`, `docs/llms.txt` (if a new guide/entry is needed), and owning `AGENTS.md` contracts where laws changed.
-- [ ] Run bounded `fvm dart analyze` in `agent/`, focused/full required Agent suites, ratchet guard, supervisor node tests, and required gateway/CLI tests; keep bounded output preserving exit status.
-- [ ] Tick every gate checkbox, update Current status, commit without attribution lines, push branch, confirm draft PR body uses `Closes #613`, and record PR URL, per-gate SHAs, red-before lines, and gate outcomes.
+- [x] Update `docs/technical/communication_protocols.md`, `docs/technical/sanad_cli_architecture.md`, `docs/technical/agent_runtime.md`, `docs/agent_engine/sanad_delegate_relay.md`, `.agents/skills/delegate-task-supervisor/SKILL.md`, `docs/qa_maintenance/cli_session_observability_intervention_qa.md`, `docs/llms.txt` (if a new guide/entry is needed), and owning `AGENTS.md` contracts where laws changed.
+- [x] Run bounded `fvm dart analyze` in `agent/`, focused/full required Agent suites, ratchet guard, supervisor node tests, and required gateway/CLI tests; keep bounded output preserving exit status.
+- [x] Tick every gate checkbox, update Current status, commit without attribution lines, push branch, confirm draft PR body uses `Closes #613`, and record PR URL, per-gate SHAs, red-before lines, and gate outcomes.
 
 ## Shared invariants
 
@@ -94,21 +94,39 @@ Out of scope:
 
 ## Acceptance criteria
 
-- [ ] `get_session_status` answers a bounded `session_status` payload with no `messages`, never calls `getPersistedMessagePage` or `SessionHistoryProjector`, preserves pending/notice/snapshot/route/timestamp fields, omits identity for unknown sessions, and returns whole-session `summary`/`message_count` plus latest compaction matching existing `session show` semantics.
+- [x] `get_session_status` answers a bounded `session_status` payload with no `messages`, never calls `getPersistedMessagePage` or `SessionHistoryProjector`, preserves pending/notice/snapshot/route/timestamp fields, omits identity for unknown sessions, and returns whole-session `summary`/`message_count` plus latest compaction matching existing `session show` semantics.
 - [x] CLI default `session show` calls `getSessionStatus` with zero history calls; `--include-messages` uses history; `session retry` pre-check makes zero history calls on a current daemon; fallback to history occurs once per process on unknown/unsupported response or no-response timeout without masking transport failures.
 - [x] Session query extraction lowers `local_gateway_cli_client.dart`'s allowlist entry and ratchet guard stays green.
 - [x] Follow policy exposes `maxPollMs`; pure `nextFollowPollMs` yields 30→60→120s cap, resets on activity/transition/retry, and uses base cadence while unreadable; follower uses one-shot timers and persists idle/next-poll state; compressed tests prove fewer polls than fixed 30s and prompt pending/blocked/completion detection.
 - [x] Anonymous status probe produces zero INFO connect/register/command/response/disconnect logs; hello-identified client lifecycle keeps concise INFO connect/disconnect; mutating commands remain INFO (including `tool_permission_response`).
-- [ ] All gates have red-before/green-after evidence; analyzer, focused required suites, ratchet, and supervisor node tests pass; docs/contracts updated; commits pushed per gate; draft PR body uses `Closes #613`; follow-ups (`run --attach` re-attach and stop/steer pre-checks) remain listed.
+- [x] All gates have red-before/green-after evidence; analyzer, focused required suites, ratchet, and supervisor node tests pass; docs/contracts updated; commits pushed per gate; draft PR body uses `Closes #613`; follow-ups (`run --attach` re-attach and stop/steer pre-checks) remain listed.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`; focused/full required Node and Dart suites green with bounded output preserving exit status.
-- [ ] Failing-first tests captured red before each implementation gate and green after; no file-size ratchet bound raised.
-- [ ] Owning docs/contracts updated in this session: `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` (logging), `docs/technical/communication_protocols.md`, `docs/technical/sanad_cli_architecture.md`, `docs/technical/agent_runtime.md`, `docs/agent_engine/sanad_delegate_relay.md`, `.agents/skills/delegate-task-supervisor/SKILL.md`, `docs/qa_maintenance/cli_session_observability_intervention_qa.md`, `docs/llms.txt` as needed, plus relevant `AGENTS.md` statements only where laws change.
-- [ ] Commits use `Sanad Agent <sanad-agent@eaststarai.com>` with no attribution lines; no secrets, absolute paths in tracked files, or private infrastructure.
-- [ ] Draft PR stays draft with title `perf(agent,supervisor): lightweight session status for supervisor follow`; body switches to `Closes #613` only after every gate is ticked; final report lists PR URL, per-gate SHAs, red-before lines, gate outcomes, and follow-ups.
+- [x] `fvm dart analyze` clean in `agent/`; focused/full required Node and Dart suites green with bounded output preserving exit status.
+- [x] Failing-first tests captured red before each implementation gate and green after; no file-size ratchet bound raised.
+- [x] Owning docs/contracts updated in this session: `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` (logging), `docs/technical/communication_protocols.md`, `docs/technical/sanad_cli_architecture.md`, `docs/technical/agent_runtime.md`, `docs/agent_engine/sanad_delegate_relay.md`, `.agents/skills/delegate-task-supervisor/SKILL.md`, `docs/qa_maintenance/cli_session_observability_intervention_qa.md`, `docs/llms.txt` as needed, plus relevant `AGENTS.md` statements only where laws change.
+- [x] Commits use `Sanad Agent <sanad-agent@eaststarai.com>` with no attribution lines; no secrets, absolute paths in tracked files, or private infrastructure.
+- [x] Draft PR stays draft with title `perf(agent,supervisor): lightweight session status for supervisor follow`; body switches to `Closes #613` only after every gate is ticked; final report lists PR URL, per-gate SHAs, red-before lines, gate outcomes, and follow-ups.
+
+## Delivery record
+
+- Draft PR: https://github.com/EastStarAI/sanad-agent/pull/617 — title `perf(agent,supervisor): lightweight session status for supervisor follow`, body `Closes #613` after G5 closure.
+- Per-gate commits (pushed to `perf/613-supervisor-follow-light`):
+  - G0: `2195f119cfc99562a34498c0e1c35578f2e6f62c`
+  - G1: `21ca27d59ef3fe1834f919e3a7a56b63776fbcd2`
+  - G2: `96ec6759`
+  - G3: `022d718d`
+  - G4: `403ecdf1`
+  - G5: this closure commit (recorded in the final report).
+- Red-before evidence:
+  - G1: failing-first `session_status_projection_test.dart` did not compile against absent `CanonicalEventTypes.getSessionStatus`, `SessionStatusHandler`, whole-session summary, and compaction anchor APIs.
+  - G2: `local_gateway_cli_client_test.dart` failed loading on missing `getSessionStatus`/`resetSessionStatusFallbackForTesting`; `session_command_test.dart` failed default `session show` bounded-status/zero-history and retry pre-check cases; ratchet guard failed while the allowlist remained `1247`.
+  - G3: `SyntaxError: The requested module '../scripts/supervisor-follow.mjs' does not provide an export named 'DEFAULT_FOLLOW_MAX_POLL_MS'`; follow handshake assertion failed with `actual: undefined, expected: 320`.
+  - G4: anonymous probe log-capture test failed with `Expected: empty` against server INFO connect/register/command/response/disconnect records; hello lifecycle INFO count assertion failed.
+- Gate outcomes: G0 plan/PR opened; G1 bounded status owner and counts/compaction tests green; G2 CLI default/fallback/ratchet tests green (`local_gateway_cli_client.dart` lowered `1247 → 1222`); G3 one-shot backoff/handshake/persisted views tests green; G4 quiet probe logging tests green; G5 docs/contracts updated, `fvm dart analyze` clean, focused required Agent suites (215 passed, 1 optional AOT skip), ratchet guard (4 passed), and supervisor node suite (152 passed) green.
+- Follow-ups (out of scope): `sanad run --attach` streaming re-attach transport; switching `session stop`, `session steer`, and oneshot pre-checks to bounded status.
 
 ## Current status
 
-Current gate: **G5** — documentation, verification, plan closure, and draft PR body. G0–G4 closed; G5 in progress.
+Current gate: **closed** — G0–G5 complete. All acceptance criteria and Definition of Done items are ticked; follow-ups remain the `sanad run --attach` re-attach transport and switching `session stop`/`session steer`/oneshot pre-checks to bounded status.
