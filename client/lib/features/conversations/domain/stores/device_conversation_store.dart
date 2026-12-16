@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/runtime_notice
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
@@ -105,7 +106,7 @@ class DeviceConversationStore {
   final Set<String> _processingSessionIds = {};
   final SessionExecutionRegistry _executionRegistry = SessionExecutionRegistry();
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
-  final ConversationLatencyTrace _latencyTrace;
+  final ExecutionApplyTraceIngress _executionTrace;
   final Map<String, DeviceSuspendedRequest> _pendingSuspendedRequestBySessionId = {};
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
@@ -145,7 +146,7 @@ class DeviceConversationStore {
          thinkingStreamMode: thinkingStreamMode,
        ),
        _streamGate = streamDeltaGate ?? StreamDeltaOrderGate(),
-       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance {
+       _executionTrace = ExecutionApplyTraceIngress(latencyTrace ?? ConversationLatencyTrace.instance) {
     if (initialSnapshot != null) {
       _conversation.setHistory(initialSnapshot.messages);
       _currentSessionId = initialSnapshot.currentSessionId;
@@ -769,11 +770,9 @@ class DeviceConversationStore {
 
   SessionExecutionApplyResult applyExecutionSnapshot(
     SessionExecutionSnapshot snapshot, {
-    ExecutionApplySource source = ExecutionApplySource.live,
-    int? arrivedAtMicros,
+    ExecutionApplySource source = ExecutionApplySource.live, int? arrivedAtMicros,
   }) {
-    final previous = _executionRegistry.snapshotFor(snapshot.sessionId);
-    final hadRetainedState = previous.revision > 0 || previous.updatedAt != null;
+    final hadRetainedState = _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
     final result = _executionRegistry.apply(snapshot);
     if (result.changed) {
       final notice = _runtimeNoticeBySessionId[snapshot.sessionId];
@@ -786,12 +785,7 @@ class DeviceConversationStore {
       _emitProcessingIfChanged(before);
       _emitAttention();
     }
-    _latencyTrace.recordExecutionApply(
-      result,
-      arrivedAtMicros: arrivedAtMicros,
-      source: source,
-      hadRetainedState: hadRetainedState,
-    );
+    _executionTrace.record(result, source: source, arrivedAtMicros: arrivedAtMicros, hadRetainedState: hadRetainedState);
     return result;
   }
 
@@ -799,12 +793,9 @@ class DeviceConversationStore {
     Map<String, dynamic> payload, {
     String? expectedSessionId,
   }) {
-    final arrivalMicros = _latencyTrace.captureArrivalMicros();
+    final arrivalMicros = _executionTrace.captureArrival();
     return applyExecutionSnapshot(
-      SessionExecutionSnapshot.fromJson(
-        payload,
-        expectedSessionId: expectedSessionId,
-      ),
+      SessionExecutionSnapshot.fromJson(payload, expectedSessionId: expectedSessionId),
       arrivedAtMicros: arrivalMicros,
     );
   }
@@ -814,8 +805,7 @@ class DeviceConversationStore {
     required String sessionId,
     ExecutionApplySource source = ExecutionApplySource.hydration,
   }) => applyExecutionSnapshot(
-    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId),
-    source: source,
+    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId), source: source,
   );
 
   void hydrateSessionState(
@@ -826,8 +816,7 @@ class DeviceConversationStore {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
       executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
-      sessionId: sessionId,
-      source: source,
+      sessionId: sessionId, source: source,
     );
 
     final rawRoute = payload['route_snapshot'];

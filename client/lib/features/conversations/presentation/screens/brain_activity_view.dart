@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
@@ -48,24 +49,24 @@ import '../widgets/sidebar/sidebar_composition.dart';
 /// • Eligible tail content follows only after reaching the composer boundary.
 /// • The first user message is top-anchored; later user messages are revealed
 ///   only by the minimum direct offset needed above the composer.
-class BrainActivityView extends StatefulWidget {
+class BrainActivityView extends CompletionPaintTrackedWidget {
   static ValueChanged<String>? debugOnReplayError;
 
   final Stream<List<CanonicalEvent>>? messagesStream;
   final List<CanonicalEvent> initialMessages;
-  final void Function(
-    String, {
-    MessageDeliveryIntent intent,
-    SendLatencyStamp? sendStamp,
-  }) onSendMessage;
+  final SendMessageCallback onSendMessage;
   final VoidCallback? onStop;
+  @override
   final String? sessionId;
+  @override
   final String? composerSessionId;
   final String? initialViewportAnchorEventId;
   final bool followLatestOnOpen;
   final ValueChanged<String>? onViewportAnchorChanged;
   final ConversationVisualState visualState;
+  @override
   final bool activityEligible;
+  @override
   final SessionExecutionSnapshot? executionSnapshot;
   final Set<String> pendingSteerCancellationRequestIds;
   final bool hasOlderHistory;
@@ -120,7 +121,7 @@ class BrainActivityView extends StatefulWidget {
   State<BrainActivityView> createState() => _BrainActivityViewState();
 }
 
-class _BrainActivityViewState extends State<BrainActivityView> {
+class _BrainActivityViewState extends State<BrainActivityView> with CompletionPaintObserver<BrainActivityView> {
   static const double _bottomFollowThreshold = 1;
   static const Duration _newAgentFollowScrollDuration = Duration(milliseconds: 280);
   static const int _maxAutomaticHistoryFillPages = 3;
@@ -411,54 +412,11 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         oldWidget.newerHistoryError != widget.newerHistoryError) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
-    if (!sessionChanged) {
-      final previousSnapshot = oldWidget.executionSnapshot;
-      final currentSnapshot = widget.executionSnapshot;
-      final becameIdle =
-          currentSnapshot != null &&
-          currentSnapshot.state == SessionExecutionState.idle &&
-          currentSnapshot.sessionId == widget.sessionId &&
-          (previousSnapshot == null ||
-              previousSnapshot.sessionId != currentSnapshot.sessionId ||
-              previousSnapshot.revision != currentSnapshot.revision ||
-              previousSnapshot.state != SessionExecutionState.idle);
-      if (becameIdle) {
-        _scheduleCompletionPaint(currentSnapshot);
-      }
-    }
     _syncClockTimer();
   }
 
   bool get _activityEligible =>
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
-
-  /// Schedules completion-paint observation at the moment the matching
-  /// authoritative idle revision is applied to this view. The post-frame runs
-  /// after the frame that rendered that idle state, and consumes the pending
-  /// completion only when the rendered session, composer owner, idle revision,
-  /// and activity-bar absence still match.
-  void _scheduleCompletionPaint(SessionExecutionSnapshot idleSnapshot) {
-    if (!ConversationLatencyTrace.instance.enabled) return;
-    final sessionId = idleSnapshot.sessionId;
-    final revision = idleSnapshot.revision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (widget.sessionId != sessionId) return;
-      if (widget.composerSessionId != sessionId) return;
-      final rendered = widget.executionSnapshot;
-      if (rendered == null ||
-          rendered.sessionId != sessionId ||
-          rendered.state != SessionExecutionState.idle ||
-          rendered.revision != revision) {
-        return;
-      }
-      if (_activityEligible) return;
-      ConversationLatencyTrace.instance.recordCompletionPaint(
-        sessionId,
-        revision: revision,
-      );
-    });
-  }
 
   void _syncClockTimer() {
     final hasRunningWork = _activityEligible || _messages.any((m) => m.status == EventStatus.running);
@@ -1339,11 +1297,8 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     _ => 'Sanad could not edit or retry this message.',
   };
 
-  void _handleSendMessage(
-    String message, {
-    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
-    SendLatencyStamp? sendStamp,
-  }) {
+  void _handleSendMessage(String message,
+      {MessageDeliveryIntent intent = MessageDeliveryIntent.auto, SendLatencyStamp? sendStamp}) {
     _awaitingLocalUserMessage = true;
     widget.onSendMessage(message, intent: intent, sendStamp: sendStamp);
   }

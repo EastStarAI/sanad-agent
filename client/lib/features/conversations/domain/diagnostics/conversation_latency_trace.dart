@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:logging/logging.dart';
 
+import '../models/message_delivery_intent.dart';
 import '../models/session_execution_snapshot.dart';
 import '../stores/session_execution_registry.dart';
 
@@ -15,6 +16,14 @@ class SendLatencyStamp {
 
   const SendLatencyStamp(this.atMicros);
 }
+
+/// Callback shape for a conversation send gesture that may carry the
+/// submission's diagnostic stamp to its durable dispatch.
+typedef SendMessageCallback = void Function(
+  String text, {
+  required MessageDeliveryIntent intent,
+  SendLatencyStamp? sendStamp,
+});
 
 /// Where an execution snapshot apply came from: a live wire event, an
 /// authoritative reconciliation (history tail or session refresh), or initial

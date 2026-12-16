@@ -877,8 +877,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
-    bool omitThinkingMode = false,
-    SendLatencyStamp? sendStamp,
+    bool omitThinkingMode = false, SendLatencyStamp? sendStamp,
   }) async {
     final agent = _currentAgent;
     if (agent == null) return false;
@@ -936,8 +935,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
           attachments: attachments,
-          intent: intent,
-          sendStamp: sendStamp,
+          intent: intent, sendStamp: sendStamp,
         );
       } else {
         requestId = await repository.sendMessage(
@@ -948,8 +946,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           providerId: _effectiveProviderFor(agent, targetSessionId),
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
-          intent: intent,
-          sendStamp: sendStamp,
+          intent: intent, sendStamp: sendStamp,
         );
       }
       if (targetSessionId.isNotEmpty && !omitThinkingMode) {
