@@ -1277,10 +1277,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
     _logger.info('Processing next queued event for session: $sessionId');
     _busySessions.add(sessionId);
-    final runTrace = queuedRunTrace(nextRun.event, nextRun.trace);
     Future.microtask(
       () => TurnStageTrace.runIn(
-        runTrace,
+        nextRun.trace,
         () => _runTurn(
           event: nextRun.event,
           turnRequest: nextRun.request,

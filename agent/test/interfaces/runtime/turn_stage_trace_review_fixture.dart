@@ -214,11 +214,21 @@ class ControlledPersistedRuntimeStateRepository
 
   void Function()? onAdmissionLookup;
   void Function()? onEnqueue;
+  void Function()? onClaim;
 
   @override
   SessionWorkItem? findActiveWorkItem(String sessionId) {
     onAdmissionLookup?.call();
     return super.findActiveWorkItem(sessionId);
+  }
+
+  @override
+  SessionWorkItem? claimNextQueuedWorkItem(
+    String sessionId, {
+    SessionWorkState toState = SessionWorkState.running,
+  }) {
+    onClaim?.call();
+    return super.claimNextQueuedWorkItem(sessionId, toState: toState);
   }
 
   @override
@@ -345,6 +355,7 @@ class TurnTraceTestHarness {
   static Future<TurnTraceTestHarness> create({
     String prefix = 'trace_review_',
     bool traceEnabled = false,
+    String? persistedEnv,
     int mcpServerCount = 2,
     Duration mcpDelay = const Duration(milliseconds: 20),
     bool controlled = false,
@@ -418,6 +429,9 @@ Use the review skill.''');
 
     final sessions = SessionManager();
     getIt.registerSingleton<SessionManager>(sessions);
+    if (persistedEnv != null) {
+      File('${tempDir.path}/.env').writeAsStringSync(persistedEnv);
+    }
     final config = Config(
       environment: {
         'SANAD_HOME': tempDir.path,

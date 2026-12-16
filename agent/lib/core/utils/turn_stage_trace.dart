@@ -39,6 +39,7 @@ class TurnStageTrace {
 
   static final RegExp _namePattern = RegExp(r'^[a-z][a-z0-9_]{0,39}$');
   static final RegExp _fieldKeyPattern = RegExp(r'^[a-z][a-z0-9_]{0,31}$');
+  static const int _maxDigestInputChars = 512;
 
   /// Milestone stages are bounded per category but keep reserved capacity so
   /// a high-cardinality discovery loop cannot displace root or terminal work.
@@ -112,12 +113,20 @@ class TurnStageTrace {
     return TurnStageTrace._(
       traceId: ++_nextTraceId,
       sessionDigest: _digestId(sessionId),
-      requestDigest: requestId == null || requestId.isEmpty
-          ? null
-          : _digestId(requestId),
+      requestDigest: _digestRequestId(requestId),
       clock: clock,
       startedAt: startedAt,
     );
+  }
+
+  /// Derives a short privacy-safe request correlation digest only for IDs
+  /// that fit the bounded input. Out-of-range IDs are omitted (`request=-`)
+  /// so distinct long IDs never share hash input; the daemon trace number
+  /// remains the correlation identity.
+  static String? _digestRequestId(String? value) {
+    if (value == null || value.isEmpty) return null;
+    if (value.length > _maxDigestInputChars) return null;
+    return _digestId(value);
   }
 
   static TurnStageClock _monotonicClock() {
@@ -127,14 +136,13 @@ class TurnStageTrace {
 
   /// Derives a short, stable, privacy-safe correlation token at creation time.
   ///
-  /// Input is bounded before UTF-8 hashing so a pathological caller id cannot
-  /// force full-length temporary allocations or work on every marker.
+  /// Input is bounded before UTF-8 hashing so a pathological internal id
+  /// cannot force full-length temporary allocations or work on every marker.
   static String _digestId(String value) {
-    const maxInputChars = 512;
-    final bounded = value.length <= maxInputChars
+    final bounded = value.length <= _maxDigestInputChars
         ? value
-        : value.substring(0, maxInputChars);
-    final material = value.length <= maxInputChars
+        : value.substring(0, _maxDigestInputChars);
+    final material = value.length <= _maxDigestInputChars
         ? bounded
         : '$bounded:${value.length}';
     final digest = sha256.convert(utf8.encode(material)).toString();
@@ -159,8 +167,11 @@ class TurnStageTrace {
   /// Runs [body] in a fresh trace zone that never inherits a caller's trace.
   ///
   /// Used for queued handoff work even when tracing is disabled so an older
-  /// turn's zone value cannot be attributed to the claimed turn.
+  /// turn's zone value cannot be attributed to the claimed turn. When both
+  /// the explicit trace and the inherited trace are absent, [body] runs
+  /// directly without a disabled-path zone fork.
   static R runIn<R>(TurnStageTrace? trace, R Function() body) {
+    if (trace == null && current == null) return body();
     return Zone.current
         .fork(zoneValues: {_zoneKey: trace ?? _clearedZoneValue})
         .run(body);

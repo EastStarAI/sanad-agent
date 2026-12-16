@@ -27,11 +27,12 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Commit a normal runner root message | Durable append returns the canonical identity and the runner adds it without full-history replacement/reload | `agent/test/engine/agent_runner_test.dart` |
 | Retry, restart, replay, compaction, title generation, queue, steer, and stale-owner paths | Existing identity, recovery, and ordering outcomes remain unchanged | `agent/test/engine/agent_runner_test.dart`, `agent/test/interfaces/interfaces_test.dart` |
 
-| Normal send with tracing disabled | Zero `TurnStageTrace` records; no trace clock, hashing, formatting, or zone fork occurs | `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
-| FIFO queued send while another turn runs | Each request has a distinct trace id, request digest, contiguous sequence, and one intake/append-root/notify/terminal lineage; B never inherits A's trace or sequence | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Normal send with tracing disabled | Zero `TurnStageTrace` records; cached `turnStageTrace` never stats or reloads `.env` per event (changed synthetic persisted `.env` is ignored until explicit reload); no trace clock, hashing, formatting, or zone fork occurs | `agent/test/core/config_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| FIFO queued send while another turn runs | Each request has a distinct trace id, request digest, contiguous sequence, and one intake/append-root/notify/terminal lineage; B never inherits A's trace or sequence; the slow durable SQLite claim is timed as `queued_claim` on the claimed item's own trace with `restored=false` | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Restored FIFO queue claim | A restored item receives a fresh trace before the durable SQLite claim and times it as singleton `queued_claim` with `restored=true` | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | High-cardinality MCP discovery (110 servers) | `mcp_server` is capped at 16, one `trace_truncated` marker is emitted, and root/terminal milestones remain present within 96 stage lines plus the marker | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
-| Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
-| Controlled-clock admission, enqueue, discovery, attachment claim, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; request ids over 512 UTF-16 code units omit the digest (`request=-`) and correlate by trace identity; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
+| Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, attachment persistence `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
 | Matched tracing-off/on warm long turns | Off emits zero markers; on emits normal marker volume into a bounded root sink; warm median/p95 and startup/first-turn are reported separately | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
 
@@ -40,28 +41,40 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 Issue #531 instrumentation is explicitly opt-in: `TURN_STAGE_TRACE=true`
 (documented in `agent/.env.example` and generated `env_template.dart`) enables
 one bounded `TurnStageTrace` per admitted send or queued turn; the default is
-`false` and emits zero markers. `TurnStageTrace.start(enabled: ...)` returns
-null before creating a clock, hashing an id, or forking a zone when disabled,
-and direct path execution uses `runIfActive` to avoid a disabled zone fork.
-`stop` and `create_session` events emit no trace. Durable `received_at` is
-unchanged and still stamped after runner construction.
+`false` and emits zero markers. `Config` resolves the flag once at configuration
+creation and refreshes the cached boolean only on explicit `Config.reload()`;
+automatic `.env` refreshes from other config getters do not change it. The send
+gate reads that cached boolean only, so tracing-disabled sends never stat or
+reload `.env` per event. `TurnStageTrace.start(enabled: ...)` returns null
+before creating a clock, hashing an id, or forking a zone when disabled, and
+direct path execution uses `runIfActive` to avoid a disabled zone fork;
+`runIn(null, body)` also takes a no-fork fast path when no outer trace is
+inherited. `stop` and `create_session` events emit no trace. Durable
+`received_at` is unchanged and still stamped after runner construction.
 
 `SessionRunOrchestrator.handleEvent` starts the trace at entry and emits
 `intake` before session lookup/classification. `admission` times session lookup
 plus classifier before disposition handling, and `enqueue` times both durable
-work-item enqueue branches. `QueuedRun` carries the trace through FIFO
-residence; queue drain reuses that trace (or creates a fresh `queued_claim`
-trace for restored queued work when enabled) and runs the claimed constructor
-and turn inside `TurnStageTrace.runIn`, which explicitly overrides any prior
-turn's zone and clears it when tracing is disabled. A queued request therefore
-never inherits its predecessor's trace, sequence, request correlation, or
-budget; existing microtask scheduling and FIFO order are unchanged.
+work-item enqueue branches. `QueuedRun` carries the trace and a `restored` flag
+through FIFO residence; `claimNext` starts its watch immediately before the
+existing durable SQLite claim and emits one `queued_claim` on the claimed item's
+own trace with the elapsed claim duration (`restored=false` for live-queued
+work, `restored=true` for items reconstructed by startup recovery). Restored
+work resolves a fresh trace before the claim only when enabled. Queue drain and
+recovery bootstrap run the claimed constructor and turn inside
+`TurnStageTrace.runIn`, which isolates any prior turn's zone and clears it when
+tracing is disabled. A queued request therefore never inherits its predecessor's
+trace, sequence, request correlation, or budget; existing claim ordering,
+microtask scheduling, and FIFO order are unchanged.
 
-Lines carry daemon-generated `trace` identity, a sequence number, 16-hex-char
-SHA-256 digests for `session` and `request` (computed once from a bounded input
-prefix plus length), and stage/duration/field data. Caller-supplied ids are
-never logged raw or converted into sanitized path lookalikes; raw durable ids
-remain unchanged. Stage and field keys must match a strict lowercase identifier
+Lines carry daemon-generated `trace` identity, a sequence number, a 16-hex-char
+SHA-256 digest for `session` computed once from a bounded input prefix plus
+length, a 16-hex-char SHA-256 digest for `request` only when it is at most 512
+UTF-16 code units, and stage/duration/field data. Longer request ids omit the
+digest (`request=-`) so distinct long ids never share hash input; the daemon
+trace number is their correlation identity. Caller-supplied ids are never logged
+raw or converted into sanitized path lookalikes; raw durable ids remain
+unchanged. Stage and field keys must match a strict lowercase identifier
 grammar; field values accept only booleans, integers, finite doubles, durations,
 and closed enums/tokens (`hit`/`miss`, `reuse`/`connect`, `ok`/`error`).
 Free-text/string values, paths, and invalid keys are rejected rather than
@@ -83,10 +96,11 @@ sub-stages (`context_instructions`, `context_skills`), `build_runtime_context`,
 `terminal_commit`, `post_commit_lookup`, and `terminal_emit`. A queued trace
 already carries `intake`, `admission`, and `enqueue` before the claimed drain
 emits `ctor` onward. A turn with attachments also emits
-`attachments_admission` (`requested`/`loaded` counts), times the
-`claimAdmissionAndPersist` branch as `append_root` (with attachment count), and
-times the awaited plugin notify. Other sub-stages that do not run on a path may
-be absent.
+`attachments_admission` (`requested`/`loaded` counts) for `loadAdmission`, times
+root persistence including the attachment-store `claimAdmissionAndPersist` call
+as `append_root` (with attachment count; this is the attachment persistence
+claim, distinct from FIFO SQLite `queued_claim`), and times the awaited plugin
+notify. Other sub-stages that do not run on a path may be absent.
 
 Fields carry only ids/digests, counts, character counts, booleans, closed-set
 tokens, and monotonic durations. Message content, attachment payloads,
@@ -114,23 +128,27 @@ Regression and overhead proof:
   orchestrator/executor/runner turn with slow fake MCP discovery and an injected
   clock, asserts stage order/fields/content exclusion and safe id digests, and
   labels its helper-only microbenchmark
-  (`trace_helper_microbenchmark_us_per_long_list`, about 85 µs for formatting
-  three markers over a warm 2,000-row list; no turn or sink). It is not a
-  production per-turn overhead claim.
+  (`trace_helper_microbenchmark_us_per_long_list`, typically ~85–95 µs for
+  formatting three markers over a warm 2,000-row list; no turn or sink). It is
+  not a production per-turn overhead claim.
 - `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` covers quiet
-  defaults, FIFO isolation, bounded high-cardinality discovery, sentinel/privacy
-  rejection, attachment claim/notify markers, and exact controlled-clock
-  advances for admission/enqueue/discovery/claim/notify through the real
-  in-process fixture.
+  defaults, cached disabled flag with a synthetic persisted `.env`, FIFO
+  isolation, slow live/restored durable SQLite claim timing, bounded
+  high-cardinality discovery, sentinel/privacy rejection, long-id digest
+  omission, attachment append/persist and notify markers, and exact
+  controlled-clock advances for admission/enqueue/discovery/attachment
+  persistence/notify through the real in-process fixture.
 - `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` measures
   matched tracing-off/on warm synthetic 2,000-row turns in the same in-process
   fixture with a representative bounded 1,000-line root log sink. Fixture
   creation and the first warm-up turn are reported separately from warm
-  median/p95 samples. A representative local run measured warm off median
-  112.5 ms / p95 116.3 ms and warm on median 111.2 ms / p95 115.1 ms (delta
-  within run-to-run noise), 26 markers per on turn, with fixture startup
-  174–308 ms and warm-up 169–247 ms excluded from the warm statistics. These
-  are in-process host-specific numbers, not live provider latency claims.
+  median/p95 samples. This is a synthetic, fixed-order in-process check; its
+  millisecond-scale off/on difference is inconclusive (sampling noise can
+  dominate either sign) and it is not a zero-overhead or live provider latency
+  claim. Representative runs have spanned roughly 106–119 ms warm medians with
+  ~26 markers per on turn and fixture startup 174–322 ms / warm-up 164–247 ms
+  excluded from warm statistics. Console/WebSocket output and operator
+  configuration reload cost are outside this synthetic check.
 
 ## Windows runtime evidence matrix
 

@@ -1,5 +1,6 @@
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
@@ -340,6 +341,14 @@ void main() {
     );
 
     test('runIn isolates queued work from any outer trace', () {
+      final untracedZone = Zone.current;
+      expect(
+        TurnStageTrace.runIn(
+          null,
+          () => identical(Zone.current, untracedZone),
+        ),
+        isTrue,
+      );
       final outer = TurnStageTrace.start(
         enabled: true,
         sessionId: 'outer-session',
@@ -362,6 +371,34 @@ void main() {
         expect(TurnStageTrace.current, same(outer));
       });
     });
+
+    test(
+      'distinct long request ids omit the request digest and use trace identity',
+      () {
+        final shared = 'SENTINEL_SHARED_PREFIX_${'p' * 513}';
+        final first = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'long-id-session',
+          requestId: '${shared}x',
+        )!;
+        final second = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'long-id-session',
+          requestId: '${shared}y',
+        )!;
+        first.stage('first');
+        second.stage('first');
+        final parsed = _parseLines(capture.lines);
+        expect(parsed, hasLength(2));
+        expect(parsed[0].$2['request'], equals('-'));
+        expect(parsed[1].$2['request'], equals('-'));
+        expect(
+          parsed[0].$2['trace'],
+          isNot(equals(parsed[1].$2['trace'])),
+        );
+        expect(capture.lines.join('\n'), isNot(contains('SENTINEL')));
+      },
+    );
 
     test(
       'stage trace uses injected clock durations without negative values',

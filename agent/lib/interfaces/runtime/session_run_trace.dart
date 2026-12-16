@@ -28,19 +28,32 @@ TurnStageTrace? startTurnTrace(GatewayEvent event) {
   return trace;
 }
 
-/// Reuses the trace captured at queue admission or creates a fresh one when
-/// claiming restored queued work that predates tracing.
-TurnStageTrace? queuedRunTrace(GatewayEvent event, TurnStageTrace? existing) {
+/// Reuses the trace captured at queue admission or resolves a fresh trace
+/// before claiming restored queued work that predates tracing.
+TurnStageTrace? startQueuedRunTrace(GatewayEvent event, TurnStageTrace? existing) {
   if (existing != null) return existing;
   if (event.type == 'stop' || event.type == 'create_session') return null;
   if (!turnStageTraceEnabled) return null;
-  final trace = TurnStageTrace.start(
+  return TurnStageTrace.start(
     enabled: true,
     sessionId: event.sessionId,
     requestId: requestIdForEvent(event),
   );
-  trace?.stage('queued_claim', fields: {'restored': true});
-  return trace;
+}
+
+/// Records the durable SQLite FIFO claim duration on the claimed item's own
+/// trace, distinguishing live-queued work from restored work.
+void recordQueuedClaimTrace(
+  TurnStageTrace? trace,
+  TurnStageWatch? watch, {
+  required bool restored,
+}) {
+  if (trace == null || watch == null) return;
+  trace.stage(
+    'queued_claim',
+    watch: watch,
+    fields: {'restored': restored},
+  );
 }
 
 /// Times the session/classifier admission region before disposition handling.

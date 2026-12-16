@@ -26,6 +26,7 @@ class Config {
   DotEnv _env;
   final Map<String, String> _environment;
   late ModelAwareRuntimePolicy _modelAwarePolicy;
+  bool _turnStageTrace = false;
 
   /// Paths of the env files actually loaded, in load order. Tracked so that
   /// [_ensureFreshEnv] can re-stat them and reload when any changes on disk.
@@ -43,6 +44,7 @@ class Config {
   }) : _environment = environment ?? Platform.environment,
        _env = DotEnv() {
     _loadEnvFiles();
+    _resolveTurnStageTrace();
     _modelAwarePolicy =
         modelAwarePolicy ??
         ModelAwareRuntimePolicy.load(File('${getSanadHome()}/config.yaml'));
@@ -64,6 +66,10 @@ class Config {
     }
     _envPaths = List<String>.unmodifiable(paths);
     _refreshEnvSignature();
+  }
+
+  void _resolveTurnStageTrace() {
+    _turnStageTrace = _readBool('TURN_STAGE_TRACE', defaultValue: false);
   }
 
   /// Recomputes the on-disk signature of [_envPaths] and stores it.
@@ -120,6 +126,7 @@ class Config {
   /// `sanad setup` wizard; normal callers should rely on [_ensureFreshEnv].
   void reload() {
     _loadEnvFiles();
+    _resolveTurnStageTrace();
   }
 
   /// Resolves the API key for a specific [profile] (by its `envApiKeyName`),
@@ -358,10 +365,12 @@ class Config {
 
   /// Plan 526 T2: opt-in bounded turn-stage diagnostics. Disabled by default
   /// so ordinary sends allocate, time, and log no trace markers.
-  bool get turnStageTrace {
-    _ensureFreshEnv();
-    return _readBool('TURN_STAGE_TRACE', defaultValue: false);
-  }
+  ///
+  /// The flag is resolved once when the configuration is created and
+  /// refreshed only by an explicit [reload]. Automatic `.env` refreshes from
+  /// other config getters do not change it. The send path reads only this
+  /// cached boolean and never stats or reloads `.env` per event.
+  bool get turnStageTrace => _turnStageTrace;
 
   /// Whether [key] is supplied by the daemon process environment. Persisted
   /// file mutations cannot override such values and must be presented as

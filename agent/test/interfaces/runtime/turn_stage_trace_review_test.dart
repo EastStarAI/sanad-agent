@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
 import 'package:test/test.dart';
 
 import 'turn_stage_trace_review_fixture.dart';
@@ -72,6 +75,37 @@ void main() {
           );
           await Future<void>.delayed(Duration.zero);
           expect(capture.lines, isEmpty);
+        } finally {
+          await capture.dispose();
+          await harness.dispose();
+        }
+      },
+    );
+
+    test(
+      'disabled send path uses cached trace flag and ignores changed .env until reload',
+      () async {
+        final harness = await TurnTraceTestHarness.create(
+          mcpServerCount: 1,
+          mcpDelay: Duration.zero,
+          persistedEnv: 'TURN_STAGE_TRACE=false\n',
+        );
+        final capture = TurnTraceTestLogCapture();
+        try {
+          final envFile = File('${harness.tempDir.path}/.env');
+          envFile.writeAsStringSync(
+            'TURN_STAGE_TRACE=true\n# changed after config load\n',
+          );
+          expect(harness.config.turnStageTrace, isFalse);
+          await harness.orchestrator.handleEvent(
+            harness.buildEvent(requestId: 'req-cached-env-disabled'),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(capture.lines, isEmpty);
+          expect(harness.config.turnStageTrace, isFalse);
+
+          harness.config.reload();
+          expect(harness.config.turnStageTrace, isTrue);
         } finally {
           await capture.dispose();
           await harness.dispose();
@@ -172,6 +206,161 @@ void main() {
           );
         } finally {
           await responsesSubscription?.cancel();
+          await capture.dispose();
+          await harness.dispose();
+        }
+      },
+    );
+
+    test(
+      'live queued FIFO claim times durable SQLite claim on its own trace',
+      () async {
+        final adapter = TurnTraceFifoAdapter();
+        final harness = await TurnTraceTestHarness.create(
+          traceEnabled: true,
+          controlled: true,
+          adapter: adapter,
+          mcpServerCount: 1,
+          mcpDelay: Duration.zero,
+        );
+        final capture = TurnTraceTestLogCapture();
+        final previousClock = TurnStageTrace.debugClockFactory;
+        StreamSubscription<GatewayResponse>? responsesSubscription;
+        try {
+          responsesSubscription = harness.orchestrator.responses.listen((_) {});
+          final terminalB = harness.orchestrator.responses
+              .firstWhere(
+                (response) =>
+                    response.isComplete &&
+                    response.message.role == MessageRole.assistant &&
+                    response.message.content == 'FIFO_RESPONSE_1',
+              )
+              .timeout(const Duration(seconds: 5));
+          var now = Duration.zero;
+          TurnStageTrace.debugClockFactory = () => () => now;
+          var claimAdvanced = false;
+          harness.controlledRuntime!.onClaim = () {
+            if (claimAdvanced) return;
+            claimAdvanced = true;
+            now += const Duration(milliseconds: 7);
+          };
+
+          final futureA = harness.orchestrator.handleEvent(
+            harness.buildEvent(requestId: 'req-claim-live-A', message: 'A'),
+          );
+          await adapter.firstCallStarted.future.timeout(
+            const Duration(seconds: 5),
+          );
+          await harness.orchestrator.handleEvent(
+            harness.buildEvent(
+              requestId: 'req-claim-live-B',
+              message: 'B',
+              deliveryIntent: MessageDeliveryIntent.queue,
+            ),
+          );
+          adapter.releaseFirstCall.complete();
+          await futureA.timeout(const Duration(seconds: 5));
+          await terminalB;
+          await Future<void>.delayed(Duration.zero);
+
+          final parsed = _parseLines(capture.lines);
+          final groups = <String, List<(String, Map<String, String>)>>{};
+          for (final entry in parsed) {
+            groups
+                .putIfAbsent(entry.$2['trace']!, () => [])
+                .add(entry);
+          }
+          expect(groups, hasLength(2));
+          final claimLines = parsed
+              .where((entry) => entry.$1 == 'queued_claim')
+              .toList();
+          expect(claimLines, hasLength(1));
+          final claim = claimLines.single.$2;
+          expect(claim['restored'], equals('false'));
+          expect(claim['ms'], equals('7.00'));
+          final claimedGroup = groups[claim['trace']]!;
+          final stages = claimedGroup.map((entry) => entry.$1).toList();
+          expect(
+            stages.indexOf('enqueue'),
+            lessThan(stages.indexOf('queued_claim')),
+          );
+          expect(
+            stages.indexOf('queued_claim'),
+            lessThan(stages.indexOf('ctor')),
+          );
+          expect(
+            groups.entries
+                .where((entry) => entry.key != claim['trace'])
+                .expand((entry) => entry.value)
+                .where((entry) => entry.$1 == 'queued_claim'),
+            isEmpty,
+          );
+        } finally {
+          TurnStageTrace.debugClockFactory = previousClock;
+          await responsesSubscription?.cancel();
+          await capture.dispose();
+          await harness.dispose();
+        }
+      },
+    );
+
+    test(
+      'restored FIFO claim times durable SQLite claim and reports restored',
+      () async {
+        final harness = await TurnTraceTestHarness.create(
+          traceEnabled: true,
+          controlled: true,
+          mcpServerCount: 1,
+          mcpDelay: Duration.zero,
+        );
+        final capture = TurnTraceTestLogCapture();
+        final previousClock = TurnStageTrace.debugClockFactory;
+        try {
+          final event = harness.buildEvent(
+            requestId: 'req-claim-restored',
+            message: 'restored',
+          );
+          final workItem = harness.runtime.enqueueWorkItem(
+            workItemId: 'work-restored-claim',
+            sessionId: harness.sessionId,
+            requestId: 'req-claim-restored',
+            payload: const {'message': 'restored'},
+            state: SessionWorkState.queued,
+          );
+          final coordinator = SessionQueueCoordinator(
+            getPersistedState: () => harness.runtime,
+            defaultModelForProvider: (_) => null,
+          );
+          coordinator.restoreQueue(harness.sessionId, [
+            QueuedRun(
+              event: event,
+              request: event.turnRequest!,
+              workItemId: workItem.workItemId,
+              restored: true,
+            ),
+          ]);
+          var now = Duration.zero;
+          TurnStageTrace.debugClockFactory = () => () => now;
+          harness.controlledRuntime!.onClaim = () {
+            now += const Duration(milliseconds: 9);
+          };
+
+          final claimed = coordinator.claimNext(harness.sessionId);
+          expect(claimed, isNotNull);
+          expect(claimed!.trace, isNotNull);
+          final parsed = _parseLines(capture.lines);
+          expect(parsed, hasLength(1));
+          expect(parsed.single.$1, equals('queued_claim'));
+          final fields = parsed.single.$2;
+          expect(fields['restored'], equals('true'));
+          expect(fields['ms'], equals('9.00'));
+          expect(fields['request'], matches(RegExp(r'^[0-9a-f]{16}$')));
+          expect(
+            harness.runtime.findWorkItem(workItem.workItemId)?.state,
+            equals(SessionWorkState.running),
+          );
+        } finally {
+          TurnStageTrace.debugClockFactory = previousClock;
           await capture.dispose();
           await harness.dispose();
         }
@@ -290,7 +479,7 @@ void main() {
     );
 
     test(
-      'intake, admission, enqueue, claim, and notify regions report exact clock advances',
+      'intake, admission, enqueue, attachment append/persist, and notify report exact clock advances',
       () async {
         final pluginManager = ControlledPluginManager();
         final harness = await TurnTraceTestHarness.create(
@@ -330,6 +519,8 @@ void main() {
             enqueueAdvanced = true;
             advance(4);
           };
+          // Attachment persistence (`claimAdmissionAndPersist`) is labeled
+          // `append_root`, not FIFO `queued_claim`.
           harness.controlledDb!.onTraceTransaction = () {
             advance(5);
           };

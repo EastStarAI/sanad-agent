@@ -116,6 +116,32 @@ LLM_MODEL=llama3
     expect(Config(environment: const {}).turnStageTrace, isTrue);
   });
 
+  test('cached turnStageTrace ignores .env edits until reload', () async {
+    final envFile = File('${tempSanadHome.path}/.env');
+    await envFile.writeAsString('TURN_STAGE_TRACE=false\n');
+    final config = Config(environment: const {});
+    expect(config.turnStageTrace, isFalse);
+
+    await envFile.writeAsString(
+      'TURN_STAGE_TRACE=true\n# changed after startup\n',
+    );
+    expect(config.turnStageTrace, isFalse);
+    config.reload();
+    expect(config.turnStageTrace, isTrue);
+  });
+
+  test('cached turnStageTrace getter does not stat or reload', () async {
+    final envFile = File('${tempSanadHome.path}/.env');
+    await envFile.writeAsString('TURN_STAGE_TRACE=true\n');
+    final config = Config(environment: const {});
+    expect(config.turnStageTrace, isTrue);
+
+    await envFile.delete();
+    expect(config.turnStageTrace, isTrue);
+    config.reload();
+    expect(config.turnStageTrace, isFalse);
+  });
+
   test('prefers explicit process environment values over .env files', () async {
     final envFile = File('${tempSanadHome.path}/.env');
     await envFile.writeAsString('''
