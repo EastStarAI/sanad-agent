@@ -1,0 +1,378 @@
+# 530 — Incremental Assistant Markdown Rendering (Epic #526 T5)
+
+Status: G0 — task contract authored; remaining gates G1–G7 pending.
+
+## Goal
+
+Streaming and settled assistant Markdown (`EventKind.thinking` and
+`EventKind.finalAnswer`) render through one application-owned boundary using
+live Markdown for the trailing block, once-parsed/reused completed blocks, and
+a bounded conversation-scoped parse handoff across the distinct-ID settle, with
+exact rendering, selection, clipboard, link, direction/RTL, and source-copy
+parity against today's single-document renderer.
+
+## Locked Decisions and Scope
+
+- Owner decision D8 = **Option A**: streaming answers keep live Markdown during
+  streaming; completed blocks are parsed/rendered once and reused; only the
+  trailing block re-renders live; cache handoff at settle. No plain-text phase,
+  no masking, no throttling as the primary fix, no optimistic rows, no visible
+  UX change.
+- Issue #530's stale premise ("render rows whose text is still changing as
+  plain text", "cache the parsed markdown per settled answer keyed by event
+  identity") is superseded by D8/A and by whole-message bidi correctness. The
+  renderer boundary stays `AppMarkdownRenderer`; static callers keep the
+  single-document path.
+- Locked critic re-check requirements are binding gate items:
+  1. Whole-message direction/RTL predicate (`TextUtils.getTextDirection` /
+     `TextUtils.containsRtl`) is preserved exactly and is a render invalidation,
+     not a parse invalidation. A late Arabic tail must flip earlier LTR inline
+     code from the `WidgetSpan` chip to the bidi-safe `TextSpan` without an AST
+     reparse.
+  2. Render/build signature invalidates built children (style/theme merge,
+     `TextScaler`, effective width, whole-message direction/RTL, ambient
+     `Directionality`, locale, builder configuration, effective
+     `DefaultTextStyle`), read through the owning `BuildContext` dependencies.
+  3. Differential and interaction parity oracles in both directions: locked
+     single-document parser/render baseline vs incremental output, plus
+     selection/clipboard/order/separators, link callback/destination, driver
+     text, geometry/spacing, and source copy from latest canonical `event.text`.
+  4. Handoff is bounded, context-neutral (protected parse data only; no widget,
+     recognizer, or `BuildContext`), scoped to the presented
+     device/session/history/ownership epoch, and pins eligible entries through
+     terminal lookup; clear without changing the timeline key or resetting
+     scroll.
+  5. Measured benchmark arms share one pinned SHA base (rebased `main` after
+     #566/#570 + T1 + T3; #528 identical on both sides or absent both); BEFORE
+     and AFTER use identical symmetric probes/witnesses. Never quote an
+     unmeasured number as measured.
+- Current main anchor: `d5d07305` (`main` after #566/#570). PR #566/#570
+  behavior the renderer must tolerate unchanged:
+  - steers are separate user rows, Send now promotes into one batch turn, and
+    Stop/Delete draft recovery stay untouched;
+  - `thinking_<...>` and `answer_<...>` remain distinct event identities;
+  - done `finalAnswer` removes only the matching running thinking row
+    (`client/lib/features/conversations/domain/stores/conversation_state.dart:354`);
+  - `_insertInTurnBlock` inserts a live row under its own `turn_id` root ahead
+    of any later root (`conversation_state.dart:391`);
+  - scoped replay removal retains earlier-turn rows encountered after the
+    boundary (`conversation_state.dart:143-260`) — never treat replay as a
+    suffix truncation.
+- Not modified: `conversation_state.dart`, `unified_device_mapper.dart`,
+  reconciler, `conversation_timeline_projection.dart`,
+  `brain_activity_view.dart` (1426-line allowlist at its limit),
+  `agent_event_entrance.dart`, `session_messages_cubit.dart`,
+  `device_conversation_store.dart`, `client/test/guards/file_size_ratchet_guard_test.dart`,
+  `client/lib/features/conversations/domain/AGENTS.md`.
+- No renderer dependency swap/version drift. Promote the already-locked
+  `markdown: 7.3.1` dependency to a direct dependency with a
+  classification-only manifest/lock diff. No `remend`-style synthetic display.
+- File Size Ratchet: all new presentation files stay below 1000 lines;
+  `event_tile.dart` (862 lines), `home_screen.dart` (971 lines) stay below the
+  cap; `brain_activity_view.dart` is not edited; no allowlist number is raised.
+- Measurement is a merge gate: operator-supplied consistent **read-only** DB
+  copy already isolated from Primary, validated read-only, immutable, hashed
+  before/after, run in an isolated Test Home or disposable derivative; never
+  `~/.sanad` or Primary. Profile-mode BEFORE/AFTER on one pinned SHA, frozen
+  workload/repetitions/tolerances, separate terminal-answer and applied-idle
+  witnesses, no unmeasured claim. This writer environment does not have that
+  DB copy and does not run the profile arms; G8 stays open as a merge blocker.
+- Extras outside this issue are recorded under Follow-ups, not implemented.
+
+## Execution Gates
+
+### G0 — Contract, reconciliation, and file plan
+- [x] Reconcile Issue #530's stale full-settled-reparse/plain-text premise with
+      D8/A (live Markdown blocks, no plain-text phase, no masking/optimistic
+      rows/UX change).
+- [x] Pin base `d5d07305` and adapt #570/#566 file/behavior references to
+      current main.
+- [x] Specify parse contract (finalized-line conservative fast subset,
+      first-unsafe whole-document fallback, parser-config fingerprint,
+      verbatim separators), render contract (parse key vs build signature,
+      whole-message RTL/direction, `fitContent: true`, fallback style merge,
+      spacing between rendered children only, AST clone before
+      `MarkdownBuilder.build`, latest-callback recognizers), lifetime contract
+      (per-row generation+start-line occurrence keys, current tail only,
+      bounded conversation/ownership-scoped parse handoff), T3 append proof,
+      and exact file/ownership plan.
+- [x] Specify verification matrix: symmetric work probe, red-first cost tests,
+      differential splitter oracle, render/invalidation/parity/interaction
+      oracles, #566/#570 timeline/replay/fork/scroll acceptance, cache
+      lifetime/caps/collision/clone tests, existing test updates.
+- [x] Record Follow-ups and the open measurement merge gate.
+- [x] Commit the task contract and open a draft PR with `Closes #530` and
+      `type/performance`, `comp/client`, `size/medium`.
+
+### G1 — Red-first verification gate
+- [ ] Add symmetric work probe (`MarkdownRenderProbe`) counting parse/build
+      calls and source units at actual parse/builder execution sites, plus
+      materialization reads, direction/RTL scans, fallback revisions,
+      promotions, cache hits/misses with reasons, and per-occurrence builds.
+- [ ] Add splitter differential/unit tests, cache lifetime/caps/collision/
+      clone tests, incremental work/cost tests, render/invalidation/parity/
+      interaction tests, and #566/#570 timeline/replay/fork/scroll acceptance
+      tests (one test file per owning boundary).
+- [ ] Run the new tests against the pre-fix base before implementation and
+      record exact red-before evidence lines; distinguish API-missing unit
+      tests from executable behavioral red (no invented red/green results).
+- [ ] Update `client/test/widget/reasoning_event_tile_test.dart` expectations:
+      running/completed thinking render through the block renderer with the
+      same effective style values and owner keys; reasoning never enters
+      assistant Markdown at all (not merely absence of `MarkdownBody`).
+- [ ] Commit and push the red test gate.
+
+### G2 — Splitter and parser identity
+- [ ] Implement
+      `client/lib/features/conversations/presentation/utils/markdown_block_splitter.dart`:
+      finalized-line scanner matching `LineSplitter` LF/CRLF/bare-CR semantics
+      (held trailing `\r`, unfinished line carried across chunks without
+      repeated rescanning/copying), conservative fast subset (blank-closed
+      top-level paragraphs, blank-terminated ATX headings, closed fenced code
+      blocks with finalized closing fence), verbatim source slices and
+      separators, exact stripped-terminator parse source so tail promotion
+      keeps a stable parse key.
+- [ ] First-unsafe-revision sticky whole-document fallback for lists, quotes,
+      indented code (space 4+ or tab in leading indent), HTML/`<`, thematic
+      breaks, setext/table delimiters and pipes, reference/footnote forms
+      (`[label][id]`, `[label][]`, shortcut `[label]`, `[^...]`, definitions),
+      and any unproven construct; never plain text. Inline code spans are
+      ignored by inline unsafe checks; complete same-line inline links and
+      images are allowed.
+- [ ] Parser configuration fingerprint (`extensionSetId`, `encodeHtml`,
+      `softLineBreak`, custom syntax ids) and locked parse helper using the
+      same `Document.parseLines(LineSplitter().convert(source))` options as
+      the package (`ExtensionSet.gitHubFlavored`, `encodeHtml: false`).
+- [ ] Splitter unit tests green: promotion boundaries (partial line, CRLF
+      split, bare CR, tab-indented code, unclosed/mismatched/indented closing
+      fence, setext/table ambiguity), bounded differential suite (every prefix
+      via single-unit appends, every single split point where size permits, and
+      fixed seeded multi-splits — not every partition), late reference/footnote
+      fallback on the first unsafe revision, parser-config identity.
+
+### G3 — Bounded parse cache, render scope, settle handoff
+- [ ] Implement
+      `client/lib/features/conversations/presentation/widgets/markdown_block_cache.dart`:
+      exact source + parser-config lookup with hash bucket verification
+      (forced collisions miss), bounded by source characters + AST node
+      footprint, LRU eviction, active-turn pins, oversize/budget bypass,
+      settle grace pins retained through terminal lookup and released on
+      consumption/reset/expiry/pressure, tail slot replacement (one current
+      tail revision per row; no growing-source retention), hit/miss reason
+      accounting, protected AST + defensive deep clone before
+      `MarkdownBuilder.build`.
+- [ ] Implement
+      `client/lib/features/conversations/presentation/widgets/markdown_render_scope.dart`:
+      `MarkdownRenderScope` StatefulWidget/InheritedWidget owning the cache and
+      probe, keyed by presented device/session/history/ownership epoch; clear
+      cache on scope key change without changing the timeline key or resetting
+      scroll, and on dispose.
+- [ ] Mount `MarkdownRenderScope` around `BrainActivityView` in
+      `client/lib/features/home/presentation/screens/home_screen.dart` with
+      presented device id, session id, `historyOpenRevision`, and the
+      `AuthCubit` authenticated user id/ownership string read with
+      `context.select`; keep the file below 1000 lines.
+- [ ] Cache/scope unit tests green: lifecycle clear on device/session/history/
+      account reset and ownership epoch change with unchanged ids; no hits
+      outside scope/account/fork; pins protected through remove-before-mount
+      with competing admissions; caps/pins/oversize/LRU/churn bounded;
+      forced-collision source verification; duplicate equal blocks share parse
+      data with distinct clone consumers and survive AST mutation (empty table
+      cells/list items).
+
+### G4 — Incremental block renderer and renderer boundary
+- [ ] Implement
+      `client/lib/features/conversations/presentation/widgets/incremental_markdown_body.dart`:
+      `MarkdownBlockBody` using public `MarkdownBuilder`/delegate, whole-message
+      RTL/direction, effective style merge
+      (`MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(textScaler:
+      MediaQuery.textScalerOf(context)).merge(custom)` matching
+      `kFallbackStyle` material defaults), `fitContent: true`,
+      `listItemCrossAxisAlignment` baseline, `softLineBreak: false`,
+      `selectable: false` under the single outer `SelectionArea`, one
+      `SizedBox(height: blockSpacing)` only between rendered block widgets,
+      single-child shrink-wrap parity, `MarkdownBuilderDelegate.createLink`
+      with latest-callback indirection and recognizer disposal, `formatText`
+      mirroring the package, per-occurrence `(generation, startLine)` keys,
+      render-signature child invalidation with cached AST (no reparse),
+      fallback single-document build for unsafe documents, live tail block,
+      T3 append proof (identical non-null buffer + non-decreasing fixed end;
+      plain/null/different buffer/lower end/replacement bumps generation).
+- [ ] Add `MarkdownStyleHelper.effectiveStyleSheet` (or equivalent owner
+      helper) in
+      `client/lib/features/conversations/presentation/widgets/markdown_style_helper.dart`.
+- [ ] Extend `AppMarkdownRenderer` with assistant block mode (default remains
+      single-document for static callers) and thread `textView`/`containsRtl`
+      memoized by exact whole-message predicate; keep `AppInlineCodeBuilder`
+      `hasRtlText` as the whole-message predicate.
+- [ ] Update `EventTile._buildPrimaryMarkdown` to use assistant block mode
+      with memoized exact direction/RTL; copy actions keep canonical
+      `widget.event.text` verbatim; retain `assistant_message_body:<eventId>`
+      and outer `SelectionArea`/`Directionality`.
+- [ ] Promote `markdown: ^7.3.1` to a direct dependency in `client/pubspec.yaml`
+      and update `client/pubspec.lock` with a classification-only diff.
+- [ ] Work/parity tests green: safe streaming fixture processes each completed
+      block source once; unrelated publication, same-revision re-pump,
+      in-budget remount, tail promotion, and exact settle do zero additional
+      eligible parses/builds; changed/truncated finals, eviction, oversize,
+      fallback record correct miss/fallback work with output parity; T3 matrix
+      (coalesced/skipped revisions with later end in same buffer are append;
+      older-view,/different-buffer/equal-length/plain/snapshot/auto/reset are
+      non-append); duplicate equal blocks distinct widget identity; tail stays
+      live Markdown.
+- [ ] Render/invalidation/parity oracles green: theme, nonlinear `TextScaler`,
+      narrow/wide width, locale, resolved/ambient `Directionality`, builders
+      change children without AST reparses; late Arabic tail flips earlier
+      LTR inline code without reparse; geometry/spacing vs single
+      `MarkdownBody`; link callback latest destination + recognizer disposal;
+      driver/assistive text and keys; single `SelectionArea`, selection/
+      clipboard order/separators across blocks including bidi/inline code;
+      source copy canonical verbatim; distinct-ID settle interaction semantics.
+
+### G5 — Timeline/replay/fork/scroll acceptance and existing test updates
+- [ ] Add `client/test/widget/markdown_timeline_replay_test.dart` exercising
+      the real timeline/#566/#570 behavior: interior terminal insertion under
+      its root before a later pre-published root, earlier-turn mid-list finish,
+      scoped replay retaining earlier turns without flushing unrelated rows,
+      late superseded events, changed terminal payload, duplicate block text
+      across turns, final-only Fork with canonical durable `message_id`/`turn_id`,
+      history reopen/virtualization exact text/keys, exact manual-away scroll
+      offset with growth/settle including mid-list insertion and no renderer
+      scroll ownership.
+- [ ] Update `client/test/widget/reasoning_event_tile_test.dart` per G1 and
+      keep driver keys/no hard-coded UI strings.
+- [ ] Run focused regression gates one file per process: markdown/parity/work/
+      cache/timeline tests, `markdown_code_direction_test.dart`,
+      `message_body_inspection_test.dart`, `user_message_tile_test.dart`,
+      pending-steer/message-edit/fork tests,
+      `composer_tap_outside_focus_test.dart`,
+      `brain_activity_view_scroll_test.dart`,
+      `conversation_state_stream_accumulator_test.dart`,
+      `turn_replay_projection_test.dart`,
+      `device_conversation_event_handler_test.dart`,
+      `file_size_ratchet_guard_test.dart`, and `fvm flutter analyze` in
+      `client/`.
+- [ ] Tick gate and commit/push.
+
+### G6 — Documentation and contracts
+- [ ] Add `docs/qa_maintenance/client_incremental_markdown_rendering_qa.md`:
+      contracts, tests, symmetric probe definitions, red-before evidence,
+      fallback/work accounting, focused verification results, merge gate
+      status, and DB/Test-Home protocol.
+- [ ] Update `docs/technical/reasoning_thoughts_separation.md` Shared Primary
+      UI/Markdown content and invariants for block-rendered live Markdown,
+      whole-message bidi, and settle handoff.
+- [ ] Update `docs/llms.txt` index entry and add the QA page to
+      `docs/qa_maintenance/MOC.md` (or the owning QA index) if present.
+- [ ] Update `client/lib/features/conversations/presentation/AGENTS.md`
+      Presentation Fidelity only for the durable assistant-Markdown block
+      boundary, build-signature, and scoped handoff laws.
+- [ ] Record task status/remaining gates after docs; commit and push.
+
+### G7 — Verification and evidence closure
+- [ ] Run `cd client && fvm flutter analyze` (bounded final lines, preserve
+      exit status).
+- [ ] Run every new/updated focused test file in its own process and record
+      exact pass lines.
+- [ ] Verify manifest/lock diff is classification-only and file-size ratchet
+      passes; verify no secrets/private paths/generated output and no
+      attribution lines.
+- [ ] Verify draft PR labels (`type/performance`, `comp/client`,
+      `size/medium`) and `Closes #530`; tick completed gates in this task file
+      and commit/push.
+- [ ] Leave G8 unchecked and report it as the open merge gate.
+
+### G8 — Measurement merge gate (blocked in writer environment)
+- [ ] Operator-supplied consistent read-only real DB copy isolated from
+      Primary (`mode=ro&immutable=1`), immutable, hashed before/after; isolated
+      Test Home or disposable derivative per arm/run; no outbound/paid
+      provider; deterministic scripted provider with recorded chunk
+      script/size/cadence.
+- [ ] Matched profile-mode BEFORE/AFTER arms on one pinned SHA base
+      (rebased `main` after #566/#570 + T1 + T3; #528 identical both sides),
+      identical symmetric probes/markers, same build/settings/window.
+- [ ] Frozen workload (100–400 retained events with mounted/visible counts
+      separately; long safe multi-block workload, single huge tail,
+      cross-document fallback, short control; cold vs warm; ≥5 paired
+      counterbalanced runs, predeclared warm-up/exclusion/tolerances).
+- [ ] Attribution baseline first; witnesses for first/last chunk,
+      final-answer apply/mount, first laid-out/painted frame with on-screen
+      terminal-row witness, applied-idle post-frame; report idle-only vs
+      terminal-only vs shared frames; UI build+layout, raster, frame
+      span/overrun vs refresh budget separately; peak memory; paired samples/
+      dispersion; weak host measured or **UNMEASURED**.
+- [ ] Gates: correctness/parity green; zero completed-prefix reparses/rebuilds
+      on steady appends with fixed inputs; settle zero additional parses for
+      eligible unchanged completed blocks under budget; fallback frequency and
+      per-revision work reported; caps/pins never breached; material
+      attributed-work reduction and repeatable streaming frame/over-budget
+      improvement on the long safe workload without material short/settle
+      regression; if O(L) residual/layout dominates, report and withhold the
+      performance claim. Publish only aggregate counts/digests/timings.
+
+## Acceptance Criteria
+
+- [ ] Given a safe streaming assistant answer split into multiple rendered
+      revisions, when completed blocks are appended, then each completed block
+      source is parsed and built once and the trailing block alone parses
+      live as Markdown (no plain-text phase).
+- [ ] Given an unchanged mounted row, an unrelated parent publication, a
+      same-revision re-pump, an in-budget remount, promotion of an unchanged
+      tail, and the exact distinct-ID settle (`thinking_step-1` →
+      `answer_step-1`) with identical final text under budget, then zero
+      additional parses/builds/source units occur for eligible unchanged
+      completed blocks.
+- [ ] Given any safe input prefix or bounded chunk partition, when the
+      incremental path renders it, then its AST/render output matches the
+      locked single-document parser/render baseline; on the first revision
+      containing an unsafe construct the row lineage switches to whole-document
+      fallback with exact output parity and reported fallback work.
+- [ ] Given theme, `TextScaler`, width, locale, ambient `Directionality`, or
+      builder configuration changes while mounted, children rebuild with zero
+      AST reparses; a late Arabic tail flips earlier English inline code to the
+      bidi-safe span with zero reparses and the exact whole-message predicate.
+- [ ] Given selection, clipboard, link, driver-text, geometry/spacing, and
+      source-copy checks across completed and tail blocks (including bidi and
+      inline code), output matches the single-document baseline and copy uses
+      latest canonical `event.text` verbatim.
+- [ ] Given #566/#570 timelines (interior terminal insertion, scoped replay
+      retaining earlier turns, steers/send-now/Stop/Delete rows, fork), row
+      order, keys, text, fork payloads, and scroll offsets stay canonical and
+      renderer state never leaks across rows or flushes unrelated rows.
+- [ ] Given cache pressure, oversize blocks, forced hash collisions, duplicate
+      equal blocks, and scope/ownership reset, bounded caps and pins hold,
+      AST mutation is prevented by defensive cloning, duplicate blocks share
+      parse data with distinct widget identity, and scope changes clear the
+      handoff without changing the timeline key or resetting scroll.
+- [ ] Automated coverage proves all above with focused unit/widget tests; no
+      test-only production bypasses, no hard-coded UI strings, no raised size
+      ratchet, and no unmeasured performance number quoted as measured.
+
+## Definition of Done
+
+- [ ] Analyzer: `cd client && fvm flutter analyze` passes.
+- [ ] Focused tests: every new/updated test file passes in its own process;
+      affected existing regression files pass one per process.
+- [ ] Documentation: QA page, technical reasoning/Markdown doc, `docs/llms.txt`,
+      QA index, and owning presentation contract updated where durable.
+- [ ] Manifest/lock: direct `markdown: ^7.3.1` classification-only diff
+      reviewed.
+- [ ] Graph maintenance: run `graphify update .` after code changes if the
+      graphify index is present.
+- [ ] Delivery: task checklist updated per gate, commits pushed, draft PR has
+      `Closes #530` and mandatory labels, no attribution lines.
+- [ ] G8 measurement merge gate: evidence recorded or merge withheld and
+      reported honestly as blocked.
+
+## Follow-ups
+
+- #528 structural list/projection/replay handling stays its own owner and is
+  identical on both measurement arms; #530 owns block/render work only.
+- Incremental exact whole-message direction/range-read and element-preserving
+  settle remain evidence-gated follow-ups, not T5.
+- Weak-host (real Windows reference or genuinely weaker host) performance
+  measurement: **UNMEASURED** unless available for G8.
+- Any renderer dependency swap/version drift and `remend`-style synthetic
+  delimiter display are out of scope.
+- #566 steer/send-now/Stop/Delete draft-recovery behavior is adapted to and
+  preserved, not redesigned.
