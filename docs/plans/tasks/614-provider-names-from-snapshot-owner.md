@@ -1,8 +1,8 @@
 ---
 title: "Derive Provider Display Names from the Model Snapshot Owner (Issue 614)"
-status: "in_progress"
+status: "in_review"
 current_gate: "G5 — Delivery"
-remaining_estimate: "Commit, push, and open the draft PR"
+remaining_estimate: "Draft PR #618 opened; awaiting review"
 ---
 
 # Goal
@@ -64,7 +64,7 @@ Scope exclusions: no `ProviderSetupCubit` growth, no `ProviderSetupClientImpl` c
 - [x] Update Graphify index after code changes (`graphify update .`: 55167 nodes, 78683 edges, 1553 communities).
 
 ### G5 — Delivery
-- [ ] Commit changes with no attribution lines, push `refactor/614-provider-names-from-owner`, and open a draft PR titled `refactor(client): derive provider display names from the model snapshot owner` with `Closes #614.`, required labels, red-before evidence, gates, and responsibility moves.
+- [x] Commit changes with no attribution lines, push `refactor/614-provider-names-from-owner`, and open a draft PR titled `refactor(client): derive provider display names from the model snapshot owner` with `Closes #614.`, required labels, red-before evidence, gates, and responsibility moves. PR: https://github.com/EastStarAI/sanad-agent/pull/618
 
 ## Acceptance Criteria
 
@@ -85,4 +85,4 @@ Scope exclusions: no `ProviderSetupCubit` growth, no `ProviderSetupClientImpl` c
 - [x] `file_size_ratchet_guard_test` and locale/other relevant guards pass.
 - [x] Documentation and local contracts updated in the same change.
 - [x] Graphify updated.
-- [ ] Changes committed (no attribution lines), branch pushed, and draft PR opened with required title, `Closes #614.`, labels, PR URL/head, red-before lines, gate results, and responsibility moves reported.
+- [x] Changes committed (no attribution lines), branch pushed, and draft PR opened with required title, `Closes #614.`, labels, PR URL/head, red-before lines, gate results, and responsibility moves reported. PR #618 head `0eb561f3dc4e9abf37073f3ffc2eeaea209ea8df`.
