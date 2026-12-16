@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -19,6 +20,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/slash_suggestion_surface.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 
 import 'composer_container.dart';
@@ -37,7 +39,10 @@ class ConversationInputComposer extends StatelessWidget {
   final Color dimTextColor;
   final Color chipBgColor;
   final void Function(SlashCommandEntry entry) onSelectSlashSuggestion;
-  final void Function({MessageDeliveryIntent intent}) onSendAttempt;
+  final void Function({
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendAttempt;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;
@@ -172,6 +177,7 @@ class ConversationInputComposer extends StatelessWidget {
         : selectedSession?.model?.trim();
     await showDialog<void>(
       context: context,
+      requestFocus: !AppPlatform.isMobile,
       builder: (dialogContext) => ModelPickerDialog(
         agent: activeAgent,
         activeProviderId: activeProviderId,

@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
@@ -31,6 +32,7 @@ import 'package:logging/logging.dart';
 import 'session_intervention_coordinator.dart';
 import 'session_messages_state.dart';
 import 'session_resume_refresh_coordinator.dart';
+import 'session_route_context_coordinator.dart';
 import 'session_workspace_coordinator.dart';
 
 class SessionMessagesCubit extends Cubit<SessionMessagesState> {
@@ -45,6 +47,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   final LocalToolRuntimeService? localToolRuntime;
   final WorkspaceToolRuntimeContext? workspaceRuntimeContext;
   late final SessionWorkspaceCoordinator _workspaceCoordinator;
+  late final SessionRouteContextCoordinator _routeContext;
   late final SessionInterventionCoordinator _interventionCoordinator;
   late final SessionResumeRefreshCoordinator _resumeRefreshCoordinator;
   StreamSubscription? _agentStateSubscription;
@@ -66,13 +69,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   /// it never reaches this map, a draft or the device preference (Task 122).
   final Map<String, String> _explicitThinkingByAgentId = {};
   final Map<String, String> _nextMessageProviderByAgentId = {};
-  final Map<String, String> _pendingRouteProviderBySessionId = {};
-  final Map<String, String> _pendingRouteModelBySessionId = {};
-  final Map<String, int> _confirmedRouteRevisionBySessionId = {};
-
-  /// Sessions selected as an identity-only startup placeholder whose route
-  /// context replacement was deferred until their authoritative summary.
-  final Set<String> _deferredRouteContextSessionIds = {};
   final Set<String> _freshSessionIdsAwaitingFirstTurn = {};
   final Map<String, String> _requestedHistoryAnchors = {};
   int _requestGeneration = 0;
@@ -103,6 +99,15 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       emit: emit,
       getIsClosed: () => isClosed,
     );
+    _routeContext = SessionRouteContextCoordinator(
+      getCurrentAgent: () => _currentAgent,
+      preferencesRepository: preferencesRepository,
+      nextMessageProviderByAgentId: _nextMessageProviderByAgentId,
+      nextMessageModelByAgentId: _nextMessageModelByAgentId,
+      nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
+      setThinking: (deviceId, value, explicit) =>
+          _setThinking(deviceId, value, explicit: explicit),
+    );
     _interventionCoordinator = SessionInterventionCoordinator(
       conversationRepository: conversationRepository,
       sessionCubit: sessionCubit,
@@ -111,7 +116,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       getState: () => state,
       emit: emit,
       getIsClosed: () => isClosed,
-      setPendingRouteSelection: _setPendingRouteSelection,
+      setPendingRouteSelection: _routeContext.setPendingRouteSelection,
       nextMessageProviderByAgentId: _nextMessageProviderByAgentId,
       nextMessageModelByAgentId: _nextMessageModelByAgentId,
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
@@ -179,9 +184,10 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     final selectedSession = sessionState.selectedSession;
     final nextSessionId = selectedSession?.id;
     if (nextSessionId == _selectedSessionId) {
-      final adoptedDeferredThinking = _adoptDeferredSessionThinking(selectedSession);
+      final adoptedDeferredThinking = _routeContext.adoptDeferredSessionThinking(selectedSession);
       final routeChangedForActiveSession =
-          (nextSessionId != null && _syncConfirmedRouteFromSession(selectedSession)) || adoptedDeferredThinking;
+          (nextSessionId != null && _routeContext.syncConfirmedRouteFromSession(selectedSession)) ||
+          adoptedDeferredThinking;
       final currentWorkspace = _currentAgent == null ? null : _selectedWorkspaceForAgent(_currentAgent!);
       final newPermissionMode = _permissionModeForWorkspace(currentWorkspace);
       final permissionChanged = state.permissionMode != newPermissionMode;
@@ -263,7 +269,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         sessionWorkspace,
         nextSessionId: nextSessionId,
       );
-      _replaceSessionRouteContext(agent.id, selectedSession);
+      _routeContext.replaceSessionRouteContext(agent.id, selectedSession);
     }
 
     if (agent != null && _freshSessionIdsAwaitingFirstTurn.remove(nextSessionId)) {
@@ -877,7 +883,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
-    bool omitThinkingMode = false,
+    bool omitThinkingMode = false, SendLatencyStamp? sendStamp,
   }) async {
     final agent = _currentAgent;
     if (agent == null) return false;
@@ -935,7 +941,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
           attachments: attachments,
-          intent: intent,
+          intent: intent, sendStamp: sendStamp,
         );
       } else {
         requestId = await repository.sendMessage(
@@ -946,7 +952,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           providerId: _effectiveProviderFor(agent, targetSessionId),
           model: _effectiveModelFor(agent, targetSessionId),
           thinkingMode: thinkingForTurn,
-          intent: intent,
+          intent: intent, sendStamp: sendStamp,
         );
       }
       if (targetSessionId.isNotEmpty && !omitThinkingMode) {
@@ -1268,7 +1274,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   void stagePendingRouteSelection({String? providerId, String? model}) {
     final sessionId = state.activeSessionId;
     if (sessionId == null || sessionId.isEmpty) return;
-    _setPendingRouteSelection(
+    _routeContext.setPendingRouteSelection(
       sessionId: sessionId,
       providerId: providerId,
       modelId: model,
@@ -1338,84 +1344,11 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     );
   }
 
-  String? _pendingProviderForSession(String? sessionId) {
-    if (sessionId == null || sessionId.isEmpty) {
-      return null;
-    }
-    return _pendingRouteProviderBySessionId[sessionId];
-  }
+  String? _pendingProviderForSession(String? sessionId) =>
+      _routeContext.pendingProviderForSession(sessionId);
 
-  String? _pendingModelForSession(String? sessionId) {
-    if (sessionId == null || sessionId.isEmpty) {
-      return null;
-    }
-    return _pendingRouteModelBySessionId[sessionId];
-  }
-
-  void _replaceSessionRouteContext(String deviceId, Session? session) {
-    final providerId = session?.modelProvider?.trim();
-    final modelId = session?.model?.trim();
-    final hasCompleteRoute = providerId?.isNotEmpty == true && modelId?.isNotEmpty == true;
-    final hasAuthoritativeRouteRevision = session?.routeRevision != null;
-    if (!hasCompleteRoute && !hasAuthoritativeRouteRevision && _isIdentityOnlySessionPlaceholder(session)) {
-      // Startup may restore the selected session as an identity-only
-      // placeholder before its authoritative summary/history arrives. It must
-      // not erase the persisted device route during that transient window.
-      final sessionId = session?.id;
-      if (sessionId != null && sessionId.isNotEmpty) {
-        _deferredRouteContextSessionIds.add(sessionId);
-      }
-      return;
-    }
-    if (session != null) {
-      _deferredRouteContextSessionIds.remove(session.id);
-    }
-
-    void replace(Map<String, String> values, String? value) {
-      final normalized = value?.trim();
-      if (normalized == null || normalized.isEmpty) {
-        values.remove(deviceId);
-      } else {
-        values[deviceId] = normalized;
-      }
-    }
-
-    replace(_nextMessageProviderByAgentId, providerId);
-    replace(_nextMessageModelByAgentId, modelId);
-    _setThinking(deviceId, session?.thinkingMode);
-  }
-
-  /// Completes a deferred placeholder replacement once the same session's
-  /// authoritative summary arrives: the conversation's own stored thinking
-  /// selection (or its absence) becomes the next-send value, in memory only.
-  /// The device preference written by another conversation must never stand in
-  /// for this conversation's stored pick after a Client restart. The route
-  /// itself is confirmed by [_syncConfirmedRouteFromSession].
-  bool _adoptDeferredSessionThinking(Session? session) {
-    final agent = _currentAgent;
-    if (agent == null || session == null || !_deferredRouteContextSessionIds.contains(session.id)) {
-      return false;
-    }
-    final hasCompleteRoute =
-        session.modelProvider?.trim().isNotEmpty == true && session.model?.trim().isNotEmpty == true;
-    if (!hasCompleteRoute && session.routeRevision == null && _isIdentityOnlySessionPlaceholder(session)) {
-      return false;
-    }
-    _deferredRouteContextSessionIds.remove(session.id);
-    final stored = session.thinkingMode?.trim();
-    final previous = _nextMessageThinkingByAgentId[agent.id];
-    if (stored == null || stored.isEmpty) {
-      _setThinking(agent.id, null);
-    } else {
-      _setThinking(agent.id, stored);
-    }
-    return previous != _nextMessageThinkingByAgentId[agent.id];
-  }
-
-  bool _isIdentityOnlySessionPlaceholder(Session? session) {
-    final title = session?.title.trim();
-    return title == 'Loading...' || title == 'Loading…';
-  }
+  String? _pendingModelForSession(String? sessionId) =>
+      _routeContext.pendingModelForSession(sessionId);
 
   String? _effectiveProviderFor(DeviceConfig? agent, String? sessionId) {
     return agent == null ? null : _nextMessageProviderByAgentId[agent.id];
@@ -1423,84 +1356,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   String? _effectiveModelFor(DeviceConfig? agent, String? sessionId) {
     return agent == null ? null : _nextMessageModelByAgentId[agent.id];
-  }
-
-  void _setPendingRouteSelection({
-    required String sessionId,
-    String? providerId,
-    String? modelId,
-  }) {
-    final trimmedProviderId = providerId?.trim();
-    final trimmedModelId = modelId?.trim();
-    if (trimmedProviderId != null) {
-      if (trimmedProviderId.isEmpty) {
-        _pendingRouteProviderBySessionId.remove(sessionId);
-      } else {
-        _pendingRouteProviderBySessionId[sessionId] = trimmedProviderId;
-      }
-    }
-    if (trimmedModelId != null) {
-      if (trimmedModelId.isEmpty) {
-        _pendingRouteModelBySessionId.remove(sessionId);
-      } else {
-        _pendingRouteModelBySessionId[sessionId] = trimmedModelId;
-      }
-    }
-  }
-
-  bool _syncConfirmedRouteFromSession(Session? session) {
-    final agent = _currentAgent;
-    if (agent == null || session == null || !_sessionMatchesAgent(session, agent)) {
-      return false;
-    }
-    var changed = false;
-    final provider = session.modelProvider?.trim();
-    final model = session.model?.trim();
-    final routeRevision = session.routeRevision;
-    final previousRevision = _confirmedRouteRevisionBySessionId[session.id];
-    if (routeRevision != null && previousRevision != null && routeRevision < previousRevision) {
-      return false;
-    }
-    if (routeRevision != null && routeRevision == previousRevision) {
-      // A repeated authoritative snapshot is still allowed to repair a route
-      // field lost from local projection during client reconstruction. It must
-      // not overwrite a non-empty value because that may represent newer local
-      // intent awaiting confirmation.
-      if (provider != null && provider.isNotEmpty && _nextMessageProviderByAgentId[agent.id]?.isNotEmpty != true) {
-        _nextMessageProviderByAgentId[agent.id] = provider;
-        unawaited(preferencesRepository.setLastProvider(agent.id, provider));
-        changed = true;
-      }
-      if (model != null && model.isNotEmpty && _nextMessageModelByAgentId[agent.id]?.isNotEmpty != true) {
-        _nextMessageModelByAgentId[agent.id] = model;
-        unawaited(preferencesRepository.setLastModel(agent.id, model));
-        changed = true;
-      }
-      return changed;
-    }
-    final hadPendingSelection =
-        _pendingRouteProviderBySessionId.containsKey(session.id) ||
-        _pendingRouteModelBySessionId.containsKey(session.id);
-    if (provider != null && provider.isNotEmpty && _nextMessageProviderByAgentId[agent.id] != provider) {
-      _nextMessageProviderByAgentId[agent.id] = provider;
-      unawaited(preferencesRepository.setLastProvider(agent.id, provider));
-      changed = true;
-    }
-    if (model != null && model.isNotEmpty && _nextMessageModelByAgentId[agent.id] != model) {
-      _nextMessageModelByAgentId[agent.id] = model;
-      unawaited(preferencesRepository.setLastModel(agent.id, model));
-      changed = true;
-    }
-    final isAuthoritativeConfirmation = routeRevision != null;
-    if (isAuthoritativeConfirmation) {
-      _confirmedRouteRevisionBySessionId[session.id] = routeRevision;
-    }
-    if (isAuthoritativeConfirmation && hadPendingSelection) {
-      _pendingRouteProviderBySessionId.remove(session.id);
-      _pendingRouteModelBySessionId.remove(session.id);
-      changed = true;
-    }
-    return changed;
   }
 
   Future<void> refreshWorkspaces() => _workspaceCoordinator.refreshWorkspaces();

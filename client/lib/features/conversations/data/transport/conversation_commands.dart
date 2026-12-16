@@ -10,12 +10,14 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -31,6 +33,7 @@ class ConversationCommands {
   final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
+  final ConversationLatencyTrace _latencyTrace;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
   /// never inherits the long command window.
@@ -51,8 +54,10 @@ class ConversationCommands {
     required ConversationCommandGateway gateway,
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
+    void Function(String sessionId)? onSessionHydrated,
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
+    ConversationLatencyTrace? latencyTrace,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
@@ -61,7 +66,9 @@ class ConversationCommands {
          gateway: gateway,
          conversationStore: conversationStore,
          mapper: mapper,
+         onSessionHydrated: onSessionHydrated,
        ),
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
        _compactSettlementWindow = compactSettlementWindow;
 
@@ -74,6 +81,7 @@ class ConversationCommands {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
 
@@ -87,6 +95,13 @@ class ConversationCommands {
       isDraftRequest: isDraftRequest,
     );
 
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: targetSessionId,
+      intent: intent.wireValue,
+      attachmentCount: 0,
+      stamp: sendStamp,
+    );
     _gateway.sendCommand(
       command: 'think',
       payload: {
@@ -114,6 +129,7 @@ class ConversationCommands {
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -126,6 +142,7 @@ class ConversationCommands {
         model: model,
         thinkingMode: thinkingMode,
         intent: intent,
+        sendStamp: sendStamp,
       );
     }
     final requestId = generateConversationRequestId();
@@ -166,6 +183,13 @@ class ConversationCommands {
       requestId: requestId,
       sessionId: sessionId,
       isDraftRequest: false,
+    );
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: sessionId,
+      intent: intent.wireValue,
+      attachmentCount: attachments.length,
+      stamp: sendStamp,
     );
     _gateway.sendCommand(
       command: 'think',
@@ -592,6 +616,7 @@ class ConversationCommands {
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
           );
         }
         return Session.fromJson(sessionMap);
@@ -707,6 +732,24 @@ class ConversationCommands {
 
   Future<void> deleteFolder({required String path}) =>
       _workspace.deleteFolder(path: path);
+
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) =>
+      _workspace.getWorkspacePolicy(workspacePath);
+
+  Future<WorkspacePolicy> setWorkspacePermissionMode({
+    required String workspaceId,
+    required String workspacePath,
+    required WorkspacePermissionMode mode,
+    String? sessionId,
+  }) => _workspace.setWorkspacePermissionMode(
+    workspaceId: workspaceId,
+    workspacePath: workspacePath,
+    mode: mode,
+    sessionId: sessionId,
+  );
+
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) =>
+      _workspace.watchWorkspacePolicy(workspaceId);
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {

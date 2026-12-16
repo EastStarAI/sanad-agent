@@ -9,11 +9,17 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 class NewChatView extends StatefulWidget {
-  final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
+  final void Function(
+    String, {
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendMessage;
   final VoidCallback? onStop;
 
   const NewChatView({
@@ -28,8 +34,14 @@ class NewChatView extends StatefulWidget {
 
 class _NewChatViewState extends State<NewChatView> {
   static const List<String> _helpKeys = [
-    'helpMessage0','helpMessage1','helpMessage2','helpMessage3',
-    'helpMessage4','helpMessage5','helpMessage6','helpMessage7',
+    'helpMessage0',
+    'helpMessage1',
+    'helpMessage2',
+    'helpMessage3',
+    'helpMessage4',
+    'helpMessage5',
+    'helpMessage6',
+    'helpMessage7',
   ];
 
   late final int _helpMessageIndex;
@@ -66,50 +78,55 @@ class _NewChatViewState extends State<NewChatView> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const SizedBox(height: 24),
-              // Experimental: horizontal wordmark replaces the 54pt "Sanad Agent"
-              // hero title. SVG aspect is 808:106.4 (~7.6:1). Dark variant is
-              // selected by brightness for legibility on dark surfaces.
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: SizedBox(
-                  width: 461,
-                  height: 60,
-                  child: SvgPicture.asset(
-                    Theme.of(context).brightness == Brightness.dark
-                        ? 'assets/brand/sanad-wordmark-horizontal-dark.svg'
-                        : 'assets/brand/sanad-wordmark-horizontal.svg',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 28),
-              BlocBuilder<ConversationInputCubit, ConversationInputState>(
-                builder: (context, inputState) {
-                  final workspaceName = inputState.selectedWorkspace?.name;
-                  final l10n = AppLocalizations.of(context)!;
-                  final titleText = workspaceName != null
-                      ? l10n.newTaskInWorkspace(workspaceName)
-                      : l10n.newTask;
-                  return Text(
-                    titleText,
-                    textAlign: TextAlign.center,
-                    style: AppTypography.text(context,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.9),
-                      fontSize: 28,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: -0.3,
+              ComposerTapDismissRegion(
+                child: Column(
+                  children: [
+                    const SizedBox(height: 24),
+                    // Experimental: horizontal wordmark replaces the 54pt "Sanad Agent"
+                    // hero title. SVG aspect is 808:106.4 (~7.6:1). Dark variant is
+                    // selected by brightness for legibility on dark surfaces.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: SizedBox(
+                        width: 461,
+                        height: 60,
+                        child: SvgPicture.asset(
+                          Theme.of(context).brightness == Brightness.dark
+                              ? 'assets/brand/sanad-wordmark-horizontal-dark.svg'
+                              : 'assets/brand/sanad-wordmark-horizontal.svg',
+                        ),
+                      ),
                     ),
-                  );
-                },
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _resolveHelpMessage(AppLocalizations.of(context)!),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                  fontSize: 14,
-                  height: 1.4,
+                    const SizedBox(height: 28),
+                    BlocBuilder<ConversationInputCubit, ConversationInputState>(
+                      builder: (context, inputState) {
+                        final workspaceName = inputState.selectedWorkspace?.name;
+                        final l10n = AppLocalizations.of(context)!;
+                        final titleText = workspaceName != null ? l10n.newTaskInWorkspace(workspaceName) : l10n.newTask;
+                        return Text(
+                          titleText,
+                          textAlign: TextAlign.center,
+                          style: AppTypography.text(
+                            context,
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.9),
+                            fontSize: 28,
+                            fontWeight: FontWeight.w400,
+                            letterSpacing: -0.3,
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _resolveHelpMessage(AppLocalizations.of(context)!),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                        fontSize: 14,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 32),

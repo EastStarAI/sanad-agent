@@ -1,0 +1,624 @@
+import 'dart:async';
+
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_cache.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_types.dart';
+
+/// Owns binding resolution, raw/ensure transport flights, follow-up queues and
+/// transport provenance handoff to the cache's single acceptance decision.
+class ProviderModelSnapshotScheduler {
+  ProviderModelSnapshotScheduler({
+    required ProviderSetupClient client,
+    required ProviderModelSnapshotCache cache,
+    required bool Function() isClosed,
+    void Function(ProviderModelSnapshotSlot slot)? onFailureRecorded,
+  }) : _client = client,
+       _cache = cache,
+       _isClosed = isClosed,
+       _onFailureRecorded = onFailureRecorded;
+
+  final ProviderSetupClient _client;
+  final ProviderModelSnapshotCache _cache;
+  final bool Function() _isClosed;
+  final void Function(ProviderModelSnapshotSlot slot)? _onFailureRecorded;
+
+  final Map<String, _RawFlight> _rawFlights = {};
+  final Map<String, _EnsureFlight> _ensureFlights = {};
+  final Map<String, _PendingFollowUp> _pendingFollowUps = {};
+  int _rawSequence = 0;
+  int _requestOrdinal = 0;
+
+  bool get _closed => _isClosed();
+
+  int get clientStartSequence {
+    try {
+      return _client.modelSnapshotProvenanceSequence;
+    } catch (_) {
+      try {
+        return _client.modelSnapshotStartSequence;
+      } catch (_) {
+        return 0;
+      }
+    }
+  }
+
+  String logicalDeviceIdFor(DeviceConfig? agent) {
+    final key = agent?.canonicalDeviceKey;
+    if (key != null && key.isNotEmpty) return key;
+    return _cache.localDeviceId;
+  }
+
+  String rowDeviceIdFor(DeviceConfig? agent) => agent?.id ?? _cache.localDeviceId;
+
+  Future<String> _resolveBindingKey(DeviceConfig? agent) async {
+    try {
+      return await _client.modelSnapshotBindingKey(agent: agent);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  bool hasActiveActivityForKey(String logicalKey) {
+    if (_rawFlights.values.any((flight) => flight.logicalKey == logicalKey && !flight.completed)) {
+      return true;
+    }
+    if (_ensureFlights.values.any((flight) => flight.logicalKey == logicalKey && !flight.completed)) {
+      return true;
+    }
+    return _pendingFollowUps.keys.any((key) => key.startsWith('$logicalKey|'));
+  }
+
+  void onSlotInvalidated(String logicalKey) {
+    _ensureFlights.removeWhere((_, flight) => flight.logicalKey == logicalKey);
+    _completeFollowUpsFor(logicalKey);
+  }
+
+  void _completeFollowUpsFor(String logicalKey) {
+    final keys = _pendingFollowUps.keys.where((key) => key.startsWith('$logicalKey|')).toList(growable: false);
+    for (final key in keys) {
+      final pending = _pendingFollowUps.remove(key);
+      if (pending != null && !pending.completer.isCompleted) {
+        pending.completer.complete(null);
+      }
+    }
+  }
+
+  Future<ModelCacheSnapshotDto?> ensureModelSnapshot({
+    DeviceConfig? agent,
+    String? providerId,
+    String? modelId,
+    bool force = false,
+  }) async {
+    if (_closed) return null;
+    final logicalKey = logicalDeviceIdFor(agent);
+    final rowKey = rowDeviceIdFor(agent);
+    final slot = _cache.obtainSlot(logicalKey, agent: agent);
+    final targetKey = '${providerId?.trim() ?? ''}|${modelId?.trim() ?? ''}';
+    final targetChanged = slot.targetKey != null && slot.targetKey != targetKey;
+    final fresh = _cache.isFresh(slot);
+    if (!force && !targetChanged && fresh) {
+      // A catalog or external publication can populate the slot without a
+      // thinking target. Register the admitted target/agent here so the next
+      // route change and matching capability events observe this route, while
+      // keeping the fresh hit request-free.
+      slot.updateTarget(
+        targetKey: targetKey,
+        providerId: providerId,
+        modelId: modelId,
+        agent: agent,
+      );
+      return slot.snapshotState.snapshot;
+    }
+    if (!force &&
+        !targetChanged &&
+        !slot.needsCapabilityRefresh &&
+        !slot.snapshotState.isLoading &&
+        slot.snapshotState.hasError) {
+      return null;
+    }
+
+    if (targetChanged) {
+      _cache.retireForTargetChange(slot, clientStartSequence);
+      _pendingFollowUpKeysCleanup(slot.logicalKey);
+      _rawFlights.removeWhere((_, flight) => flight.logicalKey == slot.logicalKey);
+    }
+    slot.updateTarget(
+      targetKey: targetKey,
+      providerId: providerId,
+      modelId: modelId,
+      agent: agent,
+    );
+
+    final invalidationEpoch = slot.invalidationEpoch;
+    final capabilityEpoch = slot.capabilityEpoch;
+    final ordinal = ++_requestOrdinal;
+    slot.pendingLookups += 1;
+    String bindingKey;
+    try {
+      bindingKey = await _resolveBindingKey(agent);
+    } catch (_) {
+      bindingKey = '';
+    } finally {
+      slot.pendingLookups -= 1;
+    }
+    if (_closed ||
+        !identical(_cache.peekSlot(logicalKey), slot) ||
+        slot.invalidationEpoch != invalidationEpoch ||
+        slot.capabilityEpoch != capabilityEpoch ||
+        slot.targetKey != targetKey) {
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
+
+    final flightKey = '${slot.logicalKey}|$targetKey|$bindingKey';
+    final existingFlight = _ensureFlights[flightKey];
+    if (existingFlight != null) {
+      final sameTargetAndBinding = existingFlight.bindingKey == bindingKey && existingFlight.targetKey == targetKey;
+      if (!force && sameTargetAndBinding && existingFlight.matchesEpochs(slot)) {
+        return existingFlight.future;
+      }
+      return _queueFollowUp(
+        existingFlight,
+        flightKey: flightKey,
+        agent: agent,
+        rowKey: rowKey,
+        providerId: providerId,
+        modelId: modelId,
+      );
+    }
+    return _startEnsure(
+      slot: slot,
+      flightKey: flightKey,
+      agent: agent,
+      rowKey: rowKey,
+      providerId: providerId,
+      modelId: modelId,
+      targetKey: targetKey,
+      bindingKey: bindingKey,
+      resetAuthoritative: targetChanged,
+    );
+  }
+
+  void _pendingFollowUpKeysCleanup(String logicalKey) {
+    _completeFollowUpsFor(logicalKey);
+  }
+
+  Future<ModelSnapshotCatalogAcceptance?> fetchAcceptedSnapshotForCatalog({
+    required DeviceConfig? agent,
+    required String rowKey,
+  }) async {
+    if (_closed) return null;
+    final logicalKey = logicalDeviceIdFor(agent);
+    final slot = _cache.obtainSlot(logicalKey, agent: agent);
+    final invalidationEpoch = slot.invalidationEpoch;
+    final capabilityEpoch = slot.capabilityEpoch;
+    final ordinal = ++_requestOrdinal;
+    slot.pendingLookups += 1;
+    String bindingKey;
+    try {
+      bindingKey = await _resolveBindingKey(agent);
+    } catch (_) {
+      bindingKey = '';
+    } finally {
+      slot.pendingLookups -= 1;
+    }
+    if (_closed ||
+        !identical(_cache.peekSlot(logicalKey), slot) ||
+        slot.invalidationEpoch != invalidationEpoch ||
+        slot.capabilityEpoch != capabilityEpoch) {
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
+    final raw = await _requestRaw(
+      slot: slot,
+      agent: agent,
+      rowKey: rowKey,
+      invalidationEpoch: invalidationEpoch,
+      bindingEpoch: slot.bindingEpoch,
+      capabilityEpoch: capabilityEpoch,
+    );
+    if (raw == null) return null;
+    final outcome = await raw.outcome;
+    if (outcome.snapshot == null || !outcome.accepted) return null;
+    final token = outcome.token ?? _cache.currentTokenFor(slot);
+    return ModelSnapshotCatalogAcceptance(snapshot: outcome.snapshot!, token: token);
+  }
+
+  Future<ModelCacheSnapshotDto?> _startEnsure({
+    required ProviderModelSnapshotSlot slot,
+    required String flightKey,
+    required DeviceConfig? agent,
+    required String rowKey,
+    required String? providerId,
+    required String? modelId,
+    required String targetKey,
+    required String bindingKey,
+    required bool resetAuthoritative,
+  }) {
+    if (_closed) return Future.value(null);
+    final flight = _EnsureFlight(
+      id: ++_rawSequence,
+      logicalKey: slot.logicalKey,
+      slot: slot,
+      targetKey: targetKey,
+      bindingKey: bindingKey,
+      invalidationEpoch: slot.invalidationEpoch,
+      bindingEpoch: slot.bindingEpoch,
+      capabilityEpoch: slot.capabilityEpoch,
+    );
+    _cache.markLoading(slot, resetAuthoritative: resetAuthoritative);
+    final future = _runEnsureFlight(
+      flight: flight,
+      slot: slot,
+      agent: agent,
+      rowKey: rowKey,
+      providerId: providerId,
+      modelId: modelId,
+    );
+    flight.future = future;
+    _ensureFlights[flightKey] = flight;
+    unawaited(
+      future.whenComplete(() {
+        flight.completed = true;
+        if (identical(_ensureFlights[flightKey], flight)) {
+          _ensureFlights.remove(flightKey);
+        }
+        _cache.evictIdleSlotsIfNeeded();
+      }),
+    );
+    return future;
+  }
+
+  Future<ModelCacheSnapshotDto?> _runEnsureFlight({
+    required _EnsureFlight flight,
+    required ProviderModelSnapshotSlot slot,
+    required DeviceConfig? agent,
+    required String rowKey,
+    required String? providerId,
+    required String? modelId,
+  }) async {
+    for (var attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        final raw = await _requestRaw(
+          slot: slot,
+          agent: agent,
+          rowKey: rowKey,
+          invalidationEpoch: flight.invalidationEpoch,
+          bindingEpoch: flight.bindingEpoch,
+          capabilityEpoch: flight.capabilityEpoch,
+        );
+        if (raw == null) return null;
+        final outcome = await raw.outcome;
+        if (_closed) return null;
+        final currentSlot = _cache.peekSlot(flight.logicalKey);
+        if (!identical(currentSlot, slot)) return null;
+        if (!flight.matchesEpochs(slot)) return null;
+        if (outcome.snapshot != null && outcome.accepted) {
+          return outcome.snapshot;
+        }
+        if (outcome.error != null) {
+          if (raw.matchesEpochs(slot)) {
+            final recorded = _cache.recordFailure(slot, raw.dispatchOrder);
+            if (recorded) _onFailureRecorded?.call(slot);
+          }
+          return null;
+        }
+        if (outcome.stalePreCutoff && attempt == 0 && slot.targetKey == flight.targetKey) {
+          // Let the stale wire flight retire before issuing one post-cutoff
+          // follow-up through the normal scheduler path.
+          await raw.done;
+          await Future<void>.microtask(() {});
+          continue;
+        }
+        return null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  Future<_RawFlight?> _requestRaw({
+    required ProviderModelSnapshotSlot slot,
+    required DeviceConfig? agent,
+    required String rowKey,
+    required int invalidationEpoch,
+    required int bindingEpoch,
+    required int capabilityEpoch,
+  }) async {
+    final bindingKey = slot.bindingKey ?? '';
+    final key = '${slot.logicalKey}|$bindingKey';
+    while (true) {
+      if (_closed || !identical(_cache.peekSlot(slot.logicalKey), slot)) return null;
+      if (slot.invalidationEpoch != invalidationEpoch ||
+          slot.bindingEpoch != bindingEpoch ||
+          slot.capabilityEpoch != capabilityEpoch) {
+        return null;
+      }
+      final existing = _rawFlights[key];
+      if (existing != null) {
+        if (identical(existing.slot, slot) && existing.matchesEpochs(slot)) {
+          return existing;
+        }
+        // A retired same-binding raw flight must finish before a fresh API
+        // call, otherwise #593's transport-level dedup would coalesce the new
+        // caller into the stale wire flight.
+        await existing.done;
+        await Future<void>.microtask(() {});
+        continue;
+      }
+      final raw = _createRaw(
+        slot: slot,
+        agent: agent,
+        rowKey: rowKey,
+        bindingKey: bindingKey,
+        invalidationEpoch: invalidationEpoch,
+        bindingEpoch: bindingEpoch,
+        capabilityEpoch: capabilityEpoch,
+      );
+      _rawFlights[key] = raw;
+      return raw;
+    }
+  }
+
+  _RawFlight _createRaw({
+    required ProviderModelSnapshotSlot slot,
+    required DeviceConfig? agent,
+    required String rowKey,
+    required String bindingKey,
+    required int invalidationEpoch,
+    required int bindingEpoch,
+    required int capabilityEpoch,
+  }) {
+    final key = '${slot.logicalKey}|$bindingKey';
+    final raw = _RawFlight(
+      id: ++_rawSequence,
+      logicalKey: slot.logicalKey,
+      slot: slot,
+      rowKey: rowKey,
+      bindingKey: bindingKey,
+      dispatchOrder: _cache.allocateOrder(),
+      invalidationEpoch: invalidationEpoch,
+      bindingEpoch: bindingEpoch,
+      capabilityEpoch: capabilityEpoch,
+    );
+    slot.activeRaw.add(raw);
+    final Future<ModelSnapshotReadResult> readFuture;
+    try {
+      readFuture = _readWithProvenance(agent);
+    } catch (error) {
+      raw.outcome = Future<_RawOutcome>.value(_RawOutcome.error(error));
+      _finishRaw(raw, slot, key);
+      return raw;
+    }
+    final resultFuture = readFuture.then<_RawOutcome>(
+      (result) {
+        if (_closed) return const _RawOutcome.rejected();
+        final currentSlot = _cache.peekSlot(slot.logicalKey);
+        if (!identical(currentSlot, slot) || !raw.matchesEpochs(slot)) {
+          return const _RawOutcome.rejected();
+        }
+        final decision = _cache.acceptWithProvenance(
+          slot: slot,
+          snapshot: result.snapshot,
+          provenance: SnapshotTransportProvenance(
+            transportKey: result.transportKey,
+            startSequence: result.startSequence,
+          ),
+          order: raw.dispatchOrder,
+          rowKey: rowKey,
+          updateDisplayNames: true,
+        );
+        if (decision.accepted) {
+          return _RawOutcome.accepted(result.snapshot, decision.token);
+        }
+        if (decision.shouldRetryAfterCutoff) {
+          return const _RawOutcome.stalePreCutoff();
+        }
+        return const _RawOutcome.rejected();
+      },
+      onError: (Object error, StackTrace _) => _RawOutcome.error(error),
+    );
+    raw.outcome = resultFuture.whenComplete(() {
+      _finishRaw(raw, slot, key);
+    });
+    return raw;
+  }
+
+  void _finishRaw(_RawFlight raw, ProviderModelSnapshotSlot slot, String key) {
+    raw.completed = true;
+    slot.activeRaw.remove(raw);
+    if (identical(_rawFlights[key], raw)) {
+      _rawFlights.remove(key);
+    }
+    if (!raw.doneCompleter.isCompleted) raw.doneCompleter.complete();
+  }
+
+  Future<ModelSnapshotReadResult> _readWithProvenance(DeviceConfig? agent) async {
+    try {
+      return await _client.readModelSnapshot(agent: agent);
+    } on NoSuchMethodError {
+      return _legacyRead(agent);
+    } on UnimplementedError {
+      return _legacyRead(agent);
+    }
+  }
+
+  Future<ModelSnapshotReadResult> _legacyRead(DeviceConfig? agent) async {
+    final before = _legacyApiSequence();
+    final snapshot = await _client.modelSnapshot(agent: agent);
+    final after = _legacyApiSequence();
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      startSequence: after != before ? after : null,
+    );
+  }
+
+  int _legacyApiSequence() {
+    try {
+      return _client.modelSnapshotStartSequence;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<ModelCacheSnapshotDto?> _queueFollowUp(
+    _EnsureFlight existingFlight, {
+    required String flightKey,
+    required DeviceConfig? agent,
+    required String rowKey,
+    required String? providerId,
+    required String? modelId,
+  }) {
+    final pending = _pendingFollowUps[flightKey];
+    if (pending != null) return pending.completer.future;
+    final queued = _PendingFollowUp(
+      agent: agent,
+      rowKey: rowKey,
+      providerId: providerId,
+      modelId: modelId,
+    );
+    _pendingFollowUps[flightKey] = queued;
+    unawaited(
+      existingFlight.future.whenComplete(() async {
+        // Let the completed ensure's own cleanup release the map entry and any
+        // retired raw flight before dispatching the fresh follow-up call.
+        await Future<void>.microtask(() {});
+        if (!identical(_pendingFollowUps[flightKey], queued)) return;
+        _pendingFollowUps.remove(flightKey);
+        if (_closed) {
+          if (!queued.completer.isCompleted) queued.completer.complete(null);
+          return;
+        }
+        final ModelCacheSnapshotDto? result;
+        try {
+          result = await ensureModelSnapshot(
+            agent: queued.agent,
+            providerId: queued.providerId,
+            modelId: queued.modelId,
+            force: true,
+          );
+        } catch (_) {
+          if (!queued.completer.isCompleted) queued.completer.complete(null);
+          return;
+        }
+        if (!queued.completer.isCompleted) queued.completer.complete(result);
+      }),
+    );
+    return queued.completer.future;
+  }
+
+  void dispose() {
+    for (final pending in _pendingFollowUps.values) {
+      if (!pending.completer.isCompleted) pending.completer.complete(null);
+    }
+    _pendingFollowUps.clear();
+    for (final slot in _cache.slots) {
+      slot.activeRaw.clear();
+    }
+    _ensureFlights.clear();
+    _rawFlights.clear();
+  }
+}
+
+class _RawFlight {
+  _RawFlight({
+    required this.id,
+    required this.logicalKey,
+    required this.slot,
+    required this.rowKey,
+    required this.bindingKey,
+    required this.dispatchOrder,
+    required this.invalidationEpoch,
+    required this.bindingEpoch,
+    required this.capabilityEpoch,
+  });
+
+  final int id;
+  final String logicalKey;
+  final ProviderModelSnapshotSlot slot;
+  final String rowKey;
+  final String bindingKey;
+  final int dispatchOrder;
+  final int invalidationEpoch;
+  final int bindingEpoch;
+  final int capabilityEpoch;
+  final Completer<void> doneCompleter = Completer<void>();
+  late Future<_RawOutcome> outcome;
+  bool completed = false;
+
+  Future<void> get done => doneCompleter.future;
+
+  bool matchesEpochs(ProviderModelSnapshotSlot current) {
+    return identical(current, slot) &&
+        invalidationEpoch == current.invalidationEpoch &&
+        bindingEpoch == current.bindingEpoch &&
+        capabilityEpoch == current.capabilityEpoch;
+  }
+}
+
+class _RawOutcome {
+  const _RawOutcome.accepted(this.snapshot, this.token) : accepted = true, error = null, stalePreCutoff = false;
+  const _RawOutcome.rejected() : snapshot = null, token = null, accepted = false, error = null, stalePreCutoff = false;
+  const _RawOutcome.stalePreCutoff()
+    : snapshot = null,
+      token = null,
+      accepted = false,
+      error = null,
+      stalePreCutoff = true;
+  const _RawOutcome.error(this.error) : snapshot = null, token = null, accepted = false, stalePreCutoff = false;
+
+  final ModelCacheSnapshotDto? snapshot;
+  final ModelSnapshotAcceptanceToken? token;
+  final bool accepted;
+  final Object? error;
+  final bool stalePreCutoff;
+}
+
+class _EnsureFlight {
+  _EnsureFlight({
+    required this.id,
+    required this.logicalKey,
+    required this.slot,
+    required this.targetKey,
+    required this.bindingKey,
+    required this.invalidationEpoch,
+    required this.bindingEpoch,
+    required this.capabilityEpoch,
+  });
+
+  final int id;
+  final String logicalKey;
+  final ProviderModelSnapshotSlot slot;
+  final String targetKey;
+  final String bindingKey;
+  final int invalidationEpoch;
+  final int bindingEpoch;
+  final int capabilityEpoch;
+  late Future<ModelCacheSnapshotDto?> future;
+  bool completed = false;
+
+  bool matchesEpochs(ProviderModelSnapshotSlot current) {
+    return identical(current, slot) &&
+        invalidationEpoch == current.invalidationEpoch &&
+        bindingEpoch == current.bindingEpoch &&
+        capabilityEpoch == current.capabilityEpoch;
+  }
+}
+
+class _PendingFollowUp {
+  _PendingFollowUp({
+    required this.agent,
+    required this.rowKey,
+    required this.providerId,
+    required this.modelId,
+  });
+
+  final DeviceConfig? agent;
+  final String rowKey;
+  final String? providerId;
+  final String? modelId;
+  final Completer<ModelCacheSnapshotDto?> completer = Completer<ModelCacheSnapshotDto?>();
+}

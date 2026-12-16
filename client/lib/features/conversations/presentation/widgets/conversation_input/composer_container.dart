@@ -8,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -57,7 +58,10 @@ class ComposerContainer extends StatelessWidget {
   final Color dimTextColor;
   final Color chipBgColor;
   final void Function(SlashCommandEntry entry) onSelectSlashSuggestion;
-  final void Function({MessageDeliveryIntent intent}) onSendAttempt;
+  final void Function({
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendAttempt;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;
@@ -137,7 +141,10 @@ class ComposerContainer extends StatelessWidget {
                     onSelectSlashSuggestion(slashState.visibleEntries[slashState.highlightedIndex]);
                     return;
                   }
-                  onSendAttempt(intent: MessageDeliveryIntent.auto);
+                  onSendAttempt(
+                    intent: MessageDeliveryIntent.auto,
+                    sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+                  );
                 },
                 additionalDesktopBindings: {
                   if (supportsKeyboardSlashNavigation && slashState.visibleEntries.isNotEmpty)
@@ -159,14 +166,20 @@ class ComposerContainer extends StatelessWidget {
                       readDictationCubit(context)?.cancelPendingSend();
                     },
                   const SingleActivator(LogicalKeyboardKey.enter, meta: true, includeRepeats: false): () {
-                    onSendAttempt(intent: MessageDeliveryIntent.queue);
+                    onSendAttempt(
+                      intent: MessageDeliveryIntent.queue,
+                      sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+                    );
                   },
                   const SingleActivator(
                     LogicalKeyboardKey.enter,
                     control: true,
                     includeRepeats: false,
                   ): () {
-                    onSendAttempt(intent: MessageDeliveryIntent.queue);
+                    onSendAttempt(
+                      intent: MessageDeliveryIntent.queue,
+                      sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+                    );
                   },
                 },
                 child: ValueListenableBuilder<TextEditingValue>(
@@ -182,15 +195,11 @@ class ComposerContainer extends StatelessWidget {
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
-                      // A tap outside the field must drop focus, not merely move
-                      // it. Flutter's mobile default leaves focus alone, so a
-                      // tapped message kept the composer as the scope's
-                      // remembered child and got it restored once the message
-                      // was recycled by scrolling (#488). Unfocusing clears that
-                      // remembered child, so only an explicit composer tap can
-                      // bring the keyboard back. Desktop already unfocuses on an
-                      // outside tap, so its behaviour is unchanged.
-                      onTapOutside: (_) => chatFocusNode.unfocus(),
+                      // Desktop/web keep main's outside-tap dismissal (#488).
+                      // On mobile, ComposerTapDismissRegion classifies
+                      // deliberate tap-ups so scrolling and holds never
+                      // dismiss, and this callback stays a no-op.
+                      onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => chatFocusNode.unfocus(),
                       style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                         color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 15,
@@ -232,7 +241,7 @@ class ComposerContainer extends StatelessWidget {
         child: composerCard,
       ),
     );
-    return focusSurface;
+    return AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
   }
 
   Widget _buildAttachmentRail(BuildContext context) {

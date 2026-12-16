@@ -119,7 +119,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sendCalls += 1;
         },
       ),
@@ -146,7 +146,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sendCalls += 1;
         },
       ),
@@ -178,7 +178,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sendCalls += 1;
         },
       ),
@@ -213,7 +213,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
 
@@ -250,7 +250,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (message, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (message, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sentMessages.add(message);
         },
       ),
@@ -287,7 +287,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (message, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (message, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sentMessages.add(message);
         },
       ),
@@ -327,7 +327,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
 
@@ -366,7 +366,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
 
@@ -406,7 +406,7 @@ void main() {
       capabilities: capabilities,
       child: ConversationInputPanel(
         sessionId: 'session-compact',
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
 
@@ -449,7 +449,7 @@ void main() {
         capabilities: capabilities,
         child: ConversationInputPanel(
           sessionId: 'session-compact',
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
 
@@ -495,7 +495,7 @@ void main() {
         capabilities: capabilities,
         child: ConversationInputPanel(
           sessionId: 'session-compact',
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
 
@@ -537,7 +537,7 @@ void main() {
         capabilities: capabilities,
         child: ConversationInputPanel(
           sessionId: 'session-compact',
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
 
@@ -579,7 +579,7 @@ void main() {
         locale: const Locale('ar'),
         child: ConversationInputPanel(
           sessionId: 'session-compact',
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
 
@@ -646,7 +646,7 @@ void main() {
         wrapWithToastification: true,
         child: ConversationInputPanel(
           sessionId: sessionId,
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
       await tester.enterText(find.byKey(const Key('chat_input')), '/compact');
@@ -687,7 +687,7 @@ void main() {
           wrapWithToastification: true,
           child: ConversationInputPanel(
             sessionId: 'session-compact',
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
           ),
         );
         await tester.enterText(find.byKey(const Key('chat_input')), '/compact');
@@ -795,7 +795,7 @@ void main() {
         wrapWithToastification: true,
         child: ConversationInputPanel(
           sessionId: 'session-other',
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         ),
       );
       settlement.complete(const SessionCompactResult(outcome: 'failed'));

@@ -20,9 +20,9 @@ const int productionLineLimit = 1000;
 const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/bloc/session_cubit.dart': 1216,
   'lib/features/conversations/presentation/bloc/session_messages_cubit.dart':
-      1571,
+      1426,
   'lib/features/conversations/presentation/screens/brain_activity_view.dart':
-      1622,
+      1426,
   'lib/features/provider_setup/presentation/bloc/provider_setup_cubit.dart':
       1113,
 };
@@ -153,8 +153,10 @@ String _offenderMessage(List<String> offenders) {
   buffer
     ..writeln('')
     ..writeln(
-      'Split each file by responsibility, or move the widgets into the owner '
-      'that already renders them, until it fits the limit.',
+      'Each file above carries more than one responsibility: the line count is '
+      'a symptom, not the goal. Separate responsibilities into cohesive owners '
+      '(see AGENTS.md File Size Ratchet); do not compress lines or move '
+      'arbitrary code just to fit the number.',
     )
     ..writeln(
       'Never raise the recorded number and never add an allowlist entry to '

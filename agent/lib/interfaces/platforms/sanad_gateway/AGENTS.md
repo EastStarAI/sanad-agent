@@ -109,6 +109,7 @@ This contract applies to `agent/lib/interfaces/platforms/sanad_gateway/`.
   `DeviceCommandAdmission`. Cloud workspace commands use managed-remote
   admission. Cloud MCP commands use `cloud_admitted` admission; root-document
   `replace_mcp_config` remains rejected.
+- Runtime capabilities advertise the running Agent release version as the additive nested `capabilities.agent_version` key, populated from `loadAgentVersion()` and distinct from the `bridge_version` protocol sentinel. Older Agents omit the key; Clients treat absence as unknown and never substitute a Client version.
 - Capabilities remain safe with zero configured providers and do not instantiate adapters or perform provider model discovery.
 - Provider templates hide unimplemented auth flows.
 - Provider auth start requires instance identity; default selection requires ready status.

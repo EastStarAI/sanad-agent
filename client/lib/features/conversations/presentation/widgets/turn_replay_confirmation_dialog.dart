@@ -5,6 +5,25 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 /// Separates stacked replay warnings without translating punctuation.
 const String _warningSeparator = '\n\n';
 
+Future<bool> showTurnReplayConfirmation({
+  required BuildContext context,
+  required TurnReplayAction action,
+  required TurnReplaySafety safety,
+  required bool confirmsUnsafe,
+  required bool confirmsSteerDrop,
+}) async {
+  return await showDialog<bool>(
+        context: context,
+        builder: (_) => TurnReplayConfirmationDialog(
+          action: action,
+          safety: safety,
+          confirmsUnsafe: confirmsUnsafe,
+          confirmsSteerDrop: confirmsSteerDrop,
+        ),
+      ) ??
+      false;
+}
+
 class TurnReplayConfirmationDialog extends StatelessWidget {
   final TurnReplayAction action;
   final TurnReplaySafety safety;

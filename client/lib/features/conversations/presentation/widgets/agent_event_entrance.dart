@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-/// Fades and slides a newly-arrived timeline event into place once.
+/// Gives a structurally new agent event one fade/slide entrance transition.
+///
+/// Once the animation completes the child is returned directly so no opacity
+/// or transform composition stays in the tree.
 class AgentEventEntrance extends StatefulWidget {
   const AgentEventEntrance({
     super.key,
@@ -17,8 +20,7 @@ class AgentEventEntrance extends StatefulWidget {
   State<AgentEventEntrance> createState() => _AgentEventEntranceState();
 }
 
-class _AgentEventEntranceState extends State<AgentEventEntrance>
-    with SingleTickerProviderStateMixin {
+class _AgentEventEntranceState extends State<AgentEventEntrance> with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _progress;
   late bool _isComplete;

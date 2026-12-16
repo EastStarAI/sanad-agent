@@ -38,6 +38,7 @@ import 'package:sanad_client/features/conversations/presentation/screens/brain_a
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
+import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -48,6 +49,7 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_c
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 
 import 'package:sanad_client/features/schedules/presentation/schedules_chrome_scope.dart';
+
 /// The root home screen.  It is an "orchestration screen" that spans the
 /// [auth], [devices], and [conversations] features.  Placed in its own
 /// [home] feature following the Widget Composition rule.
@@ -583,21 +585,24 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
-                  child: HomeShellScaffold(
-                    scaffoldKey: _scaffoldKey,
-                    drawer: isDesktop ? null : const SidebarDrawer(),
-                    body: Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        if (_providerSetupDevice != null && deviceContent == null)
-                          _ProviderSetupGate(
-                            device: _providerSetupDevice!,
-                            onReady: (readiness) => _dismissProviderSetupGate(
-                              readiness: readiness,
+                  child: HomeKeyboardDismissHost(
+                    hasDeviceContent: deviceContent != null,
+                    child: HomeShellScaffold(
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            _ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                             ),
-                            onSkip: () => _dismissProviderSetupGate(skipped: true),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -892,8 +897,8 @@ class _MainContent extends StatelessWidget {
       onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
           ? null
           : messagesCubit.loadAnchoredHistory,
-      onSendMessage: (text, {intent = MessageDeliveryIntent.auto}) async {
-        await inputCubit.sendMessage(text, intent: intent);
+      onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
+        await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
       },
       onStop: () async {
         await inputCubit.stop();

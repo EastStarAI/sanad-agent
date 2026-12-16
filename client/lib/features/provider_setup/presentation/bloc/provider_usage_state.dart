@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 
 /// Per-instance usage snapshot entry owned by the [ProviderUsageCubit].
@@ -82,6 +83,67 @@ class ProviderUsageEntry extends Equatable {
 
 const _unset = Object();
 
+/// Owner-cached `model.snapshot` state for one logical device.
+///
+/// Retains the full daemon snapshot alongside its derived display names so
+/// composer controls (the thinking-level control in particular) can project
+/// from one app-scoped owner instead of fetching per widget lifetime.
+class ProviderModelSnapshotState extends Equatable {
+  final ModelCacheSnapshotDto? snapshot;
+  final DateTime? fetchedAt;
+  final bool isLoading;
+  final bool hasError;
+  final bool isAuthoritative;
+
+  /// Monotonic per-device revision advanced whenever a new snapshot is
+  /// accepted (fetch or publication), so projections can apply selection once.
+  final int snapshotRevision;
+
+  const ProviderModelSnapshotState({
+    this.snapshot,
+    this.fetchedAt,
+    this.isLoading = false,
+    this.hasError = false,
+    this.isAuthoritative = false,
+    this.snapshotRevision = 0,
+  });
+
+  bool isStale(Duration freshness, {DateTime? now}) {
+    final at = fetchedAt;
+    return at == null || (now ?? DateTime.now()).difference(at) > freshness;
+  }
+
+  ProviderModelSnapshotState copyWith({
+    Object? snapshot = _unset,
+    Object? fetchedAt = _unset,
+    bool? isLoading,
+    bool? hasError,
+    bool? isAuthoritative,
+    int? snapshotRevision,
+  }) {
+    return ProviderModelSnapshotState(
+      snapshot: snapshot == _unset
+          ? this.snapshot
+          : snapshot as ModelCacheSnapshotDto?,
+      fetchedAt: fetchedAt == _unset ? this.fetchedAt : fetchedAt as DateTime?,
+      isLoading: isLoading ?? this.isLoading,
+      hasError: hasError ?? this.hasError,
+      isAuthoritative: isAuthoritative ?? this.isAuthoritative,
+      snapshotRevision: snapshotRevision ?? this.snapshotRevision,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    snapshot,
+    fetchedAt,
+    isLoading,
+    hasError,
+    isAuthoritative,
+    snapshotRevision,
+  ];
+}
+
 /// Lifecycle phases for a per-instance usage entry.
 enum ProviderUsagePhase {
   /// No fetch has been issued yet.
@@ -143,10 +205,17 @@ class ProviderUsageState extends Equatable {
   /// request. Key structure: `{ deviceId: { instanceId: displayName } }`.
   final Map<String, Map<String, String>> providerDisplayNames;
 
+  /// Per-logical-device retained `model.snapshot` state (full snapshot plus
+  /// freshness/loading/failure/admission markers), keyed by canonical logical
+  /// device identity so aliases of one hardware device share it while distinct
+  /// account devices stay isolated.
+  final Map<String, ProviderModelSnapshotState> modelSnapshots;
+
   const ProviderUsageState({
     this.entries = const {},
     this.support = const ProviderUsageSupportState(),
     this.providerDisplayNames = const {},
+    this.modelSnapshots = const {},
   });
 
   /// Display names for [deviceId], or an empty map when not yet resolved.
@@ -164,15 +233,30 @@ class ProviderUsageState extends Equatable {
     return entries[deviceId]?[instanceId];
   }
 
+  /// Retained full model snapshot for logical device [deviceId], if loaded.
+  ModelCacheSnapshotDto? modelSnapshotFor(String deviceId) => modelSnapshots[deviceId]?.snapshot;
+
+  /// Retained snapshot metadata for logical device [deviceId].
+  ProviderModelSnapshotState? modelSnapshotStateFor(String deviceId) => modelSnapshots[deviceId];
+
+  bool isModelSnapshotLoading(String deviceId) => modelSnapshots[deviceId]?.isLoading ?? false;
+
+  bool hasModelSnapshotError(String deviceId) => modelSnapshots[deviceId]?.hasError ?? false;
+
+  bool isModelSnapshotAuthoritative(String deviceId) =>
+      modelSnapshots[deviceId]?.isAuthoritative ?? false;
+
   ProviderUsageState copyWith({
     Map<String, Map<String, ProviderUsageEntry>>? entries,
     ProviderUsageSupportState? support,
     Map<String, Map<String, String>>? providerDisplayNames,
+    Map<String, ProviderModelSnapshotState>? modelSnapshots,
   }) {
     return ProviderUsageState(
       entries: entries ?? this.entries,
       support: support ?? this.support,
       providerDisplayNames: providerDisplayNames ?? this.providerDisplayNames,
+      modelSnapshots: modelSnapshots ?? this.modelSnapshots,
     );
   }
 
@@ -216,5 +300,5 @@ class ProviderUsageState extends Equatable {
   }
 
   @override
-  List<Object?> get props => [entries, support, providerDisplayNames];
+  List<Object?> get props => [entries, support, providerDisplayNames, modelSnapshots];
 }

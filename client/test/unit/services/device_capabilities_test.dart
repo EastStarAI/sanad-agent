@@ -232,4 +232,24 @@ void main() {
     expect(capability.localToolRuntimeScope, LocalToolRuntimeScope.workspace);
     expect(capability.toolProtocolVersion, 'tools.v2');
   });
+
+  test('agent_version parses from nested and flattened payloads with equality', () {
+    final nested = Capability.fromJson({
+      'capabilities': {'agent_version': '2.3.4'},
+    });
+    final flattened = Capability.fromJson({'agent_version': '2.3.4'});
+    final padded = Capability.fromJson({'agent_version': ' 2.3.4 '});
+    final absent = Capability.fromJson(const {});
+    final blank = Capability.fromJson({'agent_version': '   '});
+
+    expect(nested.agentVersion, '2.3.4');
+    expect(flattened.agentVersion, '2.3.4');
+    expect(padded.agentVersion, '2.3.4');
+    expect(absent.agentVersion, isNull);
+    expect(blank.agentVersion, isNull);
+    expect(nested, flattened);
+    expect(padded, nested);
+    expect(nested, isNot(absent));
+    expect(blank, absent);
+  });
 }

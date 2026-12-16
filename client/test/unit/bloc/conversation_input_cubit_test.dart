@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'dart:io';
 
@@ -1456,6 +1457,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
     bool omitThinkingMode = false,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (onSend != null) return onSend!();
     return super.sendMessage(
@@ -1463,6 +1465,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
       intent: intent,
       attachments: attachments,
       omitThinkingMode: omitThinkingMode,
+      sendStamp: sendStamp,
     );
   }
 

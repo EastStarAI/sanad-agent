@@ -4,17 +4,18 @@ import 'dart:async';
 
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_conversation_store_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_processing_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
-import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -58,6 +59,7 @@ class SocketConversationClient
   List<Session>? _lastSessionsSnapshot;
   final Map<String, SessionQueryResult> _sessionQueryCache = {};
   final Map<String, Future<SessionQueryResult>> _sessionQueryRequests = {};
+  final Map<String, int> _sessionQueryGenerations = {};
   bool _sessionsHydrationPending = true;
   Future<SessionQueryResult>? _defaultRefreshInFlight;
   int _defaultRefreshGeneration = 0;
@@ -205,6 +207,7 @@ class SocketConversationClient
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     return _commands!.sendMessage(
       message,
@@ -215,6 +218,7 @@ class SocketConversationClient
       model: model,
       thinkingMode: thinkingMode,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
@@ -229,6 +233,7 @@ class SocketConversationClient
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -239,6 +244,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     attachments: attachments,
     intent: intent,
+    sendStamp: sendStamp,
   );
 
   @override
@@ -463,9 +469,7 @@ class SocketConversationClient
       }
       return await _fetchSessionQuery(resolvedQuery, queryKey: queryKey);
     } catch (error) {
-      _logger.severe(
-        '[SocketConversationClient] Failed to fetch sessions: $error',
-      );
+      _logger.severe('[SocketConversationClient] Failed to fetch sessions: $error');
       if (exactCached != null) {
         return exactCached;
       }
@@ -479,19 +483,19 @@ class SocketConversationClient
     }
   }
 
-  Future<SessionQueryResult> _fetchSessionQuery(
-    SessionQueryRequest query, {
-    required String queryKey,
-  }) {
+  Future<SessionQueryResult> _fetchSessionQuery(SessionQueryRequest query, {required String queryKey}) {
     final inFlight = _sessionQueryRequests[queryKey];
     if (inFlight != null) {
       return inFlight;
     }
 
     final generation = _sessionQueryGeneration;
+    final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
     final future = _commands!.getSessions(query: query).then((result) {
-      if (generation == _sessionQueryGeneration) {
-        _resyncCoordinator.markSessionsResolved(result.sessions);
+      // An authoritative list reply resolves its rows even when a concurrent
+      // snapshot invalidation already superseded this cache generation.
+      _resyncCoordinator.markSessionsResolved(result.sessions);
+      if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -506,16 +510,12 @@ class SocketConversationClient
 
   Future<SessionQueryResult> _fetchLegacyDefaultSessions() {
     final inFlight = _defaultRefreshInFlight;
-    if (inFlight != null) {
-      return inFlight;
-    }
+    if (inFlight != null) return inFlight;
     final generation = ++_defaultRefreshGeneration;
     final future = _fetchLegacyDefaultSessionsUncached(generation);
     _defaultRefreshInFlight = future;
     return future.whenComplete(() {
-      if (identical(_defaultRefreshInFlight, future)) {
-        _defaultRefreshInFlight = null;
-      }
+      if (identical(_defaultRefreshInFlight, future)) _defaultRefreshInFlight = null;
     });
   }
 
@@ -525,9 +525,7 @@ class SocketConversationClient
   /// walk: no cursor is sent and no second request is issued, so cold start,
   /// reconnect, and the legacy manual refresh stay bounded. Further rows are
   /// available only through an explicit paginated query.
-  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(
-    int generation,
-  ) async {
+  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(int generation) async {
     final page = await _commands!.getSessions(
       query: SessionQueryRequest(limit: _legacyDefaultPageSize),
     );
@@ -539,8 +537,10 @@ class SocketConversationClient
       }
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    // A superseded default reply does not publish, but its sessions are still
+    // authoritative for resume resolution.
+    _resyncCoordinator.markSessionsResolved(sessions);
     if (generation == _defaultRefreshGeneration) {
-      _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
@@ -570,7 +570,11 @@ class SocketConversationClient
 
   @override
   Future<SessionQueryResult> refreshSessions({SessionQueryRequest? query}) {
-    _invalidateSessionsSnapshot();
+    if (query == null || query.isDefault) {
+      _invalidateSessionsSnapshot();
+    } else {
+      _invalidateSessionQuery(query);
+    }
     return getSessions(query: query);
   }
 
@@ -770,7 +774,13 @@ class SocketConversationClient
     _sessionQueryGeneration++;
     _sessionQueryRequests.clear();
     _sessionsHydrationPending = true;
-    _clearSessionQueryCache();
+    _sessionQueryCache.clear();
+  }
+
+  void _invalidateSessionQuery(SessionQueryRequest query) {
+    _sessionQueryCache.remove(query.cacheKey);
+    final _ = _sessionQueryRequests.remove(query.cacheKey);
+    _sessionQueryGenerations[query.cacheKey] = (_sessionQueryGenerations[query.cacheKey] ?? 0) + 1;
   }
 
   void _bindSocketService(SanadSocketService socketService) {
@@ -787,6 +797,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,
@@ -804,9 +815,7 @@ class SocketConversationClient
       supported: _capabilitiesStore.getForAgent(_config.id).supportsStreamSequence,
     );
     _sessionEventsSubscription = gateway.events.listen(_forwardSessionEvent);
-    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((
-      state,
-    ) {
+    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
         _sessionsHydrationPending = true;
       }
@@ -827,7 +836,11 @@ class SocketConversationClient
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.hydrateSessionState(sessionPayload, sessionId: sessionId);
+          _store.hydrateSessionState(
+            sessionPayload,
+            sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
+          );
         }
         return Session.fromJson(sessionPayload);
       }).toList();
@@ -869,10 +882,6 @@ class SocketConversationClient
     }
   }
 
-  void _clearSessionQueryCache() {
-    _sessionQueryCache.clear();
-  }
-
   String _sessionQueryCacheKeyFor(SessionQueryRequest? query) =>
       query == null ? _defaultSessionQueryCacheKey : query.cacheKey;
 
@@ -905,21 +914,10 @@ class SocketConversationClient
 
   @override
   Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.get_policy',
-      payload: {'request_id': requestId, 'workspace_path': workspacePath},
-      requestId: requestId,
-    );
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to get workspace policy');
+    return _commands!.getWorkspacePolicy(workspacePath);
   }
 
   @override
@@ -929,65 +927,23 @@ class SocketConversationClient
     required WorkspacePermissionMode mode,
     String? sessionId,
   }) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.set_permission_mode',
-      payload: {
-        'request_id': requestId,
-        'workspace_id': workspaceId,
-        'workspace_path': workspacePath,
-        'permission_mode': mode.value,
-      },
-      requestId: requestId,
+    return _commands!.setWorkspacePermissionMode(
+      workspaceId: workspaceId,
+      workspacePath: workspacePath,
+      mode: mode,
+      sessionId: sessionId,
     );
-    final normalizedSessionId = sessionId?.trim();
-    if (normalizedSessionId != null && normalizedSessionId.isNotEmpty) {
-      // The session-level override is written first: a session started with
-      // `sanad run --allow-all-tools` keeps its own authority until the Agent
-      // clears it, and the picker must never read "Default" while the Agent
-      // still auto-approves that session.
-      final sessionRequestId = generateConversationRequestId();
-      await gateway.request(
-        command: 'set_session_permission_mode',
-        payload: {
-          'request_id': sessionRequestId,
-          'session_id': normalizedSessionId,
-          'permission_mode': mode.value,
-        },
-        requestId: sessionRequestId,
-      );
-    }
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to set workspace permission mode');
   }
 
   @override
   Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       return const Stream.empty();
     }
-    return gateway.events
-        .where((event) {
-          final eventName = event['event'] as String?;
-          if (eventName != 'workspace.policy_changed') return false;
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          return payload['workspace_id'] == workspaceId;
-        })
-        .map((event) {
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          final policyJson = payload['policy'] is Map<String, dynamic>
-              ? payload['policy'] as Map<String, dynamic>
-              : payload;
-          return WorkspacePolicy.fromJson(policyJson);
-        });
+    return _commands!.watchWorkspacePolicy(workspaceId);
   }
 
   void dispose() {

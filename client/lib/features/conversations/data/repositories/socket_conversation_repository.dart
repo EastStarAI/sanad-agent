@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -186,6 +187,7 @@ class SocketConversationRepository
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     return _clientFor(agent).sendMessage(
       message,
@@ -196,6 +198,7 @@ class SocketConversationRepository
       model: model,
       thinkingMode: thinkingMode,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
@@ -211,6 +214,7 @@ class SocketConversationRepository
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -226,6 +230,7 @@ class SocketConversationRepository
       thinkingMode: thinkingMode,
       attachments: attachments,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
