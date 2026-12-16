@@ -17,7 +17,7 @@ message content.
 | --- | --- | --- |
 | Appending deltas is linear work | `client/test/unit/stores/conversation_state_stream_accumulator_test.dart` — *2 MiB in 4 KiB deltas accumulates linearly and byte-identically in every mode* | 2 MiB of 4 KiB deltas extends one shared append-only buffer with zero materializations in `delta`/`auto` modes and completes inside the bounded time guard; `snapshot` mode uses the latest plain replacement |
 | Published events stay immutable | same file — *thinking/reasoning/finalAnswer: prior publication preserves its text*, *snapshot/auto: replacement is not retroactive*, *an old revision first read after append returns its own text*, *metadata-only copyWith shares only a fixed revision* | a held previous state row and its metadata-only copy keep their pre-append text after a newer chunk arrives; old revisions first read after an append return their own text; replacements and cumulative `auto` snapshots never rewrite an older view |
-| Lazy materialization and caching | same file — *materializes only on read and caches the flat prefix*, *replace starts a fresh plain view even at the same length*, *empty append keeps the same view and cached string*, *reading the latest view folds segments for later joins* | `materialize()` builds the string only on the first read, repeated reads return the identical cached string, an empty append keeps the view and cache, and reading the latest view folds its segments into one flat segment for later joins |
+| Lazy materialization and caching | same file — *materializes only on read and caches the flat prefix*, *replace starts a fresh plain view even at the same length*, *empty append keeps the same view and cached string*, *reading the latest view folds segments for later joins* | `materialize()` builds the string only on the first read, repeated reads of the latest view return the identical cached string, an empty append keeps the view and cache, and reading the latest view folds its segments into one flat segment for later joins. Caching is **latest-end** only: reading an older held view may rebuild its prefix from the cached latest text or segments and can retain the whole shared generation until replacement |
 | Internal merge never reads text | same file — *appending deltas never materializes until a consumer reads text*, *final answer deltas stay lazy until read*, *auto mode equality and prefix checks do not materialize*, *appending from an older view starts a fresh buffer* | `ConversationState.apply` leaves `materializationCount` at zero, the first read materializes once, `equalsText`/`isPrefixOf` scan segments without materializing, and appending from an older view starts a fresh buffer |
 | Byte-identical merge semantics | same file — *every mode matches the historical string merge sequence*, *snapshot adoption replaces exactly, including empty snapshots* | `delta`/`snapshot`/`auto` outputs match the historical string oracle for empty, duplicate, cumulative-prefix, and non-prefix inputs; `isSnapshot` replaces exactly, including clearing with an empty snapshot (reducer parity; the existing transport path may drop an explicit empty snapshot before the reducer) |
 | Finalize and terminal paths | same file — *finalize keeps accumulated text on empty and replaces on non-empty*, *final answer appends while running and finalizes without double append* | done events with empty text retain the accumulated text, done events with text replace it, running final answers append once, and a previous running event keeps its old status/text after completion |
@@ -38,11 +38,20 @@ fvm flutter test --no-pub test/unit/stores/conversation_state_stream_accumulator
 
 ## Before/after microbenchmark
 
-Method: standalone Dart JIT scripts (`fvm dart --packages=.dart_tool/package_config.json`)
-applying 4 KiB deltas to one `ConversationState`; all outputs validated with
-matching head, tail, and length. Each cell is one measured run after a 256 KiB
-warm-up; BEFORE is the pre-fix string concatenation on `origin/main`, AFTER is
-the buffer-backed immutable-view accumulator.
+Method: standalone single-run Dart JIT scripts (`fvm dart --packages=.dart_tool/package_config.json`)
+applying 4 KiB deltas to one `ConversationState` and timing the reducer/read
+workload only (chunk generation excluded). These are single-run JIT samples,
+not Flutter frame or memory measurements; they support the append-only and
+periodic-read direction and do not establish a stable every-append speedup.
+BEFORE is the pre-fix string concatenation on `origin/main`; AFTER is the
+buffer-backed immutable-view accumulator.
+
+Method per script:
+
+- **Append-only arm** (`bench_529.dart`): 256 KiB warm-up, then one measured
+  run per cell; validates head, tail, and final length.
+- **Periodic-read arm** (`bench_529_reads.dart`): 64 KiB warm-up, then one
+  measured run per cell; validates head and final length only.
 
 ### Append-only path (final text read once)
 
@@ -57,13 +66,16 @@ the buffer-backed immutable-view accumulator.
 
 ### Periodic-read paths (where a changed frame reads the full row text)
 
-The accumulator only bounds append work and repeated reads at one revision.
-When a consumer reads the row after a nonempty append, that read joins the
-current text in O(L), so one read per delta still totals O(L²) join work across
-the answer. Compaction folds segments into one flat segment on a latest-end
-read, keeping the next join to the flat prefix plus new segments. Removing the
-per-frame full-string materialization/render cost needs an incremental or
-block-cached renderer (epic T5), not this accumulator.
+The accumulator only bounds append work and repeated reads at the latest
+revision. When a consumer reads the row after a nonempty append, that read
+joins the current text in O(L), so one read per delta still totals O(L²) join
+work across the answer. Compaction folds segments into one flat segment on a
+latest-end read, keeping the next join to the flat prefix plus new segments.
+Caching is latest-end only: reading an older held view can rebuild its prefix
+and retains the shared generation (including newer content) until replacement.
+The normal render path reads the current row. Removing the per-frame
+full-string materialization/render cost needs an incremental or block-cached
+renderer (epic T5), not this accumulator.
 
 | Case | BEFORE ms | AFTER ms | Final chars |
 | --- | ---: | ---: | ---: |
@@ -78,15 +90,27 @@ block-cached renderer (epic T5), not this accumulator.
 Reading once per append is the adversarial stress arm; a frame-coalesced
 renderer reads once per frame, which this PR does not change. Empty finalize
 and tool-step completion can keep the lazy view on a completed row; settled-row
-storage release is a follow-up.
+storage release and historical-view caching are follow-ups.
 
 ## Failing-test evidence
 
-The pre-fix `ConversationState` concatenates strings on every delta and exposes
-no lazy buffer; running the new accumulator suite against that tree fails
-because `streamTextAccumulator`/`materializationCount` do not exist and the
-buffer assertions never hold. Reintroducing per-delta concatenation or a
-materializing merge fails the zero-materialization assertions.
+Revision record for the publication-immutability probe: the reviewer's
+five-case probe passed on the pre-PR merge base (`81f99120`), failed on the
+first PR head (`4c3295e1`) because published events changed text after later
+chunks, and passes on `bd548aeb` after the immutable-view fix. The in-tree
+seven-case immutability group likewise failed on `4c3295e1` before the fix
+(`previous.messages.single.text` became `ABC` after the third chunk) and passes
+on `bd548aeb`. The revised six-file focused suite passes **121** tests on
+`bd548aeb`.
+
+The initial accumulator test file could not load against pre-fix `origin/main`
+because `streamTextAccumulator`/`materializationCount` did not exist; that is a
+missing-API failure, not a direct test of quadratic work. The revised large
+test asserts shared buffer identity and zero joins while appending, which is
+stronger than the former time guard alone but still would not catch arbitrary
+uncounted eager copying inside that same buffer. Reintroducing per-delta
+concatenation or a materializing merge fails the zero-materialization
+assertions.
 
 ## Boundaries
 
