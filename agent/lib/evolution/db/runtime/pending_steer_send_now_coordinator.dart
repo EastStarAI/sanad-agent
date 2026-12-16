@@ -310,8 +310,32 @@ class PendingSteerSendNowCoordinator {
           executionChange: executionChange,
         );
       });
-    } on SqliteException catch (_) {
-      return null;
+    } catch (_) {
+      // Any cleanup failure (SQLite or unexpected nested error) must not leave
+      // interrupted active work non-terminal or send-now busy guards stuck.
+      // Retry only the minimal work cancellation and snapshot recomputation in
+      // a fresh transaction so the post-failure owning turn can proceed.
+      try {
+        return _state.transaction((tx) {
+          _workItems.cancelActiveWorkItems(
+            sessionId,
+            activeWorkItemIds,
+            transaction: tx,
+          );
+          final executionChange = _executionState
+              .recomputeCommittedInTransaction(
+                sessionId,
+                tx,
+                preserveStopping: false,
+              );
+          return SendNowInterruptionFinalization(
+            committedToolCallIds: const <String>[],
+            executionChange: executionChange,
+          );
+        });
+      } catch (_) {
+        return null;
+      }
     }
   }
 

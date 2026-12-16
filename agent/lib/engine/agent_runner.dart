@@ -616,6 +616,7 @@ class AgentRunner
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
     _reloadPersistedHistory();
+    releaseOrphanedPrecommittedRoots();
     var index = _persistedUserMessageIndex(requestId);
     if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
     if (index == -1) {

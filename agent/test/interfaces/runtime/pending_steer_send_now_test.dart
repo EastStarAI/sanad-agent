@@ -32,7 +32,9 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -100,6 +102,14 @@ class _ScriptedAdapter implements LLMAdapter {
   final List<List<String>> userMessagesByCall = [];
   int calls = 0;
   final Map<String, int> _promptCalls = {};
+  final Map<String, Completer<void>> responseGates = {};
+  final Map<String, Completer<void>> responseGateEntered = {};
+
+  void releaseResponseGates() {
+    for (final gate in responseGates.values) {
+      if (!gate.isCompleted) gate.complete();
+    }
+  }
 
   @override
   Future<int> getContextLimit([String? modelOverride]) async => 4096;
@@ -128,6 +138,15 @@ class _ScriptedAdapter implements LLMAdapter {
         '';
     lastUserByCall.add(lastUser);
     _promptCalls[lastUser] = (_promptCalls[lastUser] ?? 0) + 1;
+    final gate = responseGates[lastUser];
+    if (gate != null) {
+      final entered = responseGateEntered.putIfAbsent(
+        lastUser,
+        () => Completer<void>(),
+      );
+      if (!entered.isCompleted) entered.complete();
+      await gate.future;
+    }
     if (lastUser == 'Use gate tool' && _promptCalls[lastUser] == 1) {
       return AgentResponse(
         isToolCall: true,
@@ -168,6 +187,46 @@ class _ScriptedAdapter implements LLMAdapter {
         message: Message(
           role: MessageRole.assistant,
           content: 'Queued old answered',
+        ),
+      );
+    }
+    if (lastUser == 'Delete first promoted') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Delete first answered',
+        ),
+      );
+    }
+    if (lastUser == 'Normal after delete') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Normal after delete answered',
+        ),
+      );
+    }
+    if (lastUser == 'Normal after stop race') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Normal after stop race answered',
+        ),
+      );
+    }
+    if (lastUser == 'Normal after restart cleanup') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Normal after restart cleanup answered',
+        ),
+      );
+    }
+    if (lastUser == 'Normal after delivered race') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Normal after delivered race answered',
         ),
       );
     }
@@ -299,6 +358,7 @@ void main() {
   });
 
   tearDown(() async {
+    adapter.releaseResponseGates();
     if (!gateTool.release.isCompleted) gateTool.release.complete();
     final cancellationRelease = gateTool.cancellationRelease;
     if (cancellationRelease != null && !cancellationRelease.isCompleted) {
@@ -1527,4 +1587,433 @@ void main() {
     expect(persistedMessages(), isEmpty);
     expect(adapter.calls, 0);
   });
+
+  test(
+    'stop after promotion cancels queued promoted root and next turn includes it',
+    () async {
+      adapter.responseGates['Stop first promoted'] = Completer<void>();
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-b3-stop', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-b3-stop-1', message: 'Stop first promoted'),
+      );
+      await orchestrator.handleEvent(
+        steer('req-b3-stop-2', message: 'Stop second promoted'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-b3-stop-1',
+      )!;
+
+      final sendNow = orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-b3-stop',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.responseGateEntered['Stop first promoted']?.isCompleted ==
+            true,
+        reason: 'first promoted turn active',
+      );
+      await waitFor(
+        () => runtime
+            .findAllWorkItems(sessionId)
+            .any(
+              (item) =>
+                  item.requestId == 'req-b3-stop-2' &&
+                  item.state == SessionWorkState.queued,
+            ),
+        reason: 'second promoted work queued',
+      );
+
+      final stop = orchestrator.requestStop(sessionId);
+      await Future<void>.delayed(Duration.zero);
+      adapter.releaseResponseGates();
+      await Future.wait([sendNow, stop]).timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.findActiveWorkItem(sessionId) == null,
+        reason: 'session idle after stop following promotion',
+      );
+
+      final promotedRoots = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                (message.metadata?['request_id'] == 'req-b3-stop-1' ||
+                    message.metadata?['request_id'] == 'req-b3-stop-2'),
+          )
+          .toList(growable: false);
+      expect(promotedRoots, hasLength(2));
+      for (final root in promotedRoots) {
+        expect(root.metadata?['root_precommitted'], isNot(true));
+      }
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .where(
+              (item) =>
+                  item.state != SessionWorkState.completed &&
+                  item.state != SessionWorkState.cancelled,
+            ),
+        isEmpty,
+      );
+
+      await orchestrator.handleEvent(
+        think('req-normal-after-stop', message: 'Normal after stop race'),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal after stop race') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'normal turn after stop',
+      );
+      expect(adapter.lastUserByCall.last, 'Normal after stop race');
+      expect(adapter.userMessagesByCall.last, [
+        'Use gate tool',
+        'Stop first promoted',
+        'Stop second promoted',
+        'Normal after stop race',
+      ]);
+      expect(
+        responses.any(
+          (response) =>
+              response.message.role == MessageRole.assistant &&
+              response.message.content == 'Normal after stop race answered',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'deleting queued promoted message clears flag and next turn includes root',
+    () async {
+      adapter.responseGates['Delete first promoted'] = Completer<void>();
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-b3-delete', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-b3-delete-1', message: 'Delete first promoted'),
+      );
+      await orchestrator.handleEvent(
+        steer('req-b3-delete-2', message: 'Delete second promoted'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-b3-delete-1',
+      )!;
+
+      final sendNow = orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-b3-delete',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.responseGateEntered['Delete first promoted']?.isCompleted ==
+            true,
+        reason: 'first promoted turn active before delete',
+      );
+      await waitFor(
+        () => runtime
+            .findAllWorkItems(sessionId)
+            .any(
+              (item) =>
+                  item.requestId == 'req-b3-delete-2' &&
+                  item.state == SessionWorkState.queued,
+            ),
+        reason: 'second promoted work queued before delete',
+      );
+
+      orchestrator.deleteQueuedMessage(
+        sessionId: sessionId,
+        targetRequestId: 'req-b3-delete-2',
+        commandRequestId: 'cmd-b3-delete-queued',
+      );
+      await waitFor(
+        () => canonical('session.queued_message_delete_result').any(
+          (result) => result['outcome'] == 'deleted',
+        ),
+        reason: 'queued promoted delete result',
+      );
+      final deletedRoot = persistedMessages().firstWhere(
+        (message) =>
+            message.role == MessageRole.user &&
+            message.metadata?['request_id'] == 'req-b3-delete-2',
+      );
+      expect(deletedRoot.metadata?['root_precommitted'], isFalse);
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-b3-delete-2')
+            .state,
+        SessionWorkState.cancelled,
+      );
+
+      adapter.releaseResponseGates();
+      await sendNow;
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Delete first promoted') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'first promoted turn answered',
+      );
+      await orchestrator.handleEvent(
+        think('req-normal-after-delete', message: 'Normal after delete'),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal after delete') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'normal turn after queued delete',
+      );
+      expect(adapter.lastUserByCall.last, 'Normal after delete');
+      expect(adapter.userMessagesByCall.last, [
+        'Use gate tool',
+        'Delete first promoted',
+        'Delete second promoted',
+        'Normal after delete',
+      ]);
+      expect(
+        responses.any(
+          (response) =>
+              response.message.role == MessageRole.assistant &&
+              response.message.content == 'Normal after delete answered',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'restart cleanup dropping queued promoted work clears flag and context is visible',
+    () async {
+      final receivedAt = DateTime.utc(2026, 10, 22, 10);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-b3-restart-1',
+        runId: 'run-restart',
+        generation: 1,
+        text: 'Restart promoted one',
+        receivedAt: receivedAt,
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-b3-restart-2',
+        runId: 'run-restart',
+        generation: 1,
+        text: 'Restart promoted two',
+        receivedAt: receivedAt.add(const Duration(minutes: 1)),
+      );
+      final target = runtime.pendingInputs.find(
+        sessionId,
+        'req-b3-restart-1',
+      )!;
+      final dbCoordinator = PendingSteerSendNowCoordinator(
+        state: state,
+        pendingInputs: runtime.pendingInputs,
+        workItems: runtime.workItems,
+        executionState: runtime.executionState,
+      );
+      final commit = dbCoordinator.promote(
+        sessionId: sessionId,
+        messageId: target.messageId!,
+        commandRequestId: 'cmd-b3-restart',
+        activeWorkItemIds: const [],
+      );
+      expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+      expect(
+        persistedMessages()
+            .where(
+              (message) =>
+                  message.role == MessageRole.user &&
+                  message.metadata?['request_id']?.toString().startsWith(
+                    'req-b3-restart-',
+                  ) ==
+                      true,
+            )
+            .every(
+              (message) => message.metadata?['root_precommitted'] == true,
+            ),
+        isTrue,
+      );
+
+      // Recovery/stop cleanup after a restart drops the queued promoted work.
+      runtime.clearAllForSession(sessionId);
+      runtime.pendingInputs.reconcileAfterRestart();
+      final roots = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                message.metadata?['request_id']?.toString().startsWith(
+                  'req-b3-restart-',
+                ) ==
+                    true,
+          )
+          .toList(growable: false);
+      expect(roots, hasLength(2));
+      for (final root in roots) {
+        expect(root.metadata?['root_precommitted'], isFalse);
+      }
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .where(
+              (item) =>
+                  item.state != SessionWorkState.completed &&
+                  item.state != SessionWorkState.cancelled,
+            ),
+        isEmpty,
+      );
+
+      await orchestrator.handleEvent(
+        think(
+          'req-normal-after-restart',
+          message: 'Normal after restart cleanup',
+        ),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal after restart cleanup') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'normal turn after restart cleanup',
+      );
+      expect(adapter.lastUserByCall.last, 'Normal after restart cleanup');
+      expect(adapter.userMessagesByCall.last, [
+        'Restart promoted one',
+        'Restart promoted two',
+        'Normal after restart cleanup',
+      ]);
+      expect(
+        responses.any(
+          (response) =>
+              response.message.role == MessageRole.assistant &&
+              response.message.content ==
+                  'Normal after restart cleanup answered',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'already_delivered target racing send-now finalizes interruption without promotion',
+    () async {
+      gateTool.cancellationRelease = Completer<void>();
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-b3-delivered', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-b3-delivered', message: 'Delivered race steer'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-b3-delivered',
+      )!;
+
+      final sendNow = orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-b3-delivered',
+          )
+          .timeout(const Duration(seconds: 8));
+      await gateTool.cancellationStarted.future.timeout(
+        const Duration(seconds: 5),
+      );
+
+      final reserved = runtime.pendingInputs.reserve(
+        sessionId: sessionId,
+        requestId: pending.requestId,
+        runId: pending.runId,
+        generation: pending.generation,
+      );
+      expect(reserved.outcome, PendingSteerReserveOutcome.reserved);
+      final delivered = runtime.pendingInputs.markDelivered(
+        sessionId: sessionId,
+        requestId: pending.requestId,
+        runId: pending.runId,
+        generation: pending.generation,
+        messageId: pending.messageId,
+        turnId: 'turn-b3-delivered',
+        deliveryMode: 'user_row',
+      );
+      expect(delivered?.state, PendingSteerState.delivered);
+
+      gateTool.cancellationRelease!.complete();
+      await sendNow;
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.findActiveWorkItem(sessionId) == null &&
+            canonical('session.pending_steer_send_now_result').isNotEmpty,
+        reason: 'guards released after already_delivered race',
+      );
+
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results, hasLength(1));
+      expect(results.single['outcome'], 'already_delivered');
+      expect(canonical('stopped'), hasLength(1));
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(
+          sessionId,
+          'cmd-b3-delivered',
+        ),
+        isNull,
+      );
+      expect(
+        responses
+            .where(
+              (response) =>
+                  response.isToolCancelled && response.toolCallId == 'gate-call-1',
+            )
+            .length,
+        1,
+      );
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-root-b3-delivered')
+            .state,
+        SessionWorkState.cancelled,
+      );
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+
+      await orchestrator.handleEvent(
+        think('req-normal-after-delivered', message: 'Normal after delivered race'),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal after delivered race') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'normal turn after already_delivered race',
+      );
+      expect(adapter.lastUserByCall.last, 'Normal after delivered race');
+      expect(
+        responses.any(
+          (response) =>
+              response.message.role == MessageRole.assistant &&
+              response.message.content == 'Normal after delivered race answered',
+        ),
+        isTrue,
+      );
+    },
+  );
 }

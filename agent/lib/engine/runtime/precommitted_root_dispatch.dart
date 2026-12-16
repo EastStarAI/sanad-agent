@@ -1,4 +1,7 @@
+import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/persisted_runtime_state_repository.dart';
+import '../../evolution/db/runtime/precommitted_root_release.dart';
 import '../agent_runner.dart';
 
 /// Moves promoted roots that were pre-committed before dispatch behind the
@@ -61,5 +64,36 @@ extension PrecommittedRootDispatch on AgentRunner {
     history = <Message>[...rest, ...roots];
     sessionManager.saveSessionHistory(sessionId, history);
     return rest.length + currentOffset;
+  }
+
+  /// Defense in depth for a normal turn or restart: clears stale
+  /// `root_precommitted` markers whose owning work item is gone or terminal
+  /// before any provider history is built.
+  void releaseOrphanedPrecommittedRoots() {
+    final hasFlagged = history.any(
+      (message) =>
+          message.role == MessageRole.user &&
+          message.metadata?['root_precommitted'] == true,
+    );
+    if (!hasFlagged) return;
+    if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) return;
+    final persisted = getIt<PersistedRuntimeStateRepository>();
+    final changed = persisted.state.transaction(
+      (transaction) => PrecommittedRootRelease.releaseInTransaction(
+        transaction,
+        sessionId,
+        history
+            .where(
+              (message) =>
+                  message.role == MessageRole.user &&
+                  message.metadata?['root_precommitted'] == true,
+            )
+            .map((message) => message.metadata?['request_id']?.toString()),
+      ),
+    );
+    if (changed) {
+      final session = sessionManager.getSession(sessionId);
+      if (session != null) history = session.messages.toList();
+    }
   }
 }

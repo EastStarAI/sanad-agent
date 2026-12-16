@@ -473,6 +473,57 @@ void main() {
     expect(queuedAfterRetry.first.sequence, lessThan(queuedAfterRetry.last.sequence));
   });
 
+  test(
+    'finalizeInterruption recovers guards and work after unexpected cleanup failure',
+    () {
+      const sessionId = 'session-finalize-unexpected';
+      seedSession(sessionId);
+      seedActiveWorkItem(sessionId);
+      seedQueuedWorkItem(sessionId);
+      runtime.executionState.recompute(sessionId);
+      state.db.execute(
+        '''INSERT INTO messages (session_id, data, history_status)
+           VALUES (?, ?, 'active')''',
+        [sessionId, 'not-json'],
+      );
+
+      final finalization = coordinator.finalizeInterruption(
+        sessionId: sessionId,
+        activeWorkItemIds: const ['work-active'],
+        toolWorkItemId: 'work-active',
+        toolRunId: 'run-active',
+        toolGeneration: 1,
+        checkpointOutputs: const {
+          'tool-1': {
+            'session_id': sessionId,
+            'tool_call_id': 'tool-1',
+            'run_id': 'run-active',
+            'generation': 1,
+            'status': 'cancelled',
+            'result': 'cancelled',
+          },
+        },
+        toolHistoryMessages: {
+          'tool-1': Message(
+            role: MessageRole.tool,
+            toolCallId: 'tool-1',
+            content: 'cancelled',
+          ),
+        },
+      );
+
+      expect(finalization, isNotNull);
+      expect(finalization!.committedToolCallIds, isEmpty);
+      expect(runtime.findWorkItem('work-active')!.state, SessionWorkState.cancelled);
+      expect(runtime.findQueuedWorkItems(sessionId).map((i) => i.requestId), [
+        'req-queued-old',
+      ]);
+      final snapshot = runtime.executionSnapshots.getSnapshot(sessionId);
+      expect(snapshot.state, SessionExecutionState.queued);
+      expect(snapshot.requestId, 'req-queued-old');
+    },
+  );
+
   test('legacy null-message-id pending row is promoted as a sibling with a fresh id', () {
     const sessionId = 'session-legacy-null';
     seedSession(sessionId);

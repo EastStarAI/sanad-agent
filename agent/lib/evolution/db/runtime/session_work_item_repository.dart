@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 import '../persisted_runtime_state_repository.dart';
 import '../agent_state_database.dart';
+import 'precommitted_root_release.dart';
 
 /// Work-item CRUD and FIFO/accessatomic transition graph for the
 /// `session_work_items` table — the single durable source of truth for
@@ -378,7 +379,7 @@ class SessionWorkItemRepository {
   }) {
     void transition(AgentStateTransaction tx) {
       final rows = tx.db.select(
-        'SELECT state, attempt, continuation_metadata, provider_instance_id, model_id FROM session_work_items WHERE work_item_id = ?',
+        'SELECT session_id, request_id, state, attempt, continuation_metadata, provider_instance_id, model_id FROM session_work_items WHERE work_item_id = ?',
         [workItemId],
       );
       if (rows.isEmpty) {
@@ -427,6 +428,13 @@ class SessionWorkItemRepository {
           workItemId,
         ],
       );
+      if (toState == SessionWorkState.cancelled) {
+        PrecommittedRootRelease.releaseInTransaction(
+          tx,
+          current['session_id'] as String,
+          [current['request_id'] as String?],
+        );
+      }
     }
 
     transaction == null
@@ -469,16 +477,39 @@ class SessionWorkItemRepository {
 
   /// Deletes a specific work item.
   void deleteWorkItem(String workItemId) {
-    _db.execute('DELETE FROM session_work_items WHERE work_item_id = ?', [
-      workItemId,
-    ]);
+    _state.transaction((tx) {
+      final rows = tx.db.select(
+        'SELECT session_id, request_id FROM session_work_items WHERE work_item_id = ?',
+        [workItemId],
+      );
+      tx.db.execute('DELETE FROM session_work_items WHERE work_item_id = ?', [
+        workItemId,
+      ]);
+      if (rows.isNotEmpty) {
+        PrecommittedRootRelease.releaseInTransaction(
+          tx,
+          rows.first['session_id'] as String,
+          [rows.first['request_id'] as String?],
+        );
+      }
+    });
   }
 
   /// Deletes all work items for a session.
   void deleteAllWorkItemsForSession(String sessionId) {
-    _db.execute('DELETE FROM session_work_items WHERE session_id = ?', [
-      sessionId,
-    ]);
+    _state.transaction((tx) {
+      final requestIds = tx.db
+          .select(
+            'SELECT DISTINCT request_id FROM session_work_items WHERE session_id = ?',
+            [sessionId],
+          )
+          .map((row) => row['request_id'] as String?)
+          .toList(growable: false);
+      tx.db.execute('DELETE FROM session_work_items WHERE session_id = ?', [
+        sessionId,
+      ]);
+      PrecommittedRootRelease.releaseInTransaction(tx, sessionId, requestIds);
+    });
   }
 
   /// Returns the next sequence number for a session.
@@ -492,6 +523,15 @@ class SessionWorkItemRepository {
     AgentStateTransaction? transaction,
   }) {
     void cancel(AgentStateTransaction tx) {
+      final requestIds = tx.db
+          .select(
+            '''SELECT request_id FROM session_work_items
+               WHERE session_id = ?
+                 AND state IN ('queued', 'running', 'waiting', 'blocked', 'resuming')''',
+            [sessionId],
+          )
+          .map((row) => row['request_id'] as String?)
+          .toList(growable: false);
       tx.db.execute(
         '''
       UPDATE session_work_items
@@ -502,6 +542,7 @@ class SessionWorkItemRepository {
       ''',
         [DateTime.now().toUtc().toIso8601String(), sessionId],
       );
+      PrecommittedRootRelease.releaseInTransaction(tx, sessionId, requestIds);
     }
 
     transaction == null ? _state.transaction(cancel) : cancel(transaction);
@@ -515,6 +556,12 @@ class SessionWorkItemRepository {
     if (ids.isEmpty) return;
     void cancel(AgentStateTransaction tx) {
       final placeholders = List.filled(ids.length, '?').join(', ');
+      final rows = tx.db.select(
+        '''SELECT session_id, request_id FROM session_work_items
+           WHERE work_item_id IN ($placeholders)
+             AND state IN ('queued', 'running', 'waiting', 'blocked', 'resuming')''',
+        ids,
+      );
       tx.db.execute(
         '''
         UPDATE session_work_items
@@ -524,6 +571,19 @@ class SessionWorkItemRepository {
         ''',
         [DateTime.now().toUtc().toIso8601String(), ...ids],
       );
+      final bySession = <String, List<String?>>{};
+      for (final row in rows) {
+        bySession
+            .putIfAbsent(row['session_id'] as String, () => <String?>[])
+            .add(row['request_id'] as String?);
+      }
+      for (final entry in bySession.entries) {
+        PrecommittedRootRelease.releaseInTransaction(
+          tx,
+          entry.key,
+          entry.value,
+        );
+      }
     }
 
     transaction == null ? _state.transaction(cancel) : cancel(transaction);
@@ -543,6 +603,16 @@ class SessionWorkItemRepository {
     if (ids.isEmpty) return;
     void cancel(AgentStateTransaction tx) {
       final placeholders = List.filled(ids.length, '?').join(', ');
+      final requestIds = tx.db
+          .select(
+            '''SELECT request_id FROM session_work_items
+               WHERE session_id = ?
+                 AND work_item_id IN ($placeholders)
+                 AND state IN ('running', 'waiting', 'blocked', 'resuming')''',
+            [sessionId, ...ids],
+          )
+          .map((row) => row['request_id'] as String?)
+          .toList(growable: false);
       tx.db.execute(
         '''
         UPDATE session_work_items
@@ -552,6 +622,11 @@ class SessionWorkItemRepository {
           AND state IN ('running', 'waiting', 'blocked', 'resuming')
         ''',
         [DateTime.now().toUtc().toIso8601String(), sessionId, ...ids],
+      );
+      PrecommittedRootRelease.releaseInTransaction(
+        tx,
+        sessionId,
+        requestIds,
       );
     }
 
@@ -658,14 +733,25 @@ class SessionWorkItemRepository {
     String requestId, {
     AgentStateTransaction? transaction,
   }) {
-    final db = transaction?.db ?? _db;
-    db.execute(
-      '''UPDATE session_work_items
-         SET state = 'cancelled', updated_at = ?
-         WHERE session_id = ? AND request_id = ? AND state = 'queued' ''',
-      [DateTime.now().toUtc().toIso8601String(), sessionId, requestId],
-    );
-    return db.updatedRows == 1;
+    bool cancel(AgentStateTransaction tx) {
+      tx.db.execute(
+        '''UPDATE session_work_items
+           SET state = 'cancelled', updated_at = ?
+           WHERE session_id = ? AND request_id = ? AND state = 'queued' ''',
+        [DateTime.now().toUtc().toIso8601String(), sessionId, requestId],
+      );
+      final changed = tx.db.updatedRows == 1;
+      if (changed) {
+        PrecommittedRootRelease.releaseInTransaction(tx, sessionId, [
+          requestId,
+        ]);
+      }
+      return changed;
+    }
+
+    return transaction == null
+        ? _state.transaction(cancel)
+        : cancel(transaction);
   }
 
   /// Finds legacy/FK-off work-item rows whose owning session is absent.
