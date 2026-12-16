@@ -4,16 +4,54 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#include <stdlib.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
 constexpr int kMinimumWindowWidth = 450;
 constexpr int kMinimumWindowHeight = 600;
+constexpr char kApplicationIdPrefix[] = "com.eaststarai.sanad.a";
+constexpr char kWindowLifecycleChannelName[] =
+    "com.eaststarai.sanad/windowLifecycle";
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
+  FlView* view;
+  FlMethodChannel* lifecycle_channel;
 };
+
+// Derives the GApplication id from the resolved executable path so launches of
+// the same binary dedupe through GApplication's D-Bus uniqueness while builds
+// from other paths (installed, debug, and worktree Clients) stay independent.
+static gchar* my_application_id_for_executable() {
+  g_autofree gchar* linked_path = g_file_read_link("/proc/self/exe", nullptr);
+  g_autofree gchar* resolved =
+      linked_path != nullptr ? realpath(linked_path, nullptr) : nullptr;
+  if (resolved == nullptr) {
+    return g_strdup(APPLICATION_ID);
+  }
+
+  constexpr guint64 kFnvOffsetBasis = 14695981039346656037ULL;
+  constexpr guint64 kFnvPrime = 1099511628211ULL;
+  guint64 hash = kFnvOffsetBasis;
+  for (const gchar* character = resolved; *character != '\0'; character++) {
+    hash ^= static_cast<guchar>(*character);
+    hash *= kFnvPrime;
+  }
+  return g_strdup_printf("%s%016" G_GINT64_MODIFIER "x", kApplicationIdPrefix,
+                         hash);
+}
+
+// Children of the one application window (the Flutter view and its engine)
+// are going away; stop forwarding reopen requests to a dead messenger.
+static void my_application_window_destroyed(GtkWidget* widget,
+                                            MyApplication* self) {
+  self->window = nullptr;
+  self->view = nullptr;
+  g_clear_object(&self->lifecycle_channel);
+}
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
@@ -25,8 +63,23 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+
+  // A repeated launch forwards its activation to this primary instance over
+  // D-Bus. The window already exists (possibly hidden to the tray), so the
+  // Dart window owner restores and focuses it; never create a second window,
+  // engine, or tray icon.
+  if (self->window != nullptr) {
+    if (self->lifecycle_channel != nullptr) {
+      fl_method_channel_invoke_method(self->lifecycle_channel, "reopenRequested",
+                                      nullptr, nullptr, nullptr, nullptr);
+    }
+    return;
+  }
+
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  g_signal_connect(window, "destroy",
+                   G_CALLBACK(my_application_window_destroyed), self);
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
@@ -81,6 +134,13 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
+
+  self->window = window;
+  self->view = view;
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->lifecycle_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      kWindowLifecycleChannelName, FL_METHOD_CODEC(codec));
 }
 
 // Implements GApplication::local_command_line.
@@ -125,6 +185,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->lifecycle_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
@@ -141,16 +202,18 @@ static void my_application_class_init(MyApplicationClass* klass) {
 static void my_application_init(MyApplication* self) {}
 
 MyApplication* my_application_new() {
-  // Set the program name to the application ID, which helps various systems
-  // like GTK and desktop environments map this running application to its
-  // corresponding .desktop file. This ensures better integration by allowing
-  // the application to be recognized beyond its binary name.
+  // GDK derives the X11 WM_CLASS and Wayland app_id from the program name when
+  // it parses options during gtk_init, so this keeps the com.eaststarai.sanad
+  // desktop identity independent of the path-scoped application id.
   g_set_prgname(APPLICATION_ID);
   // GNOME's top bar labels the focused window with this name; without it the raw
   // application ID (com.eaststarai.sanad) is shown instead of the product name.
   g_set_application_name("Sanad");
 
+  g_autofree gchar* application_id = my_application_id_for_executable();
+  // Uniqueness comes from GApplication's D-Bus registration instead of the
+  // template's non-unique opt-out flag.
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     "application-id", application_id, "flags",
+                                     G_APPLICATION_DEFAULT_FLAGS, nullptr));
 }

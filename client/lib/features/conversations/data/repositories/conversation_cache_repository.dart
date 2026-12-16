@@ -216,9 +216,8 @@ class ConversationCacheRepository {
     _latestDevices[device.id] = device;
     if (!_unscopedAdmissionSeen.contains(device.id)) return;
     unawaited(_refreshSection(device, workspaceId: null, force: true));
-    // A scoped section refresh invalidates the client's default-list snapshot
-    // and can suppress the reconnect publication that used to recover stale
-    // workspace resources; keep that existing recovery on the same trigger.
+    // Keep stale workspace resources recovering on the same resynchronization
+    // trigger instead of waiting for a later section success.
     final context = _cache.snapshot.contexts[device.id];
     final hasStaleWorkspaceResources =
         context != null &&

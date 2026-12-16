@@ -5,6 +5,7 @@ This contract applies to `agent/lib/interfaces/`.
 
 ## Interface Ownership
 - Connect runtime execution to external platforms through typed, asynchronous, non-blocking boundaries.
+- `WireInstant` (`agent/lib/interfaces/wire_instant.dart`) is the single encoder and boundary normalizer for protocol instants; every wire timestamp is UTC ISO-8601 with `Z`, and zone-less metadata instants are normalized at the boundary.
 - Keep platform transport, runtime admission, canonical protocol translation, and durable domain state in separate owners.
 - `GatewayManager` routes responses; it must not classify runtime work or inspect event names to infer delivery.
 - `SessionRunOrchestrator` admits and coordinates work; it must not own provider adapters, protocol parsing, or table-specific SQL. It delegates controlled restart checkpointing to `SessionRestartCheckpointManager`, stop/cancellation and tool terminalization to `SessionStopCoordinator`, and session/workspace metadata resolution to `SessionMetadataResolver`. The restart checkpoint and provider-cancellation timeouts are owned by `SessionRestartCheckpointManager` and the run-stop cleanup timeout by `SessionStopCoordinator.defaultRunStopCleanupTimeout`; the orchestrator's same-named statics only alias them, so a value changes in its owner alone.

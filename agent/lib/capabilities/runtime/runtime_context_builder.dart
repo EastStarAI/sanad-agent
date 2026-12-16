@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/skills/skill_inventory.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 
 import 'workspace_path_resolver.dart';
 
@@ -59,8 +60,15 @@ class RuntimeContextBuilder {
   }
 
   Future<List<String>?> _renderInstructionFiles(String root) async {
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
     final files = await _discoverInstructionFiles(root);
     if (files.isEmpty) {
+      trace?.stage(
+        'context_instructions',
+        watch: watch,
+        fields: {'files': 0, 'chars': 0},
+      );
       return null;
     }
 
@@ -68,6 +76,7 @@ class RuntimeContextBuilder {
       'Workspace instruction contracts (hierarchy: more specific contracts closer to the active workspace are listed first; parent contracts follow and provide broader defaults unless a closer contract specializes them):',
     ];
     var remaining = _maxTotalInstructionChars;
+    var renderedChars = 0;
     for (final file in files) {
       if (remaining <= 0) {
         sections.add(
@@ -87,15 +96,23 @@ class RuntimeContextBuilder {
         p.basename(file.path),
       );
       remaining -= limited.length;
+      renderedChars += limited.length;
       sections
         ..add('## ${_describeFile(root, file.path)}')
         ..add(limited);
     }
 
+    trace?.stage(
+      'context_instructions',
+      watch: watch,
+      fields: {'files': files.length, 'chars': renderedChars},
+    );
     return sections.length > 1 ? sections : null;
   }
 
   Future<List<String>?> _renderSkillSummaries(String root) async {
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
     final report = await _skillRegistry.list(
       workspacePath: root,
       includeShadowed: false,
@@ -105,6 +122,11 @@ class RuntimeContextBuilder {
         .take(_maxSkillEntries)
         .toList(growable: false);
     if (activeSkills.isEmpty) {
+      trace?.stage(
+        'context_skills',
+        watch: watch,
+        fields: {'skills': report.skills.length, 'rendered': 0},
+      );
       return null;
     }
 
@@ -120,6 +142,11 @@ class RuntimeContextBuilder {
       );
     }
 
+    trace?.stage(
+      'context_skills',
+      watch: watch,
+      fields: {'skills': report.skills.length, 'rendered': activeSkills.length},
+    );
     return sections;
   }
 

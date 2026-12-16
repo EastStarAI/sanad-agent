@@ -17,6 +17,8 @@
 //   2026-11-09/watcher-keeps-consuming         alerts after the first batch arrive
 //   2026-11-09/block-reaches-the-journal-early  a block is recorded when it happens
 //   2026-11-09/blocked-artifact-is-followed     a parked artifact is not a dead end
+//   2026-12-15/provider-rejection-with-final-reply  a rejected turn that replied completes
+//   2026-12-15/provider-rejection-without-reply     a rejected turn with no reply still fails
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -768,6 +770,7 @@ test('2026-11-09/watcher-keeps-consuming: an alert arriving after the first batc
   const runDir = join(root, 'run');
   mkdirSync(runDir, { recursive: true });
   const journal = join(runDir, 'events.jsonl');
+  const cursorPath = join(root, 'cursor.json');
   writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
     version: 'delegate-supervisor.v1',
     runDir,
@@ -789,25 +792,46 @@ test('2026-11-09/watcher-keeps-consuming: an alert arriving after the first batc
   })}\n`, 'utf8');
   append(1, 'first-task', 'following', 'blocked');
 
+  // The test owns the watcher's lifetime: a long fail-safe linger (well past
+  // the condition budget) means only the test's own SIGTERM ends the watcher,
+  // so a slow or loaded host can no longer race a fixed 5 s linger. The second
+  // append is synchronized on the durable cursor, which flushes only after the
+  // first batch is printed, so the two batches are genuinely separate.
   const watcher = spawn(process.execPath, [
-    SUPERVISOR, 'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'),
-    '--once', '--linger-sec', '5',
+    SUPERVISOR, 'watch', '--run', runDir, '--cursor', cursorPath,
+    '--once', '--linger-sec', '120',
   ], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
   let printed = '';
+  let exited = false;
   watcher.stdout.setEncoding('utf8');
   watcher.stdout.on('data', (chunk) => { printed += chunk; });
-  const exited = new Promise((resolvePromise) => watcher.once('exit', resolvePromise));
+  const exit = new Promise((resolvePromise) => watcher.once('exit', () => {
+    exited = true;
+    resolvePromise();
+  }));
 
-  await waitForCondition(() => (printed.includes('first-task') ? true : null), 20_000, 'the first batch');
-  // The alert that the one-shot watcher never saw, because it had already exited.
-  append(2, 'second-task', 'following', 'blocked');
-  await waitForCondition(() => (printed.includes('second-task') ? true : null), 20_000, 'the later alert');
-  assert.match(printed, /first-task\s+following -> blocked/);
-  assert.match(printed, /second-task\s+following -> blocked/);
-  const cursor = readJsonFile(join(root, 'cursor.json'));
-  assert.equal(cursor.runs[runDir].seq, 2, 'the cursor advanced only for what was printed');
-  watcher.kill('SIGTERM');
-  await exited;
+  try {
+    await waitForCondition(() => (printed.includes('first-task') ? true : null), 20_000, 'the first batch');
+    await waitForCondition(() => {
+      if (!existsSync(cursorPath)) return null;
+      try {
+        return readJsonFile(cursorPath).runs?.[runDir]?.seq === 1 ? true : null;
+      } catch {
+        return null;
+      }
+    }, 20_000, 'the durable cursor after the first batch');
+    assert.equal(exited, false, 'the watcher is still consuming while the test owns its lifetime');
+    // The alert that the one-shot watcher never saw, because it had already exited.
+    append(2, 'second-task', 'following', 'blocked');
+    await waitForCondition(() => (printed.includes('second-task') ? true : null), 20_000, 'the later alert');
+    assert.match(printed, /first-task\s+following -> blocked/);
+    assert.match(printed, /second-task\s+following -> blocked/);
+    const cursor = readJsonFile(cursorPath);
+    assert.equal(cursor.runs[runDir].seq, 2, 'the cursor advanced only for what was printed');
+  } finally {
+    if (!exited) watcher.kill('SIGTERM');
+    await exit;
+  }
 });
 
 // ===========================================================================
@@ -951,4 +975,93 @@ test('2026-11-09/blocked-artifact-is-followed: a parked artifact is still follow
     'the cancelled task',
   );
   closeRun(runDir, env);
+});
+
+// ===========================================================================
+// 2026-12-15 — the rejected provider request that had already replied
+//
+// A turn whose request the provider rejected (`invalid_request`) was observed
+// blocked by the follow, then the daemon published the durable reply and went
+// `idle`. `followOutcome` treated `blocked` as an unconditional failure, and the
+// runtime notice reason never reached it at all, so the task ended `failed`
+// although the turn had finished. The promise: a blocked turn whose provider
+// request rejection has a durable final reply settles `completed` with a
+// structured warning, while a blocked rejection with no reply still fails.
+// ===========================================================================
+async function runProviderRejectionFixture({ prefix, finalAnswers }) {
+  const root = incidentRoot(prefix);
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root);
+  const command = writeFixtureImplementer(root);
+  const summary = {
+    message_count: 3 + finalAnswers,
+    user_messages: 1,
+    final_answers: finalAnswers,
+    tool_calls: 1,
+    tool_results: 1,
+  };
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'blocked',
+    updated_at: new Date().toISOString(),
+    execution_snapshot: { state: 'blocked', updated_at: new Date().toISOString() },
+    runtime_notice: {
+      session_id: 'ses_mock_1',
+      status: 'blocked',
+      reason: 'invalid_request',
+      message: 'The provider rejected the request.',
+    },
+    summary,
+  });
+  const spec = writeSpec(root, [outageTask(root, 'rejected', command)]);
+  startRun(runDir, spec, env);
+  const manifestPath = join(runDir, 'manifest.json');
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.rejected;
+    return task?.follow?.confirmed === true && task.follow.lastLive === 'blocked' ? task : null;
+  }, 20_000, 'a blocked provider-rejection follow');
+  // The daemon finishes the turn: the durable session goes idle with the same
+  // message accounting.
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'idle',
+    execution_snapshot: { state: 'idle', updated_at: new Date().toISOString() },
+    summary,
+  });
+  const settled = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.rejected;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the settled provider-rejection task');
+  closeRun(runDir, env);
+  return { runDir, settled, journal: readJournal(runDir) };
+}
+
+test('2026-12-15/provider-rejection-with-final-reply: a blocked rejection that already replied completes with a warning', async () => {
+  const { settled, journal } = await runProviderRejectionFixture({
+    prefix: 'delegate-incident-provider-reply-',
+    finalAnswers: 1,
+  });
+  assert.equal(settled.status, 'completed');
+  assert.equal(settled.resultSource, 'daemon_session');
+  assert.equal(settled.cause, null);
+  const warning = { kind: 'provider_request_rejection', reason: 'invalid_request', status: 'blocked' };
+  assert.deepEqual(settled.follow.warning, warning);
+  assert.equal(settled.result.status, 'completed');
+  assert.deepEqual(settled.result.warning, warning);
+  assert.equal(settled.follow.evidence.finished, true);
+  const completed = journal.find((event) => event.taskId === 'rejected' && event.to === 'completed');
+  assert.ok(completed, 'the completion is journaled');
+  assert.deepEqual(completed.follow?.warning, warning);
+});
+
+test('2026-12-15/provider-rejection-without-reply: a blocked rejection with no final reply still fails', async () => {
+  const { settled } = await runProviderRejectionFixture({
+    prefix: 'delegate-incident-provider-noreply-',
+    finalAnswers: 0,
+  });
+  assert.equal(settled.status, 'failed');
+  assert.equal(settled.cause, 'blocked');
+  assert.equal(settled.follow.lastNoticeReason, 'invalid_request');
+  assert.equal(settled.follow.warning, undefined);
+  assert.equal(settled.result.warning, undefined);
 });

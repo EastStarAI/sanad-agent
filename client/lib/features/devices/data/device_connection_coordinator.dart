@@ -45,6 +45,10 @@ class DeviceConnectionCoordinator {
 
   StreamSubscription? _cloudLifecycleSubscription;
   StreamSubscription? _localLifecycleSubscription;
+  SocketLifecycleState _lastCloudLifecycle = SocketLifecycleState.disconnected;
+  SocketLifecycleState _lastLocalLifecycle = SocketLifecycleState.disconnected;
+  int _cloudTransportGeneration = 0;
+  int _localTransportGeneration = 0;
   bool _isDisposed = false;
   Future<void>? _localConnectionFuture;
   Future<bool>? _localDaemonCheck;
@@ -63,18 +67,48 @@ class DeviceConnectionCoordinator {
        _localSocketService = localSocketService,
        _currentDeviceId = currentDeviceId,
        _serviceManager = daemonController ?? const StandaloneDaemonController() {
+    _lastCloudLifecycle = _cloudSocketService.lifecycleState;
+    _lastLocalLifecycle = _localSocketService.lifecycleState;
     _cloudLifecycleSubscription = _cloudSocketService.lifecycleStateStream.listen((state) {
+      _noteLifecycleChange(cloud: true, state: state);
       if (state == SocketLifecycleState.ready) {
         _lastPublishedCloudInterestSignature = null;
         _publishCloudInterests();
       }
       _emitChange();
     });
-    _localLifecycleSubscription = _localSocketService.lifecycleStateStream.listen((_) => _emitChange());
+    _localLifecycleSubscription = _localSocketService.lifecycleStateStream.listen((state) {
+      _noteLifecycleChange(cloud: false, state: state);
+      _emitChange();
+    });
     // Phase 27 — share one deduplicator across both transports.
     _cloudSocketService.eventDeduplicator = _eventDeduplicator;
     _localSocketService.eventDeduplicator = _eventDeduplicator;
   }
+
+  void _noteLifecycleChange({required bool cloud, required SocketLifecycleState state}) {
+    final previous = cloud ? _lastCloudLifecycle : _lastLocalLifecycle;
+    if (previous == state) return;
+    if (state == SocketLifecycleState.ready || previous == SocketLifecycleState.ready) {
+      if (cloud) {
+        _cloudTransportGeneration++;
+      } else {
+        _localTransportGeneration++;
+      }
+    }
+    if (cloud) {
+      _lastCloudLifecycle = state;
+    } else {
+      _lastLocalLifecycle = state;
+    }
+  }
+
+  /// Authoritative epoch of the socket transport currently resolved for
+  /// [endpoint]. A later request on a different epoch must not join a flight
+  /// bound to the retired transport, and a late reply from it cannot own fresh
+  /// state.
+  int transportGenerationFor(ResolvedAgentEndpoint endpoint) =>
+      endpoint.scope == ConnectionScope.local ? _localTransportGeneration : _cloudTransportGeneration;
 
   SanadSocketService get cloudSocketService => _cloudSocketService;
   SanadSocketService get localSocketService => _localSocketService;
