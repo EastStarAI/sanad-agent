@@ -213,9 +213,18 @@ class _ImageLightboxState extends State<ImageLightbox> {
     String message;
     try {
       final result = await saver.save(bytes: bytes, preferredName: widget.images[index].preferredFileName);
-      message = result.outcome == ImageDownloadOutcome.saved
-          ? l10n.lightboxDownloadSaved(result.fileName)
-          : l10n.lightboxDownloadStarted(result.fileName);
+      message = switch (result.outcome) {
+        ImageDownloadOutcome.saved => l10n.lightboxDownloadSaved(result.fileName),
+        ImageDownloadOutcome.savedToLibrary => l10n.lightboxDownloadSavedToLibrary(result.fileName),
+        ImageDownloadOutcome.started => l10n.lightboxDownloadStarted(result.fileName),
+      };
+    } on ImageDownloadException catch (error) {
+      message = switch (error.code) {
+        ImageDownloadException.permissionDenied => l10n.lightboxDownloadPermissionDenied,
+        ImageDownloadException.storageFull => l10n.lightboxDownloadStorageFull,
+        ImageDownloadException.unsupportedFormat => l10n.lightboxDownloadUnsupportedFormat,
+        _ => l10n.lightboxDownloadFailed,
+      };
     } catch (_) {
       message = l10n.lightboxDownloadFailed;
     }
