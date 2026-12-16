@@ -68,7 +68,7 @@ class McpRuntimeManager {
         'discovery_mcp',
         watch: watch,
         fields: {
-          'cache': 'hit',
+          'cache': TurnStageToken.hit,
           'servers': enabledServers.length,
           'specs': cached.length,
         },
@@ -139,8 +139,8 @@ class McpRuntimeManager {
         watch: serverWatch,
         fields: {
           'index': index,
-          'result': failed ? 'error' : 'ok',
-          'connection': reused ? 'reuse' : 'connect',
+          'result': failed ? TurnStageToken.error : TurnStageToken.ok,
+          'connection': reused ? TurnStageToken.reuse : TurnStageToken.connect,
           'tools': addedTools,
         },
       );
@@ -153,7 +153,7 @@ class McpRuntimeManager {
       'discovery_mcp',
       watch: watch,
       fields: {
-        'cache': 'miss',
+        'cache': TurnStageToken.miss,
         'servers': enabledServers.length,
         'specs': specs.length,
         'errors': errorCount,

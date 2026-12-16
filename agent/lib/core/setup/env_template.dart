@@ -21,6 +21,9 @@ PROVIDER_AUTO_FAILOVER=true
 # Enables OS UI automation tools. The operating system may require additional
 # accessibility and screen-recording permission grants.
 COMPUTER_USE=false
+# Emits bounded, content-free turn-stage diagnostic markers for send/turn
+# startup investigations. Disabled by default; enable only for measurement.
+TURN_STAGE_TRACE=false
 
 # --- Sanad Agent Gateway & Local Server Settings ---
 # The EastStar AI cloud gateway and portal have safe built-in defaults.
@@ -32,6 +35,7 @@ ENABLE_LOCAL_GATEWAY=true
 LOCAL_GATEWAY_PORT=58085
 # Network interface host to bind the local gateway server to (e.g. 127.0.0.1 for local only, 0.0.0.0 to allow access from local network)
 LOCAL_GATEWAY_HOST=127.0.0.1
+CONTEXT_LIMIT=4000
 
 # --- Logging (Optional) ---
 # LOG_LEVEL options: ALL, FINE, INFO, WARNING, SEVERE

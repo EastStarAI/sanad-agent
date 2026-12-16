@@ -330,7 +330,7 @@ class SessionTurnExecutor {
               turnId: owner.turnId,
             ),
           );
-          recordTurnEchoTrace(trace, echoWatch, message.content?.length ?? 0);
+          recordTurnEchoTrace(trace, echoWatch, message);
         });
       }
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
@@ -569,7 +569,7 @@ class SessionTurnExecutor {
               assistantResult: terminalMessage,
             )
           : TerminalCommitOutcome.committed;
-      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome.name);
+      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome);
       if (terminalOutcome == TerminalCommitOutcome.persistenceFailed) {
         emitResponse(
           GatewayResponse(
@@ -627,7 +627,7 @@ class SessionTurnExecutor {
         trace,
         terminalEmitWatch,
         durable: durableTerminal != null,
-        chars: (durableTerminal ?? terminalMessage).content?.length ?? 0,
+        emitted: durableTerminal ?? terminalMessage,
       );
 
       if (!ownsRun(activeRun)) return;

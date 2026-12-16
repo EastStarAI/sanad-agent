@@ -15,6 +15,10 @@ void recordRunnerCtorTrace(
   HistoryHealReport? heal,
 ) {
   if (trace == null) return;
+  if (!trace.canRecord('ctor')) {
+    trace.noteOmitted();
+    return;
+  }
   final workItemQueries = heal?.workItemQueries ?? 0;
   trace.stage(
     'ctor',
@@ -22,8 +26,10 @@ void recordRunnerCtorTrace(
     fields: {
       'new_session': sessionRead == null,
       'cache': sessionRead == null
-          ? 'none'
-          : (sessionRead.cacheHit ? 'hit' : 'miss'),
+          ? TurnStageToken.none
+          : (sessionRead.cacheHit
+                ? TurnStageToken.hit
+                : TurnStageToken.miss),
       'rows': sessionRead?.rows ?? 0,
       'chars': sessionRead?.chars ?? 0,
       'heal_ms': heal?.duration.inMilliseconds ?? 0,
@@ -40,22 +46,63 @@ void recordRunnerCtorTrace(
 }
 
 /// Reads persisted history while attributing the `reload_history` stage.
+///
+/// The marker measures the session metadata/cache read inside `getSession` and
+/// ends before the caller copies `session.messages.toList()`.
 SessionState? loadSessionWithReloadTrace(
   SessionManager sessionManager,
   String sessionId,
 ) => sessionManager.getSession(sessionId, traceStage: 'reload_history');
 
 /// Emits the bounded history-save marker for one `AgentRunner._saveHistory`.
+///
+/// Only row count is reported; no second full-history content scan runs.
 void recordHistorySaveTrace(TurnStageWatch? watch, List<Message> history) {
   final trace = watch?.trace;
   if (trace == null || watch == null) return;
-  var chars = 0;
-  for (final message in history) {
-    chars += message.content?.length ?? 0;
+  if (!trace.canRecord('save_history')) {
+    trace.noteOmitted();
+    return;
   }
+  final duration = watch.finish();
   trace.stage(
     'save_history',
-    watch: watch,
-    fields: {'rows': history.length, 'chars': chars},
+    duration: duration,
+    fields: {'rows': history.length},
   );
+}
+
+/// Emits the marker for either root-user persistence branch.
+void recordAppendRootTrace(
+  TurnStageTrace? trace,
+  TurnStageWatch? watch, {
+  required bool inserted,
+  int attachments = 0,
+}) {
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('append_root')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage(
+    'append_root',
+    watch: watch,
+    fields: {
+      'inserted': inserted,
+      if (attachments > 0) 'attachments': attachments,
+    },
+  );
+}
+
+/// Emits the marker around the awaited plugin message notification.
+void recordNotifyMessageTrace(
+  TurnStageTrace? trace,
+  TurnStageWatch? watch,
+) {
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('notify_message')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage('notify_message', watch: watch);
 }

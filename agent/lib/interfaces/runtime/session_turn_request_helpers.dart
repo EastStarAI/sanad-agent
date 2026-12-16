@@ -1,5 +1,17 @@
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+
+/// Resolves the configured default model for a provider instance when present.
+String? defaultModelForProvider(String providerInstanceId) {
+  if (!getIt.isRegistered<ProviderInstanceRepository>()) {
+    return null;
+  }
+  return getIt<ProviderInstanceRepository>()
+      .findById(providerInstanceId)
+      ?.defaultModel;
+}
 
 /// Builds the turn request for an inbound gateway event when the event does not
 /// already carry a typed request.

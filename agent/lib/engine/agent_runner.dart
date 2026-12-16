@@ -118,7 +118,6 @@ class AgentRunner
 
   @override
   List<Message> history = [];
-  HistoryHealReport? _healReport;
   int _currentTurnStartIndex = 0;
   bool _allowManualAmbiguousToolRecovery = false;
 
@@ -502,15 +501,16 @@ class AgentRunner
     final trace = TurnStageTrace.current;
     final ctorWatch = trace?.begin();
     SessionHistoryReadInfo? sessionRead;
+    HistoryHealReport? healReport;
     if (existingSessionId != null) {
       final session = sessionManager.getSession(
         existingSessionId,
-        onHistoryRead: (read) => sessionRead = read,
+        onHistoryRead: trace == null ? null : (read) => sessionRead = read,
       );
       if (session != null) {
         sessionId = session.sessionId;
         history = session.messages.toList();
-        _healHistory();
+        healReport = _healHistory();
       } else {
         final defaultModel = getIt.isRegistered<Config>()
             ? getIt<Config>().llmModel
@@ -529,7 +529,7 @@ class AgentRunner
     _initCollaborators();
     _initPlugins();
     _initMemory();
-    recordRunnerCtorTrace(trace, ctorWatch, sessionRead, _healReport);
+    recordRunnerCtorTrace(trace, ctorWatch, sessionRead, healReport);
   }
 
   void _initCollaborators() {
@@ -654,6 +654,7 @@ class AgentRunner
         if (requestId == null || requestId.isEmpty) {
           throw StateError('Attachment admission requires a request identity.');
         }
+        final appendWatch = trace?.begin();
         index = _appendOrReuseUserMessage(candidate, requestId);
         final attachmentStore = getIt<AttachmentStore>();
         history = attachmentStore.claimAdmissionAndPersist(
@@ -671,10 +672,13 @@ class AgentRunner
             );
           },
         );
+        recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
         _reloadPersistedHistory();
         index = _persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
+          final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(history[index]);
+          recordNotifyMessageTrace(trace, notifyWatch);
         }
       } else {
         final appendWatch = trace?.begin();
@@ -682,17 +686,13 @@ class AgentRunner
           sessionId,
           candidate,
         );
-        trace?.stage(
-          'append_root',
-          watch: appendWatch,
-          fields: {'inserted': commit.inserted},
-        );
+        recordAppendRootTrace(trace, appendWatch, inserted: commit.inserted);
         if (commit.inserted) {
           history.add(commit.message);
           index = history.length - 1;
           final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(commit.message);
-          trace?.stage('notify_message', watch: notifyWatch);
+          recordNotifyMessageTrace(trace, notifyWatch);
         } else {
           _reloadPersistedHistory();
           index = _persistedUserMessageIndex(requestId);
@@ -714,8 +714,8 @@ class AgentRunner
     return history[index];
   }
 
-  void _healHistory() {
-    _healReport = HistoryHealer.healForSession(
+  HistoryHealReport? _healHistory() {
+    return HistoryHealer.healForSession(
       history: history,
       sessionManager: sessionManager,
       sessionId: sessionId,

@@ -20,7 +20,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - Cache tool specifications by a fast fingerprint of merged effective configuration.
 - Invalidate cache and rebuild connections when effective configuration changes.
 - Recover dropped connections through managed reconnect and bounded retry without duplicating tool execution.
-- `McpRuntimeManager.listToolSpecs` emits one bounded `discovery_mcp` line (cache hit/miss, enabled servers, specs, errors, disconnected) and one `mcp_server` line per enabled server in order (index, ok/error, reuse/connect, tool count). Server names, commands, arguments, URLs, credentials, and error text never enter markers; cache fingerprints and connection lifecycle stay unchanged.
+- `McpRuntimeManager.listToolSpecs` emits one bounded `discovery_mcp` line (closed `hit`/`miss` token, enabled servers, specs, errors, disconnected) and one `mcp_server` line per enabled server up to the trace category cap of 16 (index, closed `ok`/`error`, `reuse`/`connect`, tool count); further servers are represented only by the single omission marker. Server names, commands, arguments, URLs, credentials, and error text never enter markers; cache fingerprints and connection lifecycle stay unchanged, and disabled traces perform no marker formatting.
 - Runtime teardown closes every managed MCP connection and every internally owned OAuth callback/client resource.
 
 ## Tool Catalog

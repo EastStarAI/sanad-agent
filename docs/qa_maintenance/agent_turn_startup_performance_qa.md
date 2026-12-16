@@ -27,38 +27,79 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Commit a normal runner root message | Durable append returns the canonical identity and the runner adds it without full-history replacement/reload | `agent/test/engine/agent_runner_test.dart` |
 | Retry, restart, replay, compaction, title generation, queue, steer, and stale-owner paths | Existing identity, recovery, and ordering outcomes remain unchanged | `agent/test/engine/agent_runner_test.dart`, `agent/test/interfaces/interfaces_test.dart` |
 
-| Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only and no sentinel content or user path; marker overhead stays bounded on a 2,000-row synthetic history | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
+| Normal send with tracing disabled | Zero `TurnStageTrace` records; no trace clock, hashing, formatting, or zone fork occurs | `agent/test/interfaces/runtime/turn_stage_trace_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| FIFO queued send while another turn runs | Each request has a distinct trace id, request digest, contiguous sequence, and one intake/append-root/notify/terminal lineage; B never inherits A's trace or sequence | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| High-cardinality MCP discovery (110 servers) | `mcp_server` is capped at 16, one `trace_truncated` marker is emitted, and root/terminal milestones remain present within 96 stage lines plus the marker | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
+| Controlled-clock admission, enqueue, discovery, attachment claim, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
+| Matched tracing-off/on warm long turns | Off emits zero markers; on emits normal marker volume into a bounded root sink; warm median/p95 and startup/first-turn are reported separately | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
 
 ## Turn stage attribution trace
 
-Issue #531 instrumentation emits one bounded `TurnStageTrace` per admitted send
-from daemon intake before `AgentRunner` construction through terminal emit.
-Durable `received_at` is unchanged and still stamped after runner construction.
-A `create_session` event emits no `intake` marker. Lines are correlated by
-`trace`, `session`, and `request` ids and bounded to 512 characters and 96 stage
-lines plus one `stage=trace_truncated omitted=1` marker; fields and ids are
-sanitized to `[A-Za-z0-9_.:@+-]` and truncated.
+Issue #531 instrumentation is explicitly opt-in: `TURN_STAGE_TRACE=true`
+(documented in `agent/.env.example` and generated `env_template.dart`) enables
+one bounded `TurnStageTrace` per admitted send or queued turn; the default is
+`false` and emits zero markers. `TurnStageTrace.start(enabled: ...)` returns
+null before creating a clock, hashing an id, or forking a zone when disabled,
+and direct path execution uses `runIfActive` to avoid a disabled zone fork.
+`stop` and `create_session` events emit no trace. Durable `received_at` is
+unchanged and still stamped after runner construction.
 
-An ordinary non-attachment turn emits stages in this order: `intake`, `ctor`
-(cache hit/miss, rows/chars, heal query/rows/inserted/rewrite counts, heal
-duration), `find_durable_message`, `ownership`, `metadata`,
-discovery sub-stages (`discovery_workspace`, `discovery_attachments`,
-`discovery_host`, one `mcp_server` line per enabled server in order, then the
-`discovery_mcp` cache/summary line), `build_tools`, context sub-stages
-(`context_instructions`, `context_skills`), `build_runtime_context`,
+`SessionRunOrchestrator.handleEvent` starts the trace at entry and emits
+`intake` before session lookup/classification. `admission` times session lookup
+plus classifier before disposition handling, and `enqueue` times both durable
+work-item enqueue branches. `QueuedRun` carries the trace through FIFO
+residence; queue drain reuses that trace (or creates a fresh `queued_claim`
+trace for restored queued work when enabled) and runs the claimed constructor
+and turn inside `TurnStageTrace.runIn`, which explicitly overrides any prior
+turn's zone and clears it when tracing is disabled. A queued request therefore
+never inherits its predecessor's trace, sequence, request correlation, or
+budget; existing microtask scheduling and FIFO order are unchanged.
+
+Lines carry daemon-generated `trace` identity, a sequence number, 16-hex-char
+SHA-256 digests for `session` and `request` (computed once from a bounded input
+prefix plus length), and stage/duration/field data. Caller-supplied ids are
+never logged raw or converted into sanitized path lookalikes; raw durable ids
+remain unchanged. Stage and field keys must match a strict lowercase identifier
+grammar; field values accept only booleans, integers, finite doubles, durations,
+and closed enums/tokens (`hit`/`miss`, `reuse`/`connect`, `ok`/`error`).
+Free-text/string values, paths, and invalid keys are rejected rather than
+stringified or sanitized. Lines are bounded to 512 characters, 96 stage lines,
+and one standard-header `stage=trace_truncated` marker. Repeated categories are
+capped (`mcp_server` 16, discovery sub-stages 4, repeated milestones 8,
+non-milestone stages 64) while reserving total capacity for root and terminal
+milestones; helpers that short-circuit on budget call `noteOmitted()` once.
+
+An ordinary non-attachment direct turn emits stages in this order: `intake`,
+`admission`, `ctor` (cache hit/miss token, rows/chars, heal query/rows/inserted/
+rewrite counts, heal duration), `enqueue`, `find_durable_message`, `ownership`,
+`metadata`, discovery sub-stages (`discovery_workspace`,
+`discovery_attachments`, `discovery_host`, at most 16 `mcp_server` lines in
+order, then the `discovery_mcp` cache/summary line), `build_tools`, context
+sub-stages (`context_instructions`, `context_skills`), `build_runtime_context`,
 `capability`, `reload_history`, `append_root`, `notify_message`, `echo`, one
-`save_history` line per history save, `capture_context_usage`,
-`terminal_commit`, `post_commit_lookup`, and `terminal_emit`. A turn with
-attachments also emits `attachments_admission` (`requested`/`loaded` counts)
-before discovery; other sub-stages that do not run on a path may be absent.
+`save_history` line per history save (up to 8), `capture_context_usage`,
+`terminal_commit`, `post_commit_lookup`, and `terminal_emit`. A queued trace
+already carries `intake`, `admission`, and `enqueue` before the claimed drain
+emits `ctor` onward. A turn with attachments also emits
+`attachments_admission` (`requested`/`loaded` counts), times the
+`claimAdmissionAndPersist` branch as `append_root` (with attachment count), and
+times the awaited plugin notify. Other sub-stages that do not run on a path may
+be absent.
 
-Fields carry only ids, counts, character counts, booleans, closed-set tokens
-(`hit`/`miss`, `reuse`/`connect`, `ok`/`error`), and monotonic durations. Message
-content, attachment payloads, instruction or skill text, MCP commands/arguments/
-URLs, workspace or attachment paths, credentials, and error text never enter a
-marker. One line is emitted per stage or per save, not per stream delta or tool
-event. The trace is a Dart `Zone` value opened at admission, so nested owners
-record without signature changes and an absent trace is a no-op.
+Fields carry only ids/digests, counts, character counts, booleans, closed-set
+tokens, and monotonic durations. Message content, attachment payloads,
+instruction or skill text, MCP commands/arguments/URLs, workspace or attachment
+paths, credentials, and error text never enter a marker. One line is emitted
+per stage or per save, not per stream delta or tool event. The trace is a Dart
+`Zone` value opened at send entry, so nested owners record without signature
+changes and an absent trace is a no-op. `reload_history` measures the
+`SessionManager.getSession` metadata/cache read path and ends before the runner's
+`messages.toList()` copy; `save_history` and durable-message lookup markers
+report row counts without a second content scan. History heal reporting is
+construction-local only while a trace is active and is not retained on the
+runner.
 
 Use `ctor` cache hit/miss plus `heal_*` fields to separate cold and warm runner
 construction, `mcp_server` `connection=connect|reuse` for per-server discovery,
@@ -68,11 +109,28 @@ pre-idle work. Do not keep raw trace logs in the repository; measurement runs
 store bounded logs in their run out-directory.
 
 Regression and overhead proof:
-`agent/test/interfaces/runtime/turn_stage_trace_test.dart` runs a real
-orchestrator/executor/runner turn with slow fake MCP discovery and an injected
-clock, asserts stage order and content/path exclusion, and prints
-`trace_marker_overhead_us_per_long_turn` for the synthetic 2,000-row history
-case.
+
+- `agent/test/interfaces/runtime/turn_stage_trace_test.dart` runs a real
+  orchestrator/executor/runner turn with slow fake MCP discovery and an injected
+  clock, asserts stage order/fields/content exclusion and safe id digests, and
+  labels its helper-only microbenchmark
+  (`trace_helper_microbenchmark_us_per_long_list`, about 85 µs for formatting
+  three markers over a warm 2,000-row list; no turn or sink). It is not a
+  production per-turn overhead claim.
+- `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` covers quiet
+  defaults, FIFO isolation, bounded high-cardinality discovery, sentinel/privacy
+  rejection, attachment claim/notify markers, and exact controlled-clock
+  advances for admission/enqueue/discovery/claim/notify through the real
+  in-process fixture.
+- `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` measures
+  matched tracing-off/on warm synthetic 2,000-row turns in the same in-process
+  fixture with a representative bounded 1,000-line root log sink. Fixture
+  creation and the first warm-up turn are reported separately from warm
+  median/p95 samples. A representative local run measured warm off median
+  112.5 ms / p95 116.3 ms and warm on median 111.2 ms / p95 115.1 ms (delta
+  within run-to-run noise), 26 markers per on turn, with fixture startup
+  174–308 ms and warm-up 169–247 ms excluded from the warm statistics. These
+  are in-process host-specific numbers, not live provider latency claims.
 
 ## Windows runtime evidence matrix
 

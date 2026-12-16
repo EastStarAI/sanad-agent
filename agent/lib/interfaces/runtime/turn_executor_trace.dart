@@ -1,17 +1,24 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 
 /// Bounded stage markers for `SessionTurnExecutor` send/commit attribution.
 ///
-/// Every helper only records ids, counts, characters, booleans, and monotonic
-/// durations; message text and metadata values never enter a marker.
+/// Every helper only records ids, counts, characters, booleans, closed tokens,
+/// and monotonic durations; message text and metadata values never enter a
+/// marker. Disabled or exhausted traces return before computing fields.
 
 void recordTurnOwnershipTrace(
   TurnStageTrace? trace,
   TurnStageWatch? watch,
   bool bound,
 ) {
-  trace?.stage('ownership', watch: watch, fields: {'bound': bound});
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('ownership')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage('ownership', watch: watch, fields: {'bound': bound});
 }
 
 void recordTurnMetadataTrace(
@@ -19,7 +26,12 @@ void recordTurnMetadataTrace(
   TurnStageWatch? watch,
   Map<String, dynamic> metadata,
 ) {
-  trace?.stage(
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('metadata')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage(
     'metadata',
     watch: watch,
     fields: {
@@ -33,9 +45,18 @@ void recordTurnMetadataTrace(
 void recordTurnEchoTrace(
   TurnStageTrace? trace,
   TurnStageWatch? watch,
-  int chars,
+  Message message,
 ) {
-  trace?.stage('echo', watch: watch, fields: {'chars': chars});
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('echo')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage(
+    'echo',
+    watch: watch,
+    fields: {'chars': message.content?.length ?? 0},
+  );
 }
 
 void recordContextUsageTrace(
@@ -43,7 +64,12 @@ void recordContextUsageTrace(
   TurnStageWatch? watch,
   bool hasUsage,
 ) {
-  trace?.stage(
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('capture_context_usage')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage(
     'capture_context_usage',
     watch: watch,
     fields: {'has_usage': hasUsage},
@@ -53,21 +79,31 @@ void recordContextUsageTrace(
 void recordTerminalCommitTrace(
   TurnStageTrace? trace,
   TurnStageWatch? watch,
-  String outcome,
+  TerminalCommitOutcome outcome,
 ) {
-  trace?.stage('terminal_commit', watch: watch, fields: {'outcome': outcome});
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('terminal_commit')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage('terminal_commit', watch: watch, fields: {'outcome': outcome});
 }
 
 void recordTerminalEmitTrace(
   TurnStageTrace? trace,
   TurnStageWatch? watch, {
   required bool durable,
-  required int chars,
+  required Message emitted,
 }) {
-  trace?.stage(
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord('terminal_emit')) {
+    trace.noteOmitted();
+    return;
+  }
+  trace.stage(
     'terminal_emit',
     watch: watch,
-    fields: {'durable': durable, 'chars': chars},
+    fields: {'durable': durable, 'chars': emitted.content?.length ?? 0},
   );
 }
 
@@ -78,14 +114,14 @@ void recordDurableMessageLookupTrace(
   List<Message> messages,
   bool found,
 ) {
-  if (trace == null) return;
-  var chars = 0;
-  for (final message in messages) {
-    chars += message.content?.length ?? 0;
+  if (trace == null || watch == null) return;
+  if (!trace.canRecord(stage)) {
+    trace.noteOmitted();
+    return;
   }
   trace.stage(
     stage,
     watch: watch,
-    fields: {'rows': messages.length, 'chars': chars, 'found': found},
+    fields: {'rows': messages.length, 'found': found},
   );
 }

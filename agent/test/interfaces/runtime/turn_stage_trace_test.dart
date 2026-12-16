@@ -191,47 +191,176 @@ void main() {
       TurnStageTrace.debugClockFactory = null;
     });
 
-    test('emits bounded sanitized lines and a bounded number per trace', () {
+    test('disabled trace returns null and emits no markers', () {
+      TurnStageTrace.debugClockFactory = () =>
+          () => throw StateError('clock must not be created when disabled');
       final trace = TurnStageTrace.start(
-        sessionId: 'session with spaces and content',
-        requestId: 'req-1',
+        enabled: false,
+        sessionId: 'SENTINEL_SESSION_DISABLED',
+        requestId: 'SENTINEL_REQUEST_DISABLED',
       );
-      trace.runZoned(() {
-        expect(TurnStageTrace.current, same(trace));
-        trace.stage(
-          'stage with spaces',
-          fields: {
-            'path': '/Users/private/project/secret.txt',
-            'content': 'user message content must not survive',
-            'count': 12,
-            'ok': true,
-          },
-        );
-        for (var index = 0; index < 120; index++) {
-          trace.stage('bulk_$index');
-        }
-      });
+      expect(trace, isNull);
       expect(TurnStageTrace.current, isNull);
+      expect(capture.lines, isEmpty);
+    });
 
-      final lines = capture.lines;
-      expect(lines, isNotEmpty);
-      expect(
-        lines.where((line) => line.contains('stage=trace_truncated')),
-        hasLength(1),
-      );
-      expect(lines.length, TurnStageTrace.maxStageLines + 1);
-      expect(lines.first, isNot(contains('user message content')));
-      expect(lines.first, isNot(contains('/Users/private')));
-      expect(lines.first, contains('path=_Users_private_project_secret.txt'));
-      expect(
-        lines.first,
-        contains('content=user_message_content_must_not_survive'),
-      );
-      expect(lines.first, contains('count=12'));
-      expect(lines.first, contains('ok=true'));
-      for (final line in lines) {
-        expect(line.length, lessThanOrEqualTo(TurnStageTrace.maxLineLength));
-      }
+    test(
+      'enabled trace hashes ids, rejects free text, and bounds categories',
+      () {
+        final trace = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'SENTINEL_SESSION_597 /Users/private/session-path',
+          requestId: 'SENTINEL_REQUEST_597 /Users/private/request-path',
+        );
+        expect(trace, isNotNull);
+        trace!.runZoned(() {
+          expect(TurnStageTrace.current, same(trace));
+          trace.stage(
+            'measured_stage',
+            fields: {
+              'path': '/Users/private/project/secret.txt',
+              'content': 'SENTINEL_FREE_TEXT_FIELD',
+              'count': 12,
+              'ok': true,
+              'ratio': 1.25,
+              'elapsed': const Duration(milliseconds: 4),
+              'token': TurnStageToken.hit,
+              'bad key': 1,
+              'nan_value': double.nan,
+            },
+          );
+          trace.stage('invalid stage name', fields: {'x': 1});
+          for (var index = 0; index < 120; index++) {
+            trace.stage('bulk_$index');
+          }
+          trace.stage('terminal_emit');
+        });
+        expect(TurnStageTrace.current, isNull);
+
+        final lines = capture.lines;
+        expect(lines, isNotEmpty);
+        final parsed = _parseLines(lines);
+        final firstFields = parsed.first.$2;
+        expect(firstFields['stage'], equals('measured_stage'));
+        expect(lines.first, contains('count=12'));
+        expect(lines.first, contains('ok=true'));
+        expect(lines.first, contains('ratio=1.25'));
+        expect(lines.first, contains('elapsed=4.00'));
+        expect(lines.first, contains('token=hit'));
+        expect(lines.join('\n'), isNot(contains('SENTINEL')));
+        expect(lines.join('\n'), isNot(contains('private')));
+        expect(lines.join('\n'), isNot(contains('secret.txt')));
+        expect(lines.join('\n'), isNot(contains('path=')));
+        expect(lines.join('\n'), isNot(contains('content=')));
+        expect(lines.join('\n'), isNot(contains('bad')));
+        expect(lines.join('\n'), isNot(contains('nan_value')));
+        expect(firstFields['session'], matches(RegExp(r'^[0-9a-f]{16}$')));
+        expect(firstFields['request'], matches(RegExp(r'^[0-9a-f]{16}$')));
+        expect(
+          lines.where((line) => line.contains('stage=trace_truncated')),
+          hasLength(1),
+        );
+        expect(
+          parsed.where((entry) => entry.$1 == 'terminal_emit'),
+          hasLength(1),
+        );
+        expect(
+          parsed
+              .where(
+                (entry) =>
+                    entry.$1 != 'trace_truncated' &&
+                    entry.$1 != 'terminal_emit',
+              )
+              .length,
+          equals(TurnStageTrace.maxNonMilestoneLines),
+        );
+        expect(
+          lines.length,
+          equals(TurnStageTrace.maxNonMilestoneLines + 2),
+        );
+        var previousSeq = 0;
+        for (final (_, fields) in parsed) {
+          expect(int.parse(fields['seq']!), equals(previousSeq + 1));
+          previousSeq++;
+          expect(fields['session'], equals(firstFields['session']));
+          expect(fields['request'], equals(firstFields['request']));
+        }
+        for (final line in lines) {
+          expect(line.length, lessThanOrEqualTo(TurnStageTrace.maxLineLength));
+        }
+      },
+    );
+
+    test(
+      'hashed ids keep correlation stable while bounding pathological input',
+      () {
+        final longTail = 'SENTINEL_TAIL_${'x' * 5000}';
+        final longRequestId = 'SENTINEL_HEAD_${'y' * 600}$longTail';
+        final first = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'session-SENTINEL-597-/Users/private/file',
+          requestId: longRequestId,
+        )!;
+        first.runZoned(() {
+          first.stage('first');
+          first.stage('second');
+        });
+        final firstLines = _parseLines(capture.lines);
+        expect(firstLines, hasLength(2));
+        expect(
+          firstLines.map((entry) => entry.$2['session']).toSet(),
+          hasLength(1),
+        );
+        expect(
+          firstLines.map((entry) => entry.$2['request']).toSet(),
+          hasLength(1),
+        );
+        final joined = capture.lines.join('\n');
+        expect(joined, isNot(contains('SENTINEL')));
+        expect(joined, isNot(contains('private')));
+        expect(joined, isNot(contains('xxxx')));
+        expect(joined, isNot(contains('yyyy')));
+
+        final second = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'different session',
+          requestId: 'different request',
+        )!;
+        second.stage('first');
+        final secondLine = _parseLines([capture.lines.last]).single.$2;
+        expect(
+          secondLine['session'],
+          isNot(equals(firstLines.first.$2['session'])),
+        );
+        expect(
+          secondLine['request'],
+          isNot(equals(firstLines.first.$2['request'])),
+        );
+      },
+    );
+
+    test('runIn isolates queued work from any outer trace', () {
+      final outer = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'outer-session',
+        requestId: 'outer-request',
+      )!;
+      final queued = TurnStageTrace.start(
+        enabled: true,
+        sessionId: 'queued-session',
+        requestId: 'queued-request',
+      )!;
+      outer.runZoned(() {
+        expect(TurnStageTrace.current, same(outer));
+        TurnStageTrace.runIn(queued, () {
+          expect(TurnStageTrace.current, same(queued));
+        });
+        expect(TurnStageTrace.current, same(outer));
+        TurnStageTrace.runIn(null, () {
+          expect(TurnStageTrace.current, isNull);
+        });
+        expect(TurnStageTrace.current, same(outer));
+      });
     });
 
     test(
@@ -240,7 +369,10 @@ void main() {
         var tick = 0;
         TurnStageTrace.debugClockFactory = () =>
             () => Duration(milliseconds: 7 * tick++);
-        final trace = TurnStageTrace.start(sessionId: 'session-clock');
+        final trace = TurnStageTrace.start(
+          enabled: true,
+          sessionId: 'session-clock',
+        )!;
         final watch = trace.begin();
         trace.runZoned(() {
           trace.stage('measured', watch: watch);
@@ -270,7 +402,12 @@ void main() {
         getIt.registerSingleton<AgentStateDatabase>(state);
         getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
         getIt.registerSingleton<Config>(
-          Config(environment: {'SANAD_HOME': tempDir.path}),
+          Config(
+            environment: {
+              'SANAD_HOME': tempDir.path,
+              'TURN_STAGE_TRACE': 'true',
+            },
+          ),
         );
         final sessions = SessionManager();
         getIt.registerSingleton<SessionManager>(sessions);
@@ -292,9 +429,10 @@ void main() {
         final adapter = _StreamingAdapter('ok');
 
         final firstTrace = TurnStageTrace.start(
+          enabled: true,
           sessionId: sessionId,
           requestId: 'req-ctor-miss',
-        );
+        )!;
         firstTrace.runZoned(() {
           AgentRunner(
             adapter,
@@ -305,9 +443,10 @@ void main() {
         });
 
         final secondTrace = TurnStageTrace.start(
+          enabled: true,
           sessionId: sessionId,
           requestId: 'req-ctor-hit',
-        );
+        )!;
         secondTrace.runZoned(() {
           AgentRunner(
             adapter,
@@ -401,7 +540,12 @@ Use the review skill.''');
         final sessions = SessionManager();
         getIt.registerSingleton<SessionManager>(sessions);
         getIt.registerSingleton<Config>(
-          Config(environment: {'SANAD_HOME': tempDir.path}),
+          Config(
+            environment: {
+              'SANAD_HOME': tempDir.path,
+              'TURN_STAGE_TRACE': 'true',
+            },
+          ),
         );
         getIt.registerSingleton<RuntimeRecoveryService>(
           RuntimeRecoveryService(providerRepo, ProviderRateLimiter())
@@ -513,7 +657,9 @@ Use the review skill.''');
         final stageNames = parsed.map((entry) => entry.$1).toList();
         final requiredOrder = [
           'intake',
+          'admission',
           'ctor',
+          'enqueue',
           'find_durable_message',
           'ownership',
           'metadata',
@@ -607,7 +753,7 @@ Use the review skill.''');
         expect(saves.length, greaterThanOrEqualTo(2));
         for (final save in saves) {
           expect(int.parse(save.$2['rows']!), greaterThan(0));
-          expect(int.parse(save.$2['chars']!), greaterThan(0));
+          expect(save.$2['chars'], isNull);
         }
 
         final joined = lines.join('\n');
@@ -672,9 +818,10 @@ Use the review skill.''');
       final watch = Stopwatch()..start();
       for (var turn = 0; turn < turns; turn++) {
         final trace = TurnStageTrace.start(
+          enabled: true,
           sessionId: sessionId,
           requestId: 'perf-$turn',
-        );
+        )!;
         trace.runZoned(() {
           final findWatch = trace.begin();
           recordDurableMessageLookupTrace(
@@ -698,12 +845,12 @@ Use the review skill.''');
       }
       watch.stop();
       final perTurnUs = watch.elapsedMicroseconds / turns;
-      // Generous bound; the point is to prove marker work is O(rows) with a
-      // tiny constant and never touches message bodies beyond String.length.
+      // Helper-only microbenchmark (no turn, sink, or off baseline). Production
+      // turn overhead is measured by turn_stage_trace_overhead_test.dart.
       expect(perTurnUs, lessThan(10000));
-      // Keep the measured number visible in the focused verification output.
       print(
-        'trace_marker_overhead_us_per_long_turn=${perTurnUs.toStringAsFixed(1)}',
+        'trace_helper_microbenchmark_us_per_long_list='
+        '${perTurnUs.toStringAsFixed(1)}',
       );
     } finally {
       await capture.dispose();

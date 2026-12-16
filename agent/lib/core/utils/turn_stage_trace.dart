@@ -1,24 +1,35 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 
 /// Monotonic clock used by one [TurnStageTrace].
 typedef TurnStageClock = Duration Function();
 
-/// One bounded diagnostic marker for a send/turn stage.
+/// Closed-set field tokens emitted by stage trace owners.
+enum TurnStageToken { hit, miss, none, ok, error, reuse, connect }
+
+/// One bounded, opt-in diagnostic marker for a send/turn stage.
 ///
 /// The trace is scoped to a Dart [Zone] for the duration of one turn, so every
 /// owner on the send/commit path (orchestrator, turn executor, runner, catalog,
 /// MCP runtime, context builder, session store) can record its stage without
-/// changing method signatures. Every line carries only ids, counts, size
-/// characters, booleans, and monotonic durations; message content, file paths,
-/// credentials, and provider payloads never enter it.
+/// changing method signatures. Every line carries only daemon trace identity,
+/// privacy-safe correlated ids, counts, booleans, closed-set tokens, and
+/// monotonic durations; message content, file paths, credentials, provider
+/// payloads, and caller-supplied identifier text never enter it.
 class TurnStageTrace {
   static final Logger _logger = Logger('TurnStageTrace');
   static final Object _zoneKey = Object();
+  static final Object _clearedZoneValue = Object();
   static const int maxLineLength = 512;
   static const int maxStageLines = 96;
+  static const int maxNonMilestoneLines = 64;
+  static const int maxMcpServerLines = 16;
+  static const int maxRepeatedStageLines = 8;
+  static const int maxDiscoveryLines = 4;
   static int _nextTraceId = 0;
 
   /// Test seam for deterministic durations. Production uses a monotonic
@@ -26,36 +37,108 @@ class TurnStageTrace {
   @visibleForTesting
   static TurnStageClock Function()? debugClockFactory;
 
+  static final RegExp _namePattern = RegExp(r'^[a-z][a-z0-9_]{0,39}$');
+  static final RegExp _fieldKeyPattern = RegExp(r'^[a-z][a-z0-9_]{0,31}$');
+
+  /// Milestone stages are bounded per category but keep reserved capacity so
+  /// a high-cardinality discovery loop cannot displace root or terminal work.
+  static const Set<String> _milestoneStages = {
+    'intake',
+    'admission',
+    'enqueue',
+    'queued_claim',
+    'ctor',
+    'reload_history',
+    'append_root',
+    'attachments_admission',
+    'notify_message',
+    'echo',
+    'save_history',
+    'capture_context_usage',
+    'terminal_commit',
+    'post_commit_lookup',
+    'terminal_emit',
+  };
+
+  static const Set<String> _singletonMilestoneStages = {
+    'intake',
+    'admission',
+    'enqueue',
+    'queued_claim',
+    'ctor',
+    'append_root',
+    'attachments_admission',
+    'notify_message',
+    'echo',
+    'capture_context_usage',
+    'terminal_commit',
+    'post_commit_lookup',
+    'terminal_emit',
+  };
+
   final int traceId;
-  final String sessionId;
-  final String? requestId;
+  final String _sessionDigest;
+  final String? _requestDigest;
   final TurnStageClock _clock;
   final Duration _startedAt;
   int _sequence = 0;
   int _emittedLines = 0;
+  int _nonMilestoneLines = 0;
   bool _truncationLogged = false;
+  final Map<String, int> _stageCounts = <String, int>{};
 
   TurnStageTrace._({
     required this.traceId,
-    required this.sessionId,
-    required this.requestId,
+    required String sessionDigest,
+    required String? requestDigest,
     required TurnStageClock clock,
-  }) : _clock = clock,
-       _startedAt = clock();
+    required Duration startedAt,
+  }) : _sessionDigest = sessionDigest,
+       _requestDigest = requestDigest,
+       _clock = clock,
+       _startedAt = startedAt;
 
-  factory TurnStageTrace.start({required String sessionId, String? requestId}) {
+  /// Starts one trace when [enabled] is true; returns null otherwise so the
+  /// default path allocates no trace object, clock, zone, or formatted work.
+  static TurnStageTrace? start({
+    required bool enabled,
+    required String sessionId,
+    String? requestId,
+  }) {
+    if (!enabled) return null;
     final factory = debugClockFactory ?? _monotonicClock;
+    final clock = factory();
+    final startedAt = clock();
     return TurnStageTrace._(
       traceId: ++_nextTraceId,
-      sessionId: sessionId,
-      requestId: requestId,
-      clock: factory(),
+      sessionDigest: _digestId(sessionId),
+      requestDigest: requestId == null || requestId.isEmpty
+          ? null
+          : _digestId(requestId),
+      clock: clock,
+      startedAt: startedAt,
     );
   }
 
   static TurnStageClock _monotonicClock() {
     final stopwatch = Stopwatch()..start();
     return () => stopwatch.elapsed;
+  }
+
+  /// Derives a short, stable, privacy-safe correlation token at creation time.
+  ///
+  /// Input is bounded before UTF-8 hashing so a pathological caller id cannot
+  /// force full-length temporary allocations or work on every marker.
+  static String _digestId(String value) {
+    const maxInputChars = 512;
+    final bounded = value.length <= maxInputChars
+        ? value
+        : value.substring(0, maxInputChars);
+    final material = value.length <= maxInputChars
+        ? bounded
+        : '$bounded:${value.length}';
+    final digest = sha256.convert(utf8.encode(material)).toString();
+    return digest.substring(0, 16);
   }
 
   /// The trace active for the current asynchronous zone, if any.
@@ -68,35 +151,73 @@ class TurnStageTrace {
   R runZoned<R>(R Function() body) =>
       Zone.current.fork(zoneValues: {_zoneKey: this}).run(body);
 
+  /// Runs [body] in an explicit trace zone when enabled, avoiding a zone fork
+  /// on the disabled production path.
+  static R runIfActive<R>(TurnStageTrace? trace, R Function() body) =>
+      trace == null ? body() : trace.runZoned(body);
+
+  /// Runs [body] in a fresh trace zone that never inherits a caller's trace.
+  ///
+  /// Used for queued handoff work even when tracing is disabled so an older
+  /// turn's zone value cannot be attributed to the claimed turn.
+  static R runIn<R>(TurnStageTrace? trace, R Function() body) {
+    return Zone.current
+        .fork(zoneValues: {_zoneKey: trace ?? _clearedZoneValue})
+        .run(body);
+  }
+
   /// Starts measuring one stage.
   TurnStageWatch begin() => TurnStageWatch._(this, _clock());
 
-  /// Elapsed time since [watch] began.
-  Duration elapsed(TurnStageWatch watch) {
+  /// Whether [name] has remaining budget and per-stage capacity.
+  bool canRecord(String name) {
+    if (_emittedLines >= maxStageLines) return false;
+    final limit = _stageLimit(name);
+    if ((_stageCounts[name] ?? 0) >= limit) return false;
+    if (!_milestoneStages.contains(name) &&
+        _nonMilestoneLines >= maxNonMilestoneLines) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Emits the single omission marker after a caller short-circuits on budget.
+  void noteOmitted() => _emitTruncationMarker();
+
+  int _stageLimit(String name) {
+    if (_singletonMilestoneStages.contains(name)) return 1;
+    if (name == 'mcp_server') return maxMcpServerLines;
+    if (name.startsWith('discovery_')) return maxDiscoveryLines;
+    if (name == 'reload_history' ||
+        name == 'save_history' ||
+        _milestoneStages.contains(name)) {
+      return maxRepeatedStageLines;
+    }
+    return 8;
+  }
+
+  Duration _elapsedSince(TurnStageWatch watch) {
     final delta = _clock() - watch._startedAt;
     return delta.isNegative ? Duration.zero : delta;
   }
 
   /// Records one bounded marker line for [name].
   ///
-  /// [watch] supplies the stage duration when [duration] is absent. Fields are
-  /// sanitized to single tokens and the whole line is bounded to
-  /// [maxLineLength] characters and [maxStageLines] lines per trace.
+  /// [watch] supplies the stage duration when [duration] is absent. Stage and
+  /// field names are validated against a strict lowercase identifier grammar;
+  /// unsupported field values are dropped rather than stringified, and the
+  /// whole line is bounded to [maxLineLength] characters. Budget checks run
+  /// before the clock or field formatting. At most [maxStageLines] stage lines
+  /// are emitted plus one `trace_truncated` marker line.
   void stage(
     String name, {
     TurnStageWatch? watch,
     Duration? duration,
     Map<String, Object?> fields = const {},
   }) {
-    if (_emittedLines >= maxStageLines) {
-      if (!_truncationLogged) {
-        _truncationLogged = true;
-        _logger.info(
-          'turn_stage trace=$traceId session=${_token(sessionId, 64)} '
-          'request=${_token(requestId ?? '-', 64)} stage=trace_truncated '
-          'omitted=1',
-        );
-      }
+    if (!_namePattern.hasMatch(name)) return;
+    if (!canRecord(name)) {
+      _emitTruncationMarker();
       return;
     }
     final now = _clock();
@@ -104,18 +225,20 @@ class TurnStageTrace {
         duration ?? (watch == null ? Duration.zero : now - watch._startedAt);
     final safeDuration = measured.isNegative ? Duration.zero : measured;
     final at = now - _startedAt;
+    final safeAt = at.isNegative ? Duration.zero : at;
     final buffer = StringBuffer()
       ..write('turn_stage trace=$traceId seq=${++_sequence} ')
-      ..write('session=${_token(sessionId, 64)} ')
-      ..write('request=${_token(requestId ?? '-', 64)} ')
-      ..write('stage=${_token(name, 40)} ')
-      ..write('at_ms=${_millis(at)} ms=${_millis(safeDuration)}');
+      ..write('session=$_sessionDigest ')
+      ..write('request=${_requestDigest ?? '-'} ')
+      ..write('stage=$name ')
+      ..write('at_ms=${_millis(safeAt)} ms=${_millis(safeDuration)}');
     for (final entry in fields.entries) {
+      if (!_fieldKeyPattern.hasMatch(entry.key)) continue;
       final value = _formatFieldValue(entry.value);
       if (value == null) continue;
       buffer
         ..write(' ')
-        ..write(_token(entry.key, 32))
+        ..write(entry.key)
         ..write('=')
         ..write(value);
     }
@@ -124,6 +247,29 @@ class TurnStageTrace {
       line = '${line.substring(0, maxLineLength - 3)}...';
     }
     _emittedLines++;
+    _stageCounts[name] = (_stageCounts[name] ?? 0) + 1;
+    if (!_milestoneStages.contains(name)) {
+      _nonMilestoneLines++;
+    }
+    _logger.info(line);
+  }
+
+  void _emitTruncationMarker() {
+    if (_truncationLogged) return;
+    _truncationLogged = true;
+    final now = _clock();
+    final at = now - _startedAt;
+    final safeAt = at.isNegative ? Duration.zero : at;
+    final buffer = StringBuffer()
+      ..write('turn_stage trace=$traceId seq=${++_sequence} ')
+      ..write('session=$_sessionDigest ')
+      ..write('request=${_requestDigest ?? '-'} ')
+      ..write('stage=trace_truncated ')
+      ..write('at_ms=${_millis(safeAt)} ms=0.00 omitted=1');
+    var line = buffer.toString();
+    if (line.length > maxLineLength) {
+      line = '${line.substring(0, maxLineLength - 3)}...';
+    }
     _logger.info(line);
   }
 }
@@ -136,25 +282,28 @@ class TurnStageWatch {
   final Duration _startedAt;
 
   TurnStageTrace get trace => _trace;
-  Duration get elapsed => _trace.elapsed(this);
+
+  /// Captures elapsed time for a caller that summarizes after the timed region.
+  Duration finish() => _trace._elapsedSince(this);
 }
 
 String _millis(Duration duration) =>
     (duration.inMicroseconds / 1000).toStringAsFixed(2);
 
-String _token(String input, int max) {
-  final trimmed = input.trim();
-  final sanitized = trimmed.replaceAll(RegExp(r'[^A-Za-z0-9_.:@+\-]'), '_');
-  final effective = sanitized.isEmpty ? '-' : sanitized;
-  return effective.length <= max ? effective : effective.substring(0, max);
-}
+final RegExp _enumValuePattern = RegExp(r'^[A-Za-z][A-Za-z0-9_]{0,63}$');
 
 String? _formatFieldValue(Object? value) {
   if (value == null) return null;
   if (value is bool) return value ? 'true' : 'false';
   if (value is int) return value.toString();
-  if (value is double) return value.isFinite ? value.toString() : 'nan';
-  if (value is Duration) return _millis(value);
-  if (value is Enum) return _token(value.name, 64);
-  return _token(value.toString(), 64);
+  if (value is double) return value.isFinite ? value.toString() : null;
+  if (value is Duration) {
+    final safe = value.isNegative ? Duration.zero : value;
+    return _millis(safe);
+  }
+  if (value is Enum) {
+    final name = value.name;
+    return _enumValuePattern.hasMatch(name) ? name : null;
+  }
+  return null;
 }

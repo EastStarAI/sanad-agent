@@ -356,6 +356,13 @@ class Config {
     return _readBool('PROVIDER_AUTO_FAILOVER', defaultValue: true);
   }
 
+  /// Plan 526 T2: opt-in bounded turn-stage diagnostics. Disabled by default
+  /// so ordinary sends allocate, time, and log no trace markers.
+  bool get turnStageTrace {
+    _ensureFreshEnv();
+    return _readBool('TURN_STAGE_TRACE', defaultValue: false);
+  }
+
   /// Whether [key] is supplied by the daemon process environment. Persisted
   /// file mutations cannot override such values and must be presented as
   /// externally managed to protocol clients.

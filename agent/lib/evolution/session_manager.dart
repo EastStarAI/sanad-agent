@@ -235,6 +235,7 @@ class SessionManager {
   }) {
     final trace = traceStage == null ? null : TurnStageTrace.current;
     final watch = trace?.begin();
+    final reportsRead = onHistoryRead != null || trace != null;
     void recordRead(SessionHistoryReadInfo info) {
       onHistoryRead?.call(info);
       if (trace != null && traceStage != null) {
@@ -242,7 +243,9 @@ class SessionManager {
           traceStage,
           watch: watch,
           fields: {
-            'cache': info.cacheHit ? 'hit' : 'miss',
+            'cache': info.cacheHit
+                ? TurnStageToken.hit
+                : TurnStageToken.miss,
             'rows': info.rows,
             'chars': info.chars,
           },
@@ -253,32 +256,38 @@ class SessionManager {
     final record = _db.getSessionRecord(sessionId);
     if (record == null) {
       _historySnapshots.remove(sessionId);
-      recordRead(
-        const SessionHistoryReadInfo(cacheHit: false, rows: 0, chars: 0),
-      );
+      if (reportsRead) {
+        recordRead(
+          const SessionHistoryReadInfo(cacheHit: false, rows: 0, chars: 0),
+        );
+      }
       return null;
     }
     final cached = _historySnapshots.remove(sessionId);
     if (cached != null && cached.historyRevision == record.historyRevision) {
       _historySnapshots[sessionId] = cached;
-      recordRead(
-        SessionHistoryReadInfo(
-          cacheHit: true,
-          rows: cached.messages.length,
-          chars: cached.retainedChars,
-        ),
-      );
+      if (reportsRead) {
+        recordRead(
+          SessionHistoryReadInfo(
+            cacheHit: true,
+            rows: cached.messages.length,
+            chars: cached.retainedChars,
+          ),
+        );
+      }
       return _withMessages(record, cached.messages);
     }
     final messages = _db.getMessages(sessionId);
     _cacheHistory(sessionId, record.historyRevision, messages);
-    recordRead(
-      SessionHistoryReadInfo(
-        cacheHit: false,
-        rows: messages.length,
-        chars: _historySnapshots[sessionId]?.retainedChars ?? 0,
-      ),
-    );
+    if (reportsRead) {
+      recordRead(
+        SessionHistoryReadInfo(
+          cacheHit: false,
+          rows: messages.length,
+          chars: _historySnapshots[sessionId]?.retainedChars ?? 0,
+        ),
+      );
+    }
     return _withMessages(record, messages);
   }
 

@@ -104,6 +104,18 @@ LLM_MODEL=llama3
     expect(config.isValid, isTrue);
   });
 
+  test('turn stage trace is opt-in from the environment or .env', () {
+    expect(Config(environment: const {}).turnStageTrace, isFalse);
+    expect(
+      Config(environment: const {'TURN_STAGE_TRACE': 'true'}).turnStageTrace,
+      isTrue,
+    );
+    File(
+      '${tempSanadHome.path}/.env',
+    ).writeAsStringSync('TURN_STAGE_TRACE=true\n');
+    expect(Config(environment: const {}).turnStageTrace, isTrue);
+  });
+
   test('prefers explicit process environment values over .env files', () async {
     final envFile = File('${tempSanadHome.path}/.env');
     await envFile.writeAsString('''

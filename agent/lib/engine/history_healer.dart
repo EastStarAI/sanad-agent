@@ -62,8 +62,8 @@ class HistoryHealer {
   }
 
   /// Loads the active heal state for [sessionId], heals [history], and returns
-  /// bounded counts for construction attribution.
-  static HistoryHealReport healForSession({
+  /// bounded counts for construction attribution only while a trace is active.
+  static HistoryHealReport? healForSession({
     required List<Message> history,
     required SessionManager sessionManager,
     required String sessionId,
@@ -98,7 +98,9 @@ class HistoryHealer {
             ),
           )
           .toSet();
-      workItemQueries = 2;
+      if (trace != null) {
+        workItemQueries = 2;
+      }
     }
     final rowsBefore = history.length;
     healHistory(
@@ -109,10 +111,8 @@ class HistoryHealer {
       deferredToolCallIds: deferredToolCallIds,
       activeToolCallIds: activeToolCallIds,
     );
+    if (trace == null || watch == null) return null;
     final inserted = history.length - rowsBefore;
-    final duration = trace != null && watch != null
-        ? trace.elapsed(watch)
-        : Duration.zero;
     return HistoryHealReport(
       historyRows: rowsBefore,
       workItemQueries: workItemQueries,
@@ -121,7 +121,7 @@ class HistoryHealer {
       activeToolCallIds: activeToolCallIds.length,
       insertedToolResults: inserted,
       rewroteHistory: inserted > 0,
-      duration: duration,
+      duration: watch.finish(),
     );
   }
 

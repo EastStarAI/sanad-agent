@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -11,12 +12,14 @@ class QueuedRun {
   final AgentTurnRequest request;
   final bool isResume;
   final String? workItemId;
+  final TurnStageTrace? trace;
 
   const QueuedRun({
     required this.event,
     required this.request,
     this.isResume = false,
     this.workItemId,
+    this.trace,
   });
 
   QueuedRun copyWith({
@@ -24,12 +27,14 @@ class QueuedRun {
     AgentTurnRequest? request,
     bool? isResume,
     String? workItemId,
+    TurnStageTrace? trace,
   }) {
     return QueuedRun(
       event: event ?? this.event,
       request: request ?? this.request,
       isResume: isResume ?? this.isResume,
       workItemId: workItemId ?? this.workItemId,
+      trace: trace ?? this.trace,
     );
   }
 }
@@ -67,8 +72,9 @@ class SessionQueueCoordinator {
     String sessionId,
     GatewayEvent event,
     AgentTurnRequest request,
-    SessionWorkState state,
-  ) {
+    SessionWorkState state, {
+    TurnStageTrace? trace,
+  }) {
     final item = _insertDurableWorkItem(event, request, state);
     final admittedState = item?.state ?? state;
     if (admittedState == SessionWorkState.queued) {
@@ -79,6 +85,7 @@ class SessionQueueCoordinator {
               event: event,
               request: request,
               workItemId: item?.workItemId,
+              trace: trace,
             ),
           );
     }
