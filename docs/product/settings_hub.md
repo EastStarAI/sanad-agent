@@ -59,7 +59,7 @@ A secret lives in one device's Home vault, so this destination is device-scoped 
 
 ## Device Overview
 
-Overview presents identity, online and active state, current route, version, explicit activation, supported runtime actions, and a separate danger area.
+Overview presents identity, online and active state, current route, version, explicit activation, supported runtime actions, and a separate danger area. The Agent version row shows only Agent-reported values—non-empty device metadata, an explicit Check for updates result, or the cached device capability—and otherwise shows the localized Not reported state; it never shows the Client version and never runs an update check on page load.
 
 The displayed device name includes an edit action for account-backed devices. Rename opens a focused dialog seeded with the current name, rejects blank or unchanged input, and keeps the dialog open with an actionable error until the authoritative account inventory accepts the mutation. A merged local/cloud entry edits the cloud-backed name while retaining its stable local UI identity. A local-only placeholder does not show rename because it has no durable account record.
 
