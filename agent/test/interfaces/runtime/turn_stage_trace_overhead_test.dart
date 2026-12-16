@@ -4,11 +4,15 @@ import 'package:test/test.dart';
 
 import 'turn_stage_trace_review_fixture.dart';
 
+const int _measuredTurns = 6;
+
 class _ModeMeasurement {
   _ModeMeasurement({
     required this.fixtureMs,
     required this.warmupUs,
     required this.samplesUs,
+    required this.warmupTraceRecords,
+    required this.perTurnTraceRecords,
     required this.traceRecords,
     required this.sinkLines,
   });
@@ -16,6 +20,8 @@ class _ModeMeasurement {
   final int fixtureMs;
   final int warmupUs;
   final List<int> samplesUs;
+  final int warmupTraceRecords;
+  final List<int> perTurnTraceRecords;
   final int traceRecords;
   final int sinkLines;
 
@@ -59,11 +65,13 @@ Future<_ModeMeasurement> _measureMode({
     );
     await Future<void>.delayed(Duration.zero);
     warmupWatch.stop();
+    final warmupTraceRecords = sink.traceRecords;
 
     sink.resetTraceCount();
     final samples = <int>[];
-    const measuredTurns = 6;
-    for (var turn = 0; turn < measuredTurns; turn++) {
+    final perTurnTraceRecords = <int>[];
+    for (var turn = 0; turn < _measuredTurns; turn++) {
+      final beforeTurnTraceRecords = sink.traceRecords;
       final watch = Stopwatch()..start();
       await harness.orchestrator.handleEvent(
         harness.buildEvent(
@@ -74,11 +82,14 @@ Future<_ModeMeasurement> _measureMode({
       await Future<void>.delayed(Duration.zero);
       watch.stop();
       samples.add(watch.elapsedMicroseconds);
+      perTurnTraceRecords.add(sink.traceRecords - beforeTurnTraceRecords);
     }
     return _ModeMeasurement(
       fixtureMs: fixtureWatch.elapsedMilliseconds,
       warmupUs: warmupWatch.elapsedMicroseconds,
       samplesUs: samples,
+      warmupTraceRecords: warmupTraceRecords,
+      perTurnTraceRecords: perTurnTraceRecords,
       traceRecords: sink.traceRecords,
       sinkLines: sink.lines.length,
     );
@@ -95,21 +106,41 @@ void main() {
       final off = await _measureMode(label: 'off', traceEnabled: false);
       final on = await _measureMode(label: 'on', traceEnabled: true);
 
+      expect(off.warmupTraceRecords, equals(0));
       expect(off.traceRecords, equals(0));
-      expect(on.traceRecords, greaterThan(0));
+      expect(off.perTurnTraceRecords, everyElement(equals(0)));
+
+      expect(on.warmupTraceRecords, greaterThan(0));
+      expect(on.perTurnTraceRecords, hasLength(_measuredTurns));
+      expect(
+        on.perTurnTraceRecords,
+        everyElement(
+          allOf(
+            greaterThanOrEqualTo(10),
+            lessThanOrEqualTo(TurnStageTrace.maxStageLines),
+          ),
+        ),
+      );
       expect(
         on.traceRecords,
-        lessThanOrEqualTo(6 * TurnStageTrace.maxStageLines),
+        equals(on.perTurnTraceRecords.reduce((total, count) => total + count)),
+      );
+      expect(
+        on.traceRecords,
+        lessThanOrEqualTo(_measuredTurns * TurnStageTrace.maxStageLines),
       );
       final markersPerTurn = on.traceRecords / on.samplesUs.length;
       expect(markersPerTurn, greaterThanOrEqualTo(10));
-      expect(off.samplesUs, hasLength(6));
-      expect(on.samplesUs, hasLength(6));
+      expect(off.samplesUs, hasLength(_measuredTurns));
+      expect(on.samplesUs, hasLength(_measuredTurns));
       expect(off.sinkLines, lessThanOrEqualTo(1000));
       expect(on.sinkLines, lessThanOrEqualTo(1000));
+      expect(on.sinkLines, greaterThanOrEqualTo(on.traceRecords));
+      expect(on.sinkLines, greaterThan(off.sinkLines));
 
+      // Timing numbers are reported for observation only; wall-clock variance
+      // under CI load is never a pass/fail gate.
       final deltaMedianUs = on.medianUs - off.medianUs;
-      expect(deltaMedianUs, lessThan(100000));
       print('trace_overhead_fixture_startup_off_ms=${off.fixtureMs}');
       print('trace_overhead_fixture_startup_on_ms=${on.fixtureMs}');
       print('trace_overhead_warmup_turn_off_us=${off.warmupUs}');

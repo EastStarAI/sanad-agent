@@ -16,6 +16,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 typedef RouteThinkingModeChipBuilder =
     Widget Function(
@@ -668,6 +669,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
 
       content = PopupMenuButton<String>(
         key: const Key('route_thinking_mode_selector_button'),
+        requestFocus: AppPlatform.isMobile ? false : null,
         tooltip: selectedBudgetAnnotation == null
             ? l10n.thinkingModeSelectTooltip
             : l10n.thinkingModeSelectBudgetTooltip(selectedBudgetAnnotation),

@@ -114,6 +114,10 @@ class WorkspacePickerHelper {
     if (debugPick != null) return debugPick(callbacks);
     return showDialog<String>(
       context: context,
+      // The browser itself has no text field; mobile composer flows keep the
+      // composer focus/input connection live while it is open. The nested
+      // folder-name AlertDialog remains the documented text-entry exception.
+      requestFocus: !AppPlatform.isMobile,
       builder: (dialogContext) => WorkspaceBrowserDialog(
         loader: callbacks.loader,
         onCreateFolder: callbacks.onCreateFolder,
