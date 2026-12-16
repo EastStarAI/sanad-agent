@@ -822,12 +822,22 @@ pending -> recovered
 - Delivery first reserves `pending -> delivering` against the owning run and
   generation. History persistence, durable steer identity and anchor capture,
   history-revision bump, and `delivering -> delivered` commit in one database
-  transaction before publication.
+  transaction before publication. The committed root row's metadata persists
+  the transaction `history_revision`.
+- After commit, a normal `delivery_mode: user_row` delivery publishes the
+  canonical user-row event in addition to the delivered
+  `session.pending_steer_changed` update. The row carries the durable
+  `request_id`, `message_id`, `turn_id`, `input_kind: root_turn`,
+  `replay_eligible: true`, and `history_revision` (top-level and metadata),
+  with `isComplete: true`; the next model boundary does not echo a duplicate
+  user row.
 - While pending or delivering, the temporary bubble follows the latest live
   activity. `delivered` removes the badge and delete action, deduplicates by raw
   request id, and repositions the same bubble immediately after its causal
-  anchor. A legacy delivered event without an anchor preserves existing order
-  until authoritative history hydration.
+  anchor; a `user_row` delivery removes the transient projection once the
+  canonical user row arrives as its own event, never synthesizing over the
+  durable row. A legacy delivered event without an anchor preserves existing
+  order until authoritative history hydration.
 - `session.pending_steer_cancel` carries the session and steer request ids plus
   its own command request id. The bubble remains visible with disabled progress
   until one authoritative result arrives: `cancelled`,
@@ -848,7 +858,9 @@ the action with stop/steer/send commands.
 
 The command targets one pending steer and promotes **all** currently pending
 steers of that session in `received_at ASC, request_id ASC` order. It is
-serialized per session and performs one atomic transition:
+serialized per session on the same operation chain as pending-steer cancel and
+full `requestStop`, so neither can interleave while send-now is interrupting,
+promoting, or finalizing, and performs one atomic transition:
 
 1. Reject receipt/idempotency/no-op cases before mutating anything: an exact
    retry of a stored `(session_id, request_id)` receipt returns the stored
@@ -861,9 +873,13 @@ serialized per session and performs one atomic transition:
    persistence support returns `pending_steer_unsupported`; commit failures
    roll back and return `storage_unavailable` with the same `request_id`
    retryable. No-op and error outcomes mutate nothing and store no receipt.
-2. Interrupt only the active turn when one exists. Ordinary FIFO queued work
-   is left intact, the composer draft is untouched, and no stop-draft recovery
-   outcome is produced.
+2. Interrupt only the active turn when one exists. When a recovered
+   waiting/blocked session has no live `ActiveRun`, clear its suspended
+   recovery state (`_suspendedEvents`, `RuntimeRecoveryService` notice, persisted
+   runtime notice, and suspended checkpoints) so durable waiting/blocked work is
+   cancelled by promotion and the promoted turns can drain. Ordinary FIFO
+   queued work is left intact, the composer draft is untouched, and no
+   stop-draft recovery outcome is produced.
 3. Terminalize every executing tool call as `cancelled` with reason
    `user_stop` and commit its paired tool result.
 4. In one SQLite transaction, commit those tool terminals, cancel active work
@@ -874,11 +890,34 @@ serialized per session and performs one atomic transition:
    the current session route snapshot text-only, recompute the execution
    snapshot, and store the `(session_id, request_id)` receipt.
 5. After commit, publish authoritative events in order: cancelled tool
-   terminal(s), the reused `stopped` acknowledgement when an active turn was
-   interrupted, `session.pending_steer_changed` delivered updates (carrying
-   `delivery_mode: user_row` and `send_now_request_id`), the promoted canonical
-   user rows in receipt order, `session.pending_steer_send_now_result`, the
-   execution snapshot, then normal next-turn dispatch.
+   terminal(s), the reused `stopped` acknowledgement when an active turn or
+   durable suspended recovery work was interrupted, `session.pending_steer_changed`
+   delivered updates (carrying `delivery_mode: user_row` and
+   `send_now_request_id`), the promoted canonical user rows in receipt order,
+   `session.pending_steer_send_now_result`, the execution snapshot, then normal
+   next-turn dispatch.
+
+Promotion persists every root atomically in receipt order, but each promoted
+turn's provider history must end with its own root: promoted roots are marked
+`root_precommitted`; future roots are excluded from model-facing history until
+their turn dispatch, when the runner partitions them behind the already
+dispatched history, clears the marker on the current root, and saves that
+chronological history. Thus the first promoted call ends with the first
+promoted text and the second with the second, with one-to-one answers. When the
+promotion transaction does not commit after an interruption (including the
+`storage_unavailable` rollback), a separate finalization transaction commits
+the prepared cancelled tool terminals, cancels the captured active work items,
+and recomputes the execution snapshot; the daemon publishes committed cancelled
+terminals, the reused `stopped` acknowledgement when work was interrupted, and
+the result, then releases busy/send-now/active-run guards and drains queued work
+so normal sends and same-`request_id` retries proceed.
+
+Pre-existing pending rows with null `message_id` are not backfilled: Clients
+cannot render `Send now` for them and a direct blank/unknown target returns
+`not_found` with no mutation. When another pending target promotes, each such
+sibling row receives a fresh UUID inside the promotion transaction and is
+delivered as an ordinary root row, with the delivered lifecycle event carrying
+the allocated `message_id`.
 
 `session.pending_steer_send_now_result` carries `request_id`, `session_id`,
 `target_message_id`, `outcome`

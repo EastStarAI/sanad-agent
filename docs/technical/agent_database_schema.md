@@ -700,7 +700,7 @@ does not weaken the one-active-work-item invariant.
 | `state` | `TEXT` | Non-null, CHECK constraint | `pending`, `delivering`, `delivered`, `cancelled`, or `recovered` |
 | `revision` | `INTEGER` | Non-null, greater than zero | Per-record monotonic lifecycle revision |
 | `updated_at` | `TEXT` | Non-null | UTC ISO8601 last transition time |
-| `message_id` | `TEXT` | Nullable | Durable pending/promoted steer identity; allocated and persisted at admission, reused as the promoted root row's `message_id`, null only on legacy rows before backfill |
+| `message_id` | `TEXT` | Nullable | Durable pending/promoted steer identity; allocated and persisted at admission, reused as the promoted root row's `message_id`; null on pre-existing legacy rows (no backfill) |
 | `turn_id` | `TEXT` | Nullable | Owning execution-attempt identity captured from persisted history |
 | `anchor_message_id` | `TEXT` | Nullable | Durable message after which the steer is projected |
 | `anchor_tool_call_id` | `TEXT` | Nullable | Tool-call anchor used by live projection when applicable |
@@ -728,6 +728,17 @@ receive the nullable placement, delivery-mode, and send-now-request columns
 through additive migration; no history rewrite is required. User text is never
 written to logs, though it remains in `state.db` because restart and Stop draft
 recovery must not lose it.
+
+Pre-existing pending rows whose `message_id` is null are intentionally not
+backfilled. They cannot be addressed directly by send-now: a blank or unknown
+target resolves to `not_found` with no mutation, and Clients cannot render
+`Send now` for a target lacking `message_id`. When another pending target in
+the session is promoted, promotion allocates a fresh UUID for each null-id
+sibling inside the same transaction, persists it as an ordinary promoted root
+row, and records the new `message_id` on the delivered pending row. Promotion
+also persists each promoted root with `root_precommitted: true` and its
+transaction `history_revision`; dispatch clears the marker on the current root
+and the runner persists the chronological history for the next provider call.
 
 ### 5.6.1. `session_pending_steer_send_now_receipts` (Plan 566)
 
@@ -1026,7 +1037,7 @@ PR 536 extends all four snapshots by one additive column, `sessions.displayed_hi
 
 Task 153 extends all four snapshots by the same two nullable columns: `session_runtime_notices.retry_attempt` and `session_runtime_notices.retry_budget`, appended after `updated_at` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures. Both are nullable so an existing row keeps its previous meaning (no counter, no known budget), and no backfill or rewrite of surviving rows is required.
 
-Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: the two nullable `session_pending_steers` columns `delivery_mode` and `send_now_request_id` (appended after `history_revision`), the `idx_session_pending_steers_message (session_id, message_id)` index, and the `session_pending_steer_send_now_receipts` table with its primary-key autoindex and session foreign key. No existing column, index, trigger, or row is rewritten; legacy pending rows keep both new columns null and remain readable/retryable.
+Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: the two nullable `session_pending_steers` columns `delivery_mode` and `send_now_request_id` (appended after `history_revision`), the `idx_session_pending_steers_message (session_id, message_id)` index, and the `session_pending_steer_send_now_receipts` table with its primary-key autoindex and session foreign key. No existing column, index, trigger, or row is rewritten; legacy pending rows keep both new columns null (and any null `message_id` is not backfilled), remain readable, and are promoted as siblings with a fresh UUID when another target promotes; direct send-now targeting of a null-id row returns `not_found` without mutation.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

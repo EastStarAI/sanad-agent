@@ -389,7 +389,10 @@ legacy embedded markers remain read-only compatible.
 
 `SessionRunOrchestrator.sendPendingSteerNow` enters `SessionSendNowCoordinator`,
 which serializes intents per session (never coalescing distinct request ids)
-and delegates persistence to the transaction-aware
+on `SessionStopCoordinator`'s shared per-session operation chain; pending-steer
+cancel and full `requestStop` run on that same chain, so neither can interleave
+while send-now is interrupting, promoting, or finalizing. The coordinator
+delegates persistence to the transaction-aware
 `PendingSteerSendNowCoordinator`. Before interrupting anything it resolves
 receipt and target preconditions: exact retry returns the stored receipt,
 reused `request_id` for another target returns `request_conflict`,
@@ -403,32 +406,54 @@ When promotion proceeds, `SessionStopCoordinator.interruptActiveTurn` interrupts
 only the active turn: it removes buffered pending steers from the runner,
 requests stop, clears recovery/notice/in-flight state, and waits for the run
 stop, leaving ordinary FIFO queued work untouched and producing no stop-draft
-recovery. `ToolTerminalizationService.prepareExecutingTools` prepares paired
+recovery. When a recovered waiting/blocked session has no live `ActiveRun`,
+interruption instead clears `_suspendedEvents`, aborts and clears the
+`RuntimeRecoveryService` notice, deletes the persisted runtime notice and
+suspended checkpoints, and still reports durable interrupted work so the
+promotion path cancels waiting/blocked active items and publishes `stopped`.
+`ToolTerminalizationService.prepareExecutingTools` prepares paired
 `cancelled` / `user_stop` terminals for executing tool calls. One SQLite
 transaction then commits those tool terminals, cancels active work items,
 promotes **every** pending steer in `received_at ASC, request_id ASC` order into
 its own `role: user`, `input_kind: root_turn`, `replay_eligible: true` root row
-(reusing its admission-allocated `message_id`, allocating if absent, and giving
-each its own `turn_id`), inserts matching queued work items ahead of older
-queued work using the current session route snapshot text-only, recomputes the
+(reusing its admission-allocated `message_id`, allocating a fresh UUID when a
+legacy row has null `message_id`, and giving each its own `turn_id`), stamps
+each promoted root with `root_precommitted: true` and its transaction
+`history_revision`, inserts matching queued work items ahead of older queued
+work using the current session route snapshot text-only, recomputes the
 execution snapshot, cancels queued sequence collisions, and stores the durable
 `(session_id, request_id)` receipt. Any failure rolls the whole transaction
 back, leaving every pending row retryable with `storage_unavailable` attributed
 to the same command `request_id`. Restart reconciliation treats promoted rows
 as delivered history and never re-sends them.
 
+When promotion returns non-promoted after an interruption (including the
+`storage_unavailable` rollback), `PendingSteerSendNowCoordinator.finalizeInterruption`
+commits the prepared cancelled tool terminals, cancels the captured active work
+items, and recomputes the execution snapshot in a separate transaction. The
+coordinator then publishes any committed cancelled terminals, the reused
+`stopped` acknowledgement when work had been interrupted, and the result, and
+releases busy/send-now/active-run guards and drains queued work so a normal
+send or same-`request_id` retry proceeds normally.
+
 Only after commit does the coordinator publish: committed cancelled tool
 terminals (`status: cancelled`, reason `user_stop`), the reused `stopped`
-acknowledgement when an active turn was interrupted, `session.pending_steer_changed`
-delivered updates carrying `delivery_mode: user_row` and
-`send_now_request_id`, the promoted canonical user rows in receipt order,
-`session.pending_steer_send_now_result`, the committed execution snapshot, and
-then normal next-turn dispatch through queue drain. The pre-committed root rows
-are marked `root_precommitted` so `SessionTurnExecutor`/`AgentRunner` suppress a
-duplicate live user echo while still executing the exact committed root.
-Promoted work items run ahead of older queued normal work, and a second
-serialized intent for the same target returns `already_delivered` without a
-second interruption.
+acknowledgement when an active turn or durable suspended recovery work was
+interrupted, `session.pending_steer_changed` delivered updates carrying
+`delivery_mode: user_row` and `send_now_request_id`, the promoted canonical
+user rows in receipt order, `session.pending_steer_send_now_result`, the
+committed execution snapshot, and then normal next-turn dispatch through queue
+drain. The pre-committed root rows are marked `root_precommitted` so
+`SessionTurnExecutor`/`AgentRunner` suppress a duplicate live user echo while
+still executing the exact committed root. Promotion persists all roots
+atomically in receipt order, but each turn's provider context must end with its
+own root: `RunnerContextProjector` omits `root_precommitted` user rows from the
+model-facing history, and at turn dispatch `AgentRunner` partitions
+not-yet-dispatched flagged roots behind the already-dispatched history, clears
+the marker on the current root, and saves that chronological history before
+building the provider prompt. Promoted work items run ahead of older queued
+normal work, and a second serialized intent for the same target returns
+`already_delivered` without a second interruption.
 
 ### 5.1.1.2. Separate steer rows (Plan 566)
 
@@ -437,12 +462,23 @@ text into a tool result for new writes: at the next valid post-tool boundary
 (after the complete tool batch and before the next model request), it appends
 each reserved steer as its own user message and commits the delivery through
 `SessionExecutionStateCoordinator`/`PendingInputRepository` in one transaction,
-rolling back the appended rows and releasing the reservation on failure. A late
-steer after the final model boundary appends a separate user row without
+rolling back the appended rows and releasing the reservation on failure. The
+same transaction persists the delivered root row's `history_revision`, and
+after the runner replaces its in-memory history with the committed list,
+`SessionSteerAdmissionCoordinator` publishes the delivered
+`session.pending_steer_changed` update followed by the canonical user row event
+for that `delivery_mode: user_row` delivery (carrying `request_id`,
+`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`, and
+`history_revision`). The subsequent model boundary does not echo a duplicate
+user row, and Clients keep the canonical row live without a history reload. A
+late steer after the final model boundary appends a separate user row without
 `steer: true` and supersedes the pre-steer terminal assistant projection.
 `message_history_identity.dart` no longer stamps new steers as `steer`; legacy
 `steer` rows and embedded tool-result markers remain readable, non-replayable,
-and unmodified.
+and unmodified. Pre-existing pending rows with null `message_id` are never
+backfilled: they cannot be targeted directly by send-now, but promotion of
+another pending target allocates a fresh UUID for each such sibling row and
+delivers it as an ordinary root row.
 
 ### 5.1.2. Stop barrier and draft recovery (Task 36)
 
@@ -585,7 +621,7 @@ Session history is projected in two owners behind the handler. `handlers/session
 | `SteerCoordinator` | pending steer queue (volatile), drain before LLM call as separate user rows after tool results, supersede late steer; legacy marker parsing stays read-only compatible | 286 |
 | `RunnerStreamCoordinator` | the cancellable streaming turn and its detached unwind, streaming consumption, token decoding, reasoning deltas, per-attempt request ids and post-boundary reservations, the one-shot thinking-field retry, the in-stream tool loop, live steering, the per-turn capability admission call and reset, post-commit image-history pruning | ~863 |
 | `RunnerRecoveryCoordinator` | provider error classification, retry budget, automatic failover with capability-profile re-resolve, redacted recovery notices, image, provider-history-projection and thinking rejection notices, contained overflow compaction, thinking-route revalidation on failover and retry wake | ~595 |
-| `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~245 |
+| `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary omitting pending `root_precommitted` roots, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~271 |
 | `RunnerResumeCoordinator` | checkpoint restore on resume, ambiguous interrupted tools, automatic unknown-outcome neutralization, pending tool-batch replay | ~196 |
 | `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, stop state, cancellation scope lifecycle | ~96 |
 | `RunnerCompactionOrchestrator` | preflight compaction threshold/timeline/seed, cooldown and per-run breaker, pending and confirmed input baselines with wire proof, post-boundary usage reconciliation, dispatch reservations and missing-usage finalization | ~641 |
@@ -599,19 +635,20 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | Coordinator | Owns | Lines |
 |---|---|---|
 | `SessionInputClassifier` | the pure admission disposition (reject `steer_only`, stale queue promotion, steer, queue, immediate) plus steerability; no state, no mutation | ~109 |
-| `SessionCommandOutcomePublisher` | command-outcome event shape only: message classification, pending-steer change, typed steer rejection, `*_result` outcomes and their wire naming, published through the orchestrator's single response sink | ~141 |
+| `SessionCommandOutcomePublisher` | command-outcome event shape only: message classification, pending-steer change, typed steer rejection, cancelled tools, `stopped`, canonical promoted/steered user rows, `*_result` outcomes and their wire naming, published through the orchestrator's single response sink | ~242 |
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
 | `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
+| `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history and clearing of the current root marker before provider context construction | 65 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
-| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, and active-turn-only interruption for send-now | 614 |
+| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
 | `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
-| `SessionPendingSteerCommandCoordinator` | pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 83 |
-| `SessionSteerAdmissionCoordinator` | non-interrupting pending-steer admission, queue-to-steer promotion, runner lifecycle wiring, and classified/pending-changed projections | 156 |
-| `SessionSendNowCoordinator` | serialized atomic send-now intent: receipt/no-op/conflict prechecks, active-turn interruption, one-transaction promotion, ordered post-commit publication, and next-turn drain | 269 |
+| `SessionPendingSteerCommandCoordinator` | serialized pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 97 |
+| `SessionSteerAdmissionCoordinator` | non-interrupting pending-steer admission, queue-to-steer promotion, runner lifecycle wiring, classified/pending-changed projections, and canonical normal-steer delivered root-row publication | 206 |
+| `SessionSendNowCoordinator` | serialized atomic send-now intent sharing the stop operation chain: receipt/no-op/conflict prechecks, active-turn/suspended interruption, one-transaction promotion, non-promoted finalization, ordered post-commit publication, and next-turn drain | 311 |
 
 `LocalWorkspaceRuntimeService` (≈769 lines) keeps the high-level workspace operations and delegates MCP configuration/OAuth/inspection to `WorkspaceMcpCoordinator` (~668) and tree browsing, folder mutations, preview tokens, path confinement and the managed workspaces root to `WorkspaceFileSystemCoordinator` (~670), which also owns the single managed-remote path resolver confining cloud access to the Home `workspaces` root (Task 123; see [Remote Workspace Folder Mutation Protocol](workspace_folder_mutation_protocol.md)). It remains the owner of the resources it creates, so disposal drains pending filesystem mutations before releasing them. Request-id extraction and provider/model route resolution live in the stateless `session_turn_request_helpers.dart` sibling, so the queue coordinator does not import the orchestrator and the runtime dependency graph remains acyclic.
 

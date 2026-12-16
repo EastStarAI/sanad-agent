@@ -195,9 +195,15 @@ event” or the mere presence of `request_id`:
 5. Any other persisted `role=user` record is `root_turn`.
 
 Pending steers keep Cancel/Delete (and the capability-gated Send now action).
-They never expose Edit/Retry. Promoted/steered first-class rows receive the
-normal Edit/Retry controls once authoritative identity arrives; legacy `steer`
-rows stay excluded.
+They never expose Edit/Retry. A promoted or normally steered first-class
+`root_turn` row receives the normal Edit/Retry controls once authoritative
+identity arrives **only while it is the session's latest replayable root**
+(latest-root soft rewind); once a later replayable root exists, earlier root
+rows stay ordinary readable rows without Edit/Retry controls. Normal steer
+delivery publishes its canonical user row after commit (with `request_id`,
+`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`, and
+`history_revision`), so the live timeline and history reload agree without
+duplicate row echo. Legacy `steer` rows stay excluded.
 
 ## Compatibility
 
