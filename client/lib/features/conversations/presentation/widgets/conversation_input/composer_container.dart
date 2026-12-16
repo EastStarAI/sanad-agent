@@ -413,7 +413,6 @@ class ComposerContainer extends StatelessWidget {
             chatController: chatController,
             device: agentSlice.activeAgent,
             scopeKey: sessionId,
-            focusNode: chatFocusNode,
             dimTextColor: dimTextColor,
           )
         : null;
