@@ -63,9 +63,7 @@ This contract applies to `agent/lib/evolution/db/`.
 - Persist `message_id`, `turn_id`, `history_status`, `input_kind`, and
   `origin_message_id` as first-class message columns. Normal reads return
   `active` rows only; superseded rows stay stored.
-- New steered and send-now promoted user rows are persisted as ordinary
-  `input_kind: root_turn` rows with their own `message_id`/`turn_id` and raw
-  `request_id`; `input_kind: steer` is legacy read-only compatibility and
+- New steered user rows and send-now promoted rows of one batch are persisted\n  as ordinary `input_kind: root_turn` rows with their own `message_id` and raw\n  `request_id`; promoted rows of one batch share one fresh batch `turn_id`\n  owned by the first receipt-order anchor. `input_kind: steer` is legacy\n  read-only compatibility and
   schema initialization never rewrites legacy embedded steer rows.
 - `sessions.history_revision` is independent from execution and route revisions. Soft rewind revalidates the latest active root and accepts the replacement user record in one transaction with that compare-and-swap.
 - Soft-rewind attachment association commits in that same transaction: every replacement attachment must match exactly one staged row or a retained row owned by the target message in the same session. Missing, foreign, or stale associations reject and roll back the entire admission, preserving history, revision and previous attachment ownership.

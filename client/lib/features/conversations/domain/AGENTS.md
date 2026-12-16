@@ -36,8 +36,9 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - `delivery_mode: user_row` delivered lifecycle rows remove only the transient projection and never synthesize or overwrite the durable root row; every promoted or normal-steer delivery is followed by its canonical user-row event (preserving `request_id`, `message_id`, `turn_id`, `root_turn`, `replay_eligible`, and `history_revision`), which renders as a normal replayable tile without a history reload.
 - Background-session outcomes must not mutate the active timeline.
 - Stop-draft recovery removes matching pending-steer projections before offering recovered text to the draft owner, and the recovered request ids are retained by `PendingSteerProjection` so a late lifecycle replay cannot resurrect them.
-- Stop-draft recovery also clears the session queued-messages projection atomically, mirroring the daemon's queue cleanup during stop.
-- User-stop recovery requires the separately persisted owner token and acknowledgment only after draft persistence succeeds.
+- Stop-draft recovery clears the session queued-messages projection atomically for user Stop (mirroring the daemon's queue cleanup), except `pending_delete` recovery, which preserves queued messages.
+- User-stop and pending-delete recovery require the separately persisted owner token and acknowledgment only after draft persistence succeeds; the pending-delete marker is flushed before sending cancel and cleared on rejection/disconnect.
+- Pending-delete recovery applies its deleted text once to the target session's persisted draft (request-id dedupe across restart), even while another conversation or no conversation is selected, without mutating the current composer; non-owning clients ignore it.
 - Restart recovery requires an atomic claim; apply text only when `claimed_by` matches this client's claim id.
 - A generic stopped event must not discard recoverable text.
 
@@ -49,7 +50,7 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - A stop without active model-step identity clears runtime controls only.
 - Unresolved pending steers follow the latest live activity and remain visible across session navigation. Once delivered, preserve steer ordering after its daemon-provided tool/message anchor and before the post-steer final answer; multiple delivered steers sharing one anchor retain daemon receive order, canonical reconciliation folds lifecycle and durable copies by domain identity even when event ids differ, and later tool-result merges must not move them.
 - A live row whose `turn_id` already has a visible root user row stays in that root's turn block ahead of any later root, so a pre-published promoted or steered root never leaves an earlier turn's answer after a later root and live order matches hydrated history order. Rows without an identified visible root keep arrival order.
-- Accepted replay removes only the replayed root's turn from its matched visible boundary and retains turn/run/message tombstones against late events; rows attributed by `turn_id` to an earlier still-visible root remain in place, and identity-incomplete legacy events remain blocked until authoritative reconciliation.
+- Accepted replay removes only the superseded tail from the matched exact root row identity (`request_id`/`message_id`; null session id allowed) and never widens by shared batch `turn_id`; earlier retained rows sharing that turn remain visible and exempt from turn/run tombstones while message tombstones block late events against removed rows. An absent or ambiguous boundary adds only a message tombstone and requests authoritative hydration; identity-incomplete legacy events remain blocked until authoritative reconciliation.
 - Fold compaction transitions by logical `compaction_id`; terminal status is immutable, so hydration or retry may enrich the same terminal status but cannot switch `completed` and `failed`.
 
 ## Stream Ordering

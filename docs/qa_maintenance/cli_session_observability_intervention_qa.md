@@ -162,8 +162,11 @@ intent-only `session.pending_steer_send_now` command when the daemon advertises
 | Capability advertised | Daemon capabilities query | `pending_steer_send_now_v1: true` is present; a Client pending row offers the pressable localized `sendNow` action and keeps Delete pending. |
 | Capability absent | Older daemon without the flag | Client renders the non-interactive `Pending` label; no `session.pending_steer_send_now`, `stop`, `steer`, draft-recovery, or resend command is sent. |
 | Thin intent | Press Send now on pending target M | Exactly one `session.pending_steer_send_now` command carries only `request_id`, `session_id`, and `message_id`; the action is disabled for that target until an authoritative result or pending change settles it. |
-| Atomic interrupt and promotion | Active scripted tool turn with two pending steers | Only the active turn stops; executing tool terminalizes `cancelled` / `user_stop`; ordinary FIFO queued messages remain; composer draft is untouched; both pending rows become separate `root_turn` / `replay_eligible: true` user rows in receipt order and run ahead of older queued work. |
-| Event ordering | Same transition | Cancelled tool terminal(s), `stopped` (only when an active turn existed), `session.pending_steer_changed` delivered updates, promoted user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, next turn. |
+| Atomic interrupt and promotion | Active scripted tool turn with two pending steers | Only the active turn stops; executing tool terminalizes `cancelled` / `user_stop`; ordinary FIFO queued messages remain; composer draft is untouched; both pending rows become separate `root_turn` / `replay_eligible: true` user rows in receipt order sharing one fresh batch `turn_id`; the first receipt-order anchor owns the single promoted queued work item ahead of older queued work and the batch dispatches once for one provider call and one assistant answer. |
+| Event ordering | Same transition | Cancelled tool terminal(s), `stopped` (only when an active turn existed), `session.pending_steer_changed` delivered updates, promoted user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, single anchor-owned promoted batch turn dispatch. |
+| Stop after send-now promotion | Promoted batch roots are queued/running when Stop arrives | Stop keeps promoted batch roots as visible ordinary history with their `root_precommitted` markers released and excludes them from draft-recovery items; only genuinely pending steers and ordinary queued work restore to the initiating composer. |
+| Delete pending steer restoration | Delete a pending steer with the Client owner marker | Cancel carries generated command request id and additive `recovery_owner_token`; winning `cancelled` atomically stores `pending_delete` keyed by cancel command id with one pending-steer item, emits `session.stop_draft_recovery`, acks only by matching token, and redelivers on history until ack. The owning Client restores the deleted text once into the target persisted draft even while another or no conversation is selected, leaves the current composer untouched, dedupes across restart, and preserves queued messages; non-cancelled/token-less cancels write nothing. |
+| Replay boundary in batch turn | Replay latest promoted row while an earlier sibling shares its batch `turn_id` | Superseded tail removal matches exact row identity (`request_id`/`message_id`; null session allowed), never widens by `turn_id`, keeps the earlier retained sibling visible and exempt from turn/run tombstones, and adds only a message tombstone with authoritative hydration when the boundary is absent or ambiguous. |
 | Idempotent/no-op/error outcomes | Exact retry, duplicate client intent, terminal target, unknown target, conflict, or failed transaction | Exact retry returns the stored receipt; duplicate/target-terminal returns `already_delivered`/`already_cancelled`; unknown returns `not_found`; reused `request_id` for another target returns `error` / `request_conflict`; failed commit rolls back and returns `storage_unavailable` retryable with the same `request_id`; no-op/error mutates nothing. |
 | Normal steer delivery | `sanad session steer` acknowledged while a tool batch is active | At the next valid post-tool boundary the steer appends as its own user-role root row; tool output is unchanged and contains no steer marker; a late steer after the final boundary also appends a separate user row. |
 | Legacy compatibility | Existing session with embedded tool-result steer markers | Legacy rows remain readable and non-replayable (`input_kind: steer`); no history rewrite occurs; new rows are editable/retryable latest-root targets. |
@@ -172,9 +175,14 @@ intent-only `session.pending_steer_send_now` command when the daemon advertises
 
 Automated coverage: `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`,
 `agent/test/evolution/pending_steer_send_now_coordinator_test.dart`,
+`agent/test/evolution/pending_input_repository_test.dart`,
 `agent/test/interfaces/platforms/sanad_gateway/handlers/session_pending_steer_send_now_command_handler_test.dart`,
 `agent/test/interfaces/task36_protocol_test.dart`, `agent/test/engine/agent_runner_test.dart`,
-`client/test/unit/bloc/pending_steer_send_now_cubit_test.dart`, and
+`client/test/unit/bloc/pending_steer_send_now_cubit_test.dart`,
+`client/test/unit/bloc/session_messages_cubit_stop_recovery_test.dart`,
+`client/test/unit/services/device_conversation_commands_test.dart`,
+`client/test/unit/services/device_conversation_event_handler_test.dart`,
+`client/test/unit/stores/turn_replay_projection_test.dart`, and
 `client/test/widget/pending_steer_event_tile_test.dart`, all daemon-free.
 
 ---

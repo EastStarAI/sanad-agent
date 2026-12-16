@@ -125,9 +125,11 @@ changing execution or history.
 legacy delivered/embedded steer metadata. Legacy steers are superseded with the
 turn and are not re-injected into the replacement attempt;
 `confirmed_drop_steers` remains a legacy-only confirmation. New promoted and
-steered user rows are separate root turns, not attached steer metadata, so
-latest-root soft rewind applies to the row selected as the latest active root
-without re-injecting dropped later rows.
+steered user rows are separate root rows, not attached steer metadata: promoted
+rows of one send-now batch share that batch's `turn_id` but remain distinct
+latest-root candidates in receipt order, so latest-root soft rewind applies to
+the row selected as the latest active root without re-injecting dropped later
+rows and without removing sibling rows in the same batch turn.
 
 ## Idle boundary and history mutation
 
@@ -167,15 +169,17 @@ resurrected by reconnect, cache hydration, or late live events.
 
 Clients reconcile by `message_id`, `turn_id`, `run_id`, and
 `history_revision`. They must not optimistically delete the original turn from
-local cache before `accepted`. After `accepted`, they remove the replayed
-root's visible turn from the matched root boundary through the tail, keeping
-any row whose `turn_id` attributes it to an earlier root that is still visible
-before that boundary, retain turn/run/message tombstones against late stream
-and tool events, and wait for the durable replacement user echo. Legacy late
-events lacking both turn and run identity are blocked for that session.
-If the local boundary is absent (for example because pagination excluded it),
-the transport requests authoritative tail hydration instead of guessing from
-text, timestamps, or a local list index.
+local cache before `accepted`. After `accepted`, they remove the superseded
+visible tail by matching the exact root row identity (`request_id`/`message_id`;
+a null session id is still eligible) from that row through the tail, and never
+widen the boundary by `turn_id`. Earlier retained rows that share the same
+batch `turn_id` stay visible and are exempt from turn/run tombstones via the
+retained replay keys, while the tombstones still block late stream and tool
+events against removed rows. They wait for the durable replacement user echo.
+When the local root boundary is absent or ambiguous, they add only a message
+tombstone and request authoritative tail hydration instead of guessing from
+text, timestamps, or a local list index. Legacy late events lacking both turn
+and run identity are blocked for that session.
 
 ## Input classification
 

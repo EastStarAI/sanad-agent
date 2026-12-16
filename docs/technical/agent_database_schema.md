@@ -736,14 +736,19 @@ target resolves to `not_found` with no mutation, and Clients cannot render
 the session is promoted, promotion allocates a fresh UUID for each null-id
 sibling inside the same transaction, persists it as an ordinary promoted root
 row, and records the new `message_id` on the delivered pending row. Promotion
-also persists each promoted root with `root_precommitted: true` and its
-transaction `history_revision`; dispatch clears the marker on the current root
-and the runner persists the chronological history for the next provider call.
-Cancellation or deletion of a promoted work item clears `root_precommitted` in
-place on its active persisted root (same row id and chronological order) and
-bumps `sessions.history_revision` once, via `PrecommittedRootRelease`; the
-root row remains visible ordinary history. Later turns reconcile any leftover
-flagged root whose owning work item is no longer non-terminal.
+also persists each promoted root of one batch with `root_precommitted: true`
+and its transaction `history_revision`, sharing one fresh batch `turn_id` owned
+by the first receipt-order anchor row; the anchor owns the single matching
+queued work item. Dispatch clears the batch's markers on its roots in receipt
+order and the runner persists the chronological history for the batch's single
+provider call and one assistant answer; legacy promoted roots without a batch
+turn id keep singleton behavior. Cancellation or deletion of the batch's
+promoted work item clears all `root_precommitted` markers of the batch in place
+on its active persisted root rows (same row ids and chronological order) once no
+member request id retains non-terminal work, and bumps
+`sessions.history_revision` once via `PrecommittedRootRelease`; the root rows
+remain visible ordinary history. Later turns reconcile any leftover flagged row
+whose owning work item is no longer non-terminal.
 
 ### 5.6.1. `session_pending_steer_send_now_receipts` (Plan 566)
 
@@ -761,7 +766,7 @@ with its session and deleted by the table's `ON DELETE CASCADE` foreign key.
 | `outcome` | `TEXT` | Non-null | Stored result outcome (`promoted`) |
 | `interrupted_turn_id` | `TEXT` | Nullable | Active turn identity interrupted by the command |
 | `stopped_tool_call_ids` | `TEXT` | Non-null, default `'[]'` | JSON array of committed cancelled tool-call ids |
-| `promoted_json` | `TEXT` | Non-null, default `'[]'` | JSON array of promoted entries (`message_id`, `turn_id`, `request_id`, `role`, `input_kind`, `replay_eligible`) |
+| `promoted_json` | `TEXT` | Non-null, default `'[]'` | JSON array of promoted entries (`message_id`, `turn_id`, `request_id`, `role`, `input_kind`, `replay_eligible`); entries of one batch share its fresh `turn_id` |
 | `error_code` | `TEXT` | Nullable | Stored error code for non-promoted receipts when present |
 | `error_message` | `TEXT` | Nullable | Stored redacted error message when present |
 | `created_at` | `TEXT` | Non-null | UTC ISO8601 commit timestamp |
@@ -785,19 +790,30 @@ confirms that it persisted the recovery into the correct local draft.
 | `items_json` | `TEXT` | Non-null, default `'[]'` | Ordered redacted objects containing `request_id`, `source`, `text`, and receipt order/time |
 | `created_at` | `TEXT` | Non-null | UTC ISO8601 barrier/capture time |
 | `acknowledged_at` | `TEXT` | Nullable | Set only after the initiating client confirms durable draft storage |
-| `recovery_reason` | `TEXT` | Non-null, default `user_stop` | `user_stop` or `daemon_restart` |
+| `recovery_reason` | `TEXT` | Non-null, default `user_stop` | `user_stop`, `daemon_restart`, or `pending_delete` |
 | `claim_required` | `INTEGER` | Non-null, default `0` | Boolean gate that hides restart-recovered items until a client claims them |
-| `claimed_by` | `TEXT` | Nullable | Private `user_stop` owner token, or winning daemon-restart claim id |
+| `claimed_by` | `TEXT` | Nullable | Private `user_stop`/`pending_delete` owner token, or winning daemon-restart claim id |
 
-`items_json` orders pending steers first by receipt order and queued messages
-second by FIFO sequence. It excludes the original running request, already
-delivered steers, and inputs admitted after the Stop barrier. Replaying the same
-Stop or acknowledgement is idempotent. An unacknowledged row remains available
-after reconnect, but a `user_stop` acknowledgement succeeds only when it
-presents the private `recovery_owner_token` stored in `claimed_by`. That token
-is never included in recovery events or history payloads. Acknowledgement sets
-`acknowledged_at` and clears `items_json` atomically, but never happens before
-the client flushes its draft.
+`stop_request_id` is the accepted Stop command request id for `user_stop`, a
+synthetic reconciliation id for `daemon_restart`, and the accepted pending-steer
+cancel command request id for `pending_delete`. `items_json` orders pending
+steers first by receipt order and queued messages second by FIFO sequence; it
+excludes the original running request, already delivered steers, and inputs
+admitted after the Stop barrier. Already-promoted batch roots are durable
+history and excluded from Stop items while their non-terminal work is still
+cancelled and their `root_precommitted` markers released. A `pending_delete`
+outcome contains exactly one `pending_steer` item carrying the deleted text and
+is written atomically with a winning `cancelled` cancel only when a non-empty
+`recovery_owner_token` is present; non-cancelled outcomes and token-less legacy
+cancels write no row and publish no event. Replaying the same outcome or
+acknowledgement is idempotent. An unacknowledged row remains available after
+reconnect and is returned by history hydration until acknowledged; for
+`pending_delete` it never clears queued messages. A `user_stop` or
+`pending_delete` acknowledgement succeeds only when it presents the private
+`recovery_owner_token` stored in `claimed_by` (the `stop_request_id`/claim
+identity alone is insufficient). That token is never included in recovery events
+or history payloads. Acknowledgement sets `acknowledged_at` and clears
+`items_json` atomically, but never happens before the client flushes its draft.
 
 Restart reconciliation sets `recovery_reason = daemon_restart` and
 `claim_required = 1`. Before `claimed_by` is assigned, wire serialization hides
@@ -807,6 +823,9 @@ guarded by session, Stop id, unacknowledged state, and
 winner exclusive while allowing its retry to remain idempotent. Existing
 databases add these three columns through safe additive migration. A
 daemon-restart acknowledgement likewise requires the winning claimant id.
+Existing `pending_delete` rows remain ordinary unacknowledged outcomes across
+restart (`claim_required = 0`) so history redelivers them once for their owner
+token; startup reconciliation only converts unproven pending/delivering steers.
 
 ### 5.8. Task 36 repository composition
 

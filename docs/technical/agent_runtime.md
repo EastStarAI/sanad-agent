@@ -417,15 +417,18 @@ transaction then commits those tool terminals, cancels active work items,
 promotes **every** pending steer in `received_at ASC, request_id ASC` order into
 its own `role: user`, `input_kind: root_turn`, `replay_eligible: true` root row
 (reusing its admission-allocated `message_id`, allocating a fresh UUID when a
-legacy row has null `message_id`, and giving each its own `turn_id`), stamps
-each promoted root with `root_precommitted: true` and its transaction
-`history_revision`, inserts matching queued work items ahead of older queued
-work using the current session route snapshot text-only, recomputes the
-execution snapshot, cancels queued sequence collisions, and stores the durable
-`(session_id, request_id)` receipt. Any failure rolls the whole transaction
-back, leaving every pending row retryable with `storage_unavailable` attributed
-to the same command `request_id`. Restart reconciliation treats promoted rows
-as delivered history and never re-sends them.
+legacy row has null `message_id`, and retaining its own raw `request_id`) in one
+batch turn sharing one fresh batch `turn_id`; the first receipt-order row is the
+anchor that owns the single matching queued work item, inserted ahead of older
+queued work using the current session route snapshot text-only. Sibling rows
+remain durable history in the shared batch turn and never dispatch separately.
+The transaction stamps each promoted root with `root_precommitted: true` and
+its transaction `history_revision`, recomputes the execution snapshot, cancels
+queued sequence collisions, and stores the durable `(session_id, request_id)`
+receipt. Any failure rolls the whole transaction back, leaving every pending
+row retryable with `storage_unavailable` attributed to the same command
+`request_id`. Restart reconciliation treats promoted rows as delivered history
+and never re-sends them.
 
 When promotion returns non-promoted after an interruption (including the
 `storage_unavailable` rollback and an `already_delivered` race), `PendingSteerSendNowCoordinator.finalizeInterruption`
@@ -445,25 +448,28 @@ acknowledgement when an active turn or durable suspended recovery work was
 interrupted, `session.pending_steer_changed` delivered updates carrying
 `delivery_mode: user_row` and `send_now_request_id`, the promoted canonical
 user rows in receipt order, `session.pending_steer_send_now_result`, the
-committed execution snapshot, and then normal next-turn dispatch through queue
-drain. The pre-committed root rows are marked `root_precommitted` so
-`SessionTurnExecutor`/`AgentRunner` suppress a duplicate live user echo while
-still executing the exact committed root. Promotion persists all roots
-atomically in receipt order, but each turn's provider context must end with its
-own root: `RunnerContextProjector` omits pending `root_precommitted` user rows
-from the model-facing history, and at turn dispatch `AgentRunner` partitions
-not-yet-dispatched flagged roots behind the already-dispatched history, clears
-the marker on the current root, and saves that chronological history before
-building the provider prompt. A flagged root cannot outlive its queue ownership:
-when Stop, queued-message deletion, recovery/rollback cleanup, or a work-item
-transition cancels or deletes the owning non-terminal work item,
-`PrecommittedRootRelease` clears `root_precommitted` in place on the persisted
-active root row (preserving row id and chronological order) and bumps the
-session history revision once so cached snapshots reload. Every later
-`commitUserMessage` also reconciles any leftover flagged roots against durable
-non-terminal work items as a restart defense in depth. Promoted work items run
-ahead of older queued normal work, and a second serialized intent for the same
-target returns `already_delivered` without a second interruption.
+committed execution snapshot, and then the single anchor-owned promoted batch
+turn dispatch through queue drain. The pre-committed root rows are marked
+`root_precommitted` so `SessionTurnExecutor`/`AgentRunner` suppress a duplicate
+live user echo while still executing the exact committed batch roots.
+`RunnerContextProjector` omits pending `root_precommitted` user rows from
+model-facing history; at batch dispatch `AgentRunner` partitions the current
+batch roots behind already-dispatched history in receipt order, clears the
+current batch's markers, and saves that chronological history before building
+the provider prompt. The single provider prompt therefore ends with every batch
+root in receipt order, producing one model call and one assistant answer; legacy
+promoted roots without a batch turn id keep singleton behavior. A flagged root
+cannot outlive its queue ownership: when Stop, queued-message deletion,
+recovery/rollback cleanup, or a work-item transition cancels or deletes the
+batch's single promoted work item, `PrecommittedRootRelease` clears the batch's
+`root_precommitted` markers in place on the persisted active root rows once no
+member request id retains non-terminal work (preserving row ids and
+chronological order) and bumps the session history revision once so cached
+snapshots reload. Every later `commitUserMessage` also reconciles any leftover
+flagged roots against durable non-terminal work items as a restart defense in
+depth. Promoted work items run ahead of older queued normal work, and a second
+serialized intent for the same target returns `already_delivered` without a
+second interruption.
 
 ### 5.1.1.2. Separate steer rows (Plan 566)
 
@@ -494,10 +500,12 @@ delivers it as an ordinary root row.
 
 Stop synchronously establishes its barrier before awaiting stream cancellation.
 At that boundary it captures pending steers that have not won delivery and
-queued work items that have not been claimed. It then cancels only that captured
-set, leaving requests admitted after the barrier to the next generation.
-Captured pending inputs retain receipt order, followed by queued inputs in FIFO
-order.
+queued work items that have not been claimed. It cancels captured inputs and any
+non-terminal promoted batch work, leaving requests admitted after the barrier to
+the next generation. Captured pending inputs retain receipt order, followed by
+ordinary queued inputs in FIFO order; already-promoted batch roots are durable
+history and excluded from recovered items while their non-terminal work is
+still cancelled and their `root_precommitted` markers are released.
 
 The resulting draft-recovery payload is durable and keyed by the Stop request
 id. It remains available after transport loss or daemon restart until the
@@ -512,6 +520,22 @@ that token as the outcome owner but never serializes it or `claimed_by` in a
 `user_stop` payload. Only an acknowledgement presenting the same token can
 clear the outcome, so knowledge of the broadcast Stop request id is
 insufficient for another client to apply or discard the draft recovery.
+
+The same durable recovery owner covers pending-steer deletion. The client first
+persists and flushes a pending-delete owner marker, then sends
+`session.pending_steer_cancel` with its command request id and that additive
+`recovery_owner_token`. `StopDraftRecoveryCapture.capturePendingSteerDelete`
+atomically cancels the pending steer and, only when the outcome is `cancelled`
+with a non-empty token, stores `recovery_reason = pending_delete`, the cancel
+command request id as `stop_request_id`, and one `pending_steer` item carrying
+the deleted text; the daemon publishes `session.stop_draft_recovery` after
+commit. Non-cancelled outcomes and token-less legacy commands write no outcome
+and emit no event. Acknowledgement accepts only the matching owner token, and
+history redelivers an unacknowledged outcome until then. The owning client
+applies it once to the target session's persisted draft through the
+device-scoped recovery subscription (deduping by request id across restart),
+even while another conversation or no conversation is selected, without
+touching the current composer; `pending_delete` never clears queued messages.
 
 At daemon startup, `PendingInputRepository.reconcileAfterRestart()` resolves
 every durable `pending` or `delivering` steer before ordinary runtime restore.
