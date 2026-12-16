@@ -129,9 +129,6 @@ class ConversationHistoryCommands {
       final events = _mapper.mapHistory(messagesData);
       final queuedEvents = _mapper.mapHistory(queuedMessagesData);
       final inFlight = payload['in_flight'];
-      final transientEvents = _conversationStore.currentMessages
-          .where((event) => _isTransientOverBaseline(event, baselineEventsById[event.id]))
-          .toList(growable: false);
 
       if (inFlight is Map) {
         final snapshotEvent = _mapper.mapLiveEvent({
@@ -180,6 +177,15 @@ class ConversationHistoryCommands {
               displayedHistoryGeneration: null,
             )
           : page;
+      if (_hydrationIsStale(generation, sessionId)) {
+        return List<CanonicalEvent>.from(_conversationStore.currentMessages);
+      }
+      // Tail reconciliation can await follow-up reads; a live completion may
+      // merge into a visible row during them. Capture transient rows from the
+      // live timeline now and gate them against the slice being installed.
+      final transientEvents = _conversationStore.currentMessages
+          .where((event) => _isTransientOverBaseline(event, baselineEventsById[event.id]))
+          .toList(growable: false);
       _conversationStore.setHistory(
         resolved.events,
         hasMore: resolved.hasMore,
@@ -203,7 +209,7 @@ class ConversationHistoryCommands {
         }
       }
       for (final event in transientEvents) {
-        if (_isAlreadyRepresentedInHistory(event, events)) {
+        if (_isAlreadyRepresentedInHistory(event, resolved.events)) {
           continue;
         }
         _conversationStore.apply(event);

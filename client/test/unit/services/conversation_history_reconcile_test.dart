@@ -840,6 +840,74 @@ void main() {
       );
     });
 
+    test('keeps a live completion received during a follow-up reconnect read', () async {
+      final initial = commands.loadSessionHistory('session-1');
+      answer(
+        rows: [_toolUseRow('call-1', status: 'running')],
+        hasMore: true,
+        nextCursor: 'cursor-tool',
+        generation: 0,
+      );
+      await initial;
+      expect(store.currentMessages.single.id, 'tool_call-1');
+
+      final request = commands.loadSessionHistory(
+        'session-1',
+        intent: HistoryHydrationIntent.reconcileTail,
+      );
+      // The reconnect page slid past the retained tip, forcing a bridging read
+      // that stays in flight.
+      answer(
+        rows: [_toolUseRow('call-2', status: 'running')],
+        hasMore: true,
+        nextCursor: 'cursor-gap',
+        generation: 0,
+      );
+      await Future<void>.delayed(Duration.zero);
+      final bridge = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      expect(bridge['cursor'], 'cursor-gap');
+
+      // The live completion merges into the visible row under the same id while
+      // the follow-up snapshot is still on the wire.
+      store.apply(
+        CanonicalEvent(
+          id: 'tool_call-1',
+          kind: EventKind.toolCall,
+          status: EventStatus.done,
+          tool: const {
+            'output': 'needle.txt:1:match',
+            'isError': false,
+          },
+          timestamp: DateTime.parse('2026-08-14T12:00:01Z'),
+          sessionId: 'session-1',
+          runId: 'run-1',
+          toolCallId: 'call-1',
+        ),
+      );
+
+      // The held snapshot predates the completion: result-less done tool_use.
+      answer(
+        rows: [
+          _toolUseRow('call-1', status: 'done'),
+          _toolUseRow('call-2', status: 'running'),
+        ],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+        generation: 0,
+        requestId: bridge['request_id'] as String,
+      );
+      await request;
+
+      final tools = store.currentMessages
+          .where((event) => event.kind == EventKind.toolCall)
+          .toList();
+      expect(tools, hasLength(2));
+      final row = tools.firstWhere((event) => event.toolCallId == 'call-1');
+      expect(row.status, EventStatus.done);
+      expect(row.toolInput, {'pattern': 'needle'});
+      expect(row.toolOutput, 'needle.txt:1:match');
+    });
+
     test('a navigate hydration on the open session still replaces the window', () async {
       await loadWindow();
 
@@ -882,6 +950,20 @@ Map<String, dynamic> _historyRow(int id) => {
   'content': 'message $id',
   'created_at': '2026-01-01T00:00:00.000Z',
   'session_id': 'session-1',
+};
+
+Map<String, dynamic> _toolUseRow(String callId, {required String status}) => {
+  'id': 'hist-$callId',
+  'event_id': 'hist-$callId',
+  'sender': 'ai',
+  'type': 'tool_use',
+  'tool': 'search_grep',
+  'input': {'pattern': 'needle'},
+  'status': status,
+  'tool_call_id': callId,
+  'run_id': 'run-1',
+  'session_id': 'session-1',
+  'created_at': '2026-08-14T12:00:00.000Z',
 };
 
 Map<String, dynamic> _localRow(int id) => {
