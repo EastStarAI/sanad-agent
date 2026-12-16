@@ -19,6 +19,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -275,6 +276,19 @@ ConversationInputSlice createInputSlice({
 
 void main() {
   late _FakeProviderSetupClient fakeClient;
+  ProviderUsageCubit? usageCubit;
+
+  Future<void> installUsageCubit(ProviderSetupClient client) async {
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      await getIt.unregister<ProviderUsageCubit>();
+    }
+    final previous = usageCubit;
+    if (previous != null) {
+      await previous.close();
+    }
+    usageCubit = ProviderUsageCubit(client: client, localDeviceId: 'hardware-1');
+    getIt.registerSingleton<ProviderUsageCubit>(usageCubit!);
+  }
 
   setUp(() async {
     if (getIt.isRegistered<ProviderSetupClient>()) {
@@ -282,9 +296,15 @@ void main() {
     }
     fakeClient = _FakeProviderSetupClient();
     getIt.registerSingleton<ProviderSetupClient>(fakeClient);
+    await installUsageCubit(fakeClient);
   });
 
   tearDown(() async {
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      await getIt.unregister<ProviderUsageCubit>();
+    }
+    await usageCubit?.close();
+    usageCubit = null;
     await fakeClient.modelUpdatesController.close();
     await fakeClient.modelSnapshotsController.close();
     if (getIt.isRegistered<ProviderSetupClient>()) {
@@ -536,6 +556,10 @@ void main() {
         ),
       ),
     );
+    // The owner subscribes from setUp outside the test's fake-async zone;
+    // yield through runAsync so its publication callback and Bloc state
+    // emission complete before rebuilding the selector.
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
@@ -2436,6 +2460,7 @@ void main() {
         await getIt.unregister<ProviderSetupClient>();
       }
       getIt.registerSingleton<ProviderSetupClient>(realClient);
+      await installUsageCubit(realClient);
     });
 
     tearDown(() async {
@@ -2453,6 +2478,7 @@ void main() {
       final impl = ProviderSetupClientImpl(connectionCoordinator: coordinator);
       await getIt.unregister<ProviderSetupClient>();
       getIt.registerSingleton<ProviderSetupClient>(impl);
+      await installUsageCubit(impl);
       final currentDevice = DeviceConfig(id: 'this-hardware', name: 'This device', hardwareId: 'this-hardware', isOnline: true);
 
       await tester.pumpWidget(
@@ -2526,6 +2552,7 @@ void main() {
       final impl = ProviderSetupClientImpl(connectionCoordinator: coord);
       await getIt.unregister<ProviderSetupClient>();
       getIt.registerSingleton<ProviderSetupClient>(impl);
+      await installUsageCubit(impl);
       final mergedLocal = DeviceConfig(
         id: 'this-hardware',
         name: 'Local',
@@ -4535,9 +4562,11 @@ void main() {
         Future<(_TestConversationInputCubit, _TestSessionCubit)> openStoredNull(
           ThinkingControlDescriptorDto descriptor,
         ) async {
-          fakeClient.snapshotResult = snapshotFor('glm-5.2', descriptor);
-          // A fresh mount per scenario: the previous control is disposed.
+          // A fresh mount per scenario: the previous control is disposed and
+          // the cached device snapshot is invalidated for the new model result.
           await tester.pumpWidget(const SizedBox());
+          usageCubit!.invalidateProviderDisplayNames();
+          fakeClient.snapshotResult = snapshotFor('glm-5.2', descriptor);
           final sessionCubit = _TestSessionCubit(
             Session(
               id: 'session-glm',
@@ -4832,6 +4861,211 @@ void main() {
           thinkingMenuOptionIds(tester),
           <String>['deep', 'balanced', 'quick'],
           reason: 'the legacy device list reverses for display too',
+        );
+      },
+    );
+  });
+
+  group('thinking selector owner snapshot reuse (#544)', () {
+    ModelCacheSnapshotDto snapshotWith({
+      String providerId = 'provider-1',
+      String modelId = 'model-a',
+      String optionLabel = 'High',
+    }) {
+      return ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: providerId,
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: modelId,
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  defaultOptionId: 'high',
+                  options: [
+                    ThinkingControlOptionDto(id: 'high', label: optionLabel),
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: const [],
+      );
+    }
+
+    testWidgets(
+      'unmounting and remounting the same fresh target sends one model.snapshot',
+      (tester) async {
+        fakeClient.snapshotResult = snapshotWith();
+        final slice = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+
+        await tester.pumpWidget(createWidget(inputSlice: slice));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsOneWidget,
+        );
+        expect(fakeClient.callCount, 1, reason: 'first mount loads one snapshot');
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(createWidget(inputSlice: slice));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsOneWidget,
+          reason: 'remount resolves from the fresh owner snapshot',
+        );
+        expect(
+          fakeClient.callCount,
+          1,
+          reason: 'a remount of the unchanged logical target is not a new fetch intent',
+        );
+      },
+    );
+
+    testWidgets(
+      'concurrent mounts for the same target share one in-flight model.snapshot',
+      (tester) async {
+        final pending = Completer<ModelCacheSnapshotDto>();
+        fakeClient.pendingSnapshotCompleter = pending;
+        fakeClient.snapshotResult = snapshotWith();
+        final slice = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+        const capabilities = Capability(
+          supportsThinkingModeChange: true,
+          thinkingModeSource: ThinkingModeSource.model,
+        );
+
+        Widget chip(context, label, {required enabled}) =>
+            Text(label, key: Key('chip_$label'));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  RouteThinkingModeSelector(
+                    capabilities: capabilities,
+                    inputSlice: slice,
+                    activeAgent: null,
+                    chipBuilder: chip,
+                  ),
+                  RouteThinkingModeSelector(
+                    capabilities: capabilities,
+                    inputSlice: slice,
+                    activeAgent: null,
+                    chipBuilder: chip,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(
+          fakeClient.callCount,
+          1,
+          reason: 'two concurrent mounts share the single in-flight owner request',
+        );
+
+        pending.complete(snapshotWith());
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('route_thinking_mode_selector_button')),
+          findsNWidgets(2),
+        );
+        expect(fakeClient.callCount, 1);
+      },
+    );
+
+    testWidgets(
+      'provider/model target changes and stale snapshots still issue a fresh request',
+      (tester) async {
+        var now = DateTime.utc(2026, 12, 16, 12);
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        final controlledOwner = ProviderUsageCubit(
+          client: fakeClient,
+          localDeviceId: 'hardware-1',
+          freshness: const Duration(minutes: 1),
+          now: () => now,
+        );
+        getIt.registerSingleton<ProviderUsageCubit>(controlledOwner);
+        addTearDown(() async {
+          if (getIt.isRegistered<ProviderUsageCubit>()) {
+            await getIt.unregister<ProviderUsageCubit>();
+          }
+          await controlledOwner.close();
+        });
+
+        fakeClient.snapshotResult = snapshotWith();
+        final sliceA = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-a',
+        );
+
+        await tester.pumpWidget(createWidget(inputSlice: sliceA));
+        await tester.pumpAndSettle();
+        expect(fakeClient.callCount, 1);
+
+        // Model identity change: exactly one fresh request.
+        fakeClient.snapshotResult = snapshotWith(modelId: 'model-b');
+        final sliceB = createInputSlice(
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-b',
+        );
+        await tester.pumpWidget(createWidget(inputSlice: sliceB));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          2,
+          reason: 'model identity change issues exactly one fresh snapshot',
+        );
+        expect(find.byKey(const Key('chip_High')), findsOneWidget);
+
+        // Provider identity change: exactly one fresh request.
+        fakeClient.snapshotResult = snapshotWith(
+          providerId: 'provider-2',
+          modelId: 'model-b',
+        );
+        final sliceProvider = createInputSlice(
+          nextMessageProviderId: 'provider-2',
+          nextMessageModel: 'model-b',
+        );
+        await tester.pumpWidget(createWidget(inputSlice: sliceProvider));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          3,
+          reason: 'provider identity change issues exactly one fresh snapshot',
+        );
+
+        // Elapsed freshness window: remounting the same target fetches once.
+        now = now.add(const Duration(minutes: 2));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(createWidget(inputSlice: sliceProvider));
+        await tester.pumpAndSettle();
+        expect(
+          fakeClient.callCount,
+          4,
+          reason: 'an expired owner snapshot is revalidated on the next mount',
         );
       },
     );

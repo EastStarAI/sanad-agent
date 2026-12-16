@@ -1344,4 +1344,165 @@ void main() {
 
     expect(client.requestedCreditIds, ['credit-second', 'credit-second']);
   });
+
+  group('owner model snapshot admission (#544)', () {
+    test('fresh same-target mounts and remounts reuse one snapshot', () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+      );
+      addTearDown(cubit.close);
+
+      final first = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      final second = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+
+      expect(first, isNotNull);
+      expect(identical(second, first), isTrue);
+      expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.modelSnapshots[_localDeviceId]?.isAuthoritative, isTrue);
+      expect(cubit.state.modelSnapshots[_localDeviceId]?.snapshotRevision, 1);
+    });
+
+    test('concurrent same-target mounts share one in-flight request', () async {
+      final pending = Completer<void>();
+      final client = _FakeUsageClient()..modelSnapshotLatency = () => pending.future;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final a = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      final b = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(identical(a, b), isTrue);
+      expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.isModelSnapshotLoading(_localDeviceId), isTrue);
+
+      pending.complete();
+      final results = await Future.wait([a, b]);
+      expect(results, everyElement(isNotNull));
+      expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.isModelSnapshotLoading(_localDeviceId), isFalse);
+    });
+
+    test('a changed route target supersedes the older in-flight result', () async {
+      final gates = <Completer<void>>[];
+      final client = _FakeUsageClient()
+        ..modelSnapshotLatency = () async {
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+        };
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final oldRoute = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-old',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(client.modelSnapshotCalls, 1);
+
+      client.scriptedInstances = const [
+        ModelCacheInstanceDto(
+          id: 'a',
+          displayName: 'Provider A',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'model-new')],
+        ),
+      ];
+      final newRoute = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-new',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(client.modelSnapshotCalls, 2);
+
+      gates[1].complete();
+      final accepted = await newRoute;
+      expect(accepted, isNotNull);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id, 'model-new');
+
+      gates[0].complete();
+      expect(await oldRoute, isNull, reason: 'the superseded target result is discarded');
+      expect(cubit.state.modelSnapshots[_localDeviceId]?.snapshotRevision, 1);
+    });
+
+    test('expired freshness fetches again while failure retries require force', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(
+        client: client,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+        now: () => now,
+      );
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
+      now = now.add(const Duration(minutes: 2));
+      await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
+      expect(client.modelSnapshotCalls, 2, reason: 'stale snapshot refetches');
+
+      client.failModelSnapshot = true;
+      now = now.add(const Duration(minutes: 2));
+      expect(await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm'), isNull);
+      expect(client.modelSnapshotCalls, 3);
+      expect(cubit.state.hasModelSnapshotError(_localDeviceId), isTrue);
+
+      final suppressed = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'm',
+      );
+      expect(suppressed, isNull);
+      expect(client.modelSnapshotCalls, 3, reason: 'lifecycle does not retry a recorded failure');
+
+      client.failModelSnapshot = false;
+      final forced = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'm',
+        force: true,
+      );
+      expect(forced, isNotNull);
+      expect(client.modelSnapshotCalls, 4);
+      expect(cubit.state.hasModelSnapshotError(_localDeviceId), isFalse);
+    });
+
+    test('invalidation and clearDevice allow a fresh same-target fetch', () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
+      cubit.invalidateProviderDisplayNames(agent: _local);
+      await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
+      expect(client.modelSnapshotCalls, 2);
+
+      cubit.clearDevice(_local);
+      await cubit.ensureModelSnapshot(agent: _local, providerId: 'a', modelId: 'm');
+      expect(client.modelSnapshotCalls, 3);
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
+    });
+  });
 }

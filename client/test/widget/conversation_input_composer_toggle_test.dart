@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
@@ -1045,10 +1046,18 @@ void main() {
         recent: const [],
       );
 
-      getIt.registerSingleton<ProviderSetupClient>(
-        _StubProviderSetupClient(snapshot),
+      final providerClient = _StubProviderSetupClient(snapshot);
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
       );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
       addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
         if (getIt.isRegistered<ProviderSetupClient>()) {
           await getIt.unregister<ProviderSetupClient>();
         }
