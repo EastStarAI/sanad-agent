@@ -3,6 +3,11 @@
 # Build the signed App Store IPA and refuse to emit one that cannot claim the
 # Portal authentication return.
 #
+# It also refuses an IPA whose recorded Apple SDK is older than
+# release/ios/sdk-requirement.txt (Xcode 27 / iOS 27 SDK) through the shared
+# ios_sdk_assertion.sh helper, so an App Store Connect ITMS-90725 rejection is
+# caught before artifact upload.
+#
 # Signature and entitlement authority:
 #   release/ios/ExportOptions.plist  owns the reviewed provisioning profile name
 #                                    and the signing style
@@ -21,6 +26,12 @@
 #
 # Runs from the client/ directory.
 set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sdk_assertion="$script_dir/ios_sdk_assertion.sh"
+test -f "$sdk_assertion" || { echo "Missing $sdk_assertion" >&2; exit 2; }
+# shellcheck source=client/release/ios/ios_sdk_assertion.sh
+. "$sdk_assertion"
 
 build_name=""
 build_number=""
@@ -119,6 +130,8 @@ trap 'rm -rf "$check_dir"' EXIT
 unzip -q "$ipa" -d "$check_dir"
 app="$(find "$check_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
 test -n "$app" || { echo "No Payload app inside $ipa" >&2; exit 1; }
+
+verify_ios_sdk "$app"
 
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign -d --entitlements :- "$app" > "$check_dir/signed-entitlements.plist" 2>/dev/null

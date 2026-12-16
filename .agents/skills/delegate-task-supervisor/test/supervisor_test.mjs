@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 // The only sanctioned way for a test to signal a process, plus the ownership-
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
-import { groupMembers, sweepOrphanedFixtures } from './process_guard.mjs';
+import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -108,7 +108,11 @@ const FIXTURE_PREFIXES = [
 test.after(() => {
   const { reaped } = sweepOrphanedFixtures({ root: tmpdir(), prefixes: FIXTURE_PREFIXES });
   if (reaped.length > 0) {
-    const detail = reaped.map((entry) => `${entry.pid}@${basename(entry.needle)}`).join(', ');
+    const detail = reaped.map((entry) => {
+      const commands = entry.commands ?? (entry.command ? [entry.command] : []);
+      const shown = commands.join(' | ').slice(0, 400);
+      return `${entry.pid}@${basename(entry.needle)}${shown ? ` "${shown}"` : ''}`;
+    }).join(', ');
     process.stderr.write(`[teardown] reaped ${reaped.length} leftover supervisor process(es): ${detail}\n`);
   }
 });
@@ -468,6 +472,7 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   const workspace = join(root, 'workspace');
   const runDir = join(root, 'run');
   const results = join(root, 'results');
+  const manifestPath = join(runDir, 'manifest.json');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(results, { recursive: true });
 
@@ -493,7 +498,9 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   // Start with empty spec
   const emptySpec = join(root, 'empty.json');
   writeFileSync(emptySpec, JSON.stringify({ tasks: [] }), 'utf8');
-  runNode(SUPERVISOR, ['start', '--spec', emptySpec, '--run-dir', runDir, '--max-concurrency', '2']);
+  const started = JSON.parse(runNode(SUPERVISOR, ['start', '--spec', emptySpec, '--run-dir', runDir, '--max-concurrency', '2']));
+  const supervisorPid = started.supervisorPid;
+  assert.ok(Number.isInteger(supervisorPid), 'the start handshake names the supervisor pid');
 
   // Add task in held state
   const heldSpec = join(root, 'held.json');
@@ -518,6 +525,17 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   ]));
   assert.equal(enqueueResult.enqueued, true);
 
+  // Capture the fixture's process set while it is recorded in the manifest:
+  // the live supervisor and task pids plus the task's process group.
+  const observed = await waitForCondition(() => {
+    const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const state = m.tasks['task-held'];
+    return Number.isInteger(state?.pid)
+      ? { supervisorPid: m.supervisorPid, taskPid: state.pid, taskPgid: state.pgid ?? null }
+      : null;
+  }, 8_000);
+  assert.equal(observed.supervisorPid, supervisorPid);
+
   // Close the run
   runNode(SUPERVISOR, ['close', '--run', runDir]);
 
@@ -531,13 +549,46 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   assert.match(enqueueAfterCloseError, /closed run|already completed/);
 
   // Wait for run to drain and complete
-  const manifestPath = join(runDir, 'manifest.json');
   const completed = await waitForFileChange(runDir, () => {
     const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
     return m.status === 'completed' ? m : null;
   });
   assert.equal(completed.status, 'completed');
   assert.equal(completed.tasks['task-held'].status, 'completed');
+  // The completed manifest still names the same process set the run owned.
+  assert.equal(completed.supervisorPid, supervisorPid);
+  assert.equal(completed.tasks['task-held'].pid, observed.taskPid);
+  assert.equal(completed.tasks['task-held'].pgid ?? null, observed.taskPgid);
+
+  // A completed run leaves no process behind: the supervisor, the task pid, and
+  // the task's process group must all be gone before teardown sweeps.
+  const survivors = () => {
+    const alive = [];
+    if (processIsAlive(supervisorPid)) {
+      alive.push(`supervisor pid ${supervisorPid}: ${processCommand(supervisorPid).slice(0, 400)}`);
+    }
+    if (processIsAlive(observed.taskPid)) {
+      alive.push(`task pid ${observed.taskPid}: ${processCommand(observed.taskPid).slice(0, 400)}`);
+    }
+    if (observed.taskPgid != null) {
+      for (const member of groupMembers(observed.taskPgid)) {
+        alive.push(`task group ${observed.taskPgid} member pid ${member.pid}: ${member.command.slice(0, 400)}`);
+      }
+    }
+    return alive;
+  };
+  try {
+    await waitForCondition(() => (survivors().length === 0 ? true : null), 5_000);
+  } catch {
+    assert.fail(`a completed run left a process behind: ${survivors().join('; ')}`);
+  }
+  const sweep = sweepOrphanedFixtures({ root: tmpdir(), prefix: basename(root), dryRun: true });
+  assert.ok(sweep.scanned > 0, 'the dry-run sweep inspected this fixture manifest');
+  assert.deepEqual(
+    sweep.reaped,
+    [],
+    `a completed run left a reapable process: ${sweep.reaped.map((entry) => `${entry.pid}@${entry.command ?? ''}`).join(', ')}`,
+  );
 });
 
 test('Sanad fixture writing G2 events: intervention and resuming states wake default watch-once, session identity recorded', async () => {
