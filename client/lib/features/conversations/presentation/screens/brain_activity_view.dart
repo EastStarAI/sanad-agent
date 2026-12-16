@@ -411,20 +411,54 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         oldWidget.newerHistoryError != widget.newerHistoryError) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
-    if (ConversationLatencyTrace.instance.enabled &&
-        !sessionChanged &&
-        oldWidget.activityEligible &&
-        !widget.activityEligible) {
-      final completedSessionId = widget.sessionId;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ConversationLatencyTrace.instance.recordCompletionPaint(completedSessionId);
-      });
+    if (!sessionChanged) {
+      final previousSnapshot = oldWidget.executionSnapshot;
+      final currentSnapshot = widget.executionSnapshot;
+      final becameIdle =
+          currentSnapshot != null &&
+          currentSnapshot.state == SessionExecutionState.idle &&
+          currentSnapshot.sessionId == widget.sessionId &&
+          (previousSnapshot == null ||
+              previousSnapshot.sessionId != currentSnapshot.sessionId ||
+              previousSnapshot.revision != currentSnapshot.revision ||
+              previousSnapshot.state != SessionExecutionState.idle);
+      if (becameIdle) {
+        _scheduleCompletionPaint(currentSnapshot);
+      }
     }
     _syncClockTimer();
   }
 
   bool get _activityEligible =>
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
+
+  /// Schedules completion-paint observation at the moment the matching
+  /// authoritative idle revision is applied to this view. The post-frame runs
+  /// after the frame that rendered that idle state, and consumes the pending
+  /// completion only when the rendered session, composer owner, idle revision,
+  /// and activity-bar absence still match.
+  void _scheduleCompletionPaint(SessionExecutionSnapshot idleSnapshot) {
+    if (!ConversationLatencyTrace.instance.enabled) return;
+    final sessionId = idleSnapshot.sessionId;
+    final revision = idleSnapshot.revision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.sessionId != sessionId) return;
+      if (widget.composerSessionId != sessionId) return;
+      final rendered = widget.executionSnapshot;
+      if (rendered == null ||
+          rendered.sessionId != sessionId ||
+          rendered.state != SessionExecutionState.idle ||
+          rendered.revision != revision) {
+        return;
+      }
+      if (_activityEligible) return;
+      ConversationLatencyTrace.instance.recordCompletionPaint(
+        sessionId,
+        revision: revision,
+      );
+    });
+  }
 
   void _syncClockTimer() {
     final hasRunningWork = _activityEligible || _messages.any((m) => m.status == EventStatus.running);

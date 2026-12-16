@@ -117,9 +117,11 @@ void main() {
       _snapshot(revision: 2, state: SessionExecutionState.idle),
     );
     clock.advanceMs(40);
-    trace.recordCompletionPaint('session-latency-1');
+    // A stale revision frame must not consume the pending completion.
+    trace.recordCompletionPaint('session-latency-1', revision: 1);
+    trace.recordCompletionPaint('session-latency-1', revision: 2);
     // A second post-frame for the same completion must not log again.
-    trace.recordCompletionPaint('session-latency-1');
+    trace.recordCompletionPaint('session-latency-1', revision: 2);
     await Future<void>.delayed(Duration.zero);
 
     expect(marker('send.dispatch'), hasLength(1));

@@ -283,12 +283,17 @@ class ConversationLatencyTrace {
   }
 
   /// Logs the idle-to-paint duration once for the first painted post-frame
-  /// that removed the activity bar after the matching idle snapshot.
-  void recordCompletionPaint(String? sessionId) {
+  /// that reflects the matching session and authoritative idle revision with
+  /// the activity bar absent. A stale or mismatched frame leaves the pending
+  /// completion for the matching idle frame.
+  void recordCompletionPaint(String? sessionId, {int? revision}) {
     if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
-    final pending = _pendingCompletions.remove(_idKey(sessionId));
+    final sessionKey = _idKey(sessionId);
+    final pending = _pendingCompletions[sessionKey];
     if (pending == null) return;
+    if (revision != null && pending.revision != revision) return;
+    _pendingCompletions.remove(sessionKey);
     final now = _monotonicMicros();
     final idleToPaintMs = (now - pending.idleAtMicros) ~/ 1000;
     final lastChunkAtMicros = pending.lastChunkAtMicros;
