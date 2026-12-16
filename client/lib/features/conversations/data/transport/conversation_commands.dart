@@ -51,6 +51,7 @@ class ConversationCommands {
     required ConversationCommandGateway gateway,
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
+    void Function(String sessionId)? onSessionHydrated,
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
   }) : _gateway = gateway,
@@ -61,6 +62,7 @@ class ConversationCommands {
          gateway: gateway,
          conversationStore: conversationStore,
          mapper: mapper,
+         onSessionHydrated: onSessionHydrated,
        ),
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
        _compactSettlementWindow = compactSettlementWindow;

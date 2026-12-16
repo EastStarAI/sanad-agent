@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:gal/gal.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart' as path_provider;
 import 'package:sanad_client/utils/app_platform.dart';
@@ -10,6 +11,9 @@ import 'package:universal_io/io.dart';
 enum ImageDownloadOutcome {
   /// Written to the platform Downloads directory (desktop).
   saved,
+
+  /// Written to the device photo library (mobile).
+  savedToLibrary,
 
   /// Handed to the browser as a download (Web); the browser owns the target.
   started,
@@ -26,6 +30,15 @@ final class ImageDownloadResult {
 final class ImageDownloadException implements Exception {
   const ImageDownloadException(this.code);
 
+  /// The photo-library permission is denied.
+  static const String permissionDenied = 'permission_denied';
+
+  /// The device has not enough storage to save the image.
+  static const String storageFull = 'storage_full';
+
+  /// The device photo library does not support the image format.
+  static const String unsupportedFormat = 'unsupported_format';
+
   final String code;
 
   @override
@@ -37,13 +50,13 @@ final class ImageDownloadException implements Exception {
 abstract interface class ImageDownloadSaver {
   Future<ImageDownloadResult> save({required Uint8List bytes, String? preferredName});
 
-  /// The saver for the running platform: Downloads on desktop, a browser
-  /// download on Web, and `null` on mobile, where there is no user-visible
-  /// Downloads folder and no existing save/share path, so the lightbox hides
-  /// its Download control.
+  /// The saver for the running platform: a browser download on Web, Downloads
+  /// on desktop, and the device photo library on mobile. Returns `null` only
+  /// for an unknown platform, where the lightbox hides its Download control.
   static ImageDownloadSaver? forPlatform() {
     if (AppPlatform.isWeb) return BrowserImageDownloadSaver();
     if (AppPlatform.isDesktop) return DownloadsDirectoryImageSaver();
+    if (AppPlatform.isMobile) return GalImageLibrarySaver();
     return null;
   }
 }
@@ -125,6 +138,44 @@ final class BrowserImageDownloadSaver implements ImageDownloadSaver {
 
   static Future<void> _anchorDownload(Uint8List bytes, String name, String? mimeType) =>
       XFile.fromData(bytes, name: name, mimeType: mimeType).saveTo(name);
+}
+
+/// Mobile saver: writes the image into the device photo library through `gal`.
+///
+/// [Gal.putImageBytes] requests permission first when needed, so no separate
+/// permission call is made. The plugin takes the file name without extension
+/// and detects the extension from the bytes; the returned result still reports
+/// the full sanitized name. The plugin returns no final library filename, so
+/// the operating system library may render duplicates differently.
+final class GalImageLibrarySaver implements ImageDownloadSaver {
+  GalImageLibrarySaver({
+    Future<void> Function(Uint8List bytes, String name)? putImageBytes,
+    DateTime Function()? clock,
+  }) : _putImageBytes = putImageBytes ?? _putToGallery,
+       _clock = clock ?? DateTime.now;
+
+  final Future<void> Function(Uint8List bytes, String name) _putImageBytes;
+  final DateTime Function() _clock;
+
+  @override
+  Future<ImageDownloadResult> save({required Uint8List bytes, String? preferredName}) async {
+    final fullName = ImageDownloadFileName.build(bytes: bytes, preferredName: preferredName, now: _clock());
+    try {
+      await _putImageBytes(bytes, p.basenameWithoutExtension(fullName));
+    } on GalException catch (error) {
+      throw ImageDownloadException(_codeFor(error.type));
+    }
+    return ImageDownloadResult(fileName: fullName, outcome: ImageDownloadOutcome.savedToLibrary);
+  }
+
+  static Future<void> _putToGallery(Uint8List bytes, String name) => Gal.putImageBytes(bytes, name: name);
+
+  static String _codeFor(GalExceptionType type) => switch (type) {
+    GalExceptionType.permissionDenied => ImageDownloadException.permissionDenied,
+    GalExceptionType.notEnoughSpace => ImageDownloadException.storageFull,
+    GalExceptionType.notSupportedFormat => ImageDownloadException.unsupportedFormat,
+    GalExceptionType.unexpected => 'unexpected',
+  };
 }
 
 /// Safe download file naming.

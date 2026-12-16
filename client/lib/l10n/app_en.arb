@@ -718,11 +718,20 @@
   },
   "lightboxDownload": "Download image",
   "@lightboxDownload": {
-    "description": "Tooltip for the lightbox button that saves the shown image to the Downloads folder."
+    "description": "Tooltip for the lightbox button that saves the shown image to the device."
   },
   "lightboxDownloadSaved": "Saved {fileName} to Downloads",
   "@lightboxDownloadSaved": {
     "description": "Shown after the lightbox image was written to the Downloads folder.",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "lightboxDownloadSavedToLibrary": "Saved {fileName} to your photo library",
+  "@lightboxDownloadSavedToLibrary": {
+    "description": "Shown after the lightbox image was saved to the device photo library on mobile.",
     "placeholders": {
       "fileName": {
         "type": "String"
@@ -738,9 +747,21 @@
       }
     }
   },
+  "lightboxDownloadPermissionDenied": "Photo access is off. Enable it in Settings to save images.",
+  "@lightboxDownloadPermissionDenied": {
+    "description": "Shown when saving the lightbox image was denied because photo access is off; tells the user to enable it in Settings."
+  },
+  "lightboxDownloadStorageFull": "Not enough storage to save the image",
+  "@lightboxDownloadStorageFull": {
+    "description": "Shown when saving the lightbox image fails because the device has not enough storage."
+  },
+  "lightboxDownloadUnsupportedFormat": "This image format can't be saved",
+  "@lightboxDownloadUnsupportedFormat": {
+    "description": "Shown when the device photo library does not support the image format."
+  },
   "lightboxDownloadFailed": "Couldn't save the image",
   "@lightboxDownloadFailed": {
-    "description": "Shown when saving the lightbox image to Downloads failed."
+    "description": "Shown when saving the lightbox image failed."
   },
   "lightboxImageUnavailable": "Image unavailable",
   "@lightboxImageUnavailable": {
