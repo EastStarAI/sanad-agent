@@ -1,0 +1,106 @@
+---
+title: "Steer attachment delivery and refusal on first-class user rows"
+status: in_progress
+current_gate: G0
+remaining: "G1-G4"
+---
+
+# 621 — Steer attachment delivery and refusal on first-class user rows
+
+## Goal
+
+An attachment-bearing input that the daemon classifies as a steer keeps its files: the pending steer records its ordered attachment ids, delivery and atomic Send-now promotion claim the staged `user_attachments` rows into the #566 first-class `role: user` root row in the same transaction, history projection returns those attachments, explicit attachment-bearing steer commands return one correlated typed refusal instead of a silent drop, stop/restart recovery preserves the attachment metadata, and a refused Client send keeps its draft attachments.
+
+## Baseline at `main` `d5d07305`
+
+- Plan 566 is merged: normal and promoted steers are separate `role: user`, `input_kind: root_turn`, `replay_eligible: true` root rows (`agent/lib/engine/runtime/steer_coordinator.dart`, `agent/lib/interfaces/runtime/session_turn_steer_delivery.dart`, `agent/lib/evolution/db/runtime/pending_steer_send_now_coordinator.dart`); legacy embedded `steer_messages` remain read-only; Send now promotes every pending steer in one transaction; Stop/Delete restore text to the persisted draft (`agent/lib/evolution/db/runtime/stop_draft_recovery_capture.dart`).
+- The steer admission path still persists text only: `session_pending_steers` has no attachment column (`agent/lib/evolution/db/schema/runtime_work_schema.dart`), `SessionSteerAdmissionCoordinator.admit` calls `insertPending(text: text)` and `agentRunner.steerEvent(text)` without attachment ids, and `SessionInputClassifier.classify` requires non-empty text (`steerActionable`).
+- The canonical translator silently returns `null` for explicit attachment-bearing `steer` / `think` + `mode: steer` (`agent/lib/interfaces/platforms/sanad_gateway/translators/canonical_to_agent.dart`).
+- `StopRecoveryItem` carries text only (`agent/lib/evolution/models/stop_recovery_outcome.dart`), and pending/queued recovery does not snapshot still-staged attachment metadata.
+- The Client composer already keeps `draftAttachments` when a send is refused (`accepted == false`) and shows `DraftAttachmentErrorKind.sendFailed`; explicit steer refusal has no typed wire outcome today.
+
+## Locked decisions and scope
+
+Owner decisions (12-15/16) and the studied recommendation:
+
+1. **Focused PR on Plan 566's row shape:** attachment-bearing steers use #566's ordinary root user row (`role: user`, `input_kind: root_turn`, `replay_eligible: true`) after the tool batch; no marker-channel retention and no legacy `steer: true` / `input_kind=steer` row semantics for new writes.
+2. **Salvage PR #538, do not merge it:** port PR #538's attachment claim/store helpers, attachment recovery snapshot, explicit-steer refusal, and client draft-retention checks onto current `main`; PR #538 stays untouched and the coordinator closes it after this lands.
+3. **Persistence and atomicity:** extend `session_pending_steers` with an additive nullable `attachment_ids` JSON column and carry the ordered ids on `PendingSteerRecord` / `session.pending_steer_changed`; claim staged `user_attachments` rows inside the existing delivery and Send-now promotion transactions via `AttachmentStore.claimAdmissionRows`, rolling back the whole commit on any claim mismatch.
+4. **Queued promotion:** a queued message promoted to a steer keeps its admitted ids from the durable work-item payload (`eventMetadata.payload.attachment_ids`); the Client `steer` promotion command stays text-only because an explicit `steer` command never carries `attachment_ids`.
+5. **Explicit steer refusal:** an explicit `steer`, `session.steer`, or `think` with `mode: steer` that includes `attachment_ids` (or an invalid attachment list) is refused once at both gateway ingresses with one correlated typed `error` carrying code `steer_attachments_unsupported`; nothing is admitted, queued, started, or widened into a turn. A file reaches a steer only as an ordinary admitted `think` that the daemon classifies as a steer.
+6. **Recovery metadata:** Stop, pending-delete, and restart recovery outcomes carry additive staged-attachment metadata per item (`attachments`), and pending rows keep their `attachment_ids` across `recovered`; text-only clients/outcomes stay valid. One-use recovery grants and composer restored-file re-admission from PR #538 are a tracked follow-up.
+7. **No compatibility or migration work for never-shipped behavior:** no backfill of legacy text-only pending rows, no legacy draft-blob migration, no compatibility shims for unshipped attachment-recovery shapes; only additive schema/protocol fields that current shipped clients ignore safely.
+8. **Issue #513 text:** the issue's "text-only steer anchoring must not move" clause is superseded by Plan 566's separate user rows; "the queued-panel Steer action sends the attachment ids" is satisfied by server-side resolution from the durable queued work-item payload under decision 5.
+9. **Out of scope (Follow-ups):** PR #538's `attachment_recovery_grants` one-use grant lifecycle, `session.stop_recovery_ack_result`, metadata-only recovery re-admission, composer restored-file previews/pause UX, hosted mixed restored+new bytes refusal; orphan staged-row sweep; broader draft attachment ownership beyond refused-send retention.
+10. **Tracked plan:** this file is the single source of truth; execute G1-G4 in order, tick each gate's checklist with evidence, and commit/push each closed gate to the Draft PR for Issue #513.
+
+## Gates
+
+### G0 — Task plan and Draft PR
+
+- [x] Confirm plan number `621` is free on `main` and in open pull requests; write this task file with goal, locked decisions, gates, acceptance criteria, Definition of Done, and follow-ups.
+- [x] Commit the plan on `fix/513-steer-attachments`, push, and open a Draft PR with `Closes #513` and mandatory `type/*`, `comp/*`, and `size/*` labels.
+
+### G1 — Pending-steer attachment identity and admission
+
+- [ ] Red-first tests fail before implementation for: ordered `attachment_ids` round-trip on `insertPending`/`find` and `toPayload`; attachment-only auto-intent input remains steer-actionable; queued promotion copies ids from the work-item payload; schema snapshot reflects the additive column.
+- [ ] Add additive `attachment_ids` column to `session_pending_steers`; add `attachmentIds` to `PendingSteerRecord` (row parse + additive payload); write on `insertPending` and `promoteQueuedToPendingSteer`.
+- [ ] Resolve steer ids from `turnRequest.metadata['attachment_ids']` for auto-intent steers and from the queued work-item payload for queue promotion (`steerFiles` helper in `session_queue_coordinator.dart`); include attachments in `steerActionable`; pass ids through `SessionSteerAdmissionCoordinator.admit` to `steerEvent`.
+- [ ] Regenerate the four agent schema snapshot fixtures; focused tests green; tick and commit/push.
+
+### G2 — Atomic delivery claim on #566 root rows
+
+- [ ] Red-first tests fail before implementation for: an attachment steer delivers a `root_turn` user row carrying the admitted attachments when the tool batch completes; a missing/mismatched claim rolls the whole commit back, keeps the steer pending, and leaves the turn answering; `user_attachments` rows become `attached` with the delivered `message_id` and no `staged` row remains; Send-now promotion claims each pending row's attachments in its single transaction and the anchor dispatch payload carries `attachment_ids`; history projection returns `attachments` on the delivered steer row.
+- [ ] Port `AttachmentStore.claimAdmissionRows` (used by `claimAdmissionAndPersist` too) and add the root-row claim validator (`steer_attachment_claim.dart`, adapted from PR #538 to `root_turn` identity).
+- [ ] Carry ordered `attachmentIds` on `SteerCoordinator.PendingSteer`; build root rows with loaded `UserAttachment`s; keep attachment-steer delivery failures steer-local while text-only semantics stay unchanged.
+- [ ] Extend `commitPendingSteerDeliveryInTransaction` to claim staged rows for root-row placements inside the transaction and add the matching store plumbing; extend Send-now promotion (`PendingSteerSendNowCoordinator`) to build root rows with attachments, claim rows, and include `attachment_ids` in the anchor work-item payload.
+- [ ] Verify `SessionHistoryProjector` emits `attachments` for the root row via the existing user branch; focused tests green; tick and commit/push.
+
+### G3 — Explicit steer refusal, recovery metadata, and Client retention
+
+- [ ] Red-first tests fail before implementation for: explicit `steer`, `session.steer`, and `think` + `mode: steer` with `attachment_ids` each return one correlated `error` with `code: steer_attachments_unsupported` and mutate nothing; stop, pending-delete, and restart recovery items include staged attachment descriptors and recovered pending rows keep `attachment_ids`; a refused Client send with attachments keeps `draftAttachments` and reports the localized failure.
+- [ ] Add `CanonicalToAgent.isAttachmentBearingSteer` and the single `steerAttachmentRefusal` owner invoked before translation at both gateway ingresses; share `SessionCommandOutcomePublisher.steerRefusalPayload` with `steerRejected`; keep `translate` returning `null` as the fail-closed guard.
+- [ ] Add `StopRecoveryAttachment` and `recoveryAttachmentsForAdmission`; attach additive metadata in `StopDraftRecoveryCapture` (Stop and pending-delete), `PendingInputRepository` recovered-item append, and `reconcileAfterRestart`.
+- [ ] Add the Client draft-retention regression test for a refused attachment send (existing behavior locked) and surface the localized failure; no unshipped recovery-grant/composer-restore UX.
+- [ ] Focused tests green; tick and commit/push.
+
+### G4 — Documentation, contracts, and verification
+
+- [ ] Update owning documentation in the same PR: relevant `AGENTS.md` sections, `docs/technical/communication_protocols.md` (`session.pending_steer_changed` additive `attachment_ids`, `steer_attachments_unsupported` refusal, recovery item `attachments`), `docs/technical/agent_database_schema.md` (`session_pending_steers.attachment_ids`), `docs/technical/agent_runtime.md`, the task36 steer/queue/stop-recovery QA matrix, and `docs/plans/tasks/done/77e3-attachment-admission-and-model-projection.md` supersession note.
+- [ ] Run `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`; run each changed focused test file in its own process; run the schema snapshot test and both file-size ratchet guards; lower any allowlist bound for files that shrank and make no bound larger.
+- [ ] Graph maintenance: update the knowledge graph if `graphify-out/graph.json` exists and the CLI is available; otherwise record that it is absent.
+- [ ] Final verification sweep of all acceptance criteria, tick, commit and push the closing gate.
+
+## Acceptance Criteria
+
+- [ ] An `auto`-intent warm `think` with attachments during an owned `running` turn is classified as a steer, and the `session_pending_steers` row carries its ordered attachment ids (`attachment_ids`).
+- [ ] An attachment-only (`message` empty) auto-intent input during an owned running turn is steer-actionable and keeps its ids.
+- [ ] Delivery produces one `role: user`, `input_kind: root_turn`, `replay_eligible: true` row carrying the admitted attachments in admitted order, with populated `message_id` on the steer record and matching `user_attachments.message_id`/`status = 'attached'`.
+- [ ] No `staged` `user_attachments` row keyed by that steer request remains after delivery; a claim mismatch rolls back the entire delivery commit, leaves the steer pending, and the active turn still answers.
+- [ ] Atomic Send-now promotion promotes every pending steer in receipt order with its attachments claimed in the same transaction; the anchor promoted work item carries `attachment_ids`; a promotion failure leaves pending rows and staged rows intact.
+- [ ] History projection returns `attachments` for the delivered steer root row; the Client's existing user-message mapping/render path handles them without a steer-specific suppressor.
+- [ ] A queued message promoted to a steer keeps its files from the durable work-item payload (`eventMetadata.payload.attachment_ids`).
+- [ ] An explicit attachment-bearing `steer`, `session.steer`, or `think` with `mode: steer` yields exactly one correlated typed refusal (`steer_attachments_unsupported`) on the wire; nothing is admitted, queued, or started.
+- [ ] A refused Client send with attachments keeps the draft attachments and shows localized feedback (no silent removal).
+- [ ] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends.
+- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` pass; focused tests, schema snapshots, and file-size ratchet guards pass; no ratchet bound was raised.
+- [ ] Owning docs and protocol/schema/QA contracts describe the delivered behavior and the follow-up boundary.
+
+## Definition of Done
+
+- [ ] Analyzer clean in both packages and every changed focused test file green in its own process; red-before evidence recorded for changed behavior.
+- [ ] Four agent schema snapshot fixtures regenerated and reviewed; no file-size ratchet bound raised (shrunk files' recorded bounds lowered).
+- [ ] Owning `AGENTS.md` files and `docs/` contracts updated in the same PR; `docs/llms.txt` updated if the plan's lifecycle state changes it.
+- [ ] Graph maintenance performed when available (recorded as not applicable when the graph is absent).
+- [ ] Commits and PR text carry no AI attribution lines; author identity is `Sanad Agent <sanad-agent@eaststarai.com>`; no absolute paths, secrets, or private infrastructure in tracked files.
+- [ ] Plan status/current gate updated as each gate closes; PR remains Draft for coordinator-owned review, merge, and closing of PR #538.
+
+## Follow-ups
+
+- Port PR #538's one-use attachment recovery grants (`attachment_recovery_grants`, `session.stop_recovery_ack_result`, metadata-only recovery admission, composer restored-file previews and pause window, hosted mixed restored+new bytes refusal) as a separate tracked plan.
+- Sweep expired recovery reservations / long-lived orphan `staged` `user_attachments` rows (Issue #513 out-of-scope note).
+- Consider acceptance-bound Client draft attachment clearing (clear only on canonical acceptance) if review finds the refused-send guard insufficient.
+
+## Current status
+
+Status: **in_progress** — G0 closed with this plan and the Draft PR. Next: G1 red-first tests, implementation, and gate commit.
