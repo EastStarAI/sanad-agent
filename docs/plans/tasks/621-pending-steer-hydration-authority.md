@@ -1,8 +1,8 @@
 ---
 title: "Client pending-steer projection mirrors daemon authority across hydration"
 status: in-progress
-current_gate: G3
-remaining: "Hydration replacement fix, contracts/verification remain"
+current_gate: G4
+remaining: "Contracts/docs and final verification remain"
 ---
 
 # Client pending-steer projection mirrors daemon authority across hydration
@@ -69,12 +69,13 @@ Scope:
       Red: `Expected: null / Actual: {'steer-1': PendingSteerRecord(..., PendingSteerState.delivered, ...)}` (3 tests failed).
 
 ### G3 — Authoritative hydration replacement
-- [ ] In `hydratePendingSteers`, remove every record absent from the incoming
+- [x] In `hydratePendingSteers`, remove every record absent from the incoming
       snapshot for the session from `_pendingSteersBySessionId` and remove its
       transient projection from the timeline regardless of lifecycle state.
-- [ ] Keep incoming snapshot records applied with existing revision ordering
+- [x] Keep incoming snapshot records applied with existing revision ordering
       and stop-recovery suppression.
-- [ ] Focused test passes; run analyzer for the changed Client code.
+- [x] Focused test passes; run analyzer for the changed Client code.
+      Evidence: `pending_steer_projection_test.dart` 4/4 passed; analyzer no issues.
 
 ### G4 — Contracts, docs, and verification
 - [ ] Update the owning documentation
