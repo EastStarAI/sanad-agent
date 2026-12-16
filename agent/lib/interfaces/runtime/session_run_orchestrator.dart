@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -658,7 +659,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         event,
         fallback: existingSession?.workspaceId,
       );
-      final turnRequest = _buildTurnRequest(
+      final turnRequest = buildTurnRequestForEvent(
         event,
         requestedWorkspaceId: requestedWorkspaceId,
       );
@@ -1028,10 +1029,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       event,
       fallback: existingSession?.workspaceId,
     );
-    var turnRequest = _buildTurnRequest(
+    var turnRequest = buildTurnRequestForEvent(
       event,
       requestedWorkspaceId: requestedWorkspaceId,
     );
+    final trace = TurnStageTrace.start(
+      sessionId: event.sessionId,
+      requestId: turnRequest.requestId ?? requestIdForEvent(event),
+    );
+    if (event.type != 'create_session') trace.stage('intake');
     final payloadModel = turnRequest.model;
     var thinkingRouteRevalidated = false;
 
@@ -1129,7 +1135,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
     }
 
-    final agentRunner = getIt<AgentRunner>(param1: event.sessionId);
+    final agentRunner = trace.runZoned(
+      () => getIt<AgentRunner>(param1: event.sessionId),
+    );
     final receivedAt = DateTime.now();
     final liveTurnRequest = turnRequest.copyWith(
       metadata: {
@@ -1170,11 +1178,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return;
     }
     _busySessions.add(event.sessionId);
-    await _runTurn(
-      event: event,
-      turnRequest: liveTurnRequest,
-      agentRunner: agentRunner,
-      workItemId: liveWorkItem?.workItemId,
+    await trace.runZoned(
+      () => _runTurn(
+        event: event,
+        turnRequest: liveTurnRequest,
+        agentRunner: agentRunner,
+        workItemId: liveWorkItem?.workItemId,
+      ),
     );
   }
 
@@ -1265,28 +1275,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         workItemId: nextRun.workItemId,
       ),
     );
-  }
-
-  AgentTurnRequest _buildTurnRequest(
-    GatewayEvent event, {
-    String? requestedWorkspaceId,
-  }) {
-    return event.turnRequest ??
-        AgentTurnRequest(
-          sessionId: event.sessionId,
-          message: event.message.content ?? '',
-          workspaceId: requestedWorkspaceId,
-          model: event.metadata['payload']?['model'] as String?,
-          providerInstanceId:
-              event.metadata['payload']?['provider_instance_id'] as String?,
-          providerId: event.metadata['payload']?['provider_id'] as String?,
-          thinkingMode: event.metadata['payload']?['thinking_mode'] as String?,
-          requestId: event.metadata['payload']?['request_id'] as String?,
-          deliveryIntent:
-              event.metadata['payload']?['delivery_intent'] == 'queue'
-              ? MessageDeliveryIntent.queue
-              : MessageDeliveryIntent.auto,
-        );
   }
 
   String? _defaultModelForProvider(String providerInstanceId) {

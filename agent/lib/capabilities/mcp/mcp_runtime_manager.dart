@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:mcp_client/mcp_client.dart';
 
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+
 import 'strict_stdio_client_transport.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
@@ -49,6 +51,8 @@ class McpRuntimeManager {
   }
 
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async {
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
     final workspaceKey = workspacePath ?? 'global';
     final servers = await listServers(workspacePath: workspacePath);
     final enabledServers = servers.where((s) => s.enabled).toList();
@@ -59,7 +63,17 @@ class McpRuntimeManager {
     if (_specsCache.containsKey(workspaceKey) &&
         _specsCacheFingerprints[workspaceKey] == currentFingerprint) {
       // 0ms Latency Cache Hit!
-      return _specsCache[workspaceKey]!;
+      final cached = _specsCache[workspaceKey]!;
+      trace?.stage(
+        'discovery_mcp',
+        watch: watch,
+        fields: {
+          'cache': 'hit',
+          'servers': enabledServers.length,
+          'specs': cached.length,
+        },
+      );
+      return cached;
     }
 
     // Clean up connections for servers that are no longer enabled or present
@@ -74,9 +88,17 @@ class McpRuntimeManager {
     }
 
     final specs = <LocalToolSpec>[];
-    for (final server in enabledServers) {
+    var errorCount = 0;
+    for (var index = 0; index < enabledServers.length; index++) {
+      final server = enabledServers[index];
+      final priorClient = trace == null ? null : _activeClients[server.name];
+      final serverWatch = trace?.begin();
+      var addedTools = 0;
+      var failed = false;
+      var reused = false;
       try {
         final client = await _getOrConnectClient(server);
+        reused = priorClient != null && identical(priorClient, client);
         final toolsDynamic = await (client as dynamic).listTools();
         final List<Tool> tools = (toolsDynamic as List).cast<Tool>().toList(
           growable: false,
@@ -104,16 +126,40 @@ class McpRuntimeManager {
               serverName: server.name,
             ),
           );
+          addedTools++;
         }
       } catch (error) {
         // If query fails, mark the connection as dead, close it, and continue to not block others.
+        failed = true;
+        errorCount++;
         await _closeConnection(server.name);
       }
+      trace?.stage(
+        'mcp_server',
+        watch: serverWatch,
+        fields: {
+          'index': index,
+          'result': failed ? 'error' : 'ok',
+          'connection': reused ? 'reuse' : 'connect',
+          'tools': addedTools,
+        },
+      );
     }
 
     // Cache the resolved specs and update the fingerprint
     _specsCache[workspaceKey] = List<LocalToolSpec>.unmodifiable(specs);
     _specsCacheFingerprints[workspaceKey] = currentFingerprint;
+    trace?.stage(
+      'discovery_mcp',
+      watch: watch,
+      fields: {
+        'cache': 'miss',
+        'servers': enabledServers.length,
+        'specs': specs.length,
+        'errors': errorCount,
+        'disconnected': namesToDisconnect.length,
+      },
+    );
 
     return specs;
   }

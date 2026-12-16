@@ -13,6 +13,7 @@ This contract applies to `agent/lib/capabilities/runtime/`.
 - Preserve local tool source, execution target, approval, workspace, availability, and replay metadata.
 - Every sensitive MCP tool executes through `PermissionManager` before `McpRuntimeManager`; denial prevents the server call, and once/session/workspace grants use the canonical approval owner.
 - Return the assembled catalog to the engine; do not execute the model loop here.
+- Catalog and runtime-context discovery emit bounded stage markers only through the active `TurnStageTrace`: `discovery_workspace`, `discovery_attachments`, `discovery_host`, `discovery_mcp`, `build_tools`, `context_instructions`, `context_skills`, and `build_runtime_context`. Fields are counts, characters, booleans, cache/result tokens, and durations only; workspace or attachment paths, instruction or skill text, and tool descriptions never enter markers, and discovery behavior is unchanged.
 
 ## Runtime Context
 - `RuntimeContextBuilder` owns the engine context tier, not stable identity or volatile turn/date/provider metadata.

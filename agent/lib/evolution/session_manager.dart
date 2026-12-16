@@ -17,6 +17,20 @@ import 'models/session_state.dart';
 import 'models/suspended_checkpoint.dart';
 import 'compaction/model_context_projection.dart';
 import '../core/models/message.dart';
+import '../core/utils/turn_stage_trace.dart';
+
+/// Result of one session history read, for turn-stage attribution only.
+class SessionHistoryReadInfo {
+  final bool cacheHit;
+  final int rows;
+  final int chars;
+
+  const SessionHistoryReadInfo({
+    required this.cacheHit,
+    required this.rows,
+    required this.chars,
+  });
+}
 
 class SessionManager {
   static SessionManager? _instance;
@@ -214,19 +228,57 @@ class SessionManager {
     return _db.getSessionRecord(sessionId);
   }
 
-  SessionState? getSession(String sessionId) {
+  SessionState? getSession(
+    String sessionId, {
+    void Function(SessionHistoryReadInfo info)? onHistoryRead,
+    String? traceStage,
+  }) {
+    final trace = traceStage == null ? null : TurnStageTrace.current;
+    final watch = trace?.begin();
+    void recordRead(SessionHistoryReadInfo info) {
+      onHistoryRead?.call(info);
+      if (trace != null && traceStage != null) {
+        trace.stage(
+          traceStage,
+          watch: watch,
+          fields: {
+            'cache': info.cacheHit ? 'hit' : 'miss',
+            'rows': info.rows,
+            'chars': info.chars,
+          },
+        );
+      }
+    }
+
     final record = _db.getSessionRecord(sessionId);
     if (record == null) {
       _historySnapshots.remove(sessionId);
+      recordRead(
+        const SessionHistoryReadInfo(cacheHit: false, rows: 0, chars: 0),
+      );
       return null;
     }
     final cached = _historySnapshots.remove(sessionId);
     if (cached != null && cached.historyRevision == record.historyRevision) {
       _historySnapshots[sessionId] = cached;
+      recordRead(
+        SessionHistoryReadInfo(
+          cacheHit: true,
+          rows: cached.messages.length,
+          chars: cached.retainedChars,
+        ),
+      );
       return _withMessages(record, cached.messages);
     }
     final messages = _db.getMessages(sessionId);
     _cacheHistory(sessionId, record.historyRevision, messages);
+    recordRead(
+      SessionHistoryReadInfo(
+        cacheHit: false,
+        rows: messages.length,
+        chars: _historySnapshots[sessionId]?.retainedChars ?? 0,
+      ),
+    );
     return _withMessages(record, messages);
   }
 

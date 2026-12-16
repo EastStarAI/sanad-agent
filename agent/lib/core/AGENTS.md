@@ -79,3 +79,8 @@ This contract applies to `agent/lib/core/`.
 - Provider state carries namespace and optional issuer, survives persistence, and may be cleared only explicitly for the matching owner.
 - Preserve state-only assistant messages and typed terminal finish reason across restart.
 - Turn-bounded semantic continuation remains distinct from network/runtime recovery retry.
+
+## Turn Stage Trace
+- `core/utils/turn_stage_trace.dart` owns the single zone-scoped send/turn stage trace (`TurnStageTrace`). One trace is bounded to 512 characters per line and 96 stage lines plus one truncation marker; tokens are sanitized to safe characters and truncated.
+- Trace fields carry only ids, counts, character counts, booleans, closed-set tokens, and monotonic durations. Message content, file paths, attachment payloads, credentials, provider payloads, and error text never enter a marker.
+- Trace recording is behavior-neutral: an absent trace is a no-op, stage failures or truncation never alter control flow, and no runtime decision may read trace state. Production uses a monotonic stopwatch; the injectable clock exists only as a test seam.

@@ -1,6 +1,6 @@
 ---
 title: "Agent Turn Startup Performance QA"
-description: "Regression matrix for metadata-only admission, atomic root-message append, revision-validated history reuse, and Windows long-session latency."
+description: "Regression matrix for metadata-only admission, atomic root-message append, revision-validated history reuse, turn stage attribution, and Windows long-session latency."
 ---
 
 # Agent Turn Startup Performance QA
@@ -26,6 +26,53 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Start more than eight distinct session histories | The least-recently-used projection is evicted; later access reloads it from persistence | `agent/test/evolution/memory_test.dart` |
 | Commit a normal runner root message | Durable append returns the canonical identity and the runner adds it without full-history replacement/reload | `agent/test/engine/agent_runner_test.dart` |
 | Retry, restart, replay, compaction, title generation, queue, steer, and stale-owner paths | Existing identity, recovery, and ordering outcomes remain unchanged | `agent/test/engine/agent_runner_test.dart`, `agent/test/interfaces/interfaces_test.dart` |
+
+| Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only and no sentinel content or user path; marker overhead stays bounded on a 2,000-row synthetic history | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
+
+## Turn stage attribution trace
+
+Issue #531 instrumentation emits one bounded `TurnStageTrace` per admitted send
+from daemon intake before `AgentRunner` construction through terminal emit.
+Durable `received_at` is unchanged and still stamped after runner construction.
+A `create_session` event emits no `intake` marker. Lines are correlated by
+`trace`, `session`, and `request` ids and bounded to 512 characters and 96 stage
+lines plus one `stage=trace_truncated omitted=1` marker; fields and ids are
+sanitized to `[A-Za-z0-9_.:@+-]` and truncated.
+
+An ordinary non-attachment turn emits stages in this order: `intake`, `ctor`
+(cache hit/miss, rows/chars, heal query/rows/inserted/rewrite counts, heal
+duration), `find_durable_message`, `ownership`, `metadata`,
+discovery sub-stages (`discovery_workspace`, `discovery_attachments`,
+`discovery_host`, one `mcp_server` line per enabled server in order, then the
+`discovery_mcp` cache/summary line), `build_tools`, context sub-stages
+(`context_instructions`, `context_skills`), `build_runtime_context`,
+`capability`, `reload_history`, `append_root`, `notify_message`, `echo`, one
+`save_history` line per history save, `capture_context_usage`,
+`terminal_commit`, `post_commit_lookup`, and `terminal_emit`. A turn with
+attachments also emits `attachments_admission` (`requested`/`loaded` counts)
+before discovery; other sub-stages that do not run on a path may be absent.
+
+Fields carry only ids, counts, character counts, booleans, closed-set tokens
+(`hit`/`miss`, `reuse`/`connect`, `ok`/`error`), and monotonic durations. Message
+content, attachment payloads, instruction or skill text, MCP commands/arguments/
+URLs, workspace or attachment paths, credentials, and error text never enter a
+marker. One line is emitted per stage or per save, not per stream delta or tool
+event. The trace is a Dart `Zone` value opened at admission, so nested owners
+record without signature changes and an absent trace is a no-op.
+
+Use `ctor` cache hit/miss plus `heal_*` fields to separate cold and warm runner
+construction, `mcp_server` `connection=connect|reuse` for per-server discovery,
+`reload_history` cache hit/miss plus `rows`/`chars` for history reuse, and
+repeated `save_history`/`capture_context_usage`/`terminal_commit` lines for
+pre-idle work. Do not keep raw trace logs in the repository; measurement runs
+store bounded logs in their run out-directory.
+
+Regression and overhead proof:
+`agent/test/interfaces/runtime/turn_stage_trace_test.dart` runs a real
+orchestrator/executor/runner turn with slow fake MCP discovery and an injected
+clock, asserts stage order and content/path exclusion, and prints
+`trace_marker_overhead_us_per_long_turn` for the synthetic 2,000-row history
+case.
 
 ## Windows runtime evidence matrix
 
@@ -56,3 +103,4 @@ The isolated run used Agent port `58117`, Client VM Service port `51250`, and lo
 - If a retry changes revision or identity, inspect append transaction ownership and raw `request_id` matching.
 - If an external mutation is not observed, compare the persisted revision with the cached revision before inspecting LRU behavior.
 - If latency remains near baseline after history regressions pass, continue in `docs/plans/tasks/97f-agent-responsiveness.md`; do not add workspace instruction, skill, or MCP caches without new measurements.
+- If a trace contains `trace_truncated` or repeated lines for stream chunks/tool events, inspect the emitting path: markers are bounded per stage or per save, never per event or per delta.

@@ -1,8 +1,34 @@
 import 'package:logging/logging.dart';
 import '../core/models/message.dart';
+import '../core/utils/turn_stage_trace.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
 import '../evolution/session_manager.dart';
 import 'runtime/deferred_tool_result.dart';
+
+/// Counts and monotonic duration of one session history-heal pass.
+///
+/// These are diagnostics only: no message content or file path is retained.
+class HistoryHealReport {
+  final int historyRows;
+  final int workItemQueries;
+  final int suspendedCheckpoints;
+  final int deferredToolCallIds;
+  final int activeToolCallIds;
+  final int insertedToolResults;
+  final bool rewroteHistory;
+  final Duration duration;
+
+  const HistoryHealReport({
+    required this.historyRows,
+    required this.workItemQueries,
+    required this.suspendedCheckpoints,
+    required this.deferredToolCallIds,
+    required this.activeToolCallIds,
+    required this.insertedToolResults,
+    required this.rewroteHistory,
+    required this.duration,
+  });
+}
 
 class HistoryHealer {
   static final Logger _logger = Logger('HistoryHealer');
@@ -33,6 +59,70 @@ class HistoryHealer {
       }
     }
     return protectedIds;
+  }
+
+  /// Loads the active heal state for [sessionId], heals [history], and returns
+  /// bounded counts for construction attribution.
+  static HistoryHealReport healForSession({
+    required List<Message> history,
+    required SessionManager sessionManager,
+    required String sessionId,
+    PersistedRuntimeStateRepository? persistedState,
+  }) {
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
+    final suspendedToolCallIds = sessionManager
+        .listSuspendedCheckpoints(status: 'awaiting_permission')
+        .where((checkpoint) => checkpoint.sessionId == sessionId)
+        .map((checkpoint) => checkpoint.toolCallId)
+        .toSet();
+    Set<String> deferredToolCallIds = const <String>{};
+    Set<String> activeToolCallIds = const <String>{};
+    var workItemQueries = 0;
+    if (persistedState != null) {
+      deferredToolCallIds = HistoryHealer.deferredToolCallIds(
+        workItems: persistedState.findAllWorkItems(sessionId),
+        sessionId: sessionId,
+      );
+      activeToolCallIds = persistedState
+          .findAllWorkItems(sessionId)
+          .where(
+            (item) =>
+                item.state != SessionWorkState.completed &&
+                item.state != SessionWorkState.cancelled,
+          )
+          .expand(
+            (item) => List<String>.from(
+              item.continuationMetadata['currently_executing_tools'] as List? ??
+                  const [],
+            ),
+          )
+          .toSet();
+      workItemQueries = 2;
+    }
+    final rowsBefore = history.length;
+    healHistory(
+      history: history,
+      sessionManager: sessionManager,
+      sessionId: sessionId,
+      suspendedToolCallIds: suspendedToolCallIds,
+      deferredToolCallIds: deferredToolCallIds,
+      activeToolCallIds: activeToolCallIds,
+    );
+    final inserted = history.length - rowsBefore;
+    final duration = trace != null && watch != null
+        ? trace.elapsed(watch)
+        : Duration.zero;
+    return HistoryHealReport(
+      historyRows: rowsBefore,
+      workItemQueries: workItemQueries,
+      suspendedCheckpoints: suspendedToolCallIds.length,
+      deferredToolCallIds: deferredToolCallIds.length,
+      activeToolCallIds: activeToolCallIds.length,
+      insertedToolResults: inserted,
+      rewroteHistory: inserted > 0,
+      duration: duration,
+    );
   }
 
   /// Scans loaded history for unanswered `toolCalls` in assistant messages and
