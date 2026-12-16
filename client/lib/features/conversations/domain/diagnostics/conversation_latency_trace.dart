@@ -19,9 +19,10 @@ typedef MonotonicMicros = int Function();
 ///
 /// It also logs one line per non-idempotent `SessionExecutionRegistry.apply`
 /// result with session id, revision, state, and disposition. Streamed chunks
-/// never log individually. Every line carries only opaque ids, revisions,
-/// states, counts, and monotonic durations; message content, attachment
-/// payloads, user paths, and credentials never enter this owner.
+/// never log individually. Every line carries only bounded correlation tokens,
+/// revisions, states, counts, and monotonic durations; raw ids, message
+/// content, attachment payloads, user paths, and credentials never enter this
+/// owner.
 class ConversationLatencyTrace {
   static const String loggerName = 'ConversationLatency';
 
@@ -35,6 +36,16 @@ class ConversationLatencyTrace {
   static const bool defaultEnabled = bool.fromEnvironment(
     'SANAD_LATENCY_TRACE',
   );
+
+  /// Fixed upper bound for every emitted diagnostic line.
+  static const int maxLineLength = 240;
+
+  /// Fixed upper bound for a retained raw identifier key. Longer or unsafe
+  /// identifiers are folded into a correlation token instead of being kept.
+  static const int maxRetainedIdLength = 64;
+
+  /// Fixed upper bound for small enum-like fields such as intent and state.
+  static const int maxFieldLength = 40;
 
   static final ConversationLatencyTrace instance = ConversationLatencyTrace();
 
@@ -95,16 +106,26 @@ class ConversationLatencyTrace {
     final tapToDispatchMs = tap != null && tap.textLength == textLength
         ? (now - tap.atMicros) ~/ 1000
         : -1;
+    final requestKey = _idKey(requestId);
+    final sessionKey = _idKey(sessionId);
+    final requestToken = _idToken(requestId);
+    final sessionToken = _idToken(sessionId);
     _remember(
       _dispatchedRequests,
-      requestId,
-      _DispatchRecord(atMicros: now, sessionId: sessionId),
+      requestKey,
+      _DispatchRecord(
+        atMicros: now,
+        sessionId: sessionToken,
+      ),
     );
-    _remember(_latestRequestBySession, sessionId, requestId);
+    _remember(_latestRequestBySession, sessionKey, requestToken);
     _logger.info(
-      'marker=send.dispatch request_id=$requestId session_id=$sessionId '
-      'intent=$intent attachment_count=$attachmentCount '
-      'tap_to_dispatch_ms=$tapToDispatchMs',
+      _singleLine(
+        'marker=send.dispatch '
+        'request_id=$requestToken session_id=$sessionToken '
+        'intent=${_safeField(intent)} attachment_count=$attachmentCount '
+        'tap_to_dispatch_ms=$tapToDispatchMs',
+      ),
     );
   }
 
@@ -116,13 +137,17 @@ class ConversationLatencyTrace {
   }) {
     if (!enabled) return;
     if (requestId == null || requestId.isEmpty) return;
-    final dispatch = _dispatchedRequests.remove(requestId);
+    final dispatch = _dispatchedRequests.remove(_idKey(requestId));
     if (dispatch == null) return;
     final elapsedMs = (_monotonicMicros() - dispatch.atMicros) ~/ 1000;
+    final sessionToken = sessionId != null && sessionId.isNotEmpty
+        ? _idToken(sessionId)
+        : dispatch.sessionId;
     _logger.info(
-      'marker=send.echo request_id=$requestId '
-      'session_id=${sessionId ?? dispatch.sessionId} '
-      'dispatch_to_echo_ms=$elapsedMs',
+      _singleLine(
+        'marker=send.echo request_id=${_idToken(requestId)} '
+        'session_id=$sessionToken dispatch_to_echo_ms=$elapsedMs',
+      ),
     );
   }
 
@@ -130,8 +155,9 @@ class ConversationLatencyTrace {
   void recordStreamChunk(String? sessionId) {
     if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
+    final sessionKey = _idKey(sessionId);
     final now = _monotonicMicros();
-    final current = _lastChunksBySession[sessionId];
+    final current = _lastChunksBySession[sessionKey];
     if (current != null) {
       current.atMicros = now;
       current.count += 1;
@@ -139,7 +165,7 @@ class ConversationLatencyTrace {
     }
     _remember(
       _lastChunksBySession,
-      sessionId,
+      sessionKey,
       _ChunkRecord(atMicros: now, count: 1),
     );
   }
@@ -149,14 +175,19 @@ class ConversationLatencyTrace {
   void recordExecutionApply(SessionExecutionApplyResult result) {
     if (!enabled) return;
     final incoming = result.incoming;
+    final sessionKey = _idKey(incoming.sessionId);
+    final sessionToken = _idToken(incoming.sessionId);
     if (result.disposition != SessionExecutionApplyDisposition.idempotent) {
       _logger.info(
-        'marker=execution.apply session_id=${incoming.sessionId} '
-        'revision=${incoming.revision} state=${incoming.state.name} '
-        'disposition=${result.disposition.name} '
-        'current_revision=${result.current.revision} '
-        'current_state=${result.current.state.name} '
-        'request_id=${incoming.requestId ?? '-'}',
+        _singleLine(
+          'marker=execution.apply session_id=$sessionToken '
+          'revision=${incoming.revision} '
+          'state=${_safeField(incoming.state.name)} '
+          'disposition=${_safeField(result.disposition.name)} '
+          'current_revision=${result.current.revision} '
+          'current_state=${_safeField(result.current.state.name)} '
+          'request_id=${_idToken(incoming.requestId)}',
+        ),
       );
     }
     if (result.disposition != SessionExecutionApplyDisposition.applied &&
@@ -164,36 +195,41 @@ class ConversationLatencyTrace {
       return;
     }
     if (incoming.state != SessionExecutionState.idle) {
-      _pendingCompletions.remove(incoming.sessionId);
-      _rememberSet(_activeSessions, incoming.sessionId);
+      _pendingCompletions.remove(sessionKey);
+      _rememberSet(_activeSessions, sessionKey);
       return;
     }
     if (result.disposition != SessionExecutionApplyDisposition.applied) return;
 
-    final chunk = _lastChunksBySession.remove(incoming.sessionId);
-    final wasActive = _activeSessions.remove(incoming.sessionId) || chunk != null;
+    final chunk = _lastChunksBySession.remove(sessionKey);
+    final wasActive = _activeSessions.remove(sessionKey) || chunk != null;
     if (!wasActive) return;
 
     final now = _monotonicMicros();
-    final requestId = incoming.requestId ?? _latestRequestBySession[incoming.sessionId];
+    final requestToken = incoming.requestId != null
+        ? _idToken(incoming.requestId)
+        : _latestRequestBySession[sessionKey];
     final chunkCount = chunk?.count ?? 0;
     final lastChunkToIdleMs = chunk == null ? -1 : (now - chunk.atMicros) ~/ 1000;
     _remember(
       _pendingCompletions,
-      incoming.sessionId,
+      sessionKey,
       _PendingCompletion(
         idleAtMicros: now,
-        requestId: requestId,
+        sessionToken: sessionToken,
+        requestToken: requestToken,
         revision: incoming.revision,
         lastChunkAtMicros: chunk?.atMicros,
         chunkCount: chunkCount,
       ),
     );
     _logger.info(
-      'marker=completion.idle session_id=${incoming.sessionId} '
-      'request_id=${requestId ?? '-'} revision=${incoming.revision} '
-      'state=idle disposition=applied '
-      'last_chunk_to_idle_ms=$lastChunkToIdleMs chunks=$chunkCount',
+      _singleLine(
+        'marker=completion.idle session_id=$sessionToken '
+        'request_id=${requestToken ?? '-'} revision=${incoming.revision} '
+        'state=idle disposition=applied '
+        'last_chunk_to_idle_ms=$lastChunkToIdleMs chunks=$chunkCount',
+      ),
     );
   }
 
@@ -202,7 +238,7 @@ class ConversationLatencyTrace {
   void recordCompletionPaint(String? sessionId) {
     if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
-    final pending = _pendingCompletions.remove(sessionId);
+    final pending = _pendingCompletions.remove(_idKey(sessionId));
     if (pending == null) return;
     final now = _monotonicMicros();
     final idleToPaintMs = (now - pending.idleAtMicros) ~/ 1000;
@@ -210,11 +246,13 @@ class ConversationLatencyTrace {
     final lastChunkToPaintMs =
         lastChunkAtMicros == null ? -1 : (now - lastChunkAtMicros) ~/ 1000;
     _logger.info(
-      'marker=completion.paint session_id=$sessionId '
-      'request_id=${pending.requestId ?? '-'} revision=${pending.revision} '
-      'state=idle idle_to_paint_ms=$idleToPaintMs '
-      'last_chunk_to_paint_ms=$lastChunkToPaintMs '
-      'chunks=${pending.chunkCount}',
+      _singleLine(
+        'marker=completion.paint session_id=${pending.sessionToken} '
+        'request_id=${pending.requestToken ?? '-'} revision=${pending.revision} '
+        'state=idle idle_to_paint_ms=$idleToPaintMs '
+        'last_chunk_to_paint_ms=$lastChunkToPaintMs '
+        'chunks=${pending.chunkCount}',
+      ),
     );
   }
 
@@ -249,6 +287,71 @@ class ConversationLatencyTrace {
   }
 }
 
+bool _isSafeIdChar(int unit) {
+  return (unit >= 0x30 && unit <= 0x39) ||
+      (unit >= 0x41 && unit <= 0x5A) ||
+      (unit >= 0x61 && unit <= 0x7A) ||
+      unit == 0x2E ||
+      unit == 0x5F ||
+      unit == 0x2D ||
+      unit == 0x3A;
+}
+
+/// Normalizes an identifier into a bounded map key. Safe short ids stay as
+/// keys; overlength or unsafe ids are replaced by their correlation token.
+String _idKey(String? raw) {
+  if (raw == null || raw.isEmpty) return '-';
+  if (raw.length <= ConversationLatencyTrace.maxRetainedIdLength) {
+    var safe = true;
+    for (final unit in raw.codeUnits) {
+      if (!_isSafeIdChar(unit)) {
+        safe = false;
+        break;
+      }
+    }
+    if (safe) return raw;
+  }
+  return _correlationToken(raw);
+}
+
+/// Bounded opaque correlation token for an identifier; raw ids are never
+/// emitted, but the same raw id always maps to the same token.
+String _idToken(String? raw) {
+  if (raw == null || raw.isEmpty) return '-';
+  return _correlationToken(raw);
+}
+
+String _correlationToken(String raw) {
+  var hash = 0x811c9dc5;
+  for (final unit in raw.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return hash.toRadixString(16).padLeft(8, '0');
+}
+
+/// Bounds and sanitizes a small enum-like field to printable ASCII tokens.
+String _safeField(String? value) {
+  if (value == null || value.isEmpty) return '-';
+  final buffer = StringBuffer();
+  for (final unit in value.codeUnits) {
+    if (buffer.length >= ConversationLatencyTrace.maxFieldLength) break;
+    buffer.writeCharCode(_isSafeIdChar(unit) ? unit : 0x5F);
+  }
+  return buffer.isEmpty ? '-' : buffer.toString();
+}
+
+/// Guarantees a single printable ASCII line within [maxLineLength].
+String _singleLine(String line) {
+  final buffer = StringBuffer();
+  for (final unit in line.codeUnits) {
+    if (buffer.length >= ConversationLatencyTrace.maxLineLength) break;
+    final printable = unit >= 0x20 && unit <= 0x7E;
+    buffer.writeCharCode(printable ? unit : 0x20);
+  }
+  return buffer.toString();
+}
+
 class _PendingTap {
   final int atMicros;
   final int textLength;
@@ -272,14 +375,16 @@ class _ChunkRecord {
 
 class _PendingCompletion {
   final int idleAtMicros;
-  final String? requestId;
+  final String sessionToken;
+  final String? requestToken;
   final int revision;
   final int? lastChunkAtMicros;
   final int chunkCount;
 
   const _PendingCompletion({
     required this.idleAtMicros,
-    required this.requestId,
+    required this.sessionToken,
+    required this.requestToken,
     required this.revision,
     required this.lastChunkAtMicros,
     required this.chunkCount,

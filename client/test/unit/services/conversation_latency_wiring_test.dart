@@ -167,19 +167,24 @@ void main() {
     expect(marker('execution.apply'), hasLength(2));
 
     final dispatch = marker('send.dispatch').single;
-    expect(dispatch, contains('request_id=$requestId'));
-    expect(dispatch, contains('session_id=$sessionId'));
+    final requestToken = RegExp(r'request_id=([0-9a-f]{8})')
+        .firstMatch(dispatch)!
+        .group(1)!;
+    final sessionToken = RegExp(r'session_id=([0-9a-f]{8})')
+        .firstMatch(dispatch)!
+        .group(1)!;
     expect(dispatch, contains('intent=auto'));
     expect(dispatch, contains('attachment_count=0'));
     expect(dispatch, contains('tap_to_dispatch_ms=80'));
 
     final echo = marker('send.echo').single;
-    expect(echo, contains('request_id=$requestId'));
+    expect(echo, contains('request_id=$requestToken'));
+    expect(echo, contains('session_id=$sessionToken'));
     expect(echo, contains('dispatch_to_echo_ms=250'));
 
     final idle = marker('completion.idle').single;
-    expect(idle, contains('session_id=$sessionId'));
-    expect(idle, contains('request_id=$requestId'));
+    expect(idle, contains('session_id=$sessionToken'));
+    expect(idle, contains('request_id=$requestToken'));
     expect(idle, contains('revision=2'));
     expect(idle, contains('disposition=applied'));
     expect(idle, contains('last_chunk_to_idle_ms=400'));
@@ -187,13 +192,18 @@ void main() {
 
     final paint = marker('completion.paint').single;
     expect(paint, contains('idle_to_paint_ms=35'));
-    expect(paint, contains('request_id=$requestId'));
+    expect(paint, contains('request_id=$requestToken'));
 
     for (final message in logs.messages) {
       expect(message, isNot(contains(canary)));
+      expect(message, isNot(contains(requestId)));
+      expect(message, isNot(contains(sessionId)));
       expect(message, isNot(contains('content=')));
       expect(message, isNot(contains('payload=')));
-      expect(message.length, lessThan(300));
+      expect(
+        message.length,
+        lessThanOrEqualTo(ConversationLatencyTrace.maxLineLength),
+      );
     }
   });
 
@@ -221,7 +231,11 @@ void main() {
 
     final dispatch = marker('send.dispatch').toList();
     expect(dispatch, hasLength(1));
-    expect(dispatch.single, contains('session_id=$sessionId'));
+    expect(
+      dispatch.single,
+      matches(RegExp(r'session_id=[0-9a-f]{8} ')),
+    );
+    expect(dispatch.single, isNot(contains(sessionId)));
     expect(dispatch.single, contains('attachment_count=1'));
     expect(dispatch.single, contains('tap_to_dispatch_ms=-1'));
     for (final message in logs.messages) {
@@ -338,7 +352,8 @@ void main() {
     final refreshed = applies.singleWhere(
       (line) => line.contains('disposition=refreshedObservation'),
     );
-    expect(refreshed, contains('session_id=$sessionId'));
+    expect(refreshed, matches(RegExp(r'session_id=[0-9a-f]{8} ')));
+    expect(refreshed, isNot(contains(sessionId)));
     expect(refreshed, contains('revision=4'));
     expect(refreshed, contains('state=running'));
     expect(logs.messages.any((line) => line.contains(canary)), isFalse);

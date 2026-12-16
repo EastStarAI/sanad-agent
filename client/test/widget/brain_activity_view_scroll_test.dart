@@ -1646,7 +1646,8 @@ void main() {
         .where((message) => message.contains('marker=completion.paint'))
         .toList();
     expect(paint, hasLength(1));
-    expect(paint.single, contains('session_id=session-1'));
+    expect(paint.single, matches(RegExp(r'session_id=[0-9a-f]{8} ')));
+    expect(paint.single, isNot(contains('session-1')));
     expect(paint.single, contains('idle_to_paint_ms='));
     expect(paint.single, isNot(contains('payload')));
 
@@ -1706,7 +1707,8 @@ void main() {
         .where((message) => message.contains('marker=send.dispatch'))
         .toList();
     expect(dispatch, hasLength(1));
-    expect(dispatch.single, contains('request_id=req-widget-tap'));
+    expect(dispatch.single, matches(RegExp(r'request_id=[0-9a-f]{8} ')));
+    expect(dispatch.single, isNot(contains('req-widget-tap')));
     expect(dispatch.single, contains('tap_to_dispatch_ms='));
     expect(dispatch.single, isNot(contains('tap_to_dispatch_ms=-1')));
     expect(dispatch.single, isNot(contains('hello widget')));

@@ -71,6 +71,9 @@ void main() {
   Iterable<String> marker(String token) =>
       logs.messages.where((message) => message.contains('marker=$token'));
 
+  String? fieldToken(String line, String field) =>
+      RegExp('$field=([0-9a-f]{8}|-)').firstMatch(line)?.group(1);
+
   test('four markers fire once per send with durations and no content', () async {
     const secret = 'private-message-body-canary-never-logged';
     clock.advanceMs(10);
@@ -127,19 +130,22 @@ void main() {
     expect(logs.messages, hasLength(6));
 
     final dispatch = marker('send.dispatch').single;
-    expect(dispatch, contains('request_id=req-latency-1'));
-    expect(dispatch, contains('session_id=session-latency-1'));
+    final requestToken = fieldToken(dispatch, 'request_id')!;
+    final sessionToken = fieldToken(dispatch, 'session_id')!;
+    expect(requestToken, matches(RegExp(r'^[0-9a-f]{8}$')));
+    expect(sessionToken, matches(RegExp(r'^[0-9a-f]{8}$')));
     expect(dispatch, contains('intent=auto'));
     expect(dispatch, contains('attachment_count=2'));
     expect(dispatch, contains('tap_to_dispatch_ms=120'));
 
     final echo = marker('send.echo').single;
-    expect(echo, contains('request_id=req-latency-1'));
+    expect(echo, contains('request_id=$requestToken'));
+    expect(echo, contains('session_id=$sessionToken'));
     expect(echo, contains('dispatch_to_echo_ms=350'));
 
     final idle = marker('completion.idle').single;
-    expect(idle, contains('session_id=session-latency-1'));
-    expect(idle, contains('request_id=req-latency-1'));
+    expect(idle, contains('session_id=$sessionToken'));
+    expect(idle, contains('request_id=$requestToken'));
     expect(idle, contains('revision=2'));
     expect(idle, contains('state=idle'));
     expect(idle, contains('disposition=applied'));
@@ -147,14 +153,16 @@ void main() {
     expect(idle, contains('chunks=64'));
 
     final paint = marker('completion.paint').single;
-    expect(paint, contains('session_id=session-latency-1'));
-    expect(paint, contains('request_id=req-latency-1'));
+    expect(paint, contains('session_id=$sessionToken'));
+    expect(paint, contains('request_id=$requestToken'));
     expect(paint, contains('idle_to_paint_ms=40'));
     expect(paint, contains('last_chunk_to_paint_ms=940'));
     expect(paint, contains('chunks=64'));
 
     for (final message in logs.messages) {
-      expect(message.length, lessThan(300));
+      expect(message.length, lessThanOrEqualTo(ConversationLatencyTrace.maxLineLength));
+      expect(message, isNot(contains('req-latency-1')));
+      expect(message, isNot(contains('session-latency-1')));
       expect(message, isNot(contains(secret)));
       expect(message, isNot(contains('content=')));
       expect(message, isNot(contains('payload=')));
@@ -162,6 +170,83 @@ void main() {
       expect(message, isNot(contains('base64')));
       expect(message, isNot(contains('/Users')));
     }
+  });
+
+  test('overlength and multiline fields are sanitized into bounded single-line tokens', () async {
+    final longRequest = 'req-${'x' * 500}\nmarker=forged request_id=raw';
+    final longSession = 'session-${'y' * 500}\r\nforged=1';
+    final longIntent = 'auto\nmarker=evil${'z' * 100}';
+
+    trace.recordDispatch(
+      requestId: longRequest,
+      sessionId: longSession,
+      intent: longIntent,
+      attachmentCount: 1,
+      textLength: 4,
+    );
+    trace.recordUserMessageEcho(
+      requestId: longRequest,
+      sessionId: longSession,
+    );
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: longSession,
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: longRequest,
+      ),
+    );
+    trace.recordStreamChunk(longSession);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: longSession,
+        revision: 2,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    trace.recordCompletionPaint(longSession);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(marker('send.dispatch'), hasLength(1));
+    expect(marker('send.echo'), hasLength(1));
+    expect(marker('completion.idle'), hasLength(1));
+    expect(marker('completion.paint'), hasLength(1));
+    expect(logs.messages, hasLength(6));
+
+    final dispatch = marker('send.dispatch').single;
+    final requestToken = fieldToken(dispatch, 'request_id')!;
+    final sessionToken = fieldToken(dispatch, 'session_id')!;
+    expect(requestToken, matches(RegExp(r'^[0-9a-f]{8}$')));
+    expect(sessionToken, matches(RegExp(r'^[0-9a-f]{8}$')));
+    expect(
+      RegExp(r'intent=([^\s]+)').firstMatch(dispatch)!.group(1)!.length,
+      lessThanOrEqualTo(ConversationLatencyTrace.maxFieldLength),
+    );
+
+    final printableLine = RegExp(r'^[\x20-\x7E]+$');
+    for (final message in logs.messages) {
+      expect(message, matches(printableLine));
+      expect(message, isNot(contains('\n')));
+      expect(message, isNot(contains('\r')));
+      expect(
+        message.length,
+        lessThanOrEqualTo(ConversationLatencyTrace.maxLineLength),
+      );
+      expect(message, isNot(contains('forged')));
+      expect(message, isNot(contains('xxxx')));
+      expect(message, isNot(contains('yyyy')));
+      expect(message, isNot(contains('marker=marker=')));
+      for (final match in RegExp(r'(?:request_id|session_id)=([^\s]+)')
+          .allMatches(message)) {
+        expect(match.group(1)!.length, lessThanOrEqualTo(8));
+      }
+    }
+    expect(marker('completion.paint').single, contains('request_id=$requestToken'));
+    expect(marker('completion.paint').single, contains('session_id=$sessionToken'));
   });
 
   test('disabled trace performs no clock read, map work, or logging', () async {
@@ -321,7 +406,9 @@ void main() {
     final conflict = applies.singleWhere(
       (line) => line.contains('disposition=rejectedConflictingRevision'),
     );
-    expect(conflict, contains('session_id=session-latency-1'));
+    final sessionToken = fieldToken(conflict, 'session_id')!;
+    expect(sessionToken, matches(RegExp(r'^[0-9a-f]{8}$')));
+    expect(conflict, contains('session_id=$sessionToken'));
     expect(conflict, contains('revision=2'));
     expect(conflict, contains('state=waiting'));
     expect(conflict, contains('current_revision=2'));
@@ -344,7 +431,9 @@ void main() {
     for (final line in applies) {
       expect(line, isNot(contains('content')));
       expect(line, isNot(contains('payload')));
-      expect(line.length, lessThan(300));
+      expect(line.length, lessThanOrEqualTo(ConversationLatencyTrace.maxLineLength));
+      expect(line, isNot(contains('session-latency-1')));
+      expect(line, isNot(contains('req-disposition')));
     }
   });
 

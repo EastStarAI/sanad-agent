@@ -69,4 +69,4 @@ This contract applies to `client/lib/features/conversations/domain/`.
 
 ## Latency Diagnostics
 - `ConversationLatencyTrace` owns bounded perceived-latency markers and execution-apply disposition logging for the conversations feature. It is opt-in and off by default (`--dart-define=SANAD_LATENCY_TRACE=true`, cached in one flag); disabled calls return before any clock read, map work, or logging. Streamed chunks only update bounded per-session tracking; they never log per event.
-- Diagnostic lines carry opaque ids, revisions, states, counts, and monotonic durations only. Message content, attachment payloads, user file paths, and credentials never enter this owner, and its tracked maps stay capped.
+- Diagnostic lines carry bounded correlation tokens (raw ids are hashed, never emitted or retained unbounded), revisions, states, counts, and monotonic durations only, sanitized to a single printable ASCII line capped at 240 characters. Message content, attachment payloads, user file paths, and credentials never enter this owner, and its tracked maps stay capped.
