@@ -880,6 +880,24 @@ appended to live runner history and published by `SessionRunOrchestrator`.
 Repeated calls, a stale owner, or a tool that already has a terminal result are
 no-ops and do not mint another revision.
 
+### Stop-Class Result Envelope
+
+Every Stop-class terminal (`cancelled` or `interrupted`, for any tool) projects
+one JSON result envelope `{isError, output, duration_ms, terminal_reason}` from
+the durable `ToolTerminalRecord`. `output` is the unchanged canonical phrase or
+the partial-plus-interruption text; `duration_ms` is the non-negative integer
+elapsed time from durable `started_at` (`tool_started_at`) to `terminal_at`;
+`terminal_reason` is `cancelled_by_user` for `cancelled` and
+`agent_interrupted` for `interrupted`, while record metadata `reason` keeps
+`user_stop` / `daemon_interrupted`. `ToolTerminalRecord.resultContent` is the
+single serializer: checkpoint output, the committed history message, the live
+cancelled terminal, the recovered interrupted message, and late-result
+isolation all project it. `fromCheckpointOutput` restores the plain `message`
+from the envelope only when the status is Stop-class and the result decodes to
+a map with a string `output` plus both `duration_ms` and `terminal_reason`;
+legacy plain records and every other status keep their plain `message` and are
+never re-read as an envelope.
+
 Stop commits captured work cancellation before acknowledging completion, but
 defers publication of the resulting execution snapshot. Send-now publishes each
 committed cancelled tool terminal (with `cancelled` / `user_stop`) before

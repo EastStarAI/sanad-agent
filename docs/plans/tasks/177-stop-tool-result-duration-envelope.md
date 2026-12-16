@@ -1,8 +1,8 @@
 ---
 title: "Stop-class tool result duration envelope"
-status: active
+status: done
 current_gate: G4
-remaining: "G4 docs, contracts, and delivery"
+remaining: ""
 ---
 
 # 177 — Stop-class tool result duration envelope
@@ -180,53 +180,67 @@ Red-before lines on `main` `d5d07305`:
 
 ### G4 — Documentation, contracts, and delivery
 
-- [ ] `docs/technical/agent_runtime.md`: add a Stop-class result envelope
+- [x] `docs/technical/agent_runtime.md`: add a Stop-class result envelope
   subsection after the "Repeated calls ..." sentence in Durable Terminal Tool
   Events, documenting the four keys, durable duration from `tool_started_at`,
   inverse restore gates, unchanged non-Stop shapes, and the write sites.
-- [ ] `agent/lib/engine/runtime/AGENTS.md`: add one owning-contract law line
+- [x] `agent/lib/engine/runtime/AGENTS.md`: add one owning-contract law line
   in Tool Execution for the single Stop-class result envelope; do not
   duplicate the shell `agent_interrupted` law in
   `agent/lib/capabilities/tools/AGENTS.md`.
-- [ ] Update checklists and status, verify bounded analyzer/test output, and
+- [x] Update checklists and status, verify bounded analyzer/test output, and
   push the final commit; confirm the draft PR carries `Closes #483` and
   labels matching the complete changed-path list.
+- [x] `docs/llms.txt`: index this plan record.
 
 ## Acceptance Criteria
 
-- [ ] Given a running tool call with durable `started_at`, when Stop
+- [x] Given a running tool call with durable `started_at`, when Stop
   terminalizes it (`cancelled`), then the model-visible tool message content
   and checkpoint `result` are a JSON object with exactly `isError`, `output`,
   `duration_ms`, `terminal_reason`; `output` is the canonical phrase,
   `duration_ms` is an integer `>= 0` equal to
   `terminalAt - startedAt`, and `terminal_reason` is `cancelled_by_user`.
-- [ ] Given a daemon-interrupted shell terminal with bounded partial output,
+- [x] Given a daemon-interrupted shell terminal with bounded partial output,
   when projected, then `terminal_reason == 'agent_interrupted'`, `output`
   keeps the partial-plus-interruption text, `duration_ms` is non-negative, and
   record metadata `reason` stays `daemon_interrupted`.
-- [ ] Given a non-Stop terminal (`running`, `done`, `error`, `timedOut`), when
+- [x] Given a non-Stop terminal (`running`, `done`, `error`, `timedOut`), when
   projected, then result content is the unchanged plain `message`; a completed
   record whose output JSON has envelope-like keys is not re-read as an
   envelope; a legacy plain cancelled checkpoint record restores its phrase
   unchanged.
-- [ ] Given a Client tool event for a cancelled non-shell tool whose output is
+- [x] Given a Client tool event for a cancelled non-shell tool whose output is
   the Stop-class envelope, when rendered, then the tile shows the `output`
   phrase and never raw JSON; a `shell_execute` cancelled envelope still renders
   through `TerminalToolTile` with the phrase and error styling.
-- [ ] Automated coverage proves the red-before tests fail on the baseline and
+- [x] Automated coverage proves the red-before tests fail on the baseline and
   pass after the implementation, and every focused test file passes.
 
 ## Definition of Done
 
-- [ ] `agent/` analyzer (`fvm dart analyze`) and `client/` analyzer
+- [x] `agent/` analyzer (`fvm dart analyze`) and `client/` analyzer
   (`fvm flutter analyze`) pass with bounded output.
-- [ ] Focused agent tests (`tool_terminal_record_test.dart`,
+- [x] Focused agent tests (`tool_terminal_record_test.dart`,
   `sanad_bridge_test.dart`, `pending_steer_send_now_test.dart`,
-  `shell_execute_cancellation_test.dart`) and the focused client test pass,
+  `shell_execute_cancellation_test.dart`) and the focused client tests
+  (`canonical_event_test.dart`, `stop_tool_result_envelope_test.dart`) pass,
   one test file per process.
-- [ ] Runtime documentation and owning contracts updated in the same change.
-- [ ] Task checklists and status updated; final commit pushed on
-  `fix/483-stop-envelope`; draft PR has `Closes #483` and the mandatory labels.
+- [x] Runtime documentation and owning contracts updated in the same change.
+- [x] Task checklists and status updated; final commit pushed on
+  `fix/483-stop-envelope`; draft PR #622 has `Closes #483` and the mandatory
+  labels.
+- [x] Graph maintenance: `graphify-out/graph.json` is absent in this worktree,
+  so no graph update was applicable.
+
+## Current status
+
+Status: **done** — G0–G4 closed on `fix/483-stop-envelope` in draft PR #622.
+Commits: `44671266` (task plan), `23d2236b` (G1 close), `e36a60f3` (G2
+red-first tests), `65fc7a02` (G3 implementation), and the G4 documentation
+commit. Agent and Client analyzers are clean; all six focused test files pass
+one per process. No protocol/wire, backend, or file-size-ratchet bound changed.
+
 
 ## Follow-ups
 
