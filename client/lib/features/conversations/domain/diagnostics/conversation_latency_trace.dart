@@ -88,6 +88,8 @@ class ConversationLatencyTrace {
       LinkedHashMap<String, LinkedHashSet<String>>();
   final LinkedHashMap<String, _PendingCompletion> _pendingCompletions =
       LinkedHashMap<String, _PendingCompletion>();
+  String? _lastChunkSessionId;
+  String _lastChunkSessionKey = '-';
 
   ConversationLatencyTrace({
     Logger? logger,
@@ -174,19 +176,25 @@ class ConversationLatencyTrace {
   void recordStreamChunk(String? sessionId, {String? runId}) {
     if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
-    final sessionKey = _idKey(sessionId);
+    final String sessionKey;
+    if (sessionId == _lastChunkSessionId) {
+      sessionKey = _lastChunkSessionKey;
+    } else {
+      sessionKey = _idKey(sessionId);
+      _lastChunkSessionId = sessionId;
+      _lastChunkSessionKey = sessionKey;
+    }
     final active = _activeTurns[sessionKey];
     if (active == null) return;
-    final runKey = runId == null || runId.isEmpty ? null : _idKey(runId);
-    if (runKey != null) {
+    if (runId != null && runId.isNotEmpty && runId != active.rawRunId) {
+      final runKey = _idKey(runId);
       if (_isRetiredRun(sessionKey, runKey)) return;
-      if (active.runKey == null) {
-        active.runKey = runKey;
-      } else if (active.runKey != runKey) {
+      if (active.runKey != null && active.runKey != runKey) {
         _retireRun(sessionKey, active.runKey);
         _lastChunksBySession.remove(sessionKey);
-        active.runKey = runKey;
       }
+      active.runKey = runKey;
+      active.rawRunId = runId;
     }
     final now = _monotonicMicros();
     final current = _lastChunksBySession[sessionKey];
@@ -349,6 +357,8 @@ class ConversationLatencyTrace {
     _activeTurns.clear();
     _retiredRunsBySession.clear();
     _pendingCompletions.clear();
+    _lastChunkSessionId = null;
+    _lastChunkSessionKey = '-';
   }
 
   void _retireRun(String sessionKey, String? runKey) {
@@ -396,8 +406,8 @@ String _idKey(String? raw) {
   if (raw == null || raw.isEmpty) return '-';
   if (raw.length <= ConversationLatencyTrace.maxRetainedIdLength) {
     var safe = true;
-    for (final unit in raw.codeUnits) {
-      if (!_isSafeIdChar(unit)) {
+    for (var i = 0; i < raw.length; i++) {
+      if (!_isSafeIdChar(raw.codeUnitAt(i))) {
         safe = false;
         break;
       }
@@ -416,8 +426,8 @@ String _idToken(String? raw) {
 
 String _correlationToken(String raw) {
   var hash = 0x811c9dc5;
-  for (final unit in raw.codeUnits) {
-    hash ^= unit;
+  for (var i = 0; i < raw.length; i++) {
+    hash ^= raw.codeUnitAt(i);
     hash = (hash * 0x01000193) & 0xFFFFFFFF;
   }
   return hash.toRadixString(16).padLeft(8, '0');
@@ -427,8 +437,11 @@ String _correlationToken(String raw) {
 String _safeField(String? value) {
   if (value == null || value.isEmpty) return '-';
   final buffer = StringBuffer();
-  for (final unit in value.codeUnits) {
-    if (buffer.length >= ConversationLatencyTrace.maxFieldLength) break;
+  final limit = value.length < ConversationLatencyTrace.maxFieldLength
+      ? value.length
+      : ConversationLatencyTrace.maxFieldLength;
+  for (var i = 0; i < limit; i++) {
+    final unit = value.codeUnitAt(i);
     buffer.writeCharCode(_isSafeIdChar(unit) ? unit : 0x5F);
   }
   return buffer.isEmpty ? '-' : buffer.toString();
@@ -453,8 +466,11 @@ String _turnTokenFor(SessionExecutionSnapshot snapshot) {
 /// Guarantees a single printable ASCII line within [maxLineLength].
 String _singleLine(String line) {
   final buffer = StringBuffer();
-  for (final unit in line.codeUnits) {
-    if (buffer.length >= ConversationLatencyTrace.maxLineLength) break;
+  final limit = line.length < ConversationLatencyTrace.maxLineLength
+      ? line.length
+      : ConversationLatencyTrace.maxLineLength;
+  for (var i = 0; i < limit; i++) {
+    final unit = line.codeUnitAt(i);
     final printable = unit >= 0x20 && unit <= 0x7E;
     buffer.writeCharCode(printable ? unit : 0x20);
   }
@@ -479,6 +495,7 @@ class _ActiveTurn {
   final String turnToken;
   String? requestToken;
   String? runKey;
+  String? rawRunId;
 
   _ActiveTurn({required this.turnToken, required this.requestToken});
 }

@@ -727,6 +727,43 @@ void main() {
     expect(marker('completion.idle'), hasLength(1));
     expect(marker('completion.paint'), hasLength(1));
   });
+
+  test('repeated unsafe session and run ids keep one bounded active turn', () async {
+    final longSession = 'SESSION-${'x' * 80}';
+    final longRun = 'RUN-${'y' * 80}';
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: longSession,
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: 'req-unsafe',
+      ),
+    );
+    logs.messages.clear();
+    for (var index = 0; index < 5000; index++) {
+      trace.recordStreamChunk(longSession, runId: longRun);
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(logs.messages, isEmpty);
+
+    clock.advanceMs(35);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: longSession,
+        revision: 2,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('chunks=5000'));
+    expect(idle, contains('last_chunk_to_idle_ms=35'));
+    expect(idle, isNot(contains(longSession)));
+  });
 }
 
 void _apply(
