@@ -137,7 +137,7 @@ class SessionCommandOutcomePublisher {
         sessionId: sessionId,
         message: Message(
           role: MessageRole.tool,
-          content: record.message,
+          content: record.resultContent,
           metadata: record.toHistoryMetadata(modelStepId: modelStepId),
         ),
         isComplete: true,

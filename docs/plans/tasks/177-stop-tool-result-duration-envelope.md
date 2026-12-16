@@ -1,8 +1,8 @@
 ---
 title: "Stop-class tool result duration envelope"
 status: active
-current_gate: G3
-remaining: "G3 implementation, G4 docs and delivery"
+current_gate: G4
+remaining: "G4 docs, contracts, and delivery"
 ---
 
 # 177 — Stop-class tool result duration envelope
@@ -159,19 +159,24 @@ Red-before lines on `main` `d5d07305`:
 
 ### G3 — Implementation
 
-- [ ] `ToolTerminalRecord`: add the single Stop-class serializer and
+- [x] `ToolTerminalRecord`: add the single Stop-class serializer and
   `resultContent` getter; write `resultContent` in `toCheckpointOutput`;
   restore `message` from the envelope in `fromCheckpointOutput` only under the
   Stop-class gates; keep all other statuses and legacy records unchanged.
-- [ ] Route every Stop-class write site through `record.resultContent`:
+- [x] Route every Stop-class write site through `record.resultContent`:
   `tool_terminalization_service.dart`, `session_command_outcome_publisher.dart`,
   `session_recovery_restorer.dart`, `tool_execution_coordinator.dart`
   (`_lockedCancelledResult`). Keep `tool_execution_coordinator.dart` within its
   1053-line size-ratchet allowance.
-- [ ] Client fallback: unwrap the Stop-class envelope to `output` in
+- [x] Client fallback: unwrap the Stop-class envelope to `output` in
   `CanonicalEvent.toolOutput` for non-shell tools only; keep `shell_execute`
   raw for `TerminalToolTile`.
-- [ ] Run focused agent and client tests and both package analyzers bounded.
+- [x] Run focused agent and client tests and both package analyzers bounded:
+  `tool_terminal_record_test.dart` (+7), `pending_steer_send_now_test.dart`
+  (+20), `sanad_bridge_test.dart` (+51),
+  `shell_execute_cancellation_test.dart` (+5),
+  `canonical_event_test.dart` (+67), `stop_tool_result_envelope_test.dart` (+1);
+  `fvm dart analyze` and `fvm flutter analyze` reported no issues.
 
 ### G4 — Documentation, contracts, and delivery
 
