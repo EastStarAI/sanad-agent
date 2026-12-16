@@ -13,6 +13,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_stat
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Composer mic button: starts, stops, and cancels a daemon-side dictation
@@ -34,6 +35,7 @@ class DictationMicButton extends StatefulWidget {
     required this.chatController,
     required this.device,
     this.scopeKey,
+    this.focusNode,
     this.dimTextColor,
     this.sessionLimit = const Duration(minutes: 5),
   });
@@ -43,6 +45,7 @@ class DictationMicButton extends StatefulWidget {
 
   /// Identity of the composer/conversation this button belongs to.
   final Object? scopeKey;
+  final FocusNode? focusNode;
   final Color? dimTextColor;
   final Duration sessionLimit;
 
@@ -183,6 +186,10 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         await cubit.start(device);
       case DictationStatus.listening:
         await cubit.stop();
+        if (!AppPlatform.isMobile) {
+          if (!mounted) return;
+          widget.focusNode?.requestFocus();
+        }
       case DictationStatus.preparing:
       case DictationStatus.finalizing:
         break;
@@ -279,6 +286,16 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           // already given the meter back, so this write has to replace the span
           // the session owns instead of starting a new one beside it.
           _syncText(state);
+        }
+        if (!AppPlatform.isMobile) {
+          if (state.status == DictationStatus.listening) {
+            widget.focusNode?.unfocus();
+          }
+          if (state.status == DictationStatus.idle) {
+            if (state.errorCode == null) {
+              widget.focusNode?.requestFocus();
+            }
+          }
         }
       },
       builder: (context, state) {

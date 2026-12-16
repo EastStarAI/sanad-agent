@@ -31,6 +31,7 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
@@ -743,6 +744,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
 
   bool _handleScrollNotification(Notification notification) {
     if (notification is ScrollMetricsNotification) {
+      if (!AppPlatform.isMobile) return false;
       final shouldPin = notification.depth == 0 && _recordScrollMetrics(notification.metrics);
       if (shouldPin) _scrollToBottom();
       return false;

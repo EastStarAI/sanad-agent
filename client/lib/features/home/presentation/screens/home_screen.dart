@@ -289,9 +289,14 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
-        InteractiveKeyboardChannel.instance.diagnostics().then((diagnostics) {
-          debugPrint('interactive_keyboard_dismiss diagnostics: $diagnostics');
-        }),
+        InteractiveKeyboardChannel.instance
+            .diagnostics()
+            .then((diagnostics) {
+              debugPrint('interactive_keyboard_dismiss diagnostics: $diagnostics');
+            })
+            .catchError((Object error) {
+              debugPrint('interactive_keyboard_dismiss diagnostics failed: $error');
+            }),
       );
     });
   }

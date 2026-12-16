@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
@@ -411,7 +412,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
   Widget _buildInlineEditor(BuildContext context) {
     final controller = widget.editController;
     if (controller == null) return const SizedBox.shrink();
-    return TextFieldTapRegion(
+    return _MobileTextFieldTapRegion(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -597,4 +598,17 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
       ],
     ],
   );
+}
+
+/// Groups the inline editor's controls with `EditableText` on mobile only;
+/// desktop and web keep main's behavior without an extra tap region.
+class _MobileTextFieldTapRegion extends StatelessWidget {
+  const _MobileTextFieldTapRegion({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPlatform.isMobile ? TextFieldTapRegion(child: child) : child;
+  }
 }

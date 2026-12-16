@@ -393,6 +393,57 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
+  testWidgets('mobile dictation model sheet keeps composer focus and the text input connection open', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() {
+      AppPlatform.overrideIsDesktop = null;
+      AppPlatform.overrideIsMobile = null;
+    });
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.longPress(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsOneWidget);
+    expect(focusNode.hasFocus, isTrue, reason: 'the mobile dictation model sheet does not take route focus');
+    expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
+
+    await tester.tap(find.byKey(const Key('dictation_sheet_close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    // Let the sheet's bounded status refresh timeout finish before teardown.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+  });
+
+  testWidgets('desktop dictation keeps main focus handoff while starting and ending', (tester) async {
+    await pumpComposer(tester, inputSlice: idleSlice());
+    await seedReadyModel(tester);
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await startSession(tester);
+    expect(cubit.state.status, DictationStatus.listening);
+    expect(focusNode.hasFocus, isFalse, reason: 'desktop main unfocuses when dictation starts listening');
+
+    await stopSession(tester);
+    await emit(tester, {'event': 'dictation_done', 'segments': 1});
+    await settleRow(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    expect(focusNode.hasFocus, isTrue, reason: 'desktop main restores composer focus when dictation ends');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
   testWidgets('ending the session restores the row exactly as it was', (
     tester,
   ) async {

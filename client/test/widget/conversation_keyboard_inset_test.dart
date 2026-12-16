@@ -35,8 +35,8 @@ void main() {
   late StreamController<List<CanonicalEvent>> messagesController;
 
   setUp(() {
-    AppPlatform.overrideIsDesktop = null;
-    AppPlatform.overrideIsMobile = null;
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
     socket = FakeSanadSocketService();
     agentRepository = FakeDeviceRepository();
     agentClientRegistry = FakeDeviceClientRegistry();
@@ -268,6 +268,37 @@ void main() {
     await _pumpFrames(tester, 8);
     expect(tester.takeException(), isNull);
     expect(_composerBottom(tester), moreOrLessEquals(600, epsilon: 1));
+  });
+
+  testWidgets('desktop keyboard inset keeps main layout without the mobile tail pin', (tester) async {
+    AppPlatform.overrideIsDesktop = true;
+    AppPlatform.overrideIsMobile = false;
+    _configureTestView(tester);
+    final messages = _conversation(30);
+    await _pumpTimeline(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: messages,
+    );
+    await _pumpFrames(tester, 3);
+
+    final controller = _timelineController(tester);
+    final beforeOffset = controller.offset;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await _pumpFrames(tester, 8);
+
+    expect(tester.takeException(), isNull);
+    expect(_composerBottom(tester), lessThanOrEqualTo(300));
+    expect(
+      controller.offset,
+      moreOrLessEquals(beforeOffset, epsilon: 1),
+      reason: 'desktop keeps main behavior: keyboard-driven viewport shrink does not pin the tail',
+    );
+    expect(controller.position.maxScrollExtent, greaterThan(controller.offset + 1));
   });
 
   testWidgets('incremental keyboard inset changes keep a tail-following timeline pinned', (tester) async {

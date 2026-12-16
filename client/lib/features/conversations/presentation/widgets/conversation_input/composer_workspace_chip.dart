@@ -3,6 +3,7 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// Workspace selector chip: the active workspace label, its loading or locked
 /// state, and the workspace menu.
@@ -74,6 +75,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
 
     return PopupMenuButton<String>(
       key: const Key('workspace_selector_btn'),
+      requestFocus: AppPlatform.isMobile ? false : null,
       tooltip: isLocked
           ? AppLocalizations.of(context)!.workspaceLockedForSession
           : AppLocalizations.of(context)!.selectWorkspace,

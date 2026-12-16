@@ -182,10 +182,11 @@ class ComposerContainer extends StatelessWidget {
                       key: const Key('chat_input'),
                       controller: chatController,
                       focusNode: chatFocusNode,
-                      // Desktop/web keep outside-tap dismissal (#488, #545). On
-                      // mobile, ComposerTapDismissRegion classifies deliberate
-                      // tap-ups so scrolling and holds never dismiss.
-                      onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => _dismissComposerFocus(context),
+                      // Desktop/web keep main's outside-tap dismissal (#488).
+                      // On mobile, ComposerTapDismissRegion classifies
+                      // deliberate tap-ups so scrolling and holds never
+                      // dismiss, and this callback stays a no-op.
+                      onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => chatFocusNode.unfocus(),
                       style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
                         color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 15,
@@ -227,16 +228,7 @@ class ComposerContainer extends StatelessWidget {
         child: composerCard,
       ),
     );
-    return TextFieldTapRegion(child: focusSurface);
-  }
-
-  void _dismissComposerFocus(BuildContext context) {
-    final primary = FocusManager.instance.primaryFocus;
-    if (primary != null && primary.enclosingScope == FocusScope.of(context)) {
-      primary.unfocus();
-    } else {
-      chatFocusNode.unfocus();
-    }
+    return AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
   }
 
   Widget _buildAttachmentRail(BuildContext context) {
@@ -413,6 +405,7 @@ class ComposerContainer extends StatelessWidget {
             chatController: chatController,
             device: agentSlice.activeAgent,
             scopeKey: sessionId,
+            focusNode: chatFocusNode,
             dimTextColor: dimTextColor,
           )
         : null;

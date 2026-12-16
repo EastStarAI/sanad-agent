@@ -671,11 +671,10 @@ packages:
   interactive_keyboard_dismiss:
     dependency: "direct main"
     description:
-      name: interactive_keyboard_dismiss
-      sha256: "6cf416e70cd02fa19a2124c5c3c6c9d312eee2f3f2ec1f86dbb4b18a61926c81"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.1.2"
+      path: "third_party/interactive_keyboard_dismiss"
+      relative: true
+    source: path
+    version: "0.1.2+1"
   intl:
     dependency: "direct main"
     description:
