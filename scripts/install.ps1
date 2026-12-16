@@ -293,7 +293,16 @@ try {
         throw "Installation failed; rollback completed. $($Failure.Exception.Message)"
     }
 
-    # Commit: every later step succeeded, so the replaced runtime is disposable.
+    # Commit: every later step succeeded, so the replaced runtime is disposable
+    # and a stale failure record is no longer truthful.
+    if ($RuntimeInstalled) {
+        if (Test-Path -LiteralPath $RuntimeFailureMarker) {
+            Remove-Item -LiteralPath $RuntimeFailureMarker -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $RuntimeFailureDetail) {
+            Remove-Item -LiteralPath $RuntimeFailureDetail -Force -ErrorAction SilentlyContinue
+        }
+    }
     if (Test-Path -LiteralPath $RuntimeBackup) {
         if ($RuntimeFailed) {
             # The predecessor could not be restored; it is the only copy left.
