@@ -346,7 +346,7 @@ class _InteractiveKeyboardDismissState extends State<InteractiveKeyboardDismiss>
   }
 
   void _onPointerDown(PointerDownEvent event) {
-    if (!_active || _pointer != null) return;
+    if (!mounted || !_active || _pointer != null) return;
     if (_controller.phase != KeyboardDragPhase.idle) return;
     _pointer = event.pointer;
     _lastPointerY = event.position.dy;
@@ -359,7 +359,7 @@ class _InteractiveKeyboardDismissState extends State<InteractiveKeyboardDismiss>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     _lastPointerY = event.position.dy;
     _tracker?.addPosition(event.timeStamp, event.position);
     if (!_scrollDragging || _pointerConsumed || !_active) return;
@@ -367,7 +367,7 @@ class _InteractiveKeyboardDismissState extends State<InteractiveKeyboardDismiss>
   }
 
   void _onPointerUp(PointerUpEvent event) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     _lastPointerY = event.position.dy;
     final double velocity = _tracker?.getVelocity().pixelsPerSecond.dy ?? 0;
     _clearPointer();
@@ -377,7 +377,7 @@ class _InteractiveKeyboardDismissState extends State<InteractiveKeyboardDismiss>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     _clearPointer();
     if (_controller.phase == KeyboardDragPhase.dragging) {
       _release(velocity: 0, forceRestore: true);

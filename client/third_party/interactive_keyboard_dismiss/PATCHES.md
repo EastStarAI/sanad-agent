@@ -16,6 +16,8 @@ Local patches over 0.1.2:
   returns no decision, the widget restores the keyboard instead of substituting
   the Dart release heuristic. Only an affirmative UIKit dismissal closes it.
 - Native cancellation restores/aborts the interaction without dismissing.
+- Pointer handlers ignore events after the widget is disposed, so a pointer
+  release routed to an unmounted wrapper never uses a disposed controller.
 - Diagnostics catch `PlatformException` as non-fatal.
 - Swift host teardown explicitly disables/removes the relocated pan recognizer
   and its target from the previous `FlutterView`, clears pending decision work,

@@ -6,7 +6,6 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:interactive_keyboard_dismiss/interactive_keyboard_dismiss.dart';
-import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -40,6 +39,7 @@ import 'package:sanad_client/features/devices/domain/device_preferences_reposito
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
+import 'package:sanad_client/features/home/presentation/keyboard_dismiss_wiring.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
@@ -278,7 +278,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   }
 
   void _logKeyboardDiagnostics() {
-    if (!kDebugMode || !AppPlatform.isIOS || widget.deviceContent != null) return;
+    if (!kDebugMode || !HomeKeyboardDismissWiring.isEnabled(hasDeviceContent: widget.deviceContent != null)) return;
     final controller = _keyboardDismissController;
     if (controller.keyboardHeight <= 0) {
       _loggedKeyboardDiagnostics = false;
@@ -617,7 +617,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
                   child: InteractiveKeyboardDismiss(
-                    enabled: AppPlatform.isIOS && deviceContent == null,
+                    enabled: HomeKeyboardDismissWiring.isEnabled(hasDeviceContent: deviceContent != null),
                     controller: _keyboardDismissController,
                     child: HomeShellScaffold(
                       scaffoldKey: _scaffoldKey,
