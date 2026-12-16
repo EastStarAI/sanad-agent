@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
@@ -201,6 +202,7 @@ class SocketConversationClient
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     return _commands!.sendMessage(
       message,
@@ -211,6 +213,7 @@ class SocketConversationClient
       model: model,
       thinkingMode: thinkingMode,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
@@ -225,6 +228,7 @@ class SocketConversationClient
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -235,6 +239,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     attachments: attachments,
     intent: intent,
+    sendStamp: sendStamp,
   );
 
   @override

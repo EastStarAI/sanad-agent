@@ -9,11 +9,16 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 class NewChatView extends StatefulWidget {
-  final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
+  final void Function(
+    String, {
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendMessage;
   final VoidCallback? onStop;
 
   const NewChatView({

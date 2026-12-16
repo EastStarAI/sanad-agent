@@ -94,7 +94,7 @@ void main() {
         child: BrainActivityView(
           messagesStream: messagesController.stream,
           initialMessages: messages,
-          onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+          onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
           sessionId: 'session-1',
           composerSessionId: 'session-1',
           initialViewportAnchorEventId: 'user-1',

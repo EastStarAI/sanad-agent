@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -200,7 +201,11 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         route.modelId == state.nextMessageModel?.trim();
   }
 
-  Future<void> sendMessage(String text, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) async {
+  Future<void> sendMessage(
+    String text, {
+    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+  }) async {
     final trimmedText = text.trim();
     final attachments = state.draftAttachments;
     final submittedScope = _draftScope;
@@ -230,6 +235,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         trimmedText,
         intent: intent,
         omitThinkingMode: _routeOmitsThinking(),
+        sendStamp: sendStamp,
         attachments: [
           for (final attachment in attachments)
             {

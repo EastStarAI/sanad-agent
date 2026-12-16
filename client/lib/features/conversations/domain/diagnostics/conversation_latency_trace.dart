@@ -8,6 +8,14 @@ import '../stores/session_execution_registry.dart';
 /// Monotonic microsecond source used for stage durations.
 typedef MonotonicMicros = int Function();
 
+/// Submission timestamp captured at the accepted send gesture and carried by
+/// that specific send invocation to its `think` dispatch.
+class SendLatencyStamp {
+  final int atMicros;
+
+  const SendLatencyStamp(this.atMicros);
+}
+
 /// Bounded diagnostic trace for perceived send and completion latency.
 ///
 /// Emits at most one INFO line per send/completion stage:
@@ -54,9 +62,8 @@ class ConversationLatencyTrace {
   bool enabled;
 
   final Logger _logger;
-  final MonotonicMicros _monotonicMicros;
+  MonotonicMicros _monotonicMicros;
 
-  _PendingTap? _pendingTap;
   final LinkedHashMap<String, _DispatchRecord> _dispatchedRequests =
       LinkedHashMap<String, _DispatchRecord>();
   final LinkedHashMap<String, _ChunkRecord> _lastChunksBySession =
@@ -81,32 +88,23 @@ class ConversationLatencyTrace {
     return () => stopwatch.elapsedMicroseconds;
   }
 
-  /// Records the user tap/submit timestamp. Only the text length is kept so
-  /// a later dispatch can confirm the same draft without ever storing content.
-  void recordTap({required int textLength}) {
-    if (!enabled) return;
-    _pendingTap = _PendingTap(
-      atMicros: _monotonicMicros(),
-      textLength: textLength,
-    );
-  }
+  /// Captures a submission timestamp at the accepted send gesture; returns
+  /// null when diagnostics are disabled so the send path pays no clock read.
+  SendLatencyStamp? captureSendStamp() =>
+      enabled ? SendLatencyStamp(_monotonicMicros()) : null;
 
   /// Records a durable `think` command dispatch and logs its tap-to-dispatch
-  /// duration once.
+  /// duration once from the stamp carried by that specific submission.
   void recordDispatch({
     required String requestId,
     required String sessionId,
     required String intent,
     required int attachmentCount,
-    required int textLength,
+    SendLatencyStamp? stamp,
   }) {
     if (!enabled) return;
     final now = _monotonicMicros();
-    final tap = _pendingTap;
-    _pendingTap = null;
-    final tapToDispatchMs = tap != null && tap.textLength == textLength
-        ? (now - tap.atMicros) ~/ 1000
-        : -1;
+    final tapToDispatchMs = stamp == null ? -1 : (now - stamp.atMicros) ~/ 1000;
     final requestKey = _idKey(requestId);
     final requestToken = _idToken(requestId);
     final sessionToken = _idToken(sessionId);
@@ -308,9 +306,13 @@ class ConversationLatencyTrace {
     );
   }
 
+  /// Replaces the monotonic clock for isolated widget tests.
+  void setMonotonicClockForTesting(MonotonicMicros monotonicMicros) {
+    _monotonicMicros = monotonicMicros;
+  }
+
   /// Clears all bounded diagnostic state; intended for isolated tests.
   void resetForTesting() {
-    _pendingTap = null;
     _dispatchedRequests.clear();
     _lastChunksBySession.clear();
     _activeTurns.clear();
@@ -426,13 +428,6 @@ String _singleLine(String line) {
     buffer.writeCharCode(printable ? unit : 0x20);
   }
   return buffer.toString();
-}
-
-class _PendingTap {
-  final int atMicros;
-  final int textLength;
-
-  const _PendingTap({required this.atMicros, required this.textLength});
 }
 
 class _DispatchRecord {

@@ -78,6 +78,7 @@ class ConversationCommands {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
 
@@ -96,7 +97,7 @@ class ConversationCommands {
       sessionId: targetSessionId,
       intent: intent.wireValue,
       attachmentCount: 0,
-      textLength: message.length,
+      stamp: sendStamp,
     );
     _gateway.sendCommand(
       command: 'think',
@@ -125,6 +126,7 @@ class ConversationCommands {
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -137,6 +139,7 @@ class ConversationCommands {
         model: model,
         thinkingMode: thinkingMode,
         intent: intent,
+        sendStamp: sendStamp,
       );
     }
     final requestId = generateConversationRequestId();
@@ -183,7 +186,7 @@ class ConversationCommands {
       sessionId: sessionId,
       intent: intent.wireValue,
       attachmentCount: attachments.length,
-      textLength: message.length,
+      stamp: sendStamp,
     );
     _gateway.sendCommand(
       command: 'think',

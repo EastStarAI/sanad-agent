@@ -77,14 +77,14 @@ void main() {
   test('four markers fire once per send with durations and no content', () async {
     const secret = 'private-message-body-canary-never-logged';
     clock.advanceMs(10);
-    trace.recordTap(textLength: secret.length);
+    final sendStamp = trace.captureSendStamp();
     clock.advanceMs(120);
     trace.recordDispatch(
       requestId: 'req-latency-1',
       sessionId: 'session-latency-1',
       intent: 'auto',
       attachmentCount: 2,
-      textLength: secret.length,
+      stamp: sendStamp,
     );
     clock.advanceMs(350);
     trace.recordUserMessageEcho(
@@ -183,7 +183,6 @@ void main() {
       sessionId: longSession,
       intent: longIntent,
       attachmentCount: 1,
-      textLength: 4,
     );
     trace.recordUserMessageEcho(
       requestId: longRequest,
@@ -258,13 +257,13 @@ void main() {
       monotonicMicros: silentClock.call,
       enabled: false,
     );
-    disabled.recordTap(textLength: 12);
+    expect(disabled.captureSendStamp(), isNull);
     disabled.recordDispatch(
       requestId: 'req-disabled',
       sessionId: 'session-disabled',
       intent: 'auto',
       attachmentCount: 1,
-      textLength: 12,
+      stamp: disabled.captureSendStamp(),
     );
     disabled.recordUserMessageEcho(
       requestId: 'req-disabled',
@@ -305,40 +304,44 @@ void main() {
     expect(logs.messages, isEmpty);
   });
 
-  test('dispatch without a matching tap still emits one marker with a missing duration', () async {
+  test('dispatch without a stamp emits a missing duration and interleaved stamps stay bound to their submission', () async {
     trace.recordDispatch(
-      requestId: 'req-no-tap',
-      sessionId: 'session-no-tap',
+      requestId: 'req-no-stamp',
+      sessionId: 'session-no-stamp',
       intent: 'queued',
       attachmentCount: 0,
-      textLength: 11,
     );
-    clock.advanceMs(10);
-    trace.recordTap(textLength: 4);
-    clock.advanceMs(25);
+    final stampA = trace.captureSendStamp()!;
+    clock.advanceMs(50);
+    final stampB = trace.captureSendStamp()!;
+    clock.advanceMs(20);
     trace.recordDispatch(
-      requestId: 'req-mismatch',
-      sessionId: 'session-no-tap',
+      requestId: 'req-interleaved-b',
+      sessionId: 'session-no-stamp',
       intent: 'auto',
       attachmentCount: 0,
-      textLength: 99,
+      stamp: stampB,
+    );
+    clock.advanceMs(30);
+    trace.recordDispatch(
+      requestId: 'req-interleaved-a',
+      sessionId: 'session-no-stamp',
+      intent: 'auto',
+      attachmentCount: 0,
+      stamp: stampA,
     );
     // An echo without a dispatch record stays silent.
     trace.recordUserMessageEcho(
       requestId: 'req-unknown',
-      sessionId: 'session-no-tap',
+      sessionId: 'session-no-stamp',
     );
     await Future<void>.delayed(Duration.zero);
 
-    expect(marker('send.dispatch'), hasLength(2));
-    expect(
-      marker('send.dispatch').first,
-      contains('tap_to_dispatch_ms=-1'),
-    );
-    expect(
-      marker('send.dispatch').last,
-      contains('tap_to_dispatch_ms=-1'),
-    );
+    final dispatches = marker('send.dispatch').toList();
+    expect(dispatches, hasLength(3));
+    expect(dispatches[0], contains('tap_to_dispatch_ms=-1'));
+    expect(dispatches[1], contains('tap_to_dispatch_ms=20'));
+    expect(dispatches[2], contains('tap_to_dispatch_ms=100'));
     expect(marker('send.echo'), isEmpty);
   });
 
@@ -510,7 +513,6 @@ void main() {
       sessionId: 'session-overlap',
       intent: 'auto',
       attachmentCount: 0,
-      textLength: 1,
     );
     clock.advanceMs(10);
     trace.recordDispatch(
@@ -518,7 +520,6 @@ void main() {
       sessionId: 'session-overlap',
       intent: 'auto',
       attachmentCount: 0,
-      textLength: 1,
     );
     clock.advanceMs(5);
     _apply(
@@ -608,7 +609,6 @@ void main() {
       sessionId: 'session-unattr',
       intent: 'auto',
       attachmentCount: 0,
-      textLength: 1,
     );
     _apply(
       registry,

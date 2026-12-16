@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -37,7 +38,10 @@ class ConversationInputComposer extends StatelessWidget {
   final Color dimTextColor;
   final Color chipBgColor;
   final void Function(SlashCommandEntry entry) onSelectSlashSuggestion;
-  final void Function({MessageDeliveryIntent intent}) onSendAttempt;
+  final void Function({
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendAttempt;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;

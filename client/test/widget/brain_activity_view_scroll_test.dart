@@ -433,7 +433,7 @@ void main() {
               _event('offline-anchor', EventKind.userMessage, 'offline prompt'),
               _event('offline-answer', EventKind.finalAnswer, _lines(100)),
             ],
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: 'offline-session',
             initialViewportAnchorEventId: 'offline-anchor',
             hasOlderHistory: true,
@@ -1003,7 +1003,7 @@ void main() {
           builder: (_, fixture, _) => BrainActivityView(
             messagesStream: null,
             initialMessages: fixture.$2,
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: fixture.$1,
             initialViewportAnchorEventId: anchors[fixture.$1],
             onViewportAnchorChanged: (eventId) {
@@ -1659,61 +1659,6 @@ void main() {
     );
   });
 
-  testWidgets('composer send records the tap that the next dispatch consumes', (tester) async {
-    ConversationLatencyTrace.instance
-      ..resetForTesting()
-      ..enabled = true;
-    final previousLevel = Logger.root.level;
-    Logger.root.level = Level.ALL;
-    final messages = <String>[];
-    final subscription = Logger.root.onRecord.listen((record) {
-      if (record.loggerName == ConversationLatencyTrace.loggerName) {
-        messages.add(record.message);
-      }
-    });
-    addTearDown(() async {
-      Logger.root.level = previousLevel;
-      await subscription.cancel();
-      ConversationLatencyTrace.instance
-        ..resetForTesting()
-        ..enabled = ConversationLatencyTrace.defaultEnabled;
-    });
-
-    await _pumpBrainActivityView(
-      tester,
-      agentCubit: agentCubit,
-      sessionCubit: sessionCubit,
-      sessionMessagesCubit: sessionMessagesCubit,
-      capabilities: capabilities,
-      messagesController: messagesController,
-      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
-    );
-    await tester.pump();
-
-    const text = 'hello widget';
-    tester
-        .widget<ConversationInputPanel>(find.byType(ConversationInputPanel))
-        .onSendMessage(text, intent: MessageDeliveryIntent.auto);
-    ConversationLatencyTrace.instance.recordDispatch(
-      requestId: 'req-widget-tap',
-      sessionId: 'session-1',
-      intent: 'auto',
-      attachmentCount: 0,
-      textLength: text.length,
-    );
-    await tester.pump();
-
-    final dispatch = messages
-        .where((message) => message.contains('marker=send.dispatch'))
-        .toList();
-    expect(dispatch, hasLength(1));
-    expect(dispatch.single, matches(RegExp(r'request_id=[0-9a-f]{8} ')));
-    expect(dispatch.single, isNot(contains('req-widget-tap')));
-    expect(dispatch.single, contains('tap_to_dispatch_ms='));
-    expect(dispatch.single, isNot(contains('tap_to_dispatch_ms=-1')));
-    expect(dispatch.single, isNot(contains('hello widget')));
-  });
-
   testWidgets('a short-circuited older-history request releases the prefetch latch', (tester) async {
     final notifier = ValueNotifier<List<CanonicalEvent>>([
       for (var i = 0; i < 30; i += 1) _event('row-$i', EventKind.finalAnswer, _lines(4)),
@@ -1784,7 +1729,7 @@ Future<void> _pumpBrainActivityView(
   Widget buildView(List<CanonicalEvent> messages, bool activity) => BrainActivityView(
     messagesStream: messagesController.stream,
     initialMessages: messages,
-    onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+    onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
     sessionId: sessionId,
     composerSessionId: composerSessionId ?? sessionId,
     activityEligible: activity,

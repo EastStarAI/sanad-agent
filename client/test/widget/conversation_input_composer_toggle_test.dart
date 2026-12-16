@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_me
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -103,7 +104,7 @@ void main() {
     required Capability capabilities,
     required ConversationInputSlice inputSlice,
     required ConversationInputAgentSlice agentSlice,
-    void Function({MessageDeliveryIntent intent})? onSendAttempt,
+    void Function({MessageDeliveryIntent intent, SendLatencyStamp? sendStamp})? onSendAttempt,
     Future<List<XFile>> Function()? pickAttachmentFiles,
     MobileAttachmentPicker? mobileAttachmentPicker,
     SessionCubit? sessionCubit,
@@ -144,7 +145,7 @@ void main() {
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               onSelectSlashSuggestion: (_) {},
-              onSendAttempt: onSendAttempt ?? ({intent = MessageDeliveryIntent.auto}) {},
+              onSendAttempt: onSendAttempt ?? ({intent = MessageDeliveryIntent.auto, sendStamp}) {},
               onStop: () {},
               sessionId: 'session-1',
               onConfirmFullAccess: () async => true,
@@ -508,7 +509,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
     await tester.enterText(find.byKey(const Key('chat_input')), 'follow up');
     await tester.tap(find.byKey(const Key('chat_input')));
@@ -531,7 +532,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
     final inputFinder = find.byKey(const Key('chat_input'));
     await tester.enterText(inputFinder, 'first line');
@@ -555,7 +556,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
 
     final inputFinder = find.byKey(const Key('chat_input'));

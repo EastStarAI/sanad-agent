@@ -105,9 +105,9 @@ void main() {
       logs.messages.where((message) => message.contains('marker=$token'));
 
   test('send and completion markers fire once through commands, handler, and store without content', () async {
-    trace.recordTap(textLength: canary.length);
+    final sendStamp = trace.captureSendStamp();
     clock.advanceMs(80);
-    await commands.sendMessage(canary, sessionId: sessionId);
+    await commands.sendMessage(canary, sessionId: sessionId, sendStamp: sendStamp);
 
     final command = socket.capturedCommands.single;
     expect(command['command'], 'think');
@@ -208,10 +208,12 @@ void main() {
   });
 
   test('attachment dispatch logs one marker with counts and no payload', () async {
-    clock.advanceMs(15);
+    final sendStamp = trace.captureSendStamp();
+    clock.advanceMs(30);
     await commands.sendMessageWithAttachments(
       'inspect attachment canary',
       sessionId: sessionId,
+      sendStamp: sendStamp,
       attachments: const [
         {
           'name': 'private-file-canary.png',
@@ -237,7 +239,7 @@ void main() {
     );
     expect(dispatch.single, isNot(contains(sessionId)));
     expect(dispatch.single, contains('attachment_count=1'));
-    expect(dispatch.single, contains('tap_to_dispatch_ms=-1'));
+    expect(dispatch.single, contains('tap_to_dispatch_ms=30'));
     for (final message in logs.messages) {
       expect(message, isNot(contains('private-file-canary')));
       expect(message, isNot(contains('cHJpdmF0ZQ==')));
@@ -299,14 +301,28 @@ void main() {
   });
 
   test('overlapping sends attribute completion to the completing execution and ignore late deltas', () async {
-    await commands.sendMessage('first overlap', sessionId: sessionId);
-    await commands.sendMessage('second overlap', sessionId: sessionId);
+    final stampA = trace.captureSendStamp()!;
+    clock.advanceMs(50);
+    final stampB = trace.captureSendStamp()!;
+    // Second submission dispatches first; each carries its own stamp.
+    clock.advanceMs(20);
+    await commands.sendMessage(
+      'second overlap',
+      sessionId: sessionId,
+      sendStamp: stampB,
+    );
+    clock.advanceMs(30);
+    await commands.sendMessage(
+      'first overlap',
+      sessionId: sessionId,
+      sendStamp: stampA,
+    );
     final requestIds = socket.capturedCommands
         .map((command) => (command['payload'] as Map<String, dynamic>)['request_id'] as String)
         .toList();
     expect(requestIds, hasLength(2));
-    final requestA = requestIds[0];
-    final requestB = requestIds[1];
+    final requestA = requestIds[1];
+    final requestB = requestIds[0];
 
     handler.handleIncomingEvent(
       _executionEnvelope(
@@ -355,10 +371,12 @@ void main() {
 
     final dispatches = marker('send.dispatch').toList();
     expect(dispatches, hasLength(2));
-    final tokenA = RegExp(r'request_id=([0-9a-f]{8})')
+    expect(dispatches[0], contains('tap_to_dispatch_ms=20'));
+    expect(dispatches[1], contains('tap_to_dispatch_ms=100'));
+    final tokenB = RegExp(r'request_id=([0-9a-f]{8})')
         .firstMatch(dispatches[0])!
         .group(1)!;
-    final tokenB = RegExp(r'request_id=([0-9a-f]{8})')
+    final tokenA = RegExp(r'request_id=([0-9a-f]{8})')
         .firstMatch(dispatches[1])!
         .group(1)!;
 

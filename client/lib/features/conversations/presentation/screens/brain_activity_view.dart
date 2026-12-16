@@ -53,7 +53,11 @@ class BrainActivityView extends StatefulWidget {
 
   final Stream<List<CanonicalEvent>>? messagesStream;
   final List<CanonicalEvent> initialMessages;
-  final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
+  final void Function(
+    String, {
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendMessage;
   final VoidCallback? onStop;
   final String? sessionId;
   final String? composerSessionId;
@@ -1301,12 +1305,13 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     _ => 'Sanad could not edit or retry this message.',
   };
 
-  void _handleSendMessage(String message, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) {
-    if (ConversationLatencyTrace.instance.enabled) {
-      ConversationLatencyTrace.instance.recordTap(textLength: message.length);
-    }
+  void _handleSendMessage(
+    String message, {
+    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+  }) {
     _awaitingLocalUserMessage = true;
-    widget.onSendMessage(message, intent: intent);
+    widget.onSendMessage(message, intent: intent, sendStamp: sendStamp);
   }
 
   // ── Build ────────────────────────────────────────────────────────────────
