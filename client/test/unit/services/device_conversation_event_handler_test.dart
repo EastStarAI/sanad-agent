@@ -1236,6 +1236,7 @@ void main() {
       required String state,
       required int revision,
       String? deliveryMode,
+      int? historyRevision,
     }) => _envelope('session.pending_steer_changed', {
       'session_id': 'session-1',
       'request_id': 'steer-1',
@@ -1248,19 +1249,22 @@ void main() {
       'message_id': 'message-1',
       'turn_id': 'turn-promoted',
       if (deliveryMode != null) 'delivery_mode': deliveryMode,
+      if (historyRevision != null) 'history_revision': historyRevision,
     });
 
-    Map<String, dynamic> rootUserRow() => _envelope('user_message', {
-      'content': 'move now',
-      'status': 'done',
-      'session_id': 'session-1',
-      'request_id': 'steer-1',
-      'message_id': 'message-1',
-      'turn_id': 'turn-promoted',
-      'input_kind': 'root_turn',
-      'history_status': 'active',
-      'replay_eligible': true,
-    });
+    Map<String, dynamic> rootUserRow({int? historyRevision}) =>
+        _envelope('user_message', {
+          'content': 'move now',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'steer-1',
+          'message_id': 'message-1',
+          'turn_id': 'turn-promoted',
+          'input_kind': 'root_turn',
+          'history_status': 'active',
+          'replay_eligible': true,
+          if (historyRevision != null) 'history_revision': historyRevision,
+        });
 
     Map<String, dynamic> resultEvent({
       required String outcome,
@@ -1328,6 +1332,60 @@ void main() {
       expect(store.currentMessages.single.inputKind, 'root_turn');
       expect(store.currentMessages.single.metadata?['replay_eligible'], isTrue);
     });
+
+    test(
+      'normal steer delivery keeps the canonical user row live without reload',
+      () async {
+        socket.eventRouter.routeEvent(
+          pendingChanged(state: 'pending', revision: 1),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages.single.id, 'user_steer-1');
+
+        socket.eventRouter.routeEvent(
+          pendingChanged(
+            state: 'delivered',
+            revision: 2,
+            deliveryMode: 'user_row',
+            historyRevision: 7,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages, isEmpty);
+
+        socket.eventRouter.routeEvent(rootUserRow(historyRevision: 7));
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages, hasLength(1));
+        final row = store.currentMessages.single;
+        expect(row.kind, EventKind.userMessage);
+        expect(row.text, 'move now');
+        expect(row.id, 'user_steer-1');
+        expect(row.requestId, 'steer-1');
+        expect(row.messageId, 'message-1');
+        expect(row.turnId, 'turn-promoted');
+        expect(row.inputKind, 'root_turn');
+        expect(row.metadata?['history_revision'], 7);
+        expect(row.metadata?['replay_eligible'], isTrue);
+        expect(row.isReplayableRootTurn, isTrue);
+
+        socket.eventRouter.routeEvent(
+          _envelope('final_answer', {
+            'content': 'answered the steer',
+            'session_id': 'session-1',
+            'run_id': 'run-1',
+          }),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          store.currentMessages
+              .where((event) => event.kind == EventKind.userMessage)
+              .single
+              .id,
+          'user_steer-1',
+        );
+        expect(replayHydrationRequests, isEmpty);
+      },
+    );
 
     test('error and malformed results keep the pending row retryable', () async {
       socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
