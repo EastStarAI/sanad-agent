@@ -2012,6 +2012,116 @@ void main() {
   );
 
   test(
+    'stop recovers only genuinely pending and queued drafts while queued '
+    'promoted batch stays history',
+    () async {
+      final receivedAt = DateTime.utc(2026, 10, 22, 10);
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-ordinary',
+        sessionId: sessionId,
+        requestId: 'req-queued-ordinary',
+        payload: const {'message': 'Ordinary queued text'},
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-promoted-stop-1',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Promoted anchor text',
+        receivedAt: receivedAt,
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-promoted-stop-2',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Promoted sibling text',
+        receivedAt: receivedAt.add(const Duration(minutes: 1)),
+      );
+      final sibling = runtime.pendingInputs.find(
+        sessionId,
+        'req-promoted-stop-2',
+      )!;
+      final dbCoordinator = PendingSteerSendNowCoordinator(
+        state: state,
+        pendingInputs: runtime.pendingInputs,
+        workItems: runtime.workItems,
+        executionState: runtime.executionState,
+      );
+      final commit = dbCoordinator.promote(
+        sessionId: sessionId,
+        messageId: sibling.messageId!,
+        commandRequestId: 'cmd-stop-promote',
+        activeWorkItemIds: const [],
+      );
+      expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-fresh-stop',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Fresh pending text',
+        receivedAt: receivedAt.add(const Duration(minutes: 2)),
+      );
+
+      await orchestrator
+          .requestStop(
+            sessionId,
+            stopRequestId: 'stop-promoted-batch',
+            recoveryOwnerToken: 'owner-stop-promoted',
+          )
+          .timeout(const Duration(seconds: 8));
+
+      final recovery = canonical('session.stop_draft_recovery');
+      expect(recovery, hasLength(1));
+      final items = (recovery.single['items'] as List)
+          .cast<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      expect(items.map((item) => item['text']).toList(), [
+        'Fresh pending text',
+        'Ordinary queued text',
+      ]);
+      expect(items.map((item) => item['source']).toList(), [
+        'pending_steer',
+        'queued',
+      ]);
+
+      final roots = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                (message.metadata?['request_id'] == 'req-promoted-stop-1' ||
+                    message.metadata?['request_id'] == 'req-promoted-stop-2'),
+          )
+          .toList(growable: false);
+      expect(roots, hasLength(2));
+      for (final root in roots) {
+        expect(root.metadata?['root_precommitted'], isFalse);
+      }
+      final workItems = runtime.findAllWorkItems(sessionId);
+      for (final requestId in ['req-promoted-stop-1', 'req-queued-ordinary']) {
+        expect(
+          workItems.firstWhere((item) => item.requestId == requestId).state,
+          SessionWorkState.cancelled,
+        );
+      }
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-fresh-stop')!.state,
+        PendingSteerState.recovered,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-promoted-stop-1')!.state,
+        PendingSteerState.delivered,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-promoted-stop-2')!.state,
+        PendingSteerState.delivered,
+      );
+    },
+  );
+
+  test(
     'two pending steers dispatch as one batch turn with one provider call and '
     'one answer',
     () async {

@@ -342,6 +342,59 @@ void main() {
   );
 
   test(
+    'stop capture orders out-of-timestamp pending steers by receipt before FIFO queue',
+    () {
+      seedSession('session-stop-order');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-order',
+        requestId: 'pending-late',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'Later receipt',
+        receivedAt: DateTime.utc(2026, 7, 15, 8, 5),
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-order',
+        requestId: 'pending-early',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'Earlier receipt',
+        receivedAt: DateTime.utc(2026, 7, 15, 8, 1),
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-first',
+        sessionId: 'session-stop-order',
+        requestId: 'queued-first',
+        payload: const {'message': 'Queued first'},
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-second',
+        sessionId: 'session-stop-order',
+        requestId: 'queued-second',
+        payload: const {'message': 'Queued second'},
+      );
+
+      final outcome = runtime.executionState.captureStopRecovery(
+        sessionId: 'session-stop-order',
+        stopRequestId: 'stop-order',
+        recoveryOwnerToken: 'owner-stop-order',
+      );
+      expect(outcome.items.map((item) => item.text).toList(), [
+        'Earlier receipt',
+        'Later receipt',
+        'Queued first',
+        'Queued second',
+      ]);
+      expect(outcome.items.map((item) => item.source).toList(), [
+        'pending_steer',
+        'pending_steer',
+        'queued',
+        'queued',
+      ]);
+    },
+  );
+
+  test(
     'restart converts an unowned pending steer into durable draft recovery',
     () {
       seedSession('session-restart');

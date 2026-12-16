@@ -15,6 +15,7 @@ import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
 import 'session_execution_snapshot_repository.dart';
 import 'session_work_item_repository.dart';
+import 'stop_draft_recovery_capture.dart';
 import 'tool_terminal_commit_coordinator.dart';
 
 /// Atomic owner of the durable session execution aggregate.
@@ -29,6 +30,7 @@ class SessionExecutionStateCoordinator {
   final SessionExecutionSnapshotRepository _snapshots;
   final PendingInputRepository? _pendingInputs;
   final ToolTerminalCommitCoordinator _toolTerminals;
+  late final StopDraftRecoveryCapture _stopDraftRecovery;
   final StreamController<SessionExecutionSnapshot> _changes =
       StreamController<SessionExecutionSnapshot>.broadcast(sync: true);
 
@@ -46,7 +48,14 @@ class SessionExecutionStateCoordinator {
        _toolTerminals = ToolTerminalCommitCoordinator(
          state: state,
          workItems: workItems,
-       );
+       ) {
+    _stopDraftRecovery = StopDraftRecoveryCapture(
+      state: state,
+      workItems: workItems,
+      pendingInputs: pendingInputs,
+      recomputeExecution: _recomputeInTransaction,
+    );
+  }
 
   /// Exposes the extracted checked cancelled-tool-terminal owner.
   ToolTerminalCommitCoordinator get toolTerminals => _toolTerminals;
@@ -157,62 +166,11 @@ class SessionExecutionStateCoordinator {
     required String sessionId,
     required String stopRequestId,
     required String recoveryOwnerToken,
-  }) {
-    final pendingInputs = _pendingInputs;
-    if (pendingInputs == null) {
-      return StopRecoveryOutcome(
-        sessionId: sessionId,
-        stopRequestId: stopRequestId,
-        items: const [],
-        createdAt: DateTime.now().toUtc(),
-      );
-    }
-    return _state.transaction((tx) {
-      final pending = pendingInputs.recoverPendingForStop(
-        sessionId,
-        transaction: tx,
-      );
-      final queued = _workItems.findQueuedWorkItems(sessionId);
-      final items = <StopRecoveryItem>[
-        ...pending.map(
-          (record) => StopRecoveryItem(
-            requestId: record.requestId,
-            source: 'pending_steer',
-            text: record.text,
-            receivedAt: record.receivedAt,
-          ),
-        ),
-        ...queued
-            .where((item) => item.requestId != null)
-            .map(
-              (item) => StopRecoveryItem(
-                requestId: item.requestId!,
-                source: 'queued',
-                text: item.payload['message']?.toString() ?? '',
-                receivedAt:
-                    DateTime.tryParse(
-                      item.payload['eventMetadata']?['payload']?['received_at']
-                              ?.toString() ??
-                          '',
-                    )?.toUtc() ??
-                    item.createdAt.toUtc(),
-              ),
-            ),
-      ];
-      _workItems.cancelWorkItems(
-        queued.map((item) => item.workItemId),
-        transaction: tx,
-      );
-      _recomputeInTransaction(sessionId, tx);
-      return pendingInputs.saveStopOutcome(
-        sessionId: sessionId,
-        stopRequestId: stopRequestId,
-        items: items,
-        recoveryOwnerToken: recoveryOwnerToken,
-        transaction: tx,
-      );
-    });
-  }
+  }) => _stopDraftRecovery.capture(
+    sessionId: sessionId,
+    stopRequestId: stopRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+  );
 
   SessionExecutionMutation<SessionWorkItem> enqueueWorkItem({
     required String workItemId,

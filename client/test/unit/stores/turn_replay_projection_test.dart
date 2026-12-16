@@ -477,4 +477,107 @@ void main() {
     );
     expect(store.currentMessages.map((event) => event.id), ['user-1', 'answer-1']);
   });
+
+  test(
+    'shared turn replay of the latest root keeps its earlier same-turn row live and hydrated',
+    () {
+      final state = ConversationState();
+      final userOne = user(
+        id: 'user-1',
+        requestId: 'request-1',
+        messageId: 'msg-1',
+        turnId: 'turn-shared',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final userTwo = user(
+        id: 'user-2',
+        requestId: 'request-2',
+        messageId: 'msg-2',
+        turnId: 'turn-shared',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final answer = CanonicalEvent(
+        id: 'answer-1',
+        kind: EventKind.finalAnswer,
+        text: 'batch answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-shared'},
+      );
+      state.setHistory([userOne, userTwo, answer]);
+
+      expect(
+        state.hideSupersededTail(
+          sessionId: 'session-1',
+          targetRequestId: 'request-2',
+          turnId: 'turn-shared',
+          messageId: 'msg-2',
+        ),
+        isTrue,
+      );
+      expect(state.events.map((event) => event.id), ['user-1']);
+
+      state.apply(userTwo);
+      state.apply(answer);
+      state.apply(
+        CanonicalEvent(
+          id: 'late-answer',
+          kind: EventKind.finalAnswer,
+          text: 'late old answer',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'turn-shared'},
+        ),
+      );
+      expect(state.events.map((event) => event.id), ['user-1']);
+
+      final replacement = user(
+        id: 'replacement',
+        requestId: 'request-3',
+        messageId: 'msg-3',
+        turnId: 'turn-replacement',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      state.setHistory([
+        userOne,
+        replacement,
+        CanonicalEvent(
+          id: 'user-2-superseded',
+          kind: EventKind.userMessage,
+          text: 'stale second root',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'request_id': 'request-2',
+            'message_id': 'msg-2',
+            'turn_id': 'turn-shared',
+            'input_kind': 'root_turn',
+            'replay_eligible': true,
+            'history_status': 'superseded',
+          },
+        ),
+        CanonicalEvent(
+          id: 'answer-superseded',
+          kind: EventKind.finalAnswer,
+          text: 'stale answer',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'turn_id': 'turn-shared',
+            'history_status': 'superseded',
+          },
+        ),
+      ]);
+      expect(state.events.map((event) => event.id), [
+        'user-1',
+        'replacement',
+      ]);
+    },
+  );
 }
