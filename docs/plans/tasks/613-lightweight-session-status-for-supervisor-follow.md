@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
 status: in-progress
-current_gate: G4
-remaining: "G4 quiet logs; G5 docs/verification/PR"
+current_gate: G5
+remaining: "G5 docs/verification/PR"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -72,9 +72,9 @@ Out of scope:
 
 ### G4 — Quiet FINE logging for anonymous probe lifecycle and read-only commands
 
-- [ ] Move anonymous local socket connect/register/disconnect to FINE; emit one concise INFO connect and one disconnect only for `client.hello`-identified sockets; move read-only probe commands (`get_session_status`, `get_session_history`, `session.stream_state`, `get_sessions`) to FINE while mutating commands remain INFO (`tool_permission_response` expectation preserved); move `session_status`/`session_history` response logs to FINE in both send paths.
-- [ ] Add failing-first log-capture tests proving an anonymous status probe emits zero INFO connect/register/command/response/disconnect records, hello-identified client lifecycle keeps one concise connect/disconnect, and mutating command remains INFO; capture red-before lines.
-- [ ] Update owning gateway logging contract and protocol docs; run focused tests.
+- [x] Move anonymous local socket connect/register/disconnect to FINE; emit one concise INFO connect and one disconnect only for `client.hello`-identified sockets; move read-only probe commands (`get_session_status`, `get_session_history`, `session.stream_state`, `get_sessions`) to FINE while mutating commands remain INFO (`tool_permission_response` expectation preserved); move `session_status`/`session_history` response logs to FINE in both send paths.
+- [x] Add failing-first log-capture tests proving an anonymous status probe emits zero INFO connect/register/command/response/disconnect records, hello-identified client lifecycle keeps one concise connect/disconnect, and mutating command remains INFO; capture red-before lines.
+- [x] Update owning gateway logging contract and protocol docs; run focused tests.
 
 ### G5 — Documentation, verification, plan closure, draft PR body
 
@@ -98,7 +98,7 @@ Out of scope:
 - [x] CLI default `session show` calls `getSessionStatus` with zero history calls; `--include-messages` uses history; `session retry` pre-check makes zero history calls on a current daemon; fallback to history occurs once per process on unknown/unsupported response or no-response timeout without masking transport failures.
 - [x] Session query extraction lowers `local_gateway_cli_client.dart`'s allowlist entry and ratchet guard stays green.
 - [x] Follow policy exposes `maxPollMs`; pure `nextFollowPollMs` yields 30→60→120s cap, resets on activity/transition/retry, and uses base cadence while unreadable; follower uses one-shot timers and persists idle/next-poll state; compressed tests prove fewer polls than fixed 30s and prompt pending/blocked/completion detection.
-- [ ] Anonymous status probe produces zero INFO connect/register/command/response/disconnect logs; hello-identified client lifecycle keeps concise INFO connect/disconnect; mutating commands remain INFO (including `tool_permission_response`).
+- [x] Anonymous status probe produces zero INFO connect/register/command/response/disconnect logs; hello-identified client lifecycle keeps concise INFO connect/disconnect; mutating commands remain INFO (including `tool_permission_response`).
 - [ ] All gates have red-before/green-after evidence; analyzer, focused required suites, ratchet, and supervisor node tests pass; docs/contracts updated; commits pushed per gate; draft PR body uses `Closes #613`; follow-ups (`run --attach` re-attach and stop/steer pre-checks) remain listed.
 
 ## Definition of Done
@@ -111,4 +111,4 @@ Out of scope:
 
 ## Current status
 
-Current gate: **G4** — quiet FINE logging for anonymous probe lifecycle and read-only commands. G0–G3 closed; G4–G5 in progress.
+Current gate: **G5** — documentation, verification, plan closure, and draft PR body. G0–G4 closed; G5 in progress.

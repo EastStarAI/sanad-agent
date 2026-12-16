@@ -588,6 +588,15 @@ unknown/unsupported or leaves a live socket unanswered until the bounded status
 probe timeout, the client falls back once per process to `get_session_history`.
 Real transport failures are not masked by that fallback.
 
+Local gateway probe logging is quiet: an anonymous ephemeral socket logs socket
+accept, `register_success`, disconnect, the read-only probe commands
+(`get_session_status`, `get_session_history`, `session.stream_state`,
+`get_sessions`), and `session_status`/`session_history` responses at FINE, so an
+anonymous status probe emits zero INFO lifecycle, command, or response records.
+A socket identified by a valid `client.hello` keeps one concise INFO connect and
+one INFO disconnect line using its privacy-safe Client tag. Mutating commands
+remain INFO, including `tool_permission_response`.
+
 ### In-flight stream projection (Task 175, additive)
 
 `session_history` also returns `in_flight` when a turn is still streaming: one
