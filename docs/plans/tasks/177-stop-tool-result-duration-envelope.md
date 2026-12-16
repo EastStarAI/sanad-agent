@@ -1,8 +1,8 @@
 ---
 title: "Stop-class tool result duration envelope"
 status: active
-current_gate: G2
-remaining: "G2 red tests, G3 implementation, G4 docs and delivery"
+current_gate: G3
+remaining: "G3 implementation, G4 docs and delivery"
 ---
 
 # 177 — Stop-class tool result duration envelope
@@ -111,7 +111,7 @@ Client tool tiles render the envelope's `output` phrase and never raw JSON.
 
 ### G2 — Red-first tests
 
-- [ ] `agent/test/engine/tool_terminal_record_test.dart`: decode the cancelled
+- [x] `agent/test/engine/tool_terminal_record_test.dart`: decode the cancelled
   checkpoint `result` as a JSON envelope; expect exact four keys,
   `output == cancelledMessage`, integer `duration_ms > 0`,
   `terminal_reason == 'cancelled_by_user'`; interrupted record preserves
@@ -121,22 +121,41 @@ Client tool tiles render the envelope's `output` phrase and never raw JSON.
   writes the envelope into both checkpoint output and committed history message
   and repeated commit stays `noChange`; live canonical payload carries the
   envelope unchanged.
-- [ ] `agent/test/interfaces/sanad_bridge_test.dart`: restored cancelled
+- [x] `agent/test/interfaces/sanad_bridge_test.dart`: restored cancelled
   history fixture uses the envelope content and `tool_result['output']` equals
   it byte-for-byte (bridge neither parses nor rewrites it).
-- [ ] `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`: live
+- [x] `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`: live
   and persisted send-now cancelled tool terminals decode to the envelope with
   the phrase, integer `duration_ms`, and `cancelled_by_user`; status/reason
   metadata stays `cancelled`/`user_stop`.
-- [ ] `agent/test/capabilities/shell_execute_cancellation_test.dart`: add
+- [x] `agent/test/capabilities/shell_execute_cancellation_test.dart`: add
   integer `duration_ms` and `terminal_reason == 'cancelled_by_user'` assertions
   for user cancellation; shutdown test keeps asserting `agent_interrupted`.
-- [ ] `client/test/unit/models/canonical_event_test.dart`: non-shell tool
+- [x] `client/test/unit/models/canonical_event_test.dart`: non-shell tool
   result with Stop-class envelope (JSON string and decoded map) exposes the
   `output` phrase through `toolOutput`; `shell_execute` keeps the raw envelope;
   ordinary outputs and envelope-like JSON on non-Stop outputs stay unchanged.
-- [ ] Run bounded focused tests one file per process and record the red-before
+- [x] `client/test/widget/stop_tool_result_envelope_test.dart`: non-shell tool
+  tile renders the phrase and never raw envelope JSON.
+- [x] Run bounded focused tests one file per process and record the red-before
   lines in this plan.
+
+Red-before lines on `main` `d5d07305`:
+
+- `test/engine/tool_terminal_record_test.dart:33,105,320`:
+  `FormatException: Unexpected character (at character 1)` decoding
+  `Command cancelled by user.` and `partial output`.
+- `test/interfaces/runtime/pending_steer_send_now_test.dart:653`:
+  `FormatException: Unexpected character (at character 1)` decoding
+  `Command cancelled by user.`.
+- `test/unit/models/canonical_event_test.dart:1676,1685`:
+  `Expected: 'Command cancelled by user.'` but the raw envelope string/map was
+  returned.
+- `test/widget/stop_tool_result_envelope_test.dart:45`: `duration_ms` was found
+  in the rendered raw JSON (`Expected: no matching candidates`).
+- Pinning tests already passed before implementation:
+  `test/interfaces/sanad_bridge_test.dart` (+51) and
+  `test/capabilities/shell_execute_cancellation_test.dart` (+5).
 
 ### G3 — Implementation
 
