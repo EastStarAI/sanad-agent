@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/numbered_
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// Model picker and first-use consent for local dictation.
 ///
@@ -36,6 +37,7 @@ class DictationModelSheet extends StatefulWidget {
     final cubit = context.read<DictationCubit>();
     return showDialog<void>(
       context: context,
+      requestFocus: !AppPlatform.isMobile,
       builder: (_) => BlocProvider.value(
         value: cubit,
         child: DictationModelSheet(

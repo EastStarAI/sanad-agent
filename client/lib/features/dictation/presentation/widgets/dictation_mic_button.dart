@@ -13,6 +13,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_stat
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Composer mic button: starts, stops, and cancels a daemon-side dictation
@@ -167,8 +168,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           await cubit.refreshStatus(device);
           if (!mounted) return;
         }
-        final ready = cubit.state.model.isReady &&
-            cubit.state.model.blockedReason == null;
+        final ready = cubit.state.model.isReady && cubit.state.model.blockedReason == null;
         // `selected` is the daemon's own last answer (`stt_status`, or the model
         // a session reported in `dictation_ready`), never a Client invention.
         _logger.info(
@@ -186,8 +186,10 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         await cubit.start(device);
       case DictationStatus.listening:
         await cubit.stop();
-        if (!mounted) return;
-        widget.focusNode?.requestFocus();
+        if (!AppPlatform.isMobile) {
+          if (!mounted) return;
+          widget.focusNode?.requestFocus();
+        }
       case DictationStatus.preparing:
       case DictationStatus.finalizing:
         break;
@@ -285,19 +287,21 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           // the session owns instead of starting a new one beside it.
           _syncText(state);
         }
-        if (state.status == DictationStatus.listening) {
-          widget.focusNode?.unfocus();
-        }
-        if (state.status == DictationStatus.idle) {
-          final code = state.errorCode;
-          if (code == null) widget.focusNode?.requestFocus();
+        if (!AppPlatform.isMobile) {
+          if (state.status == DictationStatus.listening) {
+            widget.focusNode?.unfocus();
+          }
+          if (state.status == DictationStatus.idle) {
+            if (state.errorCode == null) {
+              widget.focusNode?.requestFocus();
+            }
+          }
         }
       },
       builder: (context, state) {
         final isActive = state.isActive;
         final isBusy = state.status == DictationStatus.preparing || state.status == DictationStatus.finalizing;
-        final notReady =
-            !state.model.isReady || state.model.blockedReason != null;
+        final notReady = !state.model.isReady || state.model.blockedReason != null;
         final heldByPeer = !isActive && state.model.busy;
         if (state.status == DictationStatus.listening) {
           // The session control IS the product's stop control: the same widget
@@ -341,9 +345,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                   onPressed: widget.device == null ? null : () => _onPressed(state),
                   onLongPress: widget.device == null ? null : () => _openSheet(state),
                   style: IconButton.styleFrom(
-                    backgroundColor: isActive
-                        ? color.withValues(alpha: 0.12)
-                        : color.withValues(alpha: 0.08),
+                    backgroundColor: isActive ? color.withValues(alpha: 0.12) : color.withValues(alpha: 0.08),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
@@ -369,4 +371,3 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     );
   }
 }
-

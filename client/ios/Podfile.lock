@@ -12,6 +12,8 @@ PODS:
     - Flutter
   - integration_test (0.0.1):
     - Flutter
+  - interactive_keyboard_dismiss (0.1.0):
+    - Flutter
   - irondash_engine_context (0.0.1):
     - Flutter
   - mp_audio_stream (0.0.3):
@@ -36,6 +38,7 @@ DEPENDENCIES:
   - Flutter (from `Flutter`)
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - integration_test (from `.symlinks/plugins/integration_test/ios`)
+  - interactive_keyboard_dismiss (from `.symlinks/plugins/interactive_keyboard_dismiss/ios`)
   - irondash_engine_context (from `.symlinks/plugins/irondash_engine_context/ios`)
   - mp_audio_stream (from `.symlinks/plugins/mp_audio_stream/ios`)
   - package_info_plus (from `.symlinks/plugins/package_info_plus/ios`)
@@ -59,6 +62,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/image_picker_ios/ios"
   integration_test:
     :path: ".symlinks/plugins/integration_test/ios"
+  interactive_keyboard_dismiss:
+    :path: ".symlinks/plugins/interactive_keyboard_dismiss/ios"
   irondash_engine_context:
     :path: ".symlinks/plugins/irondash_engine_context/ios"
   mp_audio_stream:
@@ -82,6 +87,7 @@ SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
   image_picker_ios: 3b5c3761ec7755e83b659fd65c7f03c9c7f25d6c
   integration_test: 252f60fa39af5e17c3aa9899d35d908a0721b573
+  interactive_keyboard_dismiss: e66cf7e548c630cc44b9636b0cd4ee491f5b34ca
   irondash_engine_context: 3458bf979b90d616ffb8ae03a150bafe2e860cc9
   mp_audio_stream: ed519e6221a8a4e6fd4ce2edd6cf04841d0da6b6
   package_info_plus: c0502532a26c7662a62a356cebe2692ec5fe4ec4
