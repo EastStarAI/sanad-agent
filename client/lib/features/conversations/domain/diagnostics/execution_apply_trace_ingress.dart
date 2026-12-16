@@ -11,6 +11,8 @@ class ExecutionApplyTraceIngress {
 
   final ConversationLatencyTrace _trace;
 
+  bool get enabled => _trace.enabled;
+
   /// Captures a wire arrival timestamp before parse/apply work; returns null
   /// without reading the clock when diagnostics are disabled.
   int? captureArrival() => _trace.captureArrivalMicros();

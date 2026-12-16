@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 
@@ -19,6 +20,16 @@ class _FakeClock {
 
   void advanceMs(int ms) {
     micros += ms * 1000;
+  }
+}
+
+class _CountingRegistry extends SessionExecutionRegistry {
+  int snapshotCalls = 0;
+
+  @override
+  SessionExecutionSnapshot snapshotFor(String sessionId) {
+    snapshotCalls += 1;
+    return super.snapshotFor(sessionId);
   }
 }
 
@@ -304,6 +315,27 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(silentClock.calls, 0);
     expect(logs.messages, isEmpty);
+  });
+
+  test('disabled apply ingress skips registry lookups and starts no clock', () {
+    final counting = _CountingRegistry();
+    final lazy = ConversationLatencyTrace(
+      logger: Logger(_testLoggerName),
+      enabled: false,
+    );
+    final ingress = ExecutionApplyTraceIngress(lazy);
+    expect(ingress.enabled, isFalse);
+    expect(lazy.captureSendStamp(), isNull);
+    expect(lazy.captureArrivalMicros(), isNull);
+    lazy.recordStreamChunk('session-disabled');
+    expect(ingress.hadRetainedState(counting, 'session-disabled'), isFalse);
+    expect(ingress.captureArrival(), isNull);
+    expect(counting.snapshotCalls, 0);
+    expect(lazy.hasStartedMonotonicClockForTesting, isFalse);
+
+    lazy.enabled = true;
+    expect(ingress.captureArrival(), isNotNull);
+    expect(lazy.hasStartedMonotonicClockForTesting, isTrue);
   });
 
   test('dispatch without a stamp emits a missing duration and interleaved stamps stay bound to their submission', () async {

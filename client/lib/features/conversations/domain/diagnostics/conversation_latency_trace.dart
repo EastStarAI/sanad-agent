@@ -76,7 +76,8 @@ class ConversationLatencyTrace {
   bool enabled;
 
   final Logger _logger;
-  MonotonicMicros _monotonicMicros;
+  MonotonicMicros? _monotonicMicros;
+  Stopwatch? _stopwatch;
 
   final LinkedHashMap<String, _DispatchRecord> _dispatchedRequests =
       LinkedHashMap<String, _DispatchRecord>();
@@ -96,18 +97,24 @@ class ConversationLatencyTrace {
     MonotonicMicros? monotonicMicros,
     bool? enabled,
   }) : _logger = logger ?? Logger(loggerName),
-       _monotonicMicros = monotonicMicros ?? _startMonotonicClock(),
+       _monotonicMicros = monotonicMicros,
        enabled = enabled ?? defaultEnabled;
 
-  static MonotonicMicros _startMonotonicClock() {
-    final stopwatch = Stopwatch()..start();
-    return () => stopwatch.elapsedMicroseconds;
+  /// Test-only visibility into whether a clock has been configured or started.
+  bool get hasStartedMonotonicClockForTesting =>
+      _monotonicMicros != null || _stopwatch != null;
+
+  int _readMonotonicMicros() {
+    final injected = _monotonicMicros;
+    if (injected != null) return injected();
+    final stopwatch = _stopwatch ??= (Stopwatch()..start());
+    return stopwatch.elapsedMicroseconds;
   }
 
   /// Captures a submission timestamp at the accepted send gesture; returns
   /// null when diagnostics are disabled so the send path pays no clock read.
   SendLatencyStamp? captureSendStamp() =>
-      enabled ? SendLatencyStamp(_monotonicMicros()) : null;
+      enabled ? SendLatencyStamp(_readMonotonicMicros()) : null;
 
   /// Records a durable `think` command dispatch and logs its tap-to-dispatch
   /// duration once from the stamp carried by that specific submission.
@@ -119,7 +126,7 @@ class ConversationLatencyTrace {
     SendLatencyStamp? stamp,
   }) {
     if (!enabled) return;
-    final now = _monotonicMicros();
+    final now = _readMonotonicMicros();
     final tapToDispatchMs = stamp == null ? -1 : (now - stamp.atMicros) ~/ 1000;
     final requestKey = _idKey(requestId);
     final requestToken = _idToken(requestId);
@@ -152,7 +159,7 @@ class ConversationLatencyTrace {
     if (requestId == null || requestId.isEmpty) return;
     final dispatch = _dispatchedRequests.remove(_idKey(requestId));
     if (dispatch == null) return;
-    final elapsedMs = (_monotonicMicros() - dispatch.atMicros) ~/ 1000;
+    final elapsedMs = (_readMonotonicMicros() - dispatch.atMicros) ~/ 1000;
     final sessionToken = sessionId != null && sessionId.isNotEmpty
         ? _idToken(sessionId)
         : dispatch.sessionId;
@@ -166,7 +173,7 @@ class ConversationLatencyTrace {
 
   /// Captures the arrival timestamp of an execution payload before apply and
   /// publication work runs; returns null when diagnostics are disabled.
-  int? captureArrivalMicros() => enabled ? _monotonicMicros() : null;
+  int? captureArrivalMicros() => enabled ? _readMonotonicMicros() : null;
 
   /// Records one streamed thought/content chunk arrival without logging it.
   ///
@@ -196,7 +203,7 @@ class ConversationLatencyTrace {
       active.runKey = runKey;
       active.rawRunId = runId;
     }
-    final now = _monotonicMicros();
+    final now = _readMonotonicMicros();
     final current = _lastChunksBySession[sessionKey];
     if (current != null) {
       current.atMicros = now;
@@ -259,7 +266,7 @@ class ConversationLatencyTrace {
     if (active == null) return;
     _retireRun(sessionKey, active.runKey);
 
-    final now = arrivedAtMicros ?? _monotonicMicros();
+    final now = arrivedAtMicros ?? _readMonotonicMicros();
     final requestToken = active.requestToken ?? 'unattributed';
     final turnToken = active.turnToken;
     final chunkCount = chunk?.count ?? 0;
@@ -327,7 +334,7 @@ class ConversationLatencyTrace {
     if (pending == null) return;
     if (revision != null && pending.revision != revision) return;
     _pendingCompletions.remove(sessionKey);
-    final now = _monotonicMicros();
+    final now = _readMonotonicMicros();
     final idleToPaintMs = (now - pending.idleAtMicros) ~/ 1000;
     final lastChunkAtMicros = pending.lastChunkAtMicros;
     final lastChunkToPaintMs =

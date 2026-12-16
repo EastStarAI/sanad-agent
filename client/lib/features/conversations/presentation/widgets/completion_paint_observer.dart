@@ -21,6 +21,7 @@ mixin CompletionPaintObserver<T extends CompletionPaintTrackedWidget> on State<T
   @override
   void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!ConversationLatencyTrace.instance.enabled) return;
     if (oldWidget.sessionId != widget.sessionId ||
         oldWidget.composerSessionId != widget.composerSessionId) {
       return;
@@ -32,7 +33,6 @@ mixin CompletionPaintObserver<T extends CompletionPaintTrackedWidget> on State<T
     SessionExecutionSnapshot? previousSnapshot,
     SessionExecutionSnapshot? currentSnapshot,
   ) {
-    if (!ConversationLatencyTrace.instance.enabled) return;
     if (currentSnapshot == null ||
         currentSnapshot.state != SessionExecutionState.idle ||
         currentSnapshot.sessionId != widget.sessionId) {

@@ -772,7 +772,7 @@ class DeviceConversationStore {
     SessionExecutionSnapshot snapshot, {
     ExecutionApplySource source = ExecutionApplySource.live, int? arrivedAtMicros,
   }) {
-    final hadRetainedState = _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
+    final retained = _executionTrace.enabled && _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
     final result = _executionRegistry.apply(snapshot);
     if (result.changed) {
       final notice = _runtimeNoticeBySessionId[snapshot.sessionId];
@@ -785,7 +785,7 @@ class DeviceConversationStore {
       _emitProcessingIfChanged(before);
       _emitAttention();
     }
-    _executionTrace.record(result, source: source, arrivedAtMicros: arrivedAtMicros, hadRetainedState: hadRetainedState);
+    _executionTrace.record(result, source: source, arrivedAtMicros: arrivedAtMicros, hadRetainedState: retained);
     return result;
   }
 
