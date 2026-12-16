@@ -581,6 +581,13 @@ history: `message_count`, `user_messages` (including embedded steered rows),
 `thought_rows`. Latest compaction selection matches full-history lifecycle
 placement, including anchor relocation and multiple operations.
 
+The CLI default `session show` and `session retry` pre-check query
+`get_session_status`; `--include-messages` remains the explicit
+`get_session_history` path. When an older daemon rejects the status command as
+unknown/unsupported or leaves a live socket unanswered until the bounded status
+probe timeout, the client falls back once per process to `get_session_history`.
+Real transport failures are not masked by that fallback.
+
 ### In-flight stream projection (Task 175, additive)
 
 `session_history` also returns `in_flight` when a turn is still streaming: one

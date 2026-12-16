@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
 status: in-progress
-current_gate: G2
-remaining: "G2 CLI/fallback; G3 supervisor backoff; G4 quiet logs; G5 docs/verification/PR"
+current_gate: G3
+remaining: "G3 supervisor backoff; G4 quiet logs; G5 docs/verification/PR"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -58,10 +58,10 @@ Out of scope:
 
 ### G2 — CLI session-query extraction, ratchet, fallback, show/retry
 
-- [ ] Extract session query methods into a cohesive mixin/owner and add `getSessionStatus` with once-per-process fallback to `getSessionHistory` on unknown/unsupported response or no-response timeout; lower the `local_gateway_cli_client.dart` allowlist entry to the actual line count (never raise) and keep `file_size_ratchet_guard_test.dart` green.
-- [ ] Switch `session show` default to `getSessionStatus` (zero history calls), keep `--include-messages` on history, read status `summary`/`message_count`/`compaction` (one rendering path for both shapes), and switch `session retry` pre-check to status while preserving typed failure codes/exit codes.
-- [ ] Update CLI fakes and fake gateway/AOT smoke fixtures for status; add failing-first CLI/client tests proving default show zero history, include-messages history, retry pre-check zero history, typed timeout/unsupported fallback once per process, and existing show/retry behavior parity; capture red-before lines.
-- [ ] Update CLI architecture and protocol docs for status default/fallback/retry path; run bounded analyzer and focused suites.
+- [x] Extract session query methods into a cohesive mixin/owner and add `getSessionStatus` with once-per-process fallback to `getSessionHistory` on unknown/unsupported response or no-response timeout; lower the `local_gateway_cli_client.dart` allowlist entry to the actual line count (never raise) and keep `file_size_ratchet_guard_test.dart` green.
+- [x] Switch `session show` default to `getSessionStatus` (zero history calls), keep `--include-messages` on history, read status `summary`/`message_count`/`compaction` (one rendering path for both shapes), and switch `session retry` pre-check to status while preserving typed failure codes/exit codes.
+- [x] Update CLI fakes and fake gateway/AOT smoke fixtures for status; add failing-first CLI/client tests proving default show zero history, include-messages history, retry pre-check zero history, typed timeout/unsupported fallback once per process, and existing show/retry behavior parity; capture red-before lines.
+- [x] Update CLI architecture and protocol docs for status default/fallback/retry path; run bounded analyzer and focused suites.
 
 ### G3 — Supervisor follow backoff and policy handshake
 
@@ -95,8 +95,8 @@ Out of scope:
 ## Acceptance criteria
 
 - [ ] `get_session_status` answers a bounded `session_status` payload with no `messages`, never calls `getPersistedMessagePage` or `SessionHistoryProjector`, preserves pending/notice/snapshot/route/timestamp fields, omits identity for unknown sessions, and returns whole-session `summary`/`message_count` plus latest compaction matching existing `session show` semantics.
-- [ ] CLI default `session show` calls `getSessionStatus` with zero history calls; `--include-messages` uses history; `session retry` pre-check makes zero history calls on a current daemon; fallback to history occurs once per process on unknown/unsupported response or no-response timeout without masking transport failures.
-- [ ] Session query extraction lowers `local_gateway_cli_client.dart`'s allowlist entry and ratchet guard stays green.
+- [x] CLI default `session show` calls `getSessionStatus` with zero history calls; `--include-messages` uses history; `session retry` pre-check makes zero history calls on a current daemon; fallback to history occurs once per process on unknown/unsupported response or no-response timeout without masking transport failures.
+- [x] Session query extraction lowers `local_gateway_cli_client.dart`'s allowlist entry and ratchet guard stays green.
 - [ ] Follow policy exposes `maxPollMs`; pure `nextFollowPollMs` yields 30→60→120s cap, resets on activity/transition/retry, and uses base cadence while unreadable; follower uses one-shot timers and persists idle/next-poll state; compressed tests prove fewer polls than fixed 30s and prompt pending/blocked/completion detection.
 - [ ] Anonymous status probe produces zero INFO connect/register/command/response/disconnect logs; hello-identified client lifecycle keeps concise INFO connect/disconnect; mutating commands remain INFO (including `tool_permission_response`).
 - [ ] All gates have red-before/green-after evidence; analyzer, focused required suites, ratchet, and supervisor node tests pass; docs/contracts updated; commits pushed per gate; draft PR body uses `Closes #613`; follow-ups (`run --attach` re-attach and stop/steer pre-checks) remain listed.
@@ -111,4 +111,4 @@ Out of scope:
 
 ## Current status
 
-Current gate: **G2** — CLI session-query extraction, ratchet, fallback, show/retry. G0–G1 closed; G2–G5 in progress.
+Current gate: **G3** — supervisor follow backoff and policy handshake. G0–G2 closed; G3–G5 in progress.

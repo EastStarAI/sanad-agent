@@ -1001,6 +1001,165 @@ void main() {
         await client.dispose();
       });
     });
+
+    group('session status fallback', () {
+      setUp(() => LocalGatewayCliClient.resetSessionStatusFallbackForTesting());
+      tearDown(
+        () => LocalGatewayCliClient.resetSessionStatusFallbackForTesting(),
+      );
+
+      test(
+        'falls back to history once per process on an unsupported response',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final first = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+          ]);
+          final statusRequest = sentCommands().single;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'error',
+              'request_id': statusRequest['request_id'],
+              'payload': {
+                'code': 'unsupported_command',
+                'message': 'Unknown command: get_session_status',
+              },
+            }),
+          );
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          final historyRequest = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': historyRequest['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final result = await first;
+          expect((result['payload'] as Map)['title'], 'Status fallback');
+
+          final second = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(
+            sentCommands().map((c) => c['command']).toList(),
+            ['get_session_status', 'get_session_history', 'get_session_history'],
+            reason:
+                'the unsupported status result is remembered for the process',
+          );
+          final secondHistory = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': secondHistory['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback 2',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final secondResult = await second;
+          expect(
+            (secondResult['payload'] as Map)['title'],
+            'Status fallback 2',
+          );
+          await client.dispose();
+        },
+      );
+
+      test(
+        'falls back on no-response timeout and leaves transport failures visible',
+        () async {
+          final client = createClient(
+            requestTimeout: const Duration(milliseconds: 300),
+          );
+          await client.connect();
+
+          final answered = <String>{};
+          final answerTimer = Timer.periodic(
+            const Duration(milliseconds: 1),
+            (_) {
+              for (final command in sentCommands()) {
+                if (command['command'] != 'get_session_history') continue;
+                final requestId = command['request_id']?.toString();
+                if (requestId == null || !answered.add(requestId)) continue;
+                mockSocket.emitFromServer(
+                  jsonEncode({
+                    'type': 'device_event',
+                    'request_id': requestId,
+                    'payload': {
+                      'session_id': (command['payload'] as Map)['session_id'],
+                      'title': 'Timeout fallback',
+                      'created_at': '2026-09-22T00:00:00.000Z',
+                      'messages': [],
+                    },
+                  }),
+                );
+              }
+            },
+          );
+          addTearDown(answerTimer.cancel);
+
+          final result = await client.getSessionStatus(
+            sessionId: 'sess-timeout',
+            timeout: const Duration(milliseconds: 20),
+          );
+          answerTimer.cancel();
+          expect((result['payload'] as Map)['title'], 'Timeout fallback');
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          await client.dispose();
+        },
+      );
+
+      test('does not mask a real transport failure with history fallback', () async {
+        final client = createClient();
+        await client.connect();
+
+        final future = client.getSessionStatus(sessionId: 'sess-down');
+        await settle();
+        final statusRequest = sentCommands().single;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'error',
+            'request_id': statusRequest['request_id'],
+            'payload': {
+              'code': 'connection_failed',
+              'message': 'transport unavailable',
+            },
+          }),
+        );
+
+        await expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>()
+                .having((e) => e.code, 'code', 'connection_failed')
+                .having((e) => e.message, 'message', contains('transport')),
+          ),
+        );
+        expect(sentCommands().map((c) => c['command']).toList(), [
+          'get_session_status',
+        ]);
+        await client.dispose();
+      });
+    });
   });
 
   group('LocalGatewayDiscovery', () {
