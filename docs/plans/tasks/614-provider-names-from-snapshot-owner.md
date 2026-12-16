@@ -66,6 +66,11 @@ Scope exclusions: no `ProviderSetupCubit` growth, no `ProviderSetupClientImpl` c
 ### G5 — Delivery
 - [x] Commit changes with no attribution lines, push `refactor/614-provider-names-from-owner`, and open a draft PR titled `refactor(client): derive provider display names from the model snapshot owner` with `Closes #614.`, required labels, red-before evidence, gates, and responsibility moves. PR: https://github.com/EastStarAI/sanad-agent/pull/618
 
+### Review fixes (review-618)
+- [ ] (1) Empty-snapshot list fallback retries a suppressed or pending names list once per accepted snapshot authority on an Offline->Online edge independently of a thinking target; the edge is delivered from a stable device/composer owner covering catalog-only devices without duplicate forwarding, and thinking-only consumers never trigger list work. Red-first test reproducing the review: thinking ensure -> catalog ensure (one empty list) -> Online leaves list calls at 1 (expected 2) with no second snapshot, plus a composer device-owner edge test.
+- [ ] (2) Setup-supplied authoritative display-name projection (including an authoritative empty map after last-instance removal) is reused by non-forced catalog ensure until invalidation, eviction, or a separately admitted snapshot, while thinking ensure still re-fetches once after name sync retires snapshot authority. Red-first test reproducing the review: authoritative sync `{a: Provider A}` then ordinary `ensureDisplayNames` leaves 1 snapshot call (expected 0), plus rename/last-instance-removal catalog remount and thinking ensure.
+- [ ] (3) Fallback failure suppression is retired on slot eviction so an evicted slot leaves no stale per-device suppression bookkeeping behind, while the post-await acceptance-token check still rejects late results. Red-first test reproducing the review: eviction after a failed list, then re-entry on the new slot calls the list once instead of staying suppressed.
+
 ## Acceptance Criteria
 
 - [x] One accepted `model.snapshot` snapshot (future or stream publication) updates provider display names and thinking-control snapshots from the same owner entry, with no extra `model.snapshot` or `provider.instances.list` requests.
