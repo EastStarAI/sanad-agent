@@ -99,6 +99,16 @@ class ProviderModelSnapshotScheduler {
     final targetChanged = slot.targetKey != null && slot.targetKey != targetKey;
     final fresh = _cache.isFresh(slot);
     if (!force && !targetChanged && fresh) {
+      // A catalog or external publication can populate the slot without a
+      // thinking target. Register the admitted target/agent here so the next
+      // route change and matching capability events observe this route, while
+      // keeping the fresh hit request-free.
+      slot.updateTarget(
+        targetKey: targetKey,
+        providerId: providerId,
+        modelId: modelId,
+        agent: agent,
+      );
       return slot.snapshotState.snapshot;
     }
     if (!force &&

@@ -2301,4 +2301,63 @@ void main() {
       );
     });
   });
+
+  group('review round 3 catalog-first target registration (#544)', () {
+    test('catalog-first fresh hit registers target so next model change revalidates', () async {
+      final client = _FakeUsageClient()..scriptedInstances = _snapshotWithModel('model-a').instances;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      expect(client.modelSnapshotCalls, 1);
+
+      client.scriptedInstances = _snapshotWithModel('model-b').instances;
+      final first = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-a',
+      );
+      expect(first, isNotNull);
+      expect(client.modelSnapshotCalls, 1, reason: 'fresh catalog snapshot is reused without a request');
+
+      final second = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-b',
+      );
+      expect(client.modelSnapshotCalls, 2, reason: 'changing model after a cached admission revalidates');
+      expect(second?.instances.single.models.single.id, 'model-b');
+    });
+
+    test('matching updated after a cached admission refreshes the admitted route', () async {
+      final client = _FakeUsageClient()..scriptedInstances = _snapshotWithModel('model-a').instances;
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+      final admitted = await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-a',
+      );
+      expect(admitted, isNotNull);
+      expect(client.modelSnapshotCalls, 1);
+
+      client.scriptedInstances = _snapshotWithModel('refreshed-model').instances;
+      client.modelUpdatesController.add(
+        const ModelCacheUpdateEvent(
+          providerInstanceId: 'a',
+          status: 'updated',
+          deviceId: null,
+        ),
+      );
+      await _flushMicrotasks();
+
+      expect(client.modelSnapshotCalls, 2, reason: 'updated must refresh the route registered by the cached hit');
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'refreshed-model',
+      );
+    });
+  });
 }
