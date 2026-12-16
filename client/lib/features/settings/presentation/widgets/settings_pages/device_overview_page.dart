@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
@@ -207,6 +209,25 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     }
   }
 
+  String _agentVersionValue({
+    required AppLocalizations l10n,
+    String? capabilityVersion,
+  }) {
+    final metadataVersion = widget.device.metadata?['version']?.toString().trim();
+    if (metadataVersion != null && metadataVersion.isNotEmpty) {
+      return metadataVersion;
+    }
+    final updateVersion = _updateCheck?.currentVersion.trim();
+    if (updateVersion != null && updateVersion.isNotEmpty) {
+      return updateVersion;
+    }
+    final reportedVersion = capabilityVersion?.trim();
+    if (reportedVersion != null && reportedVersion.isNotEmpty) {
+      return reportedVersion;
+    }
+    return l10n.deviceAgentVersionUnknown;
+  }
+
   String _checkStatusLabel(DeviceUpdateCheckSnapshot result) {
     if (result.sourceManaged) {
       return result.message ?? 'This agent runs from source.';
@@ -311,9 +332,17 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   label: l10n.deviceDeviceId,
                   value: widget.device.hardwareId ?? widget.device.id,
                 ),
-                DetailRow(
-                  label: l10n.deviceAgentVersion,
-                  value: widget.device.metadata?['version']?.toString() ?? _coordinator.expectedVersion,
+                BlocSelector<DeviceCapabilitiesCubit, DeviceCapabilitiesState, String?>(
+                  selector: (state) =>
+                      state.getForAgent(widget.device.id).agentVersion,
+                  builder: (context, capabilityVersion) => DetailRow(
+                    key: const Key('device_agent_version_row'),
+                    label: l10n.deviceAgentVersion,
+                    value: _agentVersionValue(
+                      l10n: l10n,
+                      capabilityVersion: capabilityVersion,
+                    ),
+                  ),
                 ),
                 DetailRow(
                   label: l10n.deviceCurrentRoute,

@@ -50,6 +50,7 @@ class ConversationHistoryCommands {
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
+  final void Function(String sessionId)? _onSessionHydrated;
   int _historyHydrationGeneration = 0;
   Future<List<CanonicalEvent>>? _olderHistoryLoad;
   String? _olderHistoryCursor;
@@ -60,9 +61,11 @@ class ConversationHistoryCommands {
     required ConversationCommandGateway gateway,
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
+    void Function(String sessionId)? onSessionHydrated,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
-       _mapper = mapper;
+       _mapper = mapper,
+       _onSessionHydrated = onSessionHydrated;
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
@@ -225,6 +228,7 @@ class ConversationHistoryCommands {
         ),
         sessionId: sessionId,
       );
+      _onSessionHydrated?.call(sessionId);
 
       return List<CanonicalEvent>.from(_conversationStore.currentMessages);
     }
