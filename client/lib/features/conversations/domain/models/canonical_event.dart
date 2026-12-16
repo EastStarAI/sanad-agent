@@ -311,6 +311,31 @@ bool isNewerToolTerminalEvent(
   return terminalStatusRank(incoming.status) > terminalStatusRank(current.status);
 }
 
+/// Whether a versionless terminal tool event only enriches an equally
+/// terminal versionless row by contributing its result payload (output, error
+/// flag, media) without advancing status.
+///
+/// A hydrated `tool_result` is the only carrier of a completed tool's output;
+/// when the daemon already projected its `tool_use` as done, both rows are
+/// equally terminal and versionless. The existing row must not already carry a
+/// result payload, so a second terminal result cannot overwrite the first.
+bool canEnrichToolTerminal(
+  CanonicalEvent existing,
+  CanonicalEvent incoming,
+) {
+  return existing.kind == EventKind.toolCall &&
+      incoming.kind == EventKind.toolCall &&
+      existing.generation == null &&
+      incoming.generation == null &&
+      existing.revision == null &&
+      incoming.revision == null &&
+      incoming.status != EventStatus.running &&
+      terminalStatusRank(incoming.status) ==
+          terminalStatusRank(existing.status) &&
+      incoming.tool?.containsKey('isError') == true &&
+      existing.tool?.containsKey('isError') != true;
+}
+
 EventStatus _terminalStatusPrecedence(EventStatus current, EventStatus incoming) {
   return terminalStatusRank(incoming) >= terminalStatusRank(current) ? incoming : current;
 }
