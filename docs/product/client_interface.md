@@ -295,7 +295,11 @@ shown image to the Downloads folder on macOS, Windows, and Linux under its
 attachment name, or `image-<date>-<time>` for tool images. An existing file is
 never replaced: a ` (1)` style number is added instead. A short localized
 message names the saved file or reports the failure. On Web the browser
-downloads the image; on mobile the button is hidden. Images already seen are
+downloads the image. On iOS and Android the image is saved to the device photo
+library; denying photo access shows a localized message that directs the user
+to enable it in Settings, and storage-full or unsupported-format failures each
+have their own localized message. The button is hidden only when no saver is
+supplied. Images already seen are
 kept in a bounded in-memory cache per device, so returning to a conversation,
 gallery, or lightbox shows them immediately without loading again. Images from
 cloud devices are forgotten on sign-out or when another account signs in. Multiline

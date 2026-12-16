@@ -143,7 +143,7 @@ Download saves the bytes the lightbox already holds through `ImageDownloadSaver`
 
 - desktop writes only into `path_provider`'s Downloads directory with exclusive creation, adding ` (n)` before the extension on a clash and never overwriting;
 - Web hands the bytes to a browser download (`cross_file` anchor download);
-- mobile has no user-visible Downloads folder or existing save/share path, so the control is hidden.
+- mobile writes into the device photo library through `gal` (`GalImageLibrarySaver`). It relies on the plugin's own permission request and maps its `GalExceptionType` values to typed `ImageDownloadException` codes (`permission_denied`, `storage_full`, `unsupported_format`; `unexpected` stays generic). iOS declares `NSPhotoLibraryAddUsageDescription`; Android declares `WRITE_EXTERNAL_STORAGE` for API 28 and below (`android:maxSdkVersion="29"`). `putImageBytes` receives the sanitized stem without extension and detects the format from the bytes; the returned confirmation names the full sanitized file, though the OS library may render duplicates differently.
 
 The file name is the attachment's safe name, or `image-<yyyyMMdd-HHmmss>` for tool media, with path separators, controls, Windows-reserved punctuation and names, and bidirectional overrides removed. The extension follows the PNG/JPEG/GIF/WebP/BMP magic bytes. The macOS Runner entitlements declare `com.apple.security.files.downloads.read-write`; it takes effect only if the app sandbox is enabled.
 
