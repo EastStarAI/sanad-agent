@@ -268,20 +268,33 @@ void main() {
     expect(myApplication, contains('realpath'));
     expect(myApplication, contains('com.eaststarai.sanad.a'));
 
-    // Desktop identity still maps to the .desktop file and WM_CLASS.
+    // Desktop identity still maps to the .desktop file: GDK derives X11
+    // WM_CLASS and the Wayland app_id from g_set_prgname.
     expect(myApplication, contains('g_set_prgname(APPLICATION_ID)'));
-    expect(myApplication, contains('gdk_set_program_class(APPLICATION_ID)'));
+    expect(myApplication, isNot(contains('gdk_set_program_class')));
 
     // activate either creates the first window or forwards the reopen request
     // to the Dart window owner; it must never create a second window.
     expect(myApplication, contains('com.eaststarai.sanad/windowLifecycle'));
     expect(myApplication, contains('reopenRequested'));
     expect(myApplication, contains('fl_method_channel_invoke_method'));
-    final reopenCheck = myApplication.indexOf('self->lifecycle_channel');
+    // Scope the ordering check to activate() itself: the destroy handler also
+    // names self->lifecycle_channel, so a whole-file search would still pass
+    // if the reopen branch moved after window creation.
+    final activateStart = myApplication.indexOf(
+      'static void my_application_activate(GApplication* application) {',
+    );
+    expect(activateStart, greaterThanOrEqualTo(0));
+    final activateEnd = myApplication.indexOf('\n}\n', activateStart);
+    expect(activateEnd, greaterThan(activateStart));
+    final activateBody = myApplication.substring(activateStart, activateEnd);
+    final windowCreation = activateBody.indexOf('gtk_application_window_new');
+    final reopenCheck = activateBody.indexOf('self->lifecycle_channel');
+    expect(windowCreation, greaterThanOrEqualTo(0));
     expect(reopenCheck, greaterThanOrEqualTo(0));
     expect(
       reopenCheck,
-      lessThan(myApplication.indexOf('gtk_application_window_new')),
+      lessThan(windowCreation),
       reason: 'the existing-window reopen path must run before window creation',
     );
   });

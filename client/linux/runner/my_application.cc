@@ -137,10 +137,10 @@ static void my_application_activate(GApplication* application) {
 
   self->window = window;
   self->view = view;
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->lifecycle_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      kWindowLifecycleChannelName,
-      FL_METHOD_CODEC(fl_standard_method_codec_new()));
+      kWindowLifecycleChannelName, FL_METHOD_CODEC(codec));
 }
 
 // Implements GApplication::local_command_line.
@@ -202,18 +202,13 @@ static void my_application_class_init(MyApplicationClass* klass) {
 static void my_application_init(MyApplication* self) {}
 
 MyApplication* my_application_new() {
-  // Set the program name to the application ID, which helps various systems
-  // like GTK and desktop environments map this running application to its
-  // corresponding .desktop file. This ensures better integration by allowing
-  // the application to be recognized beyond its binary name.
+  // GDK derives the X11 WM_CLASS and Wayland app_id from the program name when
+  // it parses options during gtk_init, so this keeps the com.eaststarai.sanad
+  // desktop identity independent of the path-scoped application id.
   g_set_prgname(APPLICATION_ID);
   // GNOME's top bar labels the focused window with this name; without it the raw
   // application ID (com.eaststarai.sanad) is shown instead of the product name.
   g_set_application_name("Sanad");
-  // GtkApplication defaults the program class to the application id, which is
-  // now path-scoped; pin the documented desktop identity so WM_CLASS and the
-  // Wayland app_id keep matching com.eaststarai.sanad.desktop.
-  gdk_set_program_class(APPLICATION_ID);
 
   g_autofree gchar* application_id = my_application_id_for_executable();
   // Uniqueness comes from GApplication's D-Bus registration instead of the
