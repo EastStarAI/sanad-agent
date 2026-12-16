@@ -43,6 +43,7 @@ class ProviderModelSnapshotOwner {
       maxCachedDevices: maxCachedDevices,
       onAuthorityAccepted: _handleAuthorityAccepted,
       hasActiveFlights: (logicalKey) => _scheduler.hasActiveActivityForKey(logicalKey),
+      onSlotEvicted: _handleSlotEvicted,
     );
     _scheduler = ProviderModelSnapshotScheduler(
       client: client,
@@ -89,6 +90,11 @@ class ProviderModelSnapshotOwner {
     if (slot.recoveryIntent != null) {
       slot.recoveryIntent = null;
     }
+  }
+
+  void _handleSlotEvicted(String logicalKey) {
+    _catalogOnlineRetry.remove(logicalKey);
+    _fallback.onSlotEvicted(logicalKey);
   }
 
   void _handleFailureRecorded(ProviderModelSnapshotSlot slot) {

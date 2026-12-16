@@ -22,6 +22,7 @@ class ProviderModelSnapshotCache {
     required int maxCachedDevices,
     void Function(ProviderModelSnapshotSlot slot)? onAuthorityAccepted,
     bool Function(String logicalKey)? hasActiveFlights,
+    void Function(String logicalKey)? onSlotEvicted,
   }) : _localDeviceId = localDeviceId,
        _freshness = freshness,
        _now = now,
@@ -29,7 +30,8 @@ class ProviderModelSnapshotCache {
        _onEntryChanged = onEntryChanged,
        _maxCachedDevices = maxCachedDevices,
        _onAuthorityAccepted = onAuthorityAccepted,
-       _hasActiveFlights = hasActiveFlights;
+       _hasActiveFlights = hasActiveFlights,
+       _onSlotEvicted = onSlotEvicted;
 
   final String _localDeviceId;
   final Duration _freshness;
@@ -39,6 +41,7 @@ class ProviderModelSnapshotCache {
   final int _maxCachedDevices;
   final void Function(ProviderModelSnapshotSlot slot)? _onAuthorityAccepted;
   final bool Function(String logicalKey)? _hasActiveFlights;
+  final void Function(String logicalKey)? _onSlotEvicted;
 
   final LinkedHashMap<String, ProviderModelSnapshotSlot> _slots = LinkedHashMap();
   final Map<String, ProviderModelSnapshotProvenance> _provenance = {};
@@ -151,6 +154,7 @@ class ProviderModelSnapshotCache {
     for (final candidate in candidates) {
       if (_slots.length <= _maxCachedDevices) break;
       _slots.remove(candidate.key);
+      _onSlotEvicted?.call(candidate.key);
       if (!closed) _onEntryChanged(candidate.key, null);
     }
   }

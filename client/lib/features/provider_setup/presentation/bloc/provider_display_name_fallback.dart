@@ -49,6 +49,13 @@ class ProviderDisplayNameFallback {
     _retryAfterFlight.remove(logicalKey);
   }
 
+  /// Retires fallback suppression when its slot is evicted; late in-flight
+  /// results remain rejected by the cache's slot/authority token check.
+  void onSlotEvicted(String logicalKey) {
+    _suppressed.remove(logicalKey);
+    _retryAfterFlight.remove(logicalKey);
+  }
+
   void onAuthorityAccepted(String logicalKey) {
     _retryAfterFlight.remove(logicalKey);
   }

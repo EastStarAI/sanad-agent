@@ -786,6 +786,61 @@ void main() {
     expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
   });
 
+  test('evicted slot retires its fallback suppression before the new slot sees an Online edge', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) {
+        if (entry == null) {
+          entries.remove(key);
+        } else {
+          entries[key] = entry;
+        }
+      },
+      maxCachedDevices: 1,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 1);
+    expect(client.listInstancesCalls, 1, reason: 'failed empty list is suppressed for device-1');
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-2'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(owner.cachedDeviceCount, 1);
+    expect(entries.containsKey('device-1'), isFalse, reason: 'device-1 is evicted by the LRU cap');
+
+    // Re-entry on a new slot accepts an empty snapshot publication only.
+    client.modelSnapshotsController.add(
+      ModelSnapshotPublication(
+        deviceId: 'device-1',
+        snapshot: const ModelCacheSnapshotDto(instances: [], recent: []),
+        transportKey: 'binding-device-1',
+        startSequence: client.nextTransportSequence(),
+      ),
+    );
+    await pumpEventQueue();
+    expect(entries['device-1']?.snapshot, isNotNull);
+    expect(entries['device-1']?.displayNames, isEmpty);
+    expect(client.listInstancesCalls, 1, reason: 'publication acceptance performs no list request');
+
+    // A fresh slot that never attempted the fallback must not gain stale
+    // suppression from the evicted slot's failed list.
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(
+      client.listInstancesCalls,
+      1,
+      reason: 'eviction retires fallback suppression; the new slot never ran a fallback list',
+    );
+  });
+
   test('closed device clear rejects a late fallback list result', () async {
     final client = _FakeOwnerClient();
     final entries = <String, ProviderModelSnapshotState?>{};
