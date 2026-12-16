@@ -1577,8 +1577,18 @@ class MockSessionManager extends _i1.Mock implements _i5.SessionManager {
           as _i20.SessionState?);
 
   @override
-  _i20.SessionState? getSession(String? sessionId) =>
-      (super.noSuchMethod(Invocation.method(#getSession, [sessionId]))
+  _i20.SessionState? getSession(
+    String? sessionId, {
+    void Function(_i5.SessionHistoryReadInfo)? onHistoryRead,
+    String? traceStage,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(
+              #getSession,
+              [sessionId],
+              {#onHistoryRead: onHistoryRead, #traceStage: traceStage},
+            ),
+          )
           as _i20.SessionState?);
 
   @override

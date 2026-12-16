@@ -26,6 +26,16 @@ description: "Regression matrix for typed refresh outcomes, foreground resume, s
 | User switches sessions while old history is in flight | The previous session response cannot change the active session, messages, queue, or runtime notice. |
 | Authenticated mobile/web client loses cloud access | Cached home remains reachable and the cloud status is `Offline` with retry; login is not shown. |
 
+## Live tester method
+
+Phone live runs on iOS simulators or Android emulators use the standard method
+owned by the `sanad-client-tester` skill reference
+`.agents/skills/sanad-client-tester/references/phone-simulator-testing.md`:
+app UI only through `sanad-dev ui`, device-level actions (home/background,
+reopen/resume, app discovery, device logs) only through `agent-device`, with the
+platform and device selector pinned. The iOS simulator keeps the cloud socket
+alive in the background, so socket-drop resume paths require a physical device.
+
 ## Real-device smoke matrix
 
 Run each row on both an iOS build and an Android build. Use a test account and

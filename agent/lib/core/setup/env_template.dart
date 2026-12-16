@@ -21,6 +21,9 @@ PROVIDER_AUTO_FAILOVER=true
 # Enables OS UI automation tools. The operating system may require additional
 # accessibility and screen-recording permission grants.
 COMPUTER_USE=false
+# Emits bounded, content-free turn-stage diagnostic markers for send/turn
+# startup investigations. Disabled by default; enable only for measurement.
+TURN_STAGE_TRACE=false
 
 # --- Sanad Agent Gateway & Local Server Settings ---
 # The EastStar AI cloud gateway and portal have safe built-in defaults.

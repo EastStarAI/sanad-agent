@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/slash_suggestion_surface.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 
 import 'composer_container.dart';
@@ -172,6 +173,7 @@ class ConversationInputComposer extends StatelessWidget {
         : selectedSession?.model?.trim();
     await showDialog<void>(
       context: context,
+      requestFocus: !AppPlatform.isMobile,
       builder: (dialogContext) => ModelPickerDialog(
         agent: activeAgent,
         activeProviderId: activeProviderId,

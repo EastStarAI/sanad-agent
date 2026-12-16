@@ -626,6 +626,11 @@ $staged = '__STAGED__'
 $runtimeStaged = '__RUNTIME_STAGED__'
 $runtimeTarget = '__RUNTIME_TARGET__'
 $runtimeRollback = "$runtimeTarget.rollback"
+$runtimeFailureMarker = ''
+if ($runtimeTarget -ne '') {
+  $runtimeFailureMarker = Join-Path (Split-Path -Parent $runtimeTarget) '.runtime-install-failed'
+}
+$runtimeFailureDetail = "$runtimeFailureMarker.detail"
 $backup = "$target.rollback"
 $readyMarker = "$staged.replacement-ready"
 $resultPath = "$target.update-result.json"
@@ -675,6 +680,10 @@ try {
   }
   & $target service install | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Service registration or restart failed.' }
+  if ($runtimeStaged -ne '' -and $runtimeFailureMarker -ne '') {
+    if (Test-Path -LiteralPath $runtimeFailureMarker) { Remove-Item -LiteralPath $runtimeFailureMarker -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $runtimeFailureDetail) { Remove-Item -LiteralPath $runtimeFailureDetail -Force -ErrorAction SilentlyContinue }
+  }
   Write-UpdateResult 'started' 'The replacement and its background launcher were installed and the Scheduled Task was started.'
   Exit-Replacement 0
 } catch {

@@ -676,6 +676,13 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  interactive_keyboard_dismiss:
+    dependency: "direct main"
+    description:
+      path: "third_party/interactive_keyboard_dismiss"
+      relative: true
+    source: path
+    version: "0.1.2+1"
   intl:
     dependency: "direct main"
     description:

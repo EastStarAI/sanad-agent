@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
@@ -20,10 +21,21 @@ import 'sqlite_transaction.dart';
 class SessionRepository {
   final AgentStateDatabase _state;
   final SessionMessageRepository _messages;
+  final SearchProjectionBackfill? _searchBackfillOverride;
 
   SessionRepository(this._state, [SessionMessageRepository? messages])
     : _messages = messages ?? SessionMessageRepository(_state),
+      _searchBackfillOverride = null,
       _searchEngine = SessionSearchQueryEngine(_state.db);
+
+  @visibleForTesting
+  SessionRepository.withSearchBackfill(
+    this._state,
+    SearchProjectionBackfill searchBackfill, [
+    SessionMessageRepository? messages,
+  ]) : _messages = messages ?? SessionMessageRepository(_state),
+       _searchBackfillOverride = searchBackfill,
+       _searchEngine = SessionSearchQueryEngine(_state.db);
 
   Database get _db => _state.db;
 
@@ -322,7 +334,7 @@ class SessionRepository {
   final SessionSearchQueryEngine _searchEngine;
 
   late final SearchProjectionBackfill _searchBackfill =
-      SearchProjectionBackfill(_state);
+      _searchBackfillOverride ?? SearchProjectionBackfill(_state);
 
   /// Starts the projection build before any search needs it.
   ///

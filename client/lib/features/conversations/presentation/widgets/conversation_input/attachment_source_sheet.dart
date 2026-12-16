@@ -14,6 +14,7 @@ Future<AttachmentSource?> showAttachmentSourceSheet(BuildContext context) {
   final titleStyle = Theme.of(context).textTheme.titleMedium;
   return showModalBottomSheet<AttachmentSource>(
     context: context,
+    requestFocus: false,
     showDragHandle: true,
     builder: (sheetContext) => SafeArea(
       child: Column(
