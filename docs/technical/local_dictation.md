@@ -596,9 +596,9 @@ press again, and see exactly the state you started from.
 
 The precedence is fixed: preparing (an attempt is running), then a recorded
 packaged install failure (the more specific cause, and the one `prepareRuntime`
-retries directly), then a preparation verdict, then the plain disk fact. Both
-preparing and a recorded packaged failure are answered before the runtime disk
-probes, so a complete stale runtime cannot mask either.
+retries directly), then a preparation verdict, then the plain disk fact. An
+in-flight packaged retry and a recorded packaged failure are answered before
+the runtime disk probes, so a complete stale runtime cannot mask either.
 
 The second fact is the **model**. A device whose runtime is fine but which has no
 loadable model reports `supported: true, ready: false, reason:
