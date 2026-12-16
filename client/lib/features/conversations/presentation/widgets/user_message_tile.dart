@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
@@ -248,9 +249,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                                           height: maxCollapsedHeight,
                                           child: ClipRect(
                                             child: OverflowBox(
+                                              fit: OverflowBoxFit.deferToChild,
                                               minHeight: 0,
                                               maxHeight: double.infinity,
-                                              alignment: Alignment.topCenter,
+                                              alignment: AlignmentDirectional.topStart,
                                               child: markdownWidget,
                                             ),
                                           ),
