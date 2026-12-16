@@ -382,16 +382,17 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         agent == null || (currentDeviceId.isNotEmpty && agent.ownsProviderDeviceId(currentDeviceId));
     final target = _targetDevice(agent);
     final endpoint = await _connectionCoordinator.ensureConnectedEndpointForAgent(target);
+    final transportGeneration = _connectionCoordinator.transportGenerationFor(endpoint);
     final flightKey =
         '${endpoint.scope.name}\u0000${endpoint.protocolDeviceId}\u0000'
-        '${_connectionCoordinator.transportGenerationFor(endpoint)}';
+        '$transportGeneration';
     final existing = _snapshotsInFlight[flightKey];
     if (existing != null) {
       existing.addTarget(publicationDeviceId, target, isCurrentDevice);
       return _awaitFlightForTarget(existing, target);
     }
 
-    final flight = _ModelSnapshotFlight(endpoint);
+    final flight = _ModelSnapshotFlight(endpoint, transportGeneration);
     flight.addTarget(publicationDeviceId, target, isCurrentDevice);
     final future = _request(
       command: 'model.snapshot',
@@ -405,7 +406,7 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         final currentIds = <String>{};
         final currentDeviceIds = <String>{};
         for (final target in flight.targets) {
-          if (!_isCurrentBinding(flight.endpoint, target.device)) continue;
+          if (!_isCurrentBinding(flight, target.device)) continue;
           currentIds.add(target.deviceId);
           if (target.isCurrentDevice) currentDeviceIds.add(target.deviceId);
         }
@@ -433,12 +434,11 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     return _awaitFlightForTarget(flight, target);
   }
 
-  bool _isCurrentBinding(ResolvedAgentEndpoint endpoint, DeviceConfig target) {
+  bool _isCurrentBinding(_ModelSnapshotFlight flight, DeviceConfig target) {
     final current = _connectionCoordinator.resolve(target);
-    return current.scope == endpoint.scope &&
-        current.protocolDeviceId == endpoint.protocolDeviceId &&
-        _connectionCoordinator.transportGenerationFor(current) ==
-            _connectionCoordinator.transportGenerationFor(endpoint);
+    return current.scope == flight.endpoint.scope &&
+        current.protocolDeviceId == flight.endpoint.protocolDeviceId &&
+        _connectionCoordinator.transportGenerationFor(current) == flight.transportGeneration;
   }
 
   Future<ModelCacheSnapshotDto> _awaitFlightForTarget(
@@ -446,7 +446,7 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     DeviceConfig target,
   ) {
     return flight.future.then((snapshot) {
-      if (!_isCurrentBinding(flight.endpoint, target)) {
+      if (!_isCurrentBinding(flight, target)) {
         throw StateError('Model snapshot transport binding changed before completion.');
       }
       return snapshot;
@@ -714,9 +714,10 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 }
 
 class _ModelSnapshotFlight {
-  _ModelSnapshotFlight(this.endpoint);
+  _ModelSnapshotFlight(this.endpoint, this.transportGeneration);
 
   final ResolvedAgentEndpoint endpoint;
+  final int transportGeneration;
   late Future<ModelCacheSnapshotDto> future;
   final List<_ModelSnapshotTarget> targets = [];
 

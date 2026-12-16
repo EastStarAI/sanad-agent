@@ -306,6 +306,76 @@ void main() {
       expect(publications.single.deviceId, 'cloud-owner-1');
       expect(publications.single.isCurrentDevice, isTrue);
     });
+
+    test('same-scope cloud reconnect retires a pre-reconnect snapshot flight', () async {
+      final remote = DeviceConfig(
+        id: 'cloud-owner-1',
+        name: 'Cloud',
+        hardwareId: 'remote-hardware',
+        isOnline: true,
+      );
+      List<Map<String, dynamic>> cloudSnapshots() => cloud.capturedCommands
+          .where((entry) => entry['command'] == 'model.snapshot')
+          .toList();
+      void answer(Map<String, dynamic> command, String instanceId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        cloud.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {'id': instanceId, 'display_name': instanceId, 'models': <Object>[]},
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final publications = <ModelSnapshotPublication>[];
+      final sub = client.modelSnapshots.listen(publications.add);
+      addTearDown(sub.cancel);
+
+      final oldFlight = client.modelSnapshot(agent: remote);
+      Object? oldError;
+      final oldOutcome = oldFlight.then<String>(
+        (snapshot) => snapshot.instances.single.id,
+        onError: (Object error) {
+          oldError = error;
+          return 'error';
+        },
+      );
+      await pumpEventQueue();
+      expect(cloudSnapshots(), hasLength(1));
+      final oldCommand = cloudSnapshots().single;
+
+      // A same-scope cloud reconnect advances the transport generation while
+      // the pre-reconnect request remains unanswered.
+      cloud.setConnected(false);
+      await pumpEventQueue();
+      cloud.setConnected(true);
+      await pumpEventQueue();
+
+      final freshFlight = client.modelSnapshot(agent: remote);
+      await pumpEventQueue();
+      expect(
+        cloudSnapshots(),
+        hasLength(2),
+        reason: 'the post-reconnect call must open a new flight instead of joining the old one',
+      );
+      final freshCommand = cloudSnapshots().last;
+      answer(freshCommand, 'inst-fresh');
+      expect((await freshFlight).instances.single.id, 'inst-fresh');
+
+      answer(oldCommand, 'inst-stale');
+      expect(await oldOutcome, 'error');
+      expect(oldError, isA<StateError>());
+      await pumpEventQueue();
+
+      expect(publications, hasLength(1));
+      expect(publications.single.snapshot.instances.single.id, 'inst-fresh');
+    });
   });
 
   group('ProviderSetupClientImpl.modelUpdates', () {

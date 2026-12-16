@@ -103,17 +103,12 @@ class DeviceConnectionCoordinator {
     }
   }
 
-  int get cloudTransportGeneration => _cloudTransportGeneration;
-  int get localTransportGeneration => _localTransportGeneration;
-
   /// Authoritative epoch of the socket transport currently resolved for
   /// [endpoint]. A later request on a different epoch must not join a flight
   /// bound to the retired transport, and a late reply from it cannot own fresh
   /// state.
   int transportGenerationFor(ResolvedAgentEndpoint endpoint) =>
       endpoint.scope == ConnectionScope.local ? _localTransportGeneration : _cloudTransportGeneration;
-
-  int transportGenerationForAgent(DeviceConfig agent) => transportGenerationFor(resolve(agent));
 
   SanadSocketService get cloudSocketService => _cloudSocketService;
   SanadSocketService get localSocketService => _localSocketService;
