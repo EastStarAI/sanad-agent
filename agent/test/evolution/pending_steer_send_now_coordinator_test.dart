@@ -8,6 +8,7 @@ import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordina
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -400,6 +401,8 @@ void main() {
     const sessionId = 'session-rollback';
     seedSession(sessionId);
     seedActiveWorkItem(sessionId);
+    seedQueuedWorkItem(sessionId);
+    runtime.executionState.recompute(sessionId);
     runtime.pendingInputs.insertPending(
       sessionId: sessionId,
       requestId: 'req-rollback',
@@ -409,6 +412,10 @@ void main() {
       receivedAt: DateTime.utc(2026, 7, 15, 10),
     );
     final target = runtime.pendingInputs.find(sessionId, 'req-rollback')!;
+    final before = runtime.executionSnapshots.getSnapshot(sessionId);
+    expect(before.state, SessionExecutionState.running);
+    expect(before.workItemId, 'work-active');
+    expect(before.requestId, 'req-active');
     state.db.execute('''
       CREATE TRIGGER fail_send_now_receipt
       BEFORE INSERT ON session_pending_steer_send_now_receipts
@@ -436,6 +443,14 @@ void main() {
       runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-rollback'),
       isNull,
     );
+    final afterFailure = runtime.executionSnapshots.getSnapshot(sessionId);
+    expect(afterFailure.state, SessionExecutionState.running);
+    expect(afterFailure.workItemId, 'work-active');
+    expect(afterFailure.requestId, 'req-active');
+    final queuedAfterFailure = runtime.findQueuedWorkItems(sessionId);
+    expect(queuedAfterFailure.map((item) => item.requestId).toList(), [
+      'req-queued-old',
+    ]);
 
     state.db.execute('DROP TRIGGER fail_send_now_receipt');
     final retry = coordinator.promote(
@@ -447,6 +462,170 @@ void main() {
     expect(retry.result.outcome, PendingSteerSendNowOutcome.promoted);
     expect(persistedMessages(sessionId), hasLength(1));
     expect(runtime.findWorkItem('work-active')!.state, SessionWorkState.cancelled);
+    final afterRetry = runtime.executionSnapshots.getSnapshot(sessionId);
+    expect(afterRetry.state, SessionExecutionState.queued);
+    expect(afterRetry.requestId, 'req-rollback');
+    final queuedAfterRetry = runtime.findQueuedWorkItems(sessionId);
+    expect(queuedAfterRetry.map((item) => item.requestId).toList(), [
+      'req-rollback',
+      'req-queued-old',
+    ]);
+    expect(queuedAfterRetry.first.sequence, lessThan(queuedAfterRetry.last.sequence));
+  });
+
+  test('legacy null-message-id pending row is promoted as a sibling with a fresh id', () {
+    const sessionId = 'session-legacy-null';
+    seedSession(sessionId);
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-legacy-null',
+      runId: 'run-1',
+      generation: 1,
+      text: 'legacy row',
+      receivedAt: DateTime.utc(2026, 7, 15, 10),
+    );
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-target-sibling',
+      runId: 'run-1',
+      generation: 1,
+      text: 'target row',
+      receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+    );
+    state.db.execute(
+      '''UPDATE session_pending_steers SET message_id = NULL
+         WHERE session_id = ? AND request_id = ?''',
+      [sessionId, 'req-legacy-null'],
+    );
+    final legacyBefore = runtime.pendingInputs.find(
+      sessionId,
+      'req-legacy-null',
+    )!;
+    expect(legacyBefore.messageId, isNull);
+    final target = runtime.pendingInputs.find(
+      sessionId,
+      'req-target-sibling',
+    )!;
+
+    final commit = coordinator.promote(
+      sessionId: sessionId,
+      messageId: target.messageId!,
+      commandRequestId: 'cmd-legacy-sibling',
+      activeWorkItemIds: const [],
+    );
+    expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+    expect(
+      commit.result.promoted.map((entry) => entry.requestId).toList(),
+      ['req-legacy-null', 'req-target-sibling'],
+    );
+    final legacyEntry = commit.result.promoted.first;
+    expect(legacyEntry.messageId, isNotEmpty);
+    expect(legacyEntry.messageId, isNot(equals(target.messageId)));
+    expect(legacyEntry.messageId, isNot(equals(legacyBefore.messageId)));
+    expect(legacyEntry.turnId, isNotEmpty);
+
+    final legacyAfter = runtime.pendingInputs.find(
+      sessionId,
+      'req-legacy-null',
+    )!;
+    expect(legacyAfter.state, PendingSteerState.delivered);
+    expect(legacyAfter.deliveryMode, 'user_row');
+    expect(legacyAfter.messageId, legacyEntry.messageId);
+    expect(legacyAfter.turnId, legacyEntry.turnId);
+    expect(legacyAfter.historyRevision, isNotNull);
+    expect(legacyAfter.sendNowRequestId, 'cmd-legacy-sibling');
+
+    final messages = persistedMessages(sessionId);
+    expect(messages, hasLength(2));
+    final legacyRow = messages.firstWhere(
+      (message) => message.metadata?['request_id'] == 'req-legacy-null',
+    );
+    final identity = MessageHistoryIdentity.read(legacyRow);
+    expect(identity.messageId, legacyEntry.messageId);
+    expect(identity.turnId, legacyEntry.turnId);
+    expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
+    expect(identity.replayEligible, isTrue);
+    expect(legacyRow.metadata?['root_precommitted'], isTrue);
+    expect(
+      legacyRow.metadata?['history_revision'],
+      legacyAfter.historyRevision,
+    );
+    final receipt = runtime.pendingInputs.findSendNowReceipt(
+      sessionId,
+      'cmd-legacy-sibling',
+    )!;
+    expect(
+      receipt.promoted.map((entry) => entry.messageId).toList(),
+      commit.result.promoted.map((entry) => entry.messageId).toList(),
+    );
+  });
+
+  test('blank and stale targets cannot address a null-message-id pending row', () {
+    const sessionId = 'session-legacy-stale';
+    seedSession(sessionId);
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-legacy-stale',
+      runId: 'run-1',
+      generation: 1,
+      text: 'legacy stale row',
+      receivedAt: DateTime.utc(2026, 7, 15, 10),
+    );
+    state.db.execute(
+      '''UPDATE session_pending_steers SET message_id = NULL
+         WHERE session_id = ? AND request_id = ?''',
+      [sessionId, 'req-legacy-stale'],
+    );
+
+    final blankPrecheck = coordinator.precheck(
+      sessionId: sessionId,
+      messageId: '',
+      requestId: 'cmd-blank-legacy',
+    );
+    expect(blankPrecheck.canProceed, isFalse);
+    expect(blankPrecheck.terminalResult!.outcome, PendingSteerSendNowOutcome.notFound);
+    expect(
+      blankPrecheck.terminalResult!.errorCode,
+      PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+    );
+    final blank = coordinator.promote(
+      sessionId: sessionId,
+      messageId: '',
+      commandRequestId: 'cmd-blank-legacy',
+      activeWorkItemIds: const [],
+    );
+    expect(blank.result.outcome, PendingSteerSendNowOutcome.notFound);
+    expect(
+      blank.result.errorCode,
+      PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+    );
+    final stale = coordinator.promote(
+      sessionId: sessionId,
+      messageId: 'missing-message-id',
+      commandRequestId: 'cmd-stale-legacy',
+      activeWorkItemIds: const [],
+    );
+    expect(stale.result.outcome, PendingSteerSendNowOutcome.notFound);
+    expect(
+      stale.result.errorCode,
+      PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+    );
+
+    final legacy = runtime.pendingInputs.find(
+      sessionId,
+      'req-legacy-stale',
+    )!;
+    expect(legacy.state, PendingSteerState.pending);
+    expect(legacy.messageId, isNull);
+    expect(persistedMessages(sessionId), isEmpty);
+    expect(
+      runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-blank-legacy'),
+      isNull,
+    );
+    expect(
+      runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-stale-legacy'),
+      isNull,
+    );
   });
 
   test('restart reconciliation never resends promoted rows', () {

@@ -80,6 +80,17 @@ class _PromotionConflict implements Exception {
   const _PromotionConflict();
 }
 
+/// Durable cleanup of an interruption whose promotion did not commit.
+class SendNowInterruptionFinalization {
+  final List<String> committedToolCallIds;
+  final SessionExecutionSnapshotChange executionChange;
+
+  const SendNowInterruptionFinalization({
+    required this.committedToolCallIds,
+    required this.executionChange,
+  });
+}
+
 /// Transaction-aware owner of the Plan 566 atomic pending-steer promotion.
 ///
 /// One SQLite transaction composes the checked cancelled tool terminals,
@@ -251,6 +262,59 @@ class PendingSteerSendNowCoordinator {
     }
   }
 
+  /// Commits the cancelled tool terminals, cancels the interrupted active work
+  /// items, and recomputes the execution snapshot when send-now interrupted a
+  /// turn but the promotion transaction did not commit. Returns null when the
+  /// cleanup itself cannot be persisted.
+  SendNowInterruptionFinalization? finalizeInterruption({
+    required String sessionId,
+    required List<String> activeWorkItemIds,
+    String? toolWorkItemId,
+    String? toolRunId,
+    int? toolGeneration,
+    Map<String, Map<String, dynamic>> checkpointOutputs = const {},
+    Map<String, Message> toolHistoryMessages = const {},
+  }) {
+    try {
+      return _state.transaction((tx) {
+        var committedToolCallIds = const <String>[];
+        if (toolWorkItemId != null &&
+            toolRunId != null &&
+            toolGeneration != null &&
+            checkpointOutputs.isNotEmpty) {
+          committedToolCallIds = _executionState
+              .commitToolTerminalsInTransaction(
+                tx,
+                sessionId: sessionId,
+                workItemId: toolWorkItemId,
+                runId: toolRunId,
+                generation: toolGeneration,
+                checkpointOutputs: checkpointOutputs,
+                historyMessages: toolHistoryMessages,
+              )
+              .committedToolCallIds;
+        }
+        _workItems.cancelActiveWorkItems(
+          sessionId,
+          activeWorkItemIds,
+          transaction: tx,
+        );
+        final executionChange = _executionState
+            .recomputeCommittedInTransaction(
+              sessionId,
+              tx,
+              preserveStopping: false,
+            );
+        return SendNowInterruptionFinalization(
+          committedToolCallIds: committedToolCallIds,
+          executionChange: executionChange,
+        );
+      });
+    } on SqliteException catch (_) {
+      return null;
+    }
+  }
+
   SendNowPromotionCommit _storageUnavailable({
     required String sessionId,
     required String requestId,
@@ -418,6 +482,7 @@ class PendingSteerSendNowCoordinator {
           'turn_id': turnId,
           'input_kind': MessageHistoryIdentity.rootTurn,
           'history_status': MessageHistoryIdentity.active,
+          'root_precommitted': true,
         },
       );
       final persistedRoot = MessageHistoryIdentity.persist(
@@ -437,6 +502,16 @@ class PendingSteerSendNowCoordinator {
       if (historyRevision == null) {
         throw const _PromotionConflict();
       }
+      final rootWithRevision = MessageHistoryIdentity.persist(
+        tx.db,
+        sessionId,
+        persistedRoot.copyWith(
+          metadata: {
+            ...?persistedRoot.metadata,
+            'history_revision': historyRevision,
+          },
+        ),
+      );
       final record = _pendingInputs.markPromoted(
         sessionId: sessionId,
         requestId: row.requestId,
@@ -495,7 +570,7 @@ class PendingSteerSendNowCoordinator {
           requestId: row.requestId,
           text: row.text,
           receivedAt: row.receivedAt,
-          rootMessage: persistedRoot,
+          rootMessage: rootWithRevision,
           providerInstanceId: providerInstanceId,
           modelId: modelId,
           thinkingMode: thinkingMode,

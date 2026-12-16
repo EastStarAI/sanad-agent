@@ -60,6 +60,7 @@ import 'runtime/runner_resume_coordinator.dart';
 import 'runtime/runner_admission_gate.dart';
 import 'runtime/runner_context_projector.dart';
 import 'runtime/runner_stream_coordinator.dart';
+import 'runtime/precommitted_root_dispatch.dart';
 
 /// Legacy re-exports so existing imports of the steer constants from
 /// `agent_runner.dart` continue to work without touching call sites.
@@ -575,9 +576,7 @@ class AgentRunner
 
   void _reloadPersistedHistory() {
     final session = sessionManager.getSession(sessionId);
-    if (session != null) {
-      history = session.messages.toList();
-    }
+    if (session != null) history = session.messages.toList();
   }
 
   int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
@@ -618,6 +617,7 @@ class AgentRunner
     _pendingUserAttachments = const [];
     _reloadPersistedHistory();
     var index = _persistedUserMessageIndex(requestId);
+    if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
     if (index == -1) {
       final candidate = Message(
         role: MessageRole.user,

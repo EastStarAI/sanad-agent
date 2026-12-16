@@ -36,7 +36,6 @@ class SessionSendNowCoordinator {
   final Set<String> _sendNowInFlight;
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final void Function(String sessionId) _drainNextQueuedEvent;
-  final Map<String, Future<void>> _serializationTails = {};
 
   SessionSendNowCoordinator({
     required SessionTurnExecutor turnExecutor,
@@ -61,31 +60,14 @@ class SessionSendNowCoordinator {
     required String messageId,
     required String requestId,
   }) {
-    final previous = _serializationTails[sessionId];
-    final completer = Completer<void>();
-    final tail = completer.future;
-    _serializationTails[sessionId] = tail;
-    return () async {
-      if (previous != null) {
-        try {
-          await previous;
-        } catch (_) {
-          // A failed earlier intent never blocks the next one.
-        }
-      }
-      try {
-        await _execute(
-          sessionId: sessionId,
-          messageId: messageId,
-          requestId: requestId,
-        );
-      } finally {
-        if (identical(_serializationTails[sessionId], tail)) {
-          _serializationTails.remove(sessionId);
-        }
-        completer.complete();
-      }
-    }();
+    return _stopCoordinator.serializeSessionOperation<void>(
+      sessionId,
+      () => _execute(
+        sessionId: sessionId,
+        messageId: messageId,
+        requestId: requestId,
+      ),
+    );
   }
 
   Future<void> _execute({
@@ -134,10 +116,11 @@ class SessionSendNowCoordinator {
     _sendNowInFlight.add(sessionId);
     var released = false;
     try {
-      final interruption = await _stopCoordinator.interruptActiveTurn(
-        sessionId: sessionId,
-        bufferedSteerRequestIds: bufferedRequestIds,
-      );
+      final interruption = await _stopCoordinator
+          .interruptActiveTurnUnserialized(
+            sessionId: sessionId,
+            bufferedSteerRequestIds: bufferedRequestIds,
+          );
       final prepared = interruption.preparedToolTerminals;
       final commit = dbCoordinator.promote(
         sessionId: sessionId,
@@ -152,7 +135,16 @@ class SessionSendNowCoordinator {
         toolHistoryMessages: prepared.historyMessages,
       );
       if (!commit.promoted) {
+        _finalizeInterruptedWork(
+          sessionId: sessionId,
+          dbCoordinator: dbCoordinator,
+          store: store,
+          interruption: interruption,
+          prepared: prepared,
+        );
         _outcomePublisher.pendingSteerSendNowResult(commit.result);
+        _releaseAfterNonPromotedInterruption(sessionId);
+        released = true;
         return;
       }
       if (getIt.isRegistered<SessionManager>()) {
@@ -207,7 +199,7 @@ class SessionSendNowCoordinator {
         modelStepId: interruption.modelStepId,
       );
     }
-    if (interruption.hadActiveTurn) {
+    if (interruption.hadWork) {
       _outcomePublisher.stopped(
         sessionId: sessionId,
         runId: interruption.runId,
@@ -227,6 +219,56 @@ class SessionSendNowCoordinator {
       );
     }
     _outcomePublisher.pendingSteerSendNowResult(commit.result);
+  }
+
+  void _finalizeInterruptedWork({
+    required String sessionId,
+    required PendingSteerSendNowCoordinator dbCoordinator,
+    required PersistedRuntimeStateRepository store,
+    required ActiveTurnInterruption interruption,
+    required PreparedToolTerminals prepared,
+  }) {
+    final finalization = dbCoordinator.finalizeInterruption(
+      sessionId: sessionId,
+      activeWorkItemIds: interruption.activeWorkItemIds,
+      toolWorkItemId: interruption.toolWorkItemId,
+      toolRunId: interruption.toolRunId,
+      toolGeneration: interruption.toolGeneration,
+      checkpointOutputs: prepared.checkpointOutputs,
+      toolHistoryMessages: prepared.historyMessages,
+    );
+    final committedTerminals = ToolTerminalizationService.committedRecords(
+      prepared,
+      finalization?.committedToolCallIds ?? const <String>[],
+    );
+    for (final record in committedTerminals) {
+      _outcomePublisher.toolTerminalCancelled(
+        sessionId: sessionId,
+        record: record,
+        turnId: interruption.turnId,
+        modelStepId: interruption.modelStepId,
+      );
+    }
+    if (interruption.hadWork) {
+      _outcomePublisher.stopped(
+        sessionId: sessionId,
+        runId: interruption.runId,
+        turnId: interruption.turnId,
+        modelStepId: interruption.modelStepId,
+      );
+    }
+    if (finalization != null) {
+      store.executionState.publishCommittedChange(
+        finalization.executionChange,
+      );
+    }
+  }
+
+  void _releaseAfterNonPromotedInterruption(String sessionId) {
+    _sendNowInFlight.remove(sessionId);
+    _busySessions.remove(sessionId);
+    _turnExecutor.removeActiveRun(sessionId);
+    _drainNextQueuedEvent(sessionId);
   }
 
   QueuedRun _queuedRunFor(String sessionId, PromotedSteerTurn turn) {

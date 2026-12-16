@@ -77,6 +77,85 @@ void main() {
   );
 
   test(
+    'reserve and markPromoted resolve to one CAS winner in both orders',
+    () {
+      seedSession('session-cas-reserve-first');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+        text: 'reserve first',
+        receivedAt: DateTime.utc(2026, 7, 15, 10),
+      );
+      final reserveFirstOriginal = runtime.pendingInputs.find(
+        'session-cas-reserve-first',
+        'request-cas',
+      )!;
+      final reserved = runtime.pendingInputs.reserve(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+      );
+      expect(reserved.outcome, PendingSteerReserveOutcome.reserved);
+      final promotedAfterReserve = runtime.pendingInputs.markPromoted(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        commandRequestId: 'cmd-cas-reserve-first',
+        messageId: 'promoted-message-should-not-win',
+        turnId: 'promoted-turn-should-not-win',
+        historyRevision: 2,
+      );
+      expect(promotedAfterReserve, isNull);
+      final reserveWinner = runtime.pendingInputs.find(
+        'session-cas-reserve-first',
+        'request-cas',
+      )!;
+      expect(reserveWinner.state, PendingSteerState.delivering);
+      expect(reserveWinner.revision, 2);
+      expect(reserveWinner.messageId, reserveFirstOriginal.messageId);
+      expect(reserveWinner.sendNowRequestId, isNull);
+      expect(reserveWinner.deliveryMode, isNull);
+
+      seedSession('session-cas-promote-first');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+        text: 'promote first',
+        receivedAt: DateTime.utc(2026, 7, 15, 10),
+      );
+      final promoted = runtime.pendingInputs.markPromoted(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        commandRequestId: 'cmd-cas-promote-first',
+        messageId: 'promoted-message',
+        turnId: 'promoted-turn',
+        historyRevision: 3,
+      );
+      expect(promoted, isNotNull);
+      expect(promoted!.state, PendingSteerState.delivered);
+      expect(promoted.deliveryMode, 'user_row');
+      expect(promoted.messageId, 'promoted-message');
+      expect(promoted.turnId, 'promoted-turn');
+      expect(promoted.historyRevision, 3);
+      expect(promoted.sendNowRequestId, 'cmd-cas-promote-first');
+      final reserveAfterPromote = runtime.pendingInputs.reserve(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+      );
+      expect(reserveAfterPromote.outcome, PendingSteerReserveOutcome.alreadyDelivered);
+      expect(reserveAfterPromote.record!.state, PendingSteerState.delivered);
+      expect(reserveAfterPromote.record!.messageId, 'promoted-message');
+      expect(reserveAfterPromote.record!.revision, promoted.revision);
+    },
+  );
+
+  test(
     'delivery placement rolls back with its owning aggregate transaction',
     () {
       seedSession('session-atomic');

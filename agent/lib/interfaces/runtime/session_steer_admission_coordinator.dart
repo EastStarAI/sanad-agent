@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
@@ -117,7 +118,8 @@ class SessionSteerAdmissionCoordinator {
       activeRun.agentRunner.configurePendingSteerLifecycle(
         runId: activeRun.runId,
         generation: activeRun.generation,
-        onChanged: (record) => _outcomePublisher.pendingSteerChanged(null, record),
+        onChanged: (record) =>
+            _publishPendingSteerChanged(event.platformId, record, activeRun),
         onCommitDelivery: (history, placements) =>
             _turnExecutor.commitPendingSteerDelivery(
               owner: activeRun,
@@ -151,6 +153,54 @@ class SessionSteerAdmissionCoordinator {
       event,
       requestId: requestId,
       classification: 'steer',
+    );
+  }
+
+  /// Publishes the pending lifecycle update and, for a normal steer that just
+  /// committed a separate root row, the matching canonical user row after the
+  /// durable transaction succeeded.
+  void _publishPendingSteerChanged(
+    String platformId,
+    PendingSteerRecord? record,
+    ActiveRun activeRun,
+  ) {
+    _outcomePublisher.pendingSteerChanged(platformId, record);
+    if (record == null ||
+        record.state != PendingSteerState.delivered ||
+        record.deliveryMode != 'user_row') {
+      return;
+    }
+    final messageId = record.messageId;
+    if (messageId == null || messageId.isEmpty) return;
+    Message? root;
+    for (final message in activeRun.agentRunner.history.reversed) {
+      if (message.role == MessageRole.user &&
+          message.metadata?['message_id']?.toString() == messageId) {
+        root = message;
+        break;
+      }
+    }
+    if (root == null) return;
+    final historyRevision = record.historyRevision;
+    final published = root.copyWith(
+      metadata: {
+        ...?root.metadata,
+        'input_kind': 'root_turn',
+        'replay_eligible': true,
+        'history_revision': ?historyRevision,
+      },
+    );
+    _outcomePublisher.promotedUserMessage(
+      sessionId: record.sessionId,
+      platformId: platformId,
+      message: published,
+      turnId:
+          record.turnId ??
+          root.metadata?['turn_id']?.toString() ??
+          activeRun.turnId ??
+          '',
+      runId: record.runId,
+      requestId: record.requestId,
     );
   }
 }

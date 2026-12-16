@@ -4,6 +4,7 @@ import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
+import 'session_stop_coordinator.dart';
 import 'session_turn_executor.dart';
 
 /// Handles the pending-steer cancel and queued-message delete commands.
@@ -15,44 +16,57 @@ class SessionPendingSteerCommandCoordinator {
   final PersistedRuntimeStateRepository? Function() _persistedState;
   final SessionTurnExecutor _turnExecutor;
   final SessionQueueCoordinator _queueCoordinator;
+  final SessionStopCoordinator _stopCoordinator;
   final SessionCommandOutcomePublisher _outcomePublisher;
 
   SessionPendingSteerCommandCoordinator({
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required SessionTurnExecutor turnExecutor,
     required SessionQueueCoordinator queueCoordinator,
+    required SessionStopCoordinator stopCoordinator,
     required SessionCommandOutcomePublisher outcomePublisher,
   }) : _persistedState = getPersistedState,
        _turnExecutor = turnExecutor,
        _queueCoordinator = queueCoordinator,
+       _stopCoordinator = stopCoordinator,
        _outcomePublisher = outcomePublisher;
 
-  void cancelPendingSteer({
+  Future<void> cancelPendingSteer({
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
   }) {
-    final activeRun = _turnExecutor.getActiveRun(sessionId);
-    final store = _persistedState();
-    final mutation = activeRun == null || store == null
-        ? const PendingSteerMutation(PendingSteerCancelOutcome.notFound, null)
-        : store.pendingInputs.cancel(
-            sessionId: sessionId,
-            requestId: targetRequestId,
-            runId: activeRun.runId,
-            generation: activeRun.generation,
-          );
-    if (mutation.outcome == PendingSteerCancelOutcome.cancelled ||
-        mutation.outcome == PendingSteerCancelOutcome.alreadyCancelled) {
-      activeRun?.agentRunner.cancelBufferedPendingSteer(targetRequestId);
-    }
-    _outcomePublisher.pendingSteerChanged(null, mutation.record);
-    _outcomePublisher.commandOutcome(
-      sessionId: sessionId,
-      type: 'session.pending_steer_cancel_result',
-      targetRequestId: targetRequestId,
-      commandRequestId: commandRequestId,
-      outcome: SessionCommandOutcomePublisher.wireName(mutation.outcome.name),
+    return _stopCoordinator.serializeSessionOperation<void>(
+      sessionId,
+      () async {
+        final activeRun = _turnExecutor.getActiveRun(sessionId);
+        final store = _persistedState();
+        final mutation = activeRun == null || store == null
+            ? const PendingSteerMutation(
+                PendingSteerCancelOutcome.notFound,
+                null,
+              )
+            : store.pendingInputs.cancel(
+                sessionId: sessionId,
+                requestId: targetRequestId,
+                runId: activeRun.runId,
+                generation: activeRun.generation,
+              );
+        if (mutation.outcome == PendingSteerCancelOutcome.cancelled ||
+            mutation.outcome == PendingSteerCancelOutcome.alreadyCancelled) {
+          activeRun?.agentRunner.cancelBufferedPendingSteer(targetRequestId);
+        }
+        _outcomePublisher.pendingSteerChanged(null, mutation.record);
+        _outcomePublisher.commandOutcome(
+          sessionId: sessionId,
+          type: 'session.pending_steer_cancel_result',
+          targetRequestId: targetRequestId,
+          commandRequestId: commandRequestId,
+          outcome: SessionCommandOutcomePublisher.wireName(
+            mutation.outcome.name,
+          ),
+        );
+      },
     );
   }
 

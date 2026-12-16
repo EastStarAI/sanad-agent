@@ -172,12 +172,14 @@ class SessionCommandOutcomePublisher {
     required String sessionId,
     required Message message,
     required String turnId,
+    String? platformId,
     String? runId,
     String? requestId,
   }) {
     _emit(
       GatewayResponse(
         sessionId: sessionId,
+        platformId: platformId,
         message: message,
         isComplete: true,
         runId: runId,

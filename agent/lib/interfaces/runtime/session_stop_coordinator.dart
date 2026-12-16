@@ -60,14 +60,21 @@ class SessionStopCoordinator {
 
   final Map<String, Future<void>> _stopRequests = {};
 
-  /// Per-session serial chain shared by full stops and active-turn
-  /// interruptions. Two concurrent send-now intents never coalesce: each waits
-  /// its turn and evaluates independently, while ordinary stops keep their
-  /// existing single-flight dedupe through `_stopRequests`.
+  /// Per-session serial chain shared by full stops, active-turn interruptions,
+  /// send-now promotion/finalization, and pending-steer cancellation. Two
+  /// concurrent intents never coalesce: each waits its turn and evaluates
+  /// independently, while ordinary stops keep their existing single-flight
+  /// dedupe through `_stopRequests`.
   final Map<String, Future<void>> _interruptionTails = {};
 
   late final SessionCommandOutcomePublisher _outcomePublisher =
       SessionCommandOutcomePublisher(emit: _emitResponse);
+
+  /// Runs one session-scoped mutation inside the shared serialization chain.
+  Future<T> serializeSessionOperation<T>(
+    String sessionId,
+    Future<T> Function() action,
+  ) => _serializeInterruption(sessionId, action);
 
   Future<T> _serializeInterruption<T>(
     String sessionId,
@@ -143,21 +150,30 @@ class SessionStopCoordinator {
   /// Interrupts only the active turn for an atomic pending-steer send-now.
   ///
   /// Unlike a full stop this never marks the session stopping, never captures
-  /// stop-draft recovery, never drops queued events, never deletes suspended
-  /// checkpoints for the session, and never terminalizes or cancels queued
-  /// durable work. It cancels the live active run, prepares (but does not
-  /// commit) the cancelled tool terminals, and returns the prepared durable
-  /// interruption for the promotion transaction to commit and publish.
+  /// stop-draft recovery, never drops queued events, and never terminalizes or
+  /// cancels queued durable work. It cancels the live active run (or breaks a
+  /// restored suspended/blocked/waiting recovery with no live run), clears the
+  /// recovery notice/checkpoints so a suspended session can drain, prepares
+  /// (but does not commit) the cancelled tool terminals, and returns the
+  /// prepared durable interruption for the promotion transaction to commit and
+  /// publish.
   Future<ActiveTurnInterruption> interruptActiveTurn({
     required String sessionId,
     Iterable<String> bufferedSteerRequestIds = const [],
-  }) => _serializeInterruption(
+  }) => serializeSessionOperation(
     sessionId,
-    () => _executeInterruptActiveTurn(
-      sessionId,
-      bufferedSteerRequestIds,
+    () => interruptActiveTurnUnserialized(
+      sessionId: sessionId,
+      bufferedSteerRequestIds: bufferedSteerRequestIds,
     ),
   );
+
+  /// The un-serialized interruption body for callers that already hold the
+  /// per-session serialization chain across interruption and promotion.
+  Future<ActiveTurnInterruption> interruptActiveTurnUnserialized({
+    required String sessionId,
+    Iterable<String> bufferedSteerRequestIds = const [],
+  }) => _executeInterruptActiveTurn(sessionId, bufferedSteerRequestIds);
 
   Future<ActiveTurnInterruption> _executeInterruptActiveTurn(
     String sessionId,
@@ -183,6 +199,12 @@ class SessionStopCoordinator {
     final activeWorkItemIds = activeWorkItems
         .map((item) => item.workItemId)
         .toList(growable: false);
+    final hadSuspendedRecovery =
+        activeRun == null &&
+        (_suspendedEvents.containsKey(sessionId) ||
+            store?.findNotice(sessionId) != null);
+    final hadWork =
+        activeRun != null || activeWorkItems.isNotEmpty || hadSuspendedRecovery;
 
     Future<void>? stopFuture;
     if (activeRun != null) {
@@ -205,6 +227,21 @@ class SessionStopCoordinator {
       }
       persistedState?.deleteNotice(sessionId);
       await _awaitRunStop(sessionId, stopFuture);
+    } else if (activeRun == null &&
+        (activeWorkItems.isNotEmpty || hadSuspendedRecovery)) {
+      _logger.info(
+        'Send now: clearing suspended recovery without a live run for session '
+        '$sessionId',
+      );
+      _releaseInFlightProjection(sessionId, activeRun: null);
+      _suspendedEvents.remove(sessionId);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        recovery.abort(sessionId);
+        recovery.clear(sessionId, reasonOverride: 'stopped');
+      }
+      store?.deleteNotice(sessionId);
+      store?.deleteSuspendedCheckpointsForSession(sessionId);
     }
 
     String? toolWorkItemId;
@@ -262,6 +299,7 @@ class SessionStopCoordinator {
 
     return ActiveTurnInterruption(
       hadActiveTurn: activeRun != null,
+      hadWork: hadWork,
       runId: stoppedRunId,
       turnId: stoppedTurnId,
       modelStepId: stoppedModelStepId,
@@ -591,6 +629,10 @@ class SessionStopCoordinator {
 /// uncommitted cancelled tool terminals.
 class ActiveTurnInterruption {
   final bool hadActiveTurn;
+
+  /// Whether any active turn or durable suspended/blocked recovery work was
+  /// interrupted, so callers publish `stopped` even without a live `ActiveRun`.
+  final bool hadWork;
   final String? runId;
   final String? turnId;
   final String? modelStepId;
@@ -602,6 +644,7 @@ class ActiveTurnInterruption {
 
   const ActiveTurnInterruption({
     required this.hadActiveTurn,
+    bool? hadWork,
     this.runId,
     this.turnId,
     this.modelStepId,
@@ -610,5 +653,5 @@ class ActiveTurnInterruption {
     this.toolRunId,
     this.toolGeneration,
     this.preparedToolTerminals = const PreparedToolTerminals(),
-  });
+  }) : hadWork = hadWork ?? hadActiveTurn;
 }

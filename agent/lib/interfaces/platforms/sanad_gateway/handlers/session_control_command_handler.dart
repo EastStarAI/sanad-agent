@@ -35,7 +35,7 @@ class SessionControlCommandHandler {
         if (sessionId != null &&
             targetRequestId != null &&
             commandRequestId != null) {
-          _orchestrator.cancelPendingSteer(
+          await _orchestrator.cancelPendingSteer(
             sessionId: sessionId,
             targetRequestId: targetRequestId,
             commandRequestId: commandRequestId,

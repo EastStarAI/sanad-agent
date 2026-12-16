@@ -156,9 +156,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       logger: _logger,
     );
     _pendingSteerCommands = SessionPendingSteerCommandCoordinator(
-      getPersistedState: () => persistedState,
-      turnExecutor: _turnExecutor,
+      getPersistedState: () => persistedState, turnExecutor: _turnExecutor,
       queueCoordinator: _queueCoordinator,
+      stopCoordinator: _stopCoordinator,
       outcomePublisher: _outcomePublisher,
     );
     _sendNowCoordinator = SessionSendNowCoordinator(
@@ -186,12 +186,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     return _queueCoordinator.getQueuedEvents(sessionId);
   }
 
-  void cancelPendingSteer({
+  Future<void> cancelPendingSteer({
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
   }) {
-    _pendingSteerCommands.cancelPendingSteer(
+    return _pendingSteerCommands.cancelPendingSteer(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,

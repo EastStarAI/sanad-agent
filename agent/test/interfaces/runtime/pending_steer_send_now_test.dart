@@ -33,7 +33,9 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -46,6 +48,8 @@ import 'package:test/test.dart';
 class _GateTool extends BaseTool {
   final Completer<void> started = Completer<void>();
   final Completer<void> release = Completer<void>();
+  final Completer<void> cancellationStarted = Completer<void>();
+  Completer<void>? cancellationRelease;
 
   @override
   ToolSchema get schema =>
@@ -58,11 +62,24 @@ class _GateTool extends BaseTool {
   }) async {
     if (!started.isCompleted) started.complete();
     final scope = context?.cancellationScope;
+    final cleanup = cancellationRelease;
+    if (scope != null && cleanup != null) {
+      scope.register('gate_cleanup', () async {
+        if (!cancellationStarted.isCompleted) {
+          cancellationStarted.complete();
+        }
+        await cleanup.future;
+      });
+    }
     await Future.any<void>([
       release.future,
       if (scope != null) scope.whenCancelled,
     ]);
     if (scope != null && !scope.isPublicationOpen) {
+      if (!cancellationStarted.isCompleted) {
+        cancellationStarted.complete();
+      }
+      if (cleanup != null) await cleanup.future;
       return ToolExecutionResult.text(
         'cancelled while running',
         isError: true,
@@ -80,6 +97,7 @@ class _GateTool extends BaseTool {
 
 class _ScriptedAdapter implements LLMAdapter {
   final List<String> lastUserByCall = [];
+  final List<List<String>> userMessagesByCall = [];
   int calls = 0;
   final Map<String, int> _promptCalls = {};
 
@@ -97,6 +115,10 @@ class _ScriptedAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     calls++;
+    userMessagesByCall.add([
+      for (final message in history)
+        if (message.role == MessageRole.user) message.content ?? '',
+    ]);
     final lastUser = history.reversed
         .firstWhere(
           (message) => message.role == MessageRole.user,
@@ -117,19 +139,27 @@ class _ScriptedAdapter implements LLMAdapter {
         ),
       );
     }
-    if (lastUser == 'First steer text' || lastUser == 'Second steer text') {
-      // Promotion commits every pending root row before dispatch, so the
-      // provider history of the first promoted turn already ends with the
-      // later promoted root. Answer the two promoted turns in dispatch order.
-      final promotedCall =
-          (_promptCalls['First steer text'] ?? 0) +
-          (_promptCalls['Second steer text'] ?? 0);
+    if (lastUser == 'First steer text') {
       return AgentResponse(
         message: Message(
           role: MessageRole.assistant,
-          content: promotedCall == 1
-              ? 'First steer answered'
-              : 'Second steer answered',
+          content: 'First steer answered',
+        ),
+      );
+    }
+    if (lastUser == 'Second steer text') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Second steer answered',
+        ),
+      );
+    }
+    if (lastUser == 'Retry same steer') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Retry same answered',
         ),
       );
     }
@@ -270,6 +300,10 @@ void main() {
 
   tearDown(() async {
     if (!gateTool.release.isCompleted) gateTool.release.complete();
+    final cancellationRelease = gateTool.cancellationRelease;
+    if (cancellationRelease != null && !cancellationRelease.isCompleted) {
+      cancellationRelease.complete();
+    }
     await responseSub.cancel();
     await getIt.reset();
     SessionManager.resetForTesting();
@@ -536,11 +570,21 @@ void main() {
       );
 
       // Promoted turns ran ahead of the older FIFO queued message.
-      expect(adapter.lastUserByCall, hasLength(4));
-      expect(adapter.lastUserByCall[0], 'Use gate tool');
-      expect(adapter.lastUserByCall[1], 'Second steer text');
-      expect(adapter.lastUserByCall[2], 'Second steer text');
-      expect(adapter.lastUserByCall[3], 'Queued old text');
+      expect(adapter.lastUserByCall, [
+        'Use gate tool',
+        'First steer text',
+        'Second steer text',
+        'Queued old text',
+      ]);
+      expect(adapter.userMessagesByCall[1], [
+        'Use gate tool',
+        'First steer text',
+      ]);
+      expect(adapter.userMessagesByCall[2], [
+        'Use gate tool',
+        'First steer text',
+        'Second steer text',
+      ]);
       int answerIndex(String content) => responses.indexWhere(
         (r) =>
             r.message.role == MessageRole.assistant &&
@@ -638,6 +682,766 @@ void main() {
         ['req-steer-1', 'req-steer-2'],
       );
       await rootTurn.timeout(const Duration(seconds: 5));
+    },
+  );
+
+  void seedRecoveryState({
+    required String workItemId,
+    required SessionWorkState workState,
+    required String noticeStatus,
+    required String checkpointRequestId,
+    DateTime? resumeAt,
+  }) {
+    runtime.executionState.enqueueWorkItem(
+      workItemId: workItemId,
+      sessionId: sessionId,
+      requestId: checkpointRequestId,
+      providerInstanceId: providerId,
+      modelId: modelId,
+      payload: const {'message': 'Recovered turn'},
+      state: workState,
+    );
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: checkpointRequestId,
+      runId: 'run-recovered',
+      status: noticeStatus,
+      reason: 'upstreamRateLimit',
+      severity: 'warning',
+      title: 'Recovery needed',
+      message: 'Recover the previous turn before continuing.',
+      providerInstanceId: providerId,
+      providerDisplayName: 'Send now provider',
+      retryAttempt: 1,
+      retryBudget: 3,
+      resumeAt: resumeAt?.toUtc().toIso8601String(),
+      actions: const ['stop', 'retry'],
+    );
+    final now = DateTime.utc(2026, 10, 22);
+    sessions.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$checkpointRequestId',
+        sessionId: sessionId,
+        requestId: checkpointRequestId,
+        toolCallId: 'suspended-call-1',
+        toolName: 'gate_tool',
+        status: 'awaiting_permission',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  test(
+    'waiting recovered session clears suspension and drains promoted turns',
+    () async {
+      final resumeAt = DateTime.now().toUtc().add(const Duration(hours: 1));
+      seedRecoveryState(
+        workItemId: 'work-waiting',
+        workState: SessionWorkState.waiting,
+        noticeStatus: 'waiting',
+        checkpointRequestId: 'req-recovered',
+        resumeAt: resumeAt,
+      );
+      final recovery = getIt<RuntimeRecoveryService>();
+      recovery.restoreActiveNotices();
+      expect(recovery.activeNotice(sessionId), isNotNull);
+
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-wait-steer',
+        runId: 'run-recovered',
+        generation: 2,
+        text: 'Waiting promoted',
+        receivedAt: DateTime.utc(2026, 10, 22, 10),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-wait-steer',
+      )!;
+      await orchestrator.handleEvent(
+        think('req-wait-queued', message: 'Queued preserved', queue: true),
+      );
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-wait',
+          )
+          .timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.length >= 2 &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'waiting recovered promoted and queued turns',
+      );
+
+      expect(recovery.activeNotice(sessionId), isNull);
+      expect(runtime.findNotice(sessionId), isNull);
+      expect(
+        sessions
+            .listSuspendedCheckpoints()
+            .where((checkpoint) => checkpoint.sessionId == sessionId),
+        isEmpty,
+      );
+      expect(runtime.findWorkItem('work-waiting')!.state, SessionWorkState.cancelled);
+      expect(adapter.lastUserByCall, [
+        'Waiting promoted',
+        'Queued preserved',
+      ]);
+      expect(canonical('stopped'), hasLength(1));
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results.single['outcome'], 'promoted');
+      expect(results.single['promoted'], hasLength(1));
+      final promotedRow = responses.firstWhere(
+        (response) =>
+            response.message.role == MessageRole.user &&
+            response.message.content == 'Waiting promoted',
+      );
+      expect(promotedRow.message.metadata?['request_id'], 'req-wait-steer');
+      expect(promotedRow.message.metadata?['input_kind'], 'root_turn');
+      final stoppedIndex = responses.indexWhere(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] == 'stopped',
+      );
+      final resultIndex = responses.indexWhere(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] ==
+            'session.pending_steer_send_now_result',
+      );
+      expect(stoppedIndex, greaterThanOrEqualTo(0));
+      expect(resultIndex, greaterThan(stoppedIndex));
+      final promotedIndex = responses.indexOf(promotedRow);
+      expect(promotedIndex, greaterThan(stoppedIndex));
+      expect(resultIndex, greaterThan(promotedIndex));
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-wait-steer',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.deliveryMode, 'user_row');
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+    },
+  );
+
+  test(
+    'blocked recovered session clears persisted notice and checkpoints',
+    () async {
+      seedRecoveryState(
+        workItemId: 'work-blocked',
+        workState: SessionWorkState.blocked,
+        noticeStatus: 'blocked',
+        checkpointRequestId: 'req-blocked-recovery',
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-blocked-steer',
+        runId: 'run-recovered',
+        generation: 2,
+        text: 'Blocked promoted',
+        receivedAt: DateTime.utc(2026, 10, 22, 10),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-blocked-steer',
+      )!;
+      await orchestrator.handleEvent(
+        think('req-blocked-queued', message: 'Queued behind blocked', queue: true),
+      );
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-blocked',
+          )
+          .timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.length >= 2 &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'blocked recovered promoted and queued turns',
+      );
+
+      expect(runtime.findNotice(sessionId), isNull);
+      expect(
+        sessions
+            .listSuspendedCheckpoints()
+            .where((checkpoint) => checkpoint.sessionId == sessionId),
+        isEmpty,
+      );
+      expect(
+        runtime.findWorkItem('work-blocked')!.state,
+        SessionWorkState.cancelled,
+      );
+      expect(adapter.lastUserByCall, [
+        'Blocked promoted',
+        'Queued behind blocked',
+      ]);
+      expect(canonical('stopped'), hasLength(1));
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results.single['outcome'], 'promoted');
+      expect(results.single['promoted'], hasLength(1));
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-blocked-steer',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.deliveryMode, 'user_row');
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+    },
+  );
+
+  test(
+    'cancel racing send-now waits for promotion and never wedges the session',
+    () async {
+      gateTool.cancellationRelease = Completer<void>();
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-cancel-race', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-cancel-race', message: 'Cancel race steer'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-cancel-race',
+      )!;
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-cancel-race',
+      );
+      await gateTool.cancellationStarted.future.timeout(
+        const Duration(seconds: 5),
+      );
+      final cancel = orchestrator.cancelPendingSteer(
+        sessionId: sessionId,
+        targetRequestId: 'req-cancel-race',
+        commandRequestId: 'cmd-cancel-race',
+      );
+      await Future<void>.delayed(Duration.zero);
+      gateTool.cancellationRelease!.complete();
+      await Future.wait([sendNow, cancel]).timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Cancel race steer') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'promoted turn after cancel race',
+      );
+
+      final sendNowResults = canonical('session.pending_steer_send_now_result');
+      expect(sendNowResults, hasLength(1));
+      expect(sendNowResults.single['outcome'], 'promoted');
+      final cancelResults = canonical('session.pending_steer_cancel_result');
+      expect(
+        cancelResults.single['outcome'],
+        anyOf('stale_owner', 'not_found'),
+      );
+      expect(
+        responses
+            .where(
+              (response) =>
+                  response.message.role == MessageRole.user &&
+                  response.message.content == 'Cancel race steer',
+            )
+            .length,
+        1,
+      );
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-cancel-race',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.deliveryMode, 'user_row');
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .where(
+              (item) =>
+                  item.state == SessionWorkState.running ||
+                  item.state == SessionWorkState.waiting ||
+                  item.state == SessionWorkState.blocked ||
+                  item.state == SessionWorkState.resuming ||
+                  item.state == SessionWorkState.queued,
+            ),
+        isEmpty,
+      );
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+    },
+  );
+
+  test(
+    'full stop racing send-now serializes after promotion with no stuck work',
+    () async {
+      gateTool.cancellationRelease = Completer<void>();
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-stop-race', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-stop-race', message: 'Stop race steer'),
+      );
+      final pending = runtime.pendingInputs.find(sessionId, 'req-stop-race')!;
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-stop-race',
+      );
+      await gateTool.cancellationStarted.future.timeout(
+        const Duration(seconds: 5),
+      );
+      final stop = orchestrator.requestStop(sessionId);
+      await Future<void>.delayed(Duration.zero);
+      gateTool.cancellationRelease!.complete();
+      await Future.wait([sendNow, stop]).timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'session idle after concurrent full stop',
+      );
+
+      final sendNowResults = canonical('session.pending_steer_send_now_result');
+      expect(sendNowResults, hasLength(1));
+      expect(sendNowResults.single['outcome'], 'promoted');
+      expect(canonical('stopped'), isNotEmpty);
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-stop-race',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.deliveryMode, 'user_row');
+      expect(
+        persistedMessages().where(
+          (message) =>
+              message.role == MessageRole.user &&
+              message.metadata?['request_id'] == 'req-stop-race',
+        ),
+        hasLength(1),
+      );
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .where(
+              (item) =>
+                  item.state == SessionWorkState.running ||
+                  item.state == SessionWorkState.waiting ||
+                  item.state == SessionWorkState.blocked ||
+                  item.state == SessionWorkState.resuming ||
+                  item.state == SessionWorkState.queued,
+            ),
+        isEmpty,
+      );
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+    },
+  );
+
+  test(
+    'promotion rollback finalizes interruption and leaves session sendable',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-rollback', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-rollback-steer', message: 'Retry promoted'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-rollback-steer',
+      )!;
+      state.db.execute('''
+        CREATE TRIGGER fail_send_now_receipt
+        BEFORE INSERT ON session_pending_steer_send_now_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'receipt failure');
+        END;
+      ''');
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-rollback',
+          )
+          .timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            canonical('session.pending_steer_send_now_result').isNotEmpty &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'session released after rollback',
+      );
+
+      final rollbackResults = canonical('session.pending_steer_send_now_result');
+      expect(rollbackResults, hasLength(1));
+      expect(rollbackResults.single['outcome'], 'error');
+      expect(
+        (rollbackResults.single['error'] as Map)['code'],
+        'storage_unavailable',
+      );
+      expect(canonical('stopped'), hasLength(1));
+      final cancelledTools = responses
+          .where(
+            (response) =>
+                response.isToolCancelled && response.toolCallId == 'gate-call-1',
+          )
+          .toList();
+      expect(cancelledTools, hasLength(1));
+      final toolIndex = responses.indexOf(cancelledTools.single);
+      final stoppedIndex = responses.indexWhere(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] == 'stopped',
+      );
+      final resultIndex = responses.indexWhere(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] ==
+            'session.pending_steer_send_now_result',
+      );
+      expect(stoppedIndex, greaterThan(toolIndex));
+      expect(resultIndex, greaterThan(stoppedIndex));
+
+      final persistedTool = persistedMessages().firstWhere(
+        (message) =>
+            message.role == MessageRole.tool &&
+            message.toolCallId == 'gate-call-1',
+      );
+      expect(persistedTool.metadata?['status'], 'cancelled');
+      expect(persistedTool.metadata?['reason'], 'user_stop');
+      final rootWork = runtime
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-root-rollback');
+      expect(rootWork.state, SessionWorkState.cancelled);
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-rollback-steer')!.state,
+        PendingSteerState.pending,
+      );
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-rollback'),
+        isNull,
+      );
+
+      state.db.execute('DROP TRIGGER fail_send_now_receipt');
+      await orchestrator.handleEvent(
+        think('req-root-after-rollback', message: 'Normal after rollback'),
+      );
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal after rollback') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'normal send after rollback',
+      );
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-rollback',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Retry promoted') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'retry promoted turn after rollback',
+      );
+      final retryResults = canonical('session.pending_steer_send_now_result');
+      expect(retryResults, hasLength(2));
+      expect(retryResults.last['outcome'], 'promoted');
+      expect(retryResults.last['request_id'], 'cmd-rollback');
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-rollback-steer',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.deliveryMode, 'user_row');
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-rollback'),
+        isNotNull,
+      );
+      expect(
+        persistedMessages().where(
+          (message) =>
+              message.role == MessageRole.user &&
+              message.metadata?['request_id'] == 'req-rollback-steer',
+        ),
+        hasLength(1),
+      );
+      expect(adapter.lastUserByCall, containsAllInOrder([
+        'Use gate tool',
+        'Normal after rollback',
+        'Retry promoted',
+      ]));
+    },
+  );
+
+  test(
+    'normal steer delivery publishes one canonical root user row after commit',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-normal', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-normal-steer', message: 'Normal steer text'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-normal-steer',
+      )!;
+      expect(pending.state, PendingSteerState.pending);
+      expect(pending.messageId, isNotNull);
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Normal steer text') &&
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.pendingInputs.find(sessionId, 'req-normal-steer')?.state ==
+                PendingSteerState.delivered,
+        reason: 'normal steer delivery and answer',
+      );
+
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-normal-steer',
+      )!;
+      expect(delivered.deliveryMode, 'user_row');
+      expect(delivered.historyRevision, isNotNull);
+      expect(delivered.turnId, isNotEmpty);
+
+      final steerRows = responses
+          .where(
+            (response) =>
+                response.message.role == MessageRole.user &&
+                response.message.content == 'Normal steer text',
+          )
+          .toList();
+      expect(steerRows, hasLength(1));
+      final row = steerRows.single;
+      expect(row.isComplete, isTrue);
+      expect(row.message.metadata?['request_id'], 'req-normal-steer');
+      expect(row.message.metadata?['message_id'], pending.messageId);
+      expect(row.message.metadata?['turn_id'], delivered.turnId);
+      expect(row.message.metadata?['input_kind'], 'root_turn');
+      expect(row.message.metadata?['replay_eligible'], isTrue);
+      expect(
+        row.message.metadata?['history_revision'],
+        delivered.historyRevision,
+      );
+      expect(row.requestId, 'req-normal-steer');
+      expect(row.turnId, delivered.turnId);
+
+      final deliveredChanges = canonical('session.pending_steer_changed')
+          .where((change) => change['state'] == 'delivered')
+          .toList();
+      expect(deliveredChanges, hasLength(1));
+      expect(deliveredChanges.single['delivery_mode'], 'user_row');
+      expect(deliveredChanges.single['history_revision'], delivered.historyRevision);
+
+      final persistedRoot = persistedMessages().firstWhere(
+        (message) =>
+            message.role == MessageRole.user &&
+            message.metadata?['request_id'] == 'req-normal-steer',
+      );
+      final identity = MessageHistoryIdentity.read(persistedRoot);
+      expect(identity.messageId, pending.messageId);
+      expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
+      expect(identity.replayEligible, isTrue);
+      expect(
+        persistedRoot.metadata?['history_revision'],
+        delivered.historyRevision,
+      );
+      expect(adapter.lastUserByCall, [
+        'Use gate tool',
+        'Normal steer text',
+      ]);
+    },
+  );
+
+  test(
+    'exact same request_id retry reuses the receipt without another interruption',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-retry-same', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      await orchestrator.handleEvent(
+        steer('req-retry-same', message: 'Retry same steer'),
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-retry-same',
+      )!;
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-retry-same',
+          )
+          .timeout(const Duration(seconds: 8));
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Retry same steer') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'initial promoted turn before exact retry',
+      );
+      final callsBeforeRetry = adapter.calls;
+      final responsesBeforeRetry = responses.length;
+      final persistedBeforeRetry = persistedMessages().length;
+      final workItemsBeforeRetry = runtime.findAllWorkItems(sessionId).length;
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-retry-same',
+          )
+          .timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            canonical('session.pending_steer_send_now_result').length == 2,
+        reason: 'stored exact receipt retry result',
+      );
+
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results, hasLength(2));
+      expect(results.first['outcome'], 'promoted');
+      expect(results.last['outcome'], 'promoted');
+      expect(
+        results.last['promoted'],
+        results.first['promoted'],
+      );
+      expect(responses.sublist(responsesBeforeRetry).where(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] == 'stopped',
+      ), isEmpty);
+      expect(
+        responses.sublist(responsesBeforeRetry).where(
+          (response) =>
+              response.message.role == MessageRole.user &&
+              response.message.content == 'Retry same steer',
+        ),
+        isEmpty,
+      );
+      expect(adapter.calls, callsBeforeRetry);
+      expect(adapter.lastUserByCall.where((text) => text == 'Retry same steer'), hasLength(1));
+      expect(persistedMessages(), hasLength(persistedBeforeRetry));
+      expect(runtime.findAllWorkItems(sessionId), hasLength(workItemsBeforeRetry));
+      expect(canonical('stopped'), hasLength(1));
+      expect(runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-retry-same'), isNotNull);
+    },
+  );
+
+  test(
+    'same request_id for another pending target conflicts at orchestration layer',
+    () async {
+      final now = DateTime.utc(2026, 10, 22, 10);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-conflict-first',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Conflict first',
+        receivedAt: now,
+      );
+      final first = runtime.pendingInputs.find(
+        sessionId,
+        'req-conflict-first',
+      )!;
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: first.messageId!,
+            requestId: 'cmd-conflict',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Conflict first') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'initial conflict promotion',
+      );
+
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-conflict-second',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Conflict second',
+        receivedAt: now.add(const Duration(minutes: 1)),
+      );
+      final second = runtime.pendingInputs.find(
+        sessionId,
+        'req-conflict-second',
+      )!;
+      final responsesBefore = responses.length;
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: second.messageId!,
+            requestId: 'cmd-conflict',
+          )
+          .timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            canonical('session.pending_steer_send_now_result').length == 2,
+        reason: 'conflict result event',
+      );
+
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results, hasLength(2));
+      expect(results.last['outcome'], 'error');
+      expect(results.last['target_message_id'], second.messageId);
+      expect(
+        (results.last['error'] as Map)['code'],
+        'request_conflict',
+      );
+      final added = responses.sublist(responsesBefore);
+      expect(added, hasLength(1));
+      expect(
+        added.single.message.metadata?['canonical_event_type'],
+        'session.pending_steer_send_now_result',
+      );
+      expect(canonical('stopped'), isEmpty);
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-conflict-second')!.state,
+        PendingSteerState.pending,
+      );
+      expect(
+        persistedMessages().where(
+          (message) =>
+              message.role == MessageRole.user &&
+              message.metadata?['request_id'] == 'req-conflict-second',
+        ),
+        isEmpty,
+      );
+      expect(adapter.lastUserByCall, isNot(contains('Conflict second')));
     },
   );
 

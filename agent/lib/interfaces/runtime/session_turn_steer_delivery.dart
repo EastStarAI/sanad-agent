@@ -38,6 +38,7 @@ PendingSteerDeliveryCommit commitPendingSteerDeliveryInTransaction({
         'Session history revision is missing after steer commit.',
       );
     }
+    final committedHistory = List<Message>.of(persisted);
     final records = <PendingSteerRecord>[];
     for (final placement in placements) {
       final requestId = placement.steer.requestId;
@@ -85,9 +86,22 @@ PendingSteerDeliveryCommit commitPendingSteerDeliveryInTransaction({
       if (record == null) {
         throw StateError('Pending steer owner changed during delivery commit.');
       }
+      if (isRootRow && placement.anchorIndex < committedHistory.length) {
+        final rowWithRevision = committedHistory[placement.anchorIndex].copyWith(
+          metadata: {
+            ...?committedHistory[placement.anchorIndex].metadata,
+            'history_revision': historyRevision,
+          },
+        );
+        MessageHistoryIdentity.persist(transaction.db, sessionId, rowWithRevision);
+        committedHistory[placement.anchorIndex] = rowWithRevision;
+      }
       records.add(record);
     }
-    return PendingSteerDeliveryCommit(history: persisted, records: records);
+    return PendingSteerDeliveryCommit(
+      history: committedHistory,
+      records: records,
+    );
   });
 }
 
