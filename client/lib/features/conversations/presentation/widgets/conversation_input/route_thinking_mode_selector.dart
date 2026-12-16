@@ -93,7 +93,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     final deviceId = publication.deviceId;
     final matches = activeAgent == null
         ? publication.isCurrentDevice || deviceId == null
-        : deviceId != null && activeAgent.representsDeviceId(deviceId);
+        : deviceId != null && deviceId == activeAgent.canonicalDeviceKey;
     if (!matches) return;
     _loadToken = null;
     setState(() {
@@ -124,7 +124,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     final activeAgent = widget.activeAgent;
     if (activeAgent != null) {
       final devId = event.deviceId;
-      if (devId == null || devId.isEmpty || !activeAgent.representsDeviceId(devId)) {
+      if (devId == null || devId.isEmpty || !activeAgent.ownsProviderDeviceId(devId)) {
         return;
       }
     } else if (event.deviceId != null) {
@@ -173,7 +173,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
   void _refetchWhenDeviceCameOnline(DeviceConfig? previous) {
     final current = widget.activeAgent;
     if (!_hasFetchError || _isLoading || current == null || previous == null) return;
-    if (previous.id != current.id || previous.isOnline || !current.isOnline) return;
+    if (previous.canonicalDeviceKey != current.canonicalDeviceKey || previous.isOnline || !current.isOnline) return;
     if (!widget.capabilities.usesModelThinkingControls) return;
     unawaited(_loadSnapshot());
   }
@@ -210,7 +210,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       session: session,
       inputSlice: widget.inputSlice,
     );
-    final activeDevice = activeAgent?.id;
+    final activeDevice = activeAgent?.canonicalDeviceKey;
 
     if (activeDevice != _snapshotAgentId) {
       _snapshot = null;
@@ -290,7 +290,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       if (!mounted || _loadToken != token) {
         return;
       }
-      final sameDevice = widget.activeAgent?.id == _snapshotAgentId;
+      final sameDevice = widget.activeAgent?.canonicalDeviceKey == _snapshotAgentId;
       setState(() {
         if (!sameDevice) {
           _snapshot = null;
