@@ -17,8 +17,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests keep one cancellable group per ref: a new push to the same PR
+  # cancels its superseded run. Every other event (push to `main`, `merge_group`,
+  # `workflow_dispatch`) is keyed by commit and never cancels: GitHub keeps only
+  # one pending run per group (`queue: single`), so a shared ref group would
+  # still drop a queued main run when a third merge landed even with
+  # `cancel-in-progress: false`. Every main commit therefore gets its own
+  # post-merge proof, and a dormant `merge_group` run cannot cancel another
+  # merge group's required check.
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
