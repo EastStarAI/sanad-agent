@@ -440,8 +440,12 @@ class SessionInterventionCoordinator {
     } catch (_) {}
   }
 
-  /// Clears retained owner tokens once an authoritative history snapshot no
-  /// longer carries their outcome (the daemon committed the acknowledgement).
+  /// Clears retained applied owner tokens only when a fresh authoritative
+  /// history snapshot reports no outstanding outcome.
+  ///
+  /// History reports only the newest unacknowledged outcome, so any snapshot
+  /// naming an outcome is inconclusive for every other retained token and
+  /// must never discard it.
   Future<void> applyAuthoritativeStopRecoveryHistory(
     DeviceConfig agent,
     StopRecoveryHistorySnapshot snapshot,
@@ -450,11 +454,10 @@ class SessionInterventionCoordinator {
     if (cache == null) return;
     final draft = cache.sessionDraft(agent.id, snapshot.sessionId);
     if (draft == null) return;
-    final staleStopRequestIds = draft.stopRecoveryOwnerTokens.keys.where(
-      (stopRequestId) =>
-          stopRequestId != snapshot.stopRequestId &&
-          draft.appliedStopRecoveryIds.contains(stopRequestId),
-    ).toList(growable: false);
+    if (snapshot.stopRequestId != null) return;
+    final staleStopRequestIds = draft.stopRecoveryOwnerTokens.keys
+        .where(draft.appliedStopRecoveryIds.contains)
+        .toList(growable: false);
     if (staleStopRequestIds.isEmpty) return;
     for (final stopRequestId in staleStopRequestIds) {
       _initiatedStopRequestIds.remove(stopRequestId);

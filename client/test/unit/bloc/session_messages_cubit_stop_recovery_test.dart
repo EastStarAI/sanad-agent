@@ -974,5 +974,115 @@ void main() {
         'U1\nE',
       );
     });
+
+    test('overlapping outcomes retain older applied tokens until authoritative history is empty', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestIdA = 'delete-cmd-overlap-a';
+      const ownerTokenA = 'delete-owner-overlap-a';
+      const stopRequestIdB = 'delete-cmd-overlap-b';
+      const ownerTokenB = 'delete-owner-overlap-b';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestIdA,
+        ownerToken: ownerTokenA,
+      );
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestIdB,
+        ownerToken: ownerTokenB,
+      );
+      final recoveryA = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestIdA,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'steer-overlap-a',
+            source: 'pending_steer',
+            text: 'U1',
+            receivedAt: null,
+          ),
+        ],
+      );
+      final recoveryB = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestIdB,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'steer-overlap-b',
+            source: 'pending_steer',
+            text: 'U2',
+            receivedAt: null,
+          ),
+        ],
+      );
+      conversationRepository.emitStopRecovery(recoveryA);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'A local owner ack dispatch',
+      );
+      conversationRepository.emitStopRecovery(recoveryB);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 2,
+        reason: 'B local owner ack dispatch',
+      );
+
+      conversationRepository.emitStopRecoveryHistory(
+        session.id,
+        stopRequestId: stopRequestIdB,
+      );
+      await Future<void>.delayed(Duration.zero);
+      var draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.stopRecoveryOwnerTokens[stopRequestIdA], ownerTokenA);
+      expect(draft.stopRecoveryOwnerTokens[stopRequestIdB], ownerTokenB);
+
+      conversationRepository.emitStopRecoveryHistory(
+        session.id,
+        stopRequestId: stopRequestIdA,
+      );
+      await Future<void>.delayed(Duration.zero);
+      conversationRepository.emitStopRecovery(recoveryA);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 3,
+        reason: 'retry of A with its original owner token',
+      );
+      draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(conversationRepository.acknowledgedStopRecoveries.last['stopRequestId'], stopRequestIdA);
+      expect(
+        conversationRepository.acknowledgedStopRecoveries.last['recoveryOwnerToken'],
+        ownerTokenA,
+      );
+      expect(draft.stopRecoveryOwnerTokens[stopRequestIdA], ownerTokenA);
+      expect(draft.stopRecoveryOwnerTokens[stopRequestIdB], ownerTokenB);
+      expect(draft.text, 'U2\nU1\nE');
+      expect(
+        draft.appliedStopRecoveryIds,
+        containsAll([stopRequestIdA, stopRequestIdB]),
+      );
+
+      conversationRepository.emitStopRecoveryHistory(session.id);
+      await waitFor(
+        () {
+          final remaining = conversationCacheRepository
+              .sessionDraft(agent1.id, session.id)!
+              .stopRecoveryOwnerTokens;
+          return !remaining.containsKey(stopRequestIdA) &&
+              !remaining.containsKey(stopRequestIdB);
+        },
+        reason: 'empty authoritative history clears retained tokens',
+      );
+      draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.stopRecoveryOwnerTokens, isEmpty);
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 3);
+    });
   });
 }
