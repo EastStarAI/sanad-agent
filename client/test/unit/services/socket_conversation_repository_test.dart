@@ -371,12 +371,12 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }) async => commandRequestId ?? 'claim-$stopRequestId';
 
   @override
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
-  }) async {}
+  }) async => true;
 
   @override
   Future<TurnReplayResult> replayTurn({

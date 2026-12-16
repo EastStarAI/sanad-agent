@@ -48,6 +48,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultsController =
       StreamController<PendingSteerSendNowResult>.broadcast();
   int acknowledgeStopRecoveryCalls = 0;
+  bool acknowledgeStopRecoverySucceeds = true;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
 
   void emitStopRecovery(StopDraftRecovery recovery) {
@@ -463,7 +464,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   }) async => commandRequestId ?? 'claim-$stopRequestId';
 
   @override
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,
@@ -471,12 +472,14 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? recoveryOwnerToken,
   }) async {
     acknowledgeStopRecoveryCalls++;
+    if (!acknowledgeStopRecoverySucceeds) return false;
     acknowledgedStopRecoveries.add({
       'sessionId': sessionId,
       'stopRequestId': stopRequestId,
       'claimantId': claimantId,
       'recoveryOwnerToken': recoveryOwnerToken,
     });
+    return true;
   }
 
   @override

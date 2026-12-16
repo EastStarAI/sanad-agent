@@ -100,7 +100,7 @@ abstract class ConversationClient {
     required String stopRequestId,
     String? commandRequestId,
   });
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,

@@ -179,7 +179,7 @@ abstract class ConversationRepository {
     required String stopRequestId,
     String? commandRequestId,
   });
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,

@@ -160,16 +160,23 @@ class ConversationState {
     final normalizedMessageId =
         messageId != null && messageId.isNotEmpty ? messageId : null;
     _legacyReplayBarrierSessionIds.add(sessionId);
-    final matches = <int>[
+    final rootIndices = <int>[
       for (var index = 0; index < _events.length; index++)
-        if (_isExactReplayBoundary(
-          _events[index],
-          sessionId,
-          targetRequestId,
-          normalizedMessageId,
-        ))
-          index,
+        if (_isExactReplayRoot(_events[index], sessionId)) index,
     ];
+    var matches = <int>[];
+    if (normalizedMessageId != null) {
+      matches = <int>[
+        for (final index in rootIndices)
+          if (_events[index].messageId == normalizedMessageId) index,
+      ];
+    }
+    if (matches.isEmpty && targetRequestId.isNotEmpty) {
+      matches = <int>[
+        for (final index in rootIndices)
+          if (_events[index].requestId == targetRequestId) index,
+      ];
+    }
     if (matches.length != 1) {
       if (normalizedMessageId != null) {
         _supersededMessageIds.add(normalizedMessageId);
@@ -228,17 +235,9 @@ class ConversationState {
     return _events.length != before;
   }
 
-  bool _isExactReplayBoundary(
-    CanonicalEvent event,
-    String sessionId,
-    String targetRequestId,
-    String? messageId,
-  ) {
-    if (event.sessionId != null && event.sessionId != sessionId) return false;
-    if (targetRequestId.isNotEmpty && event.requestId == targetRequestId) {
-      return true;
-    }
-    return messageId != null && event.messageId == messageId;
+  bool _isExactReplayRoot(CanonicalEvent event, String sessionId) {
+    if (event.kind != EventKind.userMessage || event.isSteerInput) return false;
+    return event.sessionId == null || event.sessionId == sessionId;
   }
 
   Iterable<String> _replayRowKeys(CanonicalEvent event) sync* {

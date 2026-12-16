@@ -2015,6 +2015,19 @@ void main() {
     });
   });
 
+  test('recovery ack returns false without sending while disconnected', () async {
+    socket.setConnected(false);
+
+    final acknowledged = await commands.acknowledgeStopRecovery(
+      sessionId: 'session-1',
+      stopRequestId: 'stop-disconnected',
+      recoveryOwnerToken: 'owner-disconnected',
+    );
+
+    expect(acknowledged, isFalse);
+    expect(socket.capturedCommands, isEmpty);
+  });
+
   test('daemon restart recovery ack sends claimant_id without a user owner token', () async {
     await commands.acknowledgeStopRecovery(
       sessionId: 'session-1',

@@ -358,13 +358,13 @@ class ConversationCommands {
     return effectiveRequestId;
   }
 
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
   }) async {
-    if (!_gateway.isConnected) return;
+    if (!_gateway.isConnected) return false;
     _gateway.sendCommand(
       command: 'session.stop_recovery_ack',
       payload: {
@@ -374,6 +374,7 @@ class ConversationCommands {
         if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
+    return true;
   }
 
   Future<String?> claimStopRecovery({

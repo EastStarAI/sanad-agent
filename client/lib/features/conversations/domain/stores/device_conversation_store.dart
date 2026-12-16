@@ -606,29 +606,14 @@ class DeviceConversationStore {
     return newer.isNotEmpty || !_historyHasNewer;
   }
 
-  bool hasReplayBoundary({
-    required String sessionId,
-    required String targetRequestId,
-    String? targetTurnId,
-    String? targetMessageId,
-  }) {
-    if (_currentSessionId != sessionId) return false;
-    return _conversation.events.any(
-      (event) =>
-          event.requestId == targetRequestId ||
-          (targetTurnId != null && event.turnId == targetTurnId) ||
-          (targetMessageId != null && event.messageId == targetMessageId),
-    );
-  }
-
-  void applyTurnReplayAccepted({
+  bool applyTurnReplayAccepted({
     required String sessionId,
     required String targetRequestId,
     String? targetTurnId,
     String? targetRunId,
     String? targetMessageId,
   }) {
-    if (_currentSessionId != sessionId) return;
+    if (_currentSessionId != sessionId) return false;
     final hidden = _conversation.hideSupersededTail(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
@@ -639,6 +624,7 @@ class DeviceConversationStore {
     if (hidden) {
       _emitMessages();
     }
+    return hidden;
   }
 
   void setQueuedMessages(List<CanonicalEvent> events) {

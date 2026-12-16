@@ -176,10 +176,12 @@ widen the boundary by `turn_id`. Earlier retained rows that share the same
 batch `turn_id` stay visible and are exempt from turn/run tombstones via the
 retained replay keys, while the tombstones still block late stream and tool
 events against removed rows. They wait for the durable replacement user echo.
-When the local root boundary is absent or ambiguous, they add only a message
-tombstone and request authoritative tail hydration instead of guessing from
-text, timestamps, or a local list index. Legacy late events lacking both turn
-and run identity are blocked for that session.
+Boundary matching considers only root user rows and prefers the supplied
+`message_id` over `request_id`. When the local root boundary is absent or
+ambiguous, they add only a message tombstone and request authoritative tail
+hydration instead of guessing from text, timestamps, or a local list index;
+the exact boundary application result is the sole hydration authority. Legacy
+late events lacking both turn and run identity are blocked for that session.
 
 ## Input classification
 

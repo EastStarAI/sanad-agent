@@ -197,7 +197,7 @@ void main() {
       expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(1));
     });
 
-    test('ignores user_stop recovery if alreadyApplied in session draft', () async {
+    test('acknowledges an owned already-applied user_stop recovery once by token and dedupes after ack', () async {
       await sessionCubit.selectSession(session);
       await Future<void>.delayed(Duration.zero);
 
@@ -210,7 +210,7 @@ void main() {
         ownerToken: ownerToken,
       );
 
-      // Pre-apply this stopRequestId
+      // Post-flush/pre-ack snapshot: applied once, owner token still persisted.
       await conversationCacheRepository.prependStopRecoveryAndFlush(
         agent1.id,
         session.id,
@@ -218,28 +218,43 @@ void main() {
         texts: ['Previously applied'],
       );
 
-      // Reset calls counter
       conversationRepository.acknowledgeStopRecoveryCalls = 0;
 
-      conversationRepository.emitStopRecovery(
-        StopDraftRecovery(
-          sessionId: session.id,
-          stopRequestId: stopRequestId,
-          recoveryReason: 'user_stop',
-          inputs: const [
-            RecoveredInput(
-              requestId: 'user-input-3',
-              source: 'pending_steer',
-              text: 'Late duplicate draft text',
-              receivedAt: null,
-            ),
-          ],
-        ),
+      final recovery = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestId,
+        recoveryReason: 'user_stop',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'user-input-3',
+            source: 'pending_steer',
+            text: 'Late duplicate draft text',
+            receivedAt: null,
+          ),
+        ],
       );
-      await Future<void>.delayed(Duration.zero);
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'owned already-applied user_stop acknowledgment',
+      );
 
-      // Should be rejected because alreadyApplied == true
-      expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(0));
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'Previously applied',
+      );
+      expect(
+        conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'],
+        ownerToken,
+      );
+
+      conversationRepository.emitStopRecovery(recovery);
+      await Future<void>.delayed(Duration.zero);
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, equals(1));
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'Previously applied',
+      );
     });
   });
 
@@ -560,6 +575,166 @@ void main() {
         'U1\nE',
       );
       expect(conversationRepository.acknowledgeStopRecoveryCalls, 1);
+    });
+
+    test('reconstructed Client retries owner ack from post-flush pre-ack snapshot without a second prepend', () async {
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestId = 'delete-cmd-post-flush';
+      const ownerToken = 'delete-owner-post-flush';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+      await conversationCacheRepository.prependStopRecoveryAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId: stopRequestId,
+        texts: const ['U1'],
+      );
+      final snapshot = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(snapshot.text, 'U1\nE');
+      expect(snapshot.appliedStopRecoveryIds, contains(stopRequestId));
+      expect(snapshot.stopRecoveryOwnerTokens[stopRequestId], ownerToken);
+
+      await messagesCubit.close();
+      await sessionCubit.close();
+      sessionCubit = SessionCubit(
+        agentCubit: agentCubit,
+        socketService: socket,
+        conversationRepository: conversationRepository,
+        conversationCacheRepository: conversationCacheRepository,
+      );
+      messagesCubit = SessionMessagesCubit(
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        conversationRepository: conversationRepository,
+        conversationCacheRepository: conversationCacheRepository,
+        preferencesRepository: preferencesRepository,
+        capabilitiesStore: capabilitiesStore,
+        workspaceRuntimeContext: workspaceRuntimeContext,
+      );
+      conversationRepository.onLoadSessionHistory = (agent, sessionId) async {
+        if (sessionId != session.id) return;
+        conversationRepository.emitStopRecovery(
+          StopDraftRecovery(
+            sessionId: session.id,
+            stopRequestId: stopRequestId,
+            recoveryReason: 'pending_delete',
+            inputs: const [
+              RecoveredInput(
+                requestId: 'steer-post-flush',
+                source: 'pending_steer',
+                text: 'U1',
+                receivedAt: null,
+              ),
+            ],
+          ),
+        );
+      };
+
+      await sessionCubit.selectSession(session);
+      for (
+        var i = 0;
+        i < 250 && conversationRepository.acknowledgeStopRecoveryCalls == 0;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 1);
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+      expect(conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'], ownerToken);
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!
+            .stopRecoveryOwnerTokens
+            .containsKey(stopRequestId),
+        isFalse,
+      );
+
+      conversationRepository.emitStopRecovery(
+        StopDraftRecovery(
+          sessionId: session.id,
+          stopRequestId: stopRequestId,
+          recoveryReason: 'pending_delete',
+          inputs: const [
+            RecoveredInput(
+              requestId: 'steer-post-flush',
+              source: 'pending_steer',
+              text: 'U1',
+              receivedAt: null,
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(conversationRepository.acknowledgeStopRecoveryCalls, 1);
+      expect(
+        conversationCacheRepository.sessionDraft(agent1.id, session.id)!.text,
+        'U1\nE',
+      );
+    });
+
+    test('unsuccessful owner ack retains token and releases the in-flight guard for redelivery', () async {
+      await sessionCubit.selectSession(session);
+      await Future<void>.delayed(Duration.zero);
+      conversationCacheRepository.setSessionDraft(
+        agent1.id,
+        session.id,
+        ConversationDraft.empty().copyWith(text: 'E'),
+      );
+      const stopRequestId = 'delete-cmd-failed-ack';
+      const ownerToken = 'delete-owner-failed-ack';
+      await conversationCacheRepository.markStopRecoveryPendingAndFlush(
+        agent1.id,
+        session.id,
+        stopRequestId,
+        ownerToken: ownerToken,
+      );
+      conversationRepository.acknowledgeStopRecoverySucceeds = false;
+      final recovery = StopDraftRecovery(
+        sessionId: session.id,
+        stopRequestId: stopRequestId,
+        recoveryReason: 'pending_delete',
+        inputs: const [
+          RecoveredInput(
+            requestId: 'steer-failed-ack',
+            source: 'pending_steer',
+            text: 'U1',
+            receivedAt: null,
+          ),
+        ],
+      );
+
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 1,
+        reason: 'first unsuccessful owner ack attempt',
+      );
+      var draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.text, 'U1\nE');
+      expect(draft.stopRecoveryOwnerTokens[stopRequestId], ownerToken);
+      expect(conversationRepository.acknowledgedStopRecoveries, isEmpty);
+
+      conversationRepository.acknowledgeStopRecoverySucceeds = true;
+      conversationRepository.emitStopRecovery(recovery);
+      await waitFor(
+        () => conversationRepository.acknowledgeStopRecoveryCalls == 2,
+        reason: 'retry after in-flight guard release',
+      );
+
+      draft = conversationCacheRepository.sessionDraft(agent1.id, session.id)!;
+      expect(draft.text, 'U1\nE');
+      expect(conversationRepository.acknowledgedStopRecoveries.single['recoveryOwnerToken'], ownerToken);
+      expect(draft.stopRecoveryOwnerTokens.containsKey(stopRequestId), isFalse);
     });
   });
 }

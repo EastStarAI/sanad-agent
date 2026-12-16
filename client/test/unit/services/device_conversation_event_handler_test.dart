@@ -105,6 +105,87 @@ void main() {
     expect(replayHydrationRequests, ['session-1']);
   });
 
+  test('accepted replay with a visible shared-turn sibling and absent target requests hydration', () async {
+    socket.eventRouter.routeEvent(
+      _envelope('user_message', {
+        'content': 'batch root A',
+        'status': 'done',
+        'session_id': 'session-1',
+        'event_id': 'evt-root-a',
+        'request_id': 'request-a',
+        'message_id': 'message-a',
+        'turn_id': 'turn-shared',
+        'input_kind': 'root_turn',
+        'replay_eligible': true,
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages.map((event) => event.requestId), ['request-a']);
+
+    socket.eventRouter.routeEvent(
+      _envelope('session.turn_replay_result', {
+        'session_id': 'session-1',
+        'target_request_id': 'request-b',
+        'target_message_id': 'message-b',
+        'target_turn_id': 'turn-shared',
+        'replacement_message_id': 'replacement-message',
+        'replacement_turn_id': 'replacement-turn',
+        'history_revision': 6,
+        'outcome': 'accepted',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(replayHydrationRequests, ['session-1']);
+    expect(store.currentMessages.map((event) => event.requestId), ['request-a']);
+    expect(
+      store.currentMessages.where((event) => event.messageId == 'message-b'),
+      isEmpty,
+    );
+  });
+
+  test('accepted replay with ambiguous exact root matches requests hydration', () async {
+    for (final row in const [
+      ('evt-root-1', 'message-1', 'turn-shared'),
+      ('evt-root-2', 'message-2', 'turn-shared'),
+    ]) {
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'ambiguous ${row.$2}',
+          'status': 'done',
+          'session_id': 'session-1',
+          'event_id': row.$1,
+          'request_id': 'request-ambiguous',
+          'message_id': row.$2,
+          'turn_id': row.$3,
+          'input_kind': 'root_turn',
+          'replay_eligible': true,
+        }),
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages, hasLength(2));
+
+    socket.eventRouter.routeEvent(
+      _envelope('session.turn_replay_result', {
+        'session_id': 'session-1',
+        'target_request_id': 'request-ambiguous',
+        'target_turn_id': 'turn-shared',
+        'replacement_message_id': 'replacement-message',
+        'replacement_turn_id': 'replacement-turn',
+        'history_revision': 7,
+        'outcome': 'accepted',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(replayHydrationRequests, ['session-1']);
+    expect(
+      store.currentMessages.map((event) => event.messageId),
+      ['message-1', 'message-2'],
+    );
+  });
+
   test('tracks background execution only from an authoritative snapshot', () async {
     socket.eventRouter.routeEvent(
       _envelope('thought_stream', {

@@ -343,37 +343,46 @@ class SessionInterventionCoordinator {
         draft?.appliedStopRecoveryIds.contains(recovery.stopRequestId) == true;
     final isOwned = recovery.recoveryReason == 'daemon_restart'
         ? claimedByThisClient || alreadyApplied
-        : (recoveryOwnerToken != null &&
-              recoveryOwnerToken.isNotEmpty &&
-              !alreadyApplied);
+        : (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty);
     if (!isOwned) return;
     final ackByOwnerToken =
         recovery.recoveryReason == 'user_stop' ||
         recovery.recoveryReason == 'pending_delete';
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
-    try {
-      final changed = await cache.prependStopRecoveryAndFlush(
-        agent.id,
-        recovery.sessionId,
-        stopRequestId: recovery.stopRequestId,
-        texts: recovery.inputs.map((input) => input.text),
-      );
-      if (!changed && !alreadyApplied) {
+    if (!alreadyApplied) {
+      try {
+        final changed = await cache.prependStopRecoveryAndFlush(
+          agent.id,
+          recovery.sessionId,
+          stopRequestId: recovery.stopRequestId,
+          texts: recovery.inputs.map((input) => input.text),
+        );
+        if (!changed) {
+          _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+          return;
+        }
+      } catch (_) {
         _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
         return;
       }
+    }
+    var acknowledged = false;
+    try {
+      acknowledged = await conversationRepository.acknowledgeStopRecovery(
+        agent,
+        sessionId: recovery.sessionId,
+        stopRequestId: recovery.stopRequestId,
+        claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
+        recoveryOwnerToken: ackByOwnerToken ? recoveryOwnerToken : null,
+      );
     } catch (_) {
+      acknowledged = false;
+    }
+    if (!acknowledged) {
       _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
       return;
     }
-    await conversationRepository.acknowledgeStopRecovery(
-      agent,
-      sessionId: recovery.sessionId,
-      stopRequestId: recovery.stopRequestId,
-      claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
-      recoveryOwnerToken: ackByOwnerToken ? recoveryOwnerToken : null,
-    );
     _initiatedStopRequestIds.remove(recovery.stopRequestId);
     _stopRecoveryClaimIds.remove(recovery.stopRequestId);
     try {

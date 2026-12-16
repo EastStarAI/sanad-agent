@@ -194,13 +194,7 @@ class ConversationEventHandler {
           targetRequestId.isNotEmpty) {
         final targetTurnId = payload['target_turn_id']?.toString();
         final targetMessageId = payload['target_message_id']?.toString();
-        final hadLocalBoundary = _conversationStore.hasReplayBoundary(
-          sessionId: eventSessionId,
-          targetRequestId: targetRequestId,
-          targetTurnId: targetTurnId,
-          targetMessageId: targetMessageId,
-        );
-        _conversationStore.applyTurnReplayAccepted(
+        final applied = _conversationStore.applyTurnReplayAccepted(
           sessionId: eventSessionId,
           targetRequestId: targetRequestId,
           targetTurnId: targetTurnId,
@@ -208,7 +202,7 @@ class ConversationEventHandler {
           targetMessageId: targetMessageId,
         );
         final reconcileTail = _onReplayTailHydrationRequired;
-        if (!hadLocalBoundary && reconcileTail != null) {
+        if (!applied && reconcileTail != null) {
           unawaited(reconcileTail(eventSessionId));
         }
       }

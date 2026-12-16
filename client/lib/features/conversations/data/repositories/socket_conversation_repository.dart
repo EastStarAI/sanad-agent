@@ -304,7 +304,7 @@ class SocketConversationRepository
   );
 
   @override
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,
