@@ -73,6 +73,7 @@ class ProviderModelSnapshotOwner {
   late final ProviderModelSnapshotEventRouter _router;
   late final ProviderDisplayNameFallback _fallback;
   final Set<String> _catalogOnlineRetry = {};
+  final Set<String> _fallbackReevaluationPending = {};
   int _recoverySequence = 0;
   bool _disposed = false;
 
@@ -90,11 +91,35 @@ class ProviderModelSnapshotOwner {
     if (slot.recoveryIntent != null) {
       slot.recoveryIntent = null;
     }
+    if (_fallbackReevaluationPending.remove(slot.logicalKey)) {
+      _scheduleFallbackReevaluation(slot, slot.agent);
+    }
   }
 
   void _handleSlotEvicted(String logicalKey) {
     _catalogOnlineRetry.remove(logicalKey);
+    _fallbackReevaluationPending.remove(logicalKey);
     _fallback.onSlotEvicted(logicalKey);
+  }
+
+  void _scheduleFallbackReevaluation(ProviderModelSnapshotSlot slot, DeviceConfig? agent) {
+    final logicalKey = slot.logicalKey;
+    _fallbackReevaluationPending.remove(logicalKey);
+    scheduleMicrotask(() {
+      if (_closed) return;
+      if (!identical(_cache.peekSlot(logicalKey), slot)) return;
+      if (slot.snapshotState.snapshot == null || slot.snapshotState.displayNames.isNotEmpty) {
+        return;
+      }
+      unawaited(
+        _fallback.ensure(
+          slot: slot,
+          agent: agent ?? slot.agent,
+          token: _cache.currentTokenFor(slot),
+          force: true,
+        ),
+      );
+    });
   }
 
   void _handleFailureRecorded(ProviderModelSnapshotSlot slot) {
@@ -135,7 +160,7 @@ class ProviderModelSnapshotOwner {
     required String? modelId,
   }) {
     if (providerId == null || modelId == null) return;
-    scheduleMicrotask(() {
+    scheduleMicrotask(() async {
       if (_closed) return;
       if (!identical(_cache.peekSlot(slot.logicalKey), slot)) return;
       if (slot.targetKey != targetKey ||
@@ -143,14 +168,17 @@ class ProviderModelSnapshotOwner {
           slot.capabilityEpoch != capabilityEpoch) {
         return;
       }
-      unawaited(
-        _scheduler.ensureModelSnapshot(
-          agent: agent,
-          providerId: providerId,
-          modelId: modelId,
-          force: true,
-        ),
+      await _scheduler.ensureModelSnapshot(
+        agent: agent,
+        providerId: providerId,
+        modelId: modelId,
+        force: true,
       );
+      if (_closed) return;
+      if (!identical(_cache.peekSlot(slot.logicalKey), slot)) return;
+      if (_fallbackReevaluationPending.contains(slot.logicalKey)) {
+        _scheduleFallbackReevaluation(slot, agent);
+      }
     });
   }
 
@@ -217,6 +245,37 @@ class ProviderModelSnapshotOwner {
       });
       return;
     }
+    final activeTarget = slot.targetKey != null &&
+        slot.providerId != null &&
+        slot.modelId != null;
+    final thinkingPending = slot.snapshotState.isLoading || slot.pendingLookups > 0;
+    final thinkingFailed = slot.snapshotState.hasError && !thinkingPending;
+    if (activeTarget && (thinkingPending || thinkingFailed)) {
+      if (retriesEmptySnapshotNames) {
+        _fallbackReevaluationPending.add(logicalKey);
+      }
+      if (thinkingPending) {
+        slot.recoveryIntent = ModelSnapshotRecoveryIntent(
+          id: ++_recoverySequence,
+          targetKey: slot.targetKey!,
+          invalidationEpoch: slot.invalidationEpoch,
+          bindingEpoch: slot.bindingEpoch,
+          capabilityEpoch: slot.capabilityEpoch,
+        );
+        return;
+      }
+      slot.recoveryIntent = null;
+      _scheduleRecoveryEnsure(
+        slot: slot,
+        targetKey: slot.targetKey!,
+        invalidationEpoch: slot.invalidationEpoch,
+        capabilityEpoch: slot.capabilityEpoch,
+        agent: agent ?? slot.agent,
+        providerId: slot.providerId,
+        modelId: slot.modelId,
+      );
+      return;
+    }
     if (retriesEmptySnapshotNames) {
       if (fallbackInFlight) {
         // The pending list flight owns the single retry against the current token.
@@ -239,31 +298,6 @@ class ProviderModelSnapshotOwner {
         );
       });
       return;
-    }
-    if (slot.targetKey == null || slot.providerId == null || slot.modelId == null) {
-      return;
-    }
-    if (slot.snapshotState.isLoading || slot.pendingLookups > 0) {
-      slot.recoveryIntent = ModelSnapshotRecoveryIntent(
-        id: ++_recoverySequence,
-        targetKey: slot.targetKey!,
-        invalidationEpoch: slot.invalidationEpoch,
-        bindingEpoch: slot.bindingEpoch,
-        capabilityEpoch: slot.capabilityEpoch,
-      );
-      return;
-    }
-    if (slot.snapshotState.hasError) {
-      slot.recoveryIntent = null;
-      _scheduleRecoveryEnsure(
-        slot: slot,
-        targetKey: slot.targetKey!,
-        invalidationEpoch: slot.invalidationEpoch,
-        capabilityEpoch: slot.capabilityEpoch,
-        agent: agent ?? slot.agent,
-        providerId: slot.providerId,
-        modelId: slot.modelId,
-      );
     }
   }
 
@@ -363,6 +397,7 @@ class ProviderModelSnapshotOwner {
       notify: notify,
     );
     _catalogOnlineRetry.remove(logicalKey);
+    _fallbackReevaluationPending.remove(logicalKey);
     _scheduler.onSlotInvalidated(logicalKey);
     _fallback.onSlotInvalidated(logicalKey);
     return hadEntry;
@@ -372,6 +407,7 @@ class ProviderModelSnapshotOwner {
     if (_disposed) return;
     _disposed = true;
     _catalogOnlineRetry.clear();
+    _fallbackReevaluationPending.clear();
     _fallback.dispose();
     _router.dispose();
     _scheduler.dispose();

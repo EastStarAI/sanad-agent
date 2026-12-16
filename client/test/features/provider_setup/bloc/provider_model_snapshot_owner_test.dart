@@ -17,6 +17,7 @@ class _FakeOwnerClient implements ProviderSetupClient {
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
   final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+  Future<ModelCacheSnapshotDto> Function()? modelSnapshotLatency;
 
   @override
   Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
@@ -40,6 +41,8 @@ class _FakeOwnerClient implements ProviderSetupClient {
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     modelSnapshotCalls += 1;
     _sequence += 1;
+    final latency = modelSnapshotLatency;
+    if (latency != null) return latency();
     return snapshotResult;
   }
 
@@ -507,6 +510,129 @@ void main() {
 
     await owner.ensureDisplayNames(agent: _device('device-1'));
     expect(client.listInstancesCalls, 2, reason: 'suppressed again after the Online retry');
+  });
+
+  test('Offline->Online recovers a failed thinking read and retries the suppressed names list', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    const emptySnapshot = ModelCacheSnapshotDto(instances: [], recent: []);
+    client.snapshotResult = emptySnapshot;
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'empty snapshot triggers the single list fallback');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'list failure is suppressed');
+
+    var failRefresh = true;
+    client.modelSnapshotLatency = () async {
+      if (failRefresh) {
+        failRefresh = false;
+        throw StateError('offline');
+      }
+      return emptySnapshot;
+    };
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+      force: true,
+    );
+    expect(client.modelSnapshotCalls, 2);
+    expect(entries['device-1']?.hasError, isTrue);
+
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(
+      client.modelSnapshotCalls,
+      3,
+      reason: 'Online recovers the failed thinking read instead of being consumed by list recovery',
+    );
+    expect(
+      client.listInstancesCalls,
+      2,
+      reason: 'list fallback is re-evaluated after the recovered snapshot authority',
+    );
+    expect(entries['device-1']?.hasError, isFalse);
+    expect(entries['device-1']?.snapshot, isNotNull);
+  });
+
+  test('Offline->Online while a thinking refresh is pending records recovery before re-evaluating the list', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    const emptySnapshot = ModelCacheSnapshotDto(instances: [], recent: []);
+    client.snapshotResult = emptySnapshot;
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'empty snapshot triggers the single list fallback');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'list failure is suppressed');
+
+    final pendingRefresh = Completer<ModelCacheSnapshotDto>();
+    var pendingCount = 1;
+    client.modelSnapshotLatency = () {
+      if (pendingCount > 0) {
+        pendingCount -= 1;
+        return pendingRefresh.future;
+      }
+      return Future.value(emptySnapshot);
+    };
+
+    final refresh = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+      force: true,
+    );
+    await pumpEventQueue();
+    expect(client.modelSnapshotCalls, 2);
+    expect(entries['device-1']?.isLoading, isTrue);
+
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.modelSnapshotCalls, 2, reason: 'Online while the thinking read is pending issues no parallel snapshot read');
+    expect(client.listInstancesCalls, 1, reason: 'list recovery waits for the in-flight thinking read to settle');
+
+    pendingRefresh.completeError(StateError('offline'));
+    await refresh;
+    await pumpEventQueue();
+    expect(
+      client.modelSnapshotCalls,
+      3,
+      reason: 'the Online edge recorded a recovery intent consumed after the pending thinking read fails',
+    );
+    expect(
+      client.listInstancesCalls,
+      2,
+      reason: 'list fallback is re-evaluated after the recovered snapshot authority',
+    );
+    expect(entries['device-1']?.hasError, isFalse);
   });
 
   test('Offline->Online arriving during the first names list flight retries the list once', () async {
