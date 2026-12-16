@@ -214,7 +214,7 @@ test('a turn that ended blocked is still a failure with the block cause', () => 
   assert.equal(outcome.note, 'the durable turn ended while blocked; no recovery resumed it');
 });
 
-test('a blocked snapshot carries the runtime notice reason as its cause', () => {
+test('a blocked snapshot exposes the runtime notice reason without rewriting its cause', () => {
   const snapshot = interpretSessionSnapshot({
     session_id: 'sess-1',
     status: 'blocked',
@@ -228,7 +228,7 @@ test('a blocked snapshot carries the runtime notice reason as its cause', () => 
     summary: summary({ replies: 1 }),
   });
   assert.equal(snapshot.kind, 'blocked');
-  assert.equal(snapshot.cause, 'invalid_request');
+  assert.equal(snapshot.cause, null, 'the pre-existing cause projection is unchanged');
   assert.equal(snapshot.noticeReason, 'invalid_request');
   assert.equal(snapshot.noticeStatus, 'blocked');
   assert.equal(snapshot.evidence.finalAnswers, 1);

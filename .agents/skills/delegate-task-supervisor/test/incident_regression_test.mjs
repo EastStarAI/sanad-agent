@@ -1060,7 +1060,8 @@ test('2026-12-15/provider-rejection-without-reply: a blocked rejection with no f
     finalAnswers: 0,
   });
   assert.equal(settled.status, 'failed');
-  assert.equal(settled.cause, 'invalid_request');
+  assert.equal(settled.cause, 'blocked');
+  assert.equal(settled.follow.lastNoticeReason, 'invalid_request');
   assert.equal(settled.follow.warning, undefined);
   assert.equal(settled.result.warning, undefined);
 });

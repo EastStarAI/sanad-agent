@@ -460,12 +460,11 @@ export function interpretSessionSnapshot(payload) {
   const executionState = typeof snapshot?.state === 'string' ? snapshot.state : null;
   // A durable cause is reported by builds that project the runtime notice or the
   // block cause; the worker's own artifact cause is the fallback the worker adds.
-  // The wire field is `reason` (`runtime_notice.reason`), never `cause`.
   const cause = firstText(
     payload.cause,
     payload.block_cause,
     payload.blocked_cause,
-    notice?.reason,
+    notice?.cause,
     snapshot?.cause,
   );
   // The structured provider reason and notice status travel next to the
@@ -634,7 +633,7 @@ export function followOutcome({
     }
     return {
       status: 'failed',
-      cause: cause ?? noticeReason ?? 'blocked',
+      cause: cause ?? 'blocked',
       resultSource: 'daemon_session',
       note: 'the durable turn ended while blocked; no recovery resumed it',
       evidence: verdict,
