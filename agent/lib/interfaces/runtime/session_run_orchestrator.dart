@@ -7,8 +7,8 @@ import 'package:sanad_agent/core/provider_runtime/session_queue_provider_overrid
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
-import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/core/models/message.dart';
@@ -26,6 +26,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_restorer.dart';
+import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 import 'suspended_checkpoint_store.dart';
 import 'session_restart_checkpoint_manager.dart';
@@ -123,7 +124,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   }) : _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision {
     _queueCoordinator = SessionQueueCoordinator(
       getPersistedState: () => persistedState,
-      defaultModelForProvider: _defaultModelForProvider,
+      defaultModelForProvider: defaultModelForProvider,
     );
     _turnExecutor = SessionTurnExecutor(
       emitResponse: _emitResponse,
@@ -374,7 +375,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         suspended.request,
         providerInstanceId: providerInstanceId,
         modelId: modelId,
-        defaultModelForProvider: _defaultModelForProvider,
+        defaultModelForProvider: defaultModelForProvider,
       );
       if (hasRoute) {
         _queueCoordinator.rewriteQueuedRoute(
@@ -622,6 +623,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   }) => _compactAdmission.admit(sessionId: sessionId, requestId: requestId);
 
   Future<void> handleEvent(GatewayEvent event) async {
+    final trace = startTurnTrace(event);
+    final admissionWatch = trace?.begin();
     _logger.info('Incoming session event');
 
     if (event.type == 'stop') {
@@ -658,7 +661,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         event,
         fallback: existingSession?.workspaceId,
       );
-      final turnRequest = _buildTurnRequest(
+      final turnRequest = buildTurnRequestForEvent(
         event,
         requestedWorkspaceId: requestedWorkspaceId,
       );
@@ -697,6 +700,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             isSessionCompacting(event.sessionId) ||
             _queueCoordinator.hasQueuedEvents(event.sessionId),
       );
+      recordAdmissionTrace(trace, admissionWatch, disposition);
       if (disposition == SessionInputDisposition.rejectSteerOnly) {
         _outcomePublisher.steerRejected(
           event: event,
@@ -879,12 +883,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           }
           return;
         }
-        _queueCoordinator.enqueue(
+        final enqueueWatch = trace?.begin();
+        final queuedWork = _queueCoordinator.enqueue(
           event.sessionId,
           event,
           queuedTurnRequest,
           SessionWorkState.queued,
+          trace: trace,
         );
+        recordEnqueueTrace(trace, enqueueWatch, queuedWork != null, true);
         sessionManager.recordCanonicalUserMessageAccepted(
           event.sessionId,
           receivedAt,
@@ -937,7 +944,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
                 suspended.request,
                 providerInstanceId: newProvider,
                 modelId: newModel,
-                defaultModelForProvider: _defaultModelForProvider,
+                defaultModelForProvider: defaultModelForProvider,
               ),
               agentRunner: suspended.agentRunner,
               workItemId: suspended.workItemId,
@@ -1028,7 +1035,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       event,
       fallback: existingSession?.workspaceId,
     );
-    var turnRequest = _buildTurnRequest(
+    var turnRequest = buildTurnRequestForEvent(
       event,
       requestedWorkspaceId: requestedWorkspaceId,
     );
@@ -1129,7 +1136,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
     }
 
-    final agentRunner = getIt<AgentRunner>(param1: event.sessionId);
+    final agentRunner = TurnStageTrace.runIfActive(
+      trace,
+      () => getIt<AgentRunner>(param1: event.sessionId),
+    );
     final receivedAt = DateTime.now();
     final liveTurnRequest = turnRequest.copyWith(
       metadata: {
@@ -1137,11 +1147,19 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
+    final enqueueWatch = trace?.begin();
     final liveWorkItem = _queueCoordinator.enqueue(
       event.sessionId,
       event,
       liveTurnRequest,
       SessionWorkState.running,
+      trace: trace,
+    );
+    recordEnqueueTrace(
+      trace,
+      enqueueWatch,
+      liveWorkItem != null,
+      liveWorkItem?.state == SessionWorkState.queued,
     );
     if (liveWorkItem?.state == SessionWorkState.queued) {
       sessionManager.recordCanonicalUserMessageAccepted(
@@ -1170,11 +1188,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return;
     }
     _busySessions.add(event.sessionId);
-    await _runTurn(
-      event: event,
-      turnRequest: liveTurnRequest,
-      agentRunner: agentRunner,
-      workItemId: liveWorkItem?.workItemId,
+    await TurnStageTrace.runIfActive(
+      trace,
+      () => _runTurn(
+        event: event,
+        turnRequest: liveTurnRequest,
+        agentRunner: agentRunner,
+        workItemId: liveWorkItem?.workItemId,
+      ),
     );
   }
 
@@ -1257,45 +1278,17 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _logger.info('Processing next queued event for session: $sessionId');
     _busySessions.add(sessionId);
     Future.microtask(
-      () => _runTurn(
-        event: nextRun.event,
-        turnRequest: nextRun.request,
-        agentRunner: getIt<AgentRunner>(param1: sessionId),
-        isResume: nextRun.isResume,
-        workItemId: nextRun.workItemId,
+      () => TurnStageTrace.runIn(
+        nextRun.trace,
+        () => _runTurn(
+          event: nextRun.event,
+          turnRequest: nextRun.request,
+          agentRunner: getIt<AgentRunner>(param1: sessionId),
+          isResume: nextRun.isResume,
+          workItemId: nextRun.workItemId,
+        ),
       ),
     );
-  }
-
-  AgentTurnRequest _buildTurnRequest(
-    GatewayEvent event, {
-    String? requestedWorkspaceId,
-  }) {
-    return event.turnRequest ??
-        AgentTurnRequest(
-          sessionId: event.sessionId,
-          message: event.message.content ?? '',
-          workspaceId: requestedWorkspaceId,
-          model: event.metadata['payload']?['model'] as String?,
-          providerInstanceId:
-              event.metadata['payload']?['provider_instance_id'] as String?,
-          providerId: event.metadata['payload']?['provider_id'] as String?,
-          thinkingMode: event.metadata['payload']?['thinking_mode'] as String?,
-          requestId: event.metadata['payload']?['request_id'] as String?,
-          deliveryIntent:
-              event.metadata['payload']?['delivery_intent'] == 'queue'
-              ? MessageDeliveryIntent.queue
-              : MessageDeliveryIntent.auto,
-        );
-  }
-
-  String? _defaultModelForProvider(String providerInstanceId) {
-    if (!getIt.isRegistered<ProviderInstanceRepository>()) {
-      return null;
-    }
-    return getIt<ProviderInstanceRepository>()
-        .findById(providerInstanceId)
-        ?.defaultModel;
   }
 
   @override

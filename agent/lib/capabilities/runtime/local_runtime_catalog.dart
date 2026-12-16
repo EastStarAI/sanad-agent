@@ -19,6 +19,7 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 
@@ -89,7 +90,18 @@ class LocalRuntimeCatalog {
     required AgentTurnRequest request,
     List<String> pendingAttachmentIds = const [],
   }) async {
+    final trace = TurnStageTrace.current;
+    final toolsWatch = trace?.begin();
+    final workspaceWatch = trace?.begin();
     final workspacePath = await _resolveTargetWorkspacePath(request);
+    trace?.stage(
+      'discovery_workspace',
+      watch: workspaceWatch,
+      fields: {
+        'has_workspace': workspacePath != null && workspacePath.isNotEmpty,
+      },
+    );
+    final attachmentsWatch = trace?.begin();
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -112,6 +124,17 @@ class LocalRuntimeCatalog {
       ...persistedAttachmentPaths,
       ...pendingAttachmentPaths,
     }.toList(growable: false);
+    trace?.stage(
+      'discovery_attachments',
+      watch: attachmentsWatch,
+      fields: {
+        'pending': pendingAttachmentIds.length,
+        'pending_resolved': pendingAttachmentPaths.length,
+        'injected': injectedAttachmentPaths.length,
+        'persisted': persistedAttachmentPaths.length,
+        'admitted': admittedAttachmentPaths.length,
+      },
+    );
     final tools = <BaseTool>[
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
@@ -136,7 +159,13 @@ class LocalRuntimeCatalog {
           userSecrets: _userSecrets,
         ),
       );
+      final hostWatch = trace?.begin();
       final discovery = await _hostDiscoveryTool(request, workspacePath, tools);
+      trace?.stage(
+        'discovery_host',
+        watch: hostWatch,
+        fields: {'included': discovery != null},
+      );
       if (discovery != null) tools.add(discovery);
     }
     if ((workspacePath != null && workspacePath.isNotEmpty) ||
@@ -221,6 +250,11 @@ class LocalRuntimeCatalog {
     // deferrable set this turn actually contributes, connectors included.
     tools.addAll(buildToolSearchBridges(registry: registry));
 
+    trace?.stage(
+      'build_tools',
+      watch: toolsWatch,
+      fields: {'tools': tools.length},
+    );
     return tools;
   }
 

@@ -1,9 +1,11 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 
 class QueuedRun {
@@ -11,12 +13,16 @@ class QueuedRun {
   final AgentTurnRequest request;
   final bool isResume;
   final String? workItemId;
+  final TurnStageTrace? trace;
+  final bool restored;
 
   const QueuedRun({
     required this.event,
     required this.request,
     this.isResume = false,
     this.workItemId,
+    this.trace,
+    this.restored = false,
   });
 
   QueuedRun copyWith({
@@ -24,12 +30,16 @@ class QueuedRun {
     AgentTurnRequest? request,
     bool? isResume,
     String? workItemId,
+    TurnStageTrace? trace,
+    bool? restored,
   }) {
     return QueuedRun(
       event: event ?? this.event,
       request: request ?? this.request,
       isResume: isResume ?? this.isResume,
       workItemId: workItemId ?? this.workItemId,
+      trace: trace ?? this.trace,
+      restored: restored ?? this.restored,
     );
   }
 }
@@ -67,8 +77,9 @@ class SessionQueueCoordinator {
     String sessionId,
     GatewayEvent event,
     AgentTurnRequest request,
-    SessionWorkState state,
-  ) {
+    SessionWorkState state, {
+    TurnStageTrace? trace,
+  }) {
     final item = _insertDurableWorkItem(event, request, state);
     final admittedState = item?.state ?? state;
     if (admittedState == SessionWorkState.queued) {
@@ -79,6 +90,7 @@ class SessionQueueCoordinator {
               event: event,
               request: request,
               workItemId: item?.workItemId,
+              trace: trace,
             ),
           );
     }
@@ -94,6 +106,8 @@ class SessionQueueCoordinator {
     if (queue.isEmpty) {
       _pendingEvents.remove(sessionId);
     }
+    final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
+    final claimWatch = trace?.begin();
     final claimed = _getPersistedState()?.claimNextQueuedWorkItem(
       sessionId,
       toState: nextRun.isResume
@@ -107,7 +121,11 @@ class SessionQueueCoordinator {
         'FIFO claim mismatch: expected ${nextRun.workItemId}, got ${claimed.workItemId}',
       );
     }
-    return nextRun.copyWith(workItemId: claimed?.workItemId);
+    recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
+    return nextRun.copyWith(
+      workItemId: claimed?.workItemId,
+      trace: trace,
+    );
   }
 
   void removePendingEvents(String sessionId) {
