@@ -53,6 +53,25 @@ export const IN_FLIGHT_SNAPSHOT_STATES = new Set(['running', 'queued', 'waiting'
 // What the last live observation was, in the order the outcome rule reads it.
 export const LIVE_KINDS = new Set(['live', 'resuming', 'retrying', 'waiting', 'intervention', 'blocked', 'stopping']);
 
+// The daemon's adapter taxonomy classifies every 4xx-class provider request
+// rejection with one of these wire reasons
+// (agent/lib/core/provider_runtime/runtime_failure_reason.dart). The follow
+// outcome rule mirrors that closed set keyed on the runtime notice reason; it
+// never parses a status code or provider message text to decide whether a turn
+// was rejected. Excluded: overloaded, timeout, network_error, tls_certificate,
+// tool_runtime_error, local_runtime_error, storage_full, unknown.
+export const PROVIDER_REQUEST_REJECTION_REASONS = new Set([
+  'auth',
+  'billing',
+  'rate_limit',
+  'upstream_rate_limit',
+  'context_overflow',
+  'payload_too_large',
+  'invalid_request',
+  'model_not_found',
+  'content_policy_blocked',
+]);
+
 // Notice statuses that themselves promise a resume: the daemon waits on a timer
 // and then continues the same request.
 export const AUTO_RESUME_NOTICE_STATUSES = new Set(['waiting', 'resuming']);
@@ -423,6 +442,8 @@ export function interpretSessionSnapshot(payload) {
     updatedAt: null,
     executionState: null,
     evidence: null,
+    noticeReason: null,
+    noticeStatus: null,
   };
   if (!payload || typeof payload !== 'object') return empty;
 
@@ -439,13 +460,19 @@ export function interpretSessionSnapshot(payload) {
   const executionState = typeof snapshot?.state === 'string' ? snapshot.state : null;
   // A durable cause is reported by builds that project the runtime notice or the
   // block cause; the worker's own artifact cause is the fallback the worker adds.
+  // The wire field is `reason` (`runtime_notice.reason`), never `cause`.
   const cause = firstText(
     payload.cause,
     payload.block_cause,
     payload.blocked_cause,
-    notice?.cause,
+    notice?.reason,
     snapshot?.cause,
   );
+  // The structured provider reason and notice status travel next to the
+  // snapshot so the follower can settle an ended turn with the rule that reads
+  // them, without copying any provider message or body.
+  const noticeReason = firstText(notice?.reason);
+  const noticeStatus = firstText(notice?.status);
   const updatedAt = firstText(payload.updated_at, snapshot?.updated_at);
   const retryAfter = retryAfterMs(notice) ?? retryAfterMs(snapshot) ?? retryAfterMs(payload);
   // The recovery owner's classification: a scheduled (or still budgeted) retry
@@ -487,6 +514,8 @@ export function interpretSessionSnapshot(payload) {
       executionState,
       evidence,
       retry,
+      noticeReason,
+      noticeStatus,
     };
   }
 
@@ -506,30 +535,32 @@ export function interpretSessionSnapshot(payload) {
       executionState,
       evidence,
       retry,
+      noticeReason,
+      noticeStatus,
     };
   }
 
   switch (executionState) {
     case 'blocked':
-      return { ...empty, kind: 'blocked', state: 'blocked', status: 'blocked', cause, retryAfterMs: retryAfter, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'blocked', state: 'blocked', status: 'blocked', cause, retryAfterMs: retryAfter, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'waiting':
-      return { ...empty, kind: 'waiting', state: 'waiting', status: 'waiting', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'waiting', state: 'waiting', status: 'waiting', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'resuming':
-      return { ...empty, kind: 'resuming', state: 'resuming', status: 'resuming', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'resuming', state: 'resuming', status: 'resuming', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'stopping':
-      return { ...empty, kind: 'stopping', state: 'stopping', status: 'stopping', cause: firstText(cause, 'stopped'), updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'stopping', state: 'stopping', status: 'stopping', cause: firstText(cause, 'stopped'), updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'running':
     case 'queued':
-      return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case ENDED_SNAPSHOT_STATE:
-      return { ...empty, updatedAt, executionState, evidence, retry };
+      return { ...empty, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     default:
       break;
   }
   if (reportedStatus === 'running') {
-    return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry };
+    return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
   }
-  return { ...empty, updatedAt, executionState, evidence, retry };
+  return { ...empty, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
 }
 
 /**
@@ -549,6 +580,13 @@ export function interpretSessionSnapshot(payload) {
  * is telling a coordinator that work finished when nothing was ever answered
  * (2026-10-23: a killed transport, `idle` at 04:28:27.96Z, 0 replies, reported
  * `completed`).
+ *
+ * A turn that ended while blocked is a failure too, with one evidence-backed
+ * exception: a provider request rejection (the closed 4xx-class set in
+ * `PROVIDER_REQUEST_REJECTION_REASONS`, read from the runtime notice reason) whose
+ * durable counts already prove a final assistant reply is `completed` with a
+ * structured warning. Only the structured reason and status are recorded, never
+ * a provider message or body.
  */
 export function followOutcome({
   lastLive = null,
@@ -556,6 +594,8 @@ export function followOutcome({
   artifact = null,
   evidence = null,
   baseline = null,
+  noticeReason = null,
+  noticeStatus = null,
 } = {}) {
   if (artifact?.status && TERMINAL_STATUSES.has(artifact.status)) {
     return {
@@ -576,11 +616,28 @@ export function followOutcome({
     };
   }
   if (lastLive === 'blocked') {
+    const verdict = finalReplyEvidence(evidence, baseline);
+    if (PROVIDER_REQUEST_REJECTION_REASONS.has(noticeReason) && verdict.finished) {
+      return {
+        status: 'completed',
+        cause: null,
+        resultSource: 'daemon_session',
+        note: `the durable turn ended after a provider request rejection (${noticeReason}), and its final reply is durable: ${verdict.detail}`,
+        evidence: verdict,
+        warning: {
+          kind: 'provider_request_rejection',
+          reason: noticeReason,
+          ...(noticeStatus ? { status: noticeStatus } : {}),
+        },
+        error: null,
+      };
+    }
     return {
       status: 'failed',
-      cause: cause ?? 'blocked',
+      cause: cause ?? noticeReason ?? 'blocked',
       resultSource: 'daemon_session',
       note: 'the durable turn ended while blocked; no recovery resumed it',
+      evidence: verdict,
       error: 'the daemon turn ended in a blocked state',
     };
   }
