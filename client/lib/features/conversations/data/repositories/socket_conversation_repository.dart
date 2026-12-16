@@ -26,7 +26,6 @@ class SocketConversationRepository
     implements
         ConversationRepository,
         ConversationResynchronizationSource,
-        ConversationTransportGenerationSource,
         ConversationOpenHistoryRefreshSource,
         AttachmentSendRepository,
         AttachmentReplayRepository {
@@ -41,15 +40,6 @@ class SocketConversationRepository
       return (registry as ConversationResynchronizationSource).resynchronizations;
     }
     return const Stream<DeviceConfig>.empty();
-  }
-
-  @override
-  int? transportGenerationFor(DeviceConfig agent) {
-    final registry = _clientRegistry;
-    if (registry is ConversationTransportGenerationSource) {
-      return (registry as ConversationTransportGenerationSource).transportGenerationFor(agent);
-    }
-    return null;
   }
 
   @override

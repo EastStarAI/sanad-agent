@@ -1,15 +1,28 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
+import 'package:sanad_client/utils/app_platform.dart';
+
+import '../../../mocks/mock_socket_service.dart';
 
 const _localDeviceId = 'hardware-1';
+
+class _NoopConnectSocket extends FakeSanadSocketService {
+  _NoopConnectSocket({super.hardwareId});
+
+  @override
+  Future<void> connect() async {}
+}
 
 /// Fake [ProviderSetupClient] that records calls and returns scripted usage
 /// results. Used to exercise the freshness / staleness / disposal logic of
@@ -41,6 +54,7 @@ class _FakeUsageClient implements ProviderSetupClient {
 
   /// `model.snapshot` call count and scripted instance list (97h catalog).
   int modelSnapshotCalls = 0;
+  bool failModelSnapshot = false;
   List<ModelCacheInstanceDto> scriptedInstances = const [
     ModelCacheInstanceDto(
       id: 'a',
@@ -117,6 +131,9 @@ class _FakeUsageClient implements ProviderSetupClient {
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     modelSnapshotCalls += 1;
     await modelSnapshotLatency?.call();
+    if (failModelSnapshot) {
+      throw StateError('snapshot unavailable');
+    }
     return ModelCacheSnapshotDto(
       instances: scriptedInstances,
       recent: const [],
@@ -480,9 +497,9 @@ void main() {
   );
 
   test(
-    'display-name catalog shares one request across a proven inventory alias',
+    'display-name catalog keeps row-id keys and an old alias timeout does not cool down the new row',
     () async {
-      final client = _FakeUsageClient();
+      final client = _FakeUsageClient()..failModelSnapshot = true;
       final cubit = ProviderUsageCubit(
         client: client,
         localDeviceId: _localDeviceId,
@@ -490,6 +507,12 @@ void main() {
       );
       addTearDown(cubit.close);
 
+      final cloudAlias = DeviceConfig(
+        id: 'cloud-owner-1',
+        name: 'This device',
+        hardwareId: _localDeviceId,
+        isOnline: true,
+      );
       final mergedLocal = DeviceConfig(
         id: _localDeviceId,
         name: 'This device',
@@ -497,48 +520,117 @@ void main() {
         metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
-      final cloudAlias = DeviceConfig(
+
+      await cubit.ensureProviderDisplayNames(agent: cloudAlias);
+      expect(client.modelSnapshotCalls, 1);
+      expect(cubit.state.displayNamesFor('cloud-owner-1'), isEmpty);
+
+      client.failModelSnapshot = false;
+      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
+      expect(
+        client.modelSnapshotCalls,
+        2,
+        reason: 'the failed cloud row cooldown must not cover the merged local row-id key',
+      );
+      expect(cubit.state.displayNamesFor(_localDeviceId), containsPair('a', 'Provider A'));
+    },
+  );
+
+  test(
+    'a cloud catalog load and a local takeover request separate wire snapshots',
+    () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final local = _NoopConnectSocket(hardwareId: _localDeviceId)..setConnected(false);
+      final cloud = FakeSanadSocketService(hardwareId: _localDeviceId)..setConnected(true);
+      final coordinator = DeviceConnectionCoordinator(
+        cloudSocketService: cloud,
+        localSocketService: local,
+        currentDeviceId: _localDeviceId,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        local.dispose();
+        cloud.dispose();
+      });
+      final impl = ProviderSetupClientImpl(
+        connectionCoordinator: coordinator,
+        commandClient: DeviceCommandClient(connectionCoordinator: coordinator),
+      );
+      final cubit = ProviderUsageCubit(
+        client: impl,
+        localDeviceId: _localDeviceId,
+        freshness: const Duration(minutes: 1),
+      );
+      addTearDown(cubit.close);
+
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) => socket.capturedCommands
+          .where((entry) => entry['command'] == 'model.snapshot')
+          .toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String displayName) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {
+                'id': 'a',
+                'display_name': displayName,
+                'status': 'ready',
+                'is_default': true,
+                'cache_status': 'fetched',
+                'models': <Object>[],
+              },
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final cloudRow = DeviceConfig(
         id: 'cloud-owner-1',
-        name: 'This device',
+        name: 'Cloud',
         hardwareId: _localDeviceId,
         isOnline: true,
       );
-
-      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
-      await cubit.ensureProviderDisplayNames(agent: cloudAlias);
-
-      expect(client.modelSnapshotCalls, 1, reason: 'aliases of one device share one catalog request');
-      expect(
-        cubit.state.providerDisplayNames.values,
-        contains(containsPair('a', 'Provider A')),
-      );
-
-      // A distinct hardware device keeps its own isolated catalog.
-      final other = DeviceConfig(
-        id: 'remote-1',
-        name: 'Remote',
-        hardwareId: 'remote-hardware',
+      final mergedLocal = DeviceConfig(
+        id: _localDeviceId,
+        name: 'Local',
+        hardwareId: _localDeviceId,
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
-      await cubit.ensureProviderDisplayNames(agent: other);
-      expect(client.modelSnapshotCalls, 2);
-      expect(
-        cubit.state.providerDisplayNames.values,
-        contains(containsPair('a', 'Provider A')),
-      );
 
-      cubit.invalidateProviderDisplayNames(agent: cloudAlias);
-      await cubit.ensureProviderDisplayNames(agent: mergedLocal);
-      expect(client.modelSnapshotCalls, 3);
+      final cloudLoad = cubit.ensureProviderDisplayNames(agent: cloudRow);
+      await pumpEventQueue();
+      expect(snapshotsOn(cloud), hasLength(1));
+      expect(snapshotsOn(cloud).single['device_id'], 'cloud-owner-1');
 
-      cubit.updateProviderDisplayNames(
-        agent: cloudAlias,
-        displayNames: {'a': 'Provider A Renamed'},
-      );
+      local.setConnected(true);
+      final localLoad = cubit.ensureProviderDisplayNames(agent: mergedLocal);
+      await pumpEventQueue();
       expect(
-        cubit.state.providerDisplayNames.values,
-        contains(containsPair('a', 'Provider A Renamed')),
+        snapshotsOn(local),
+        hasLength(1),
+        reason: 'the row-id cubit must reach the wire owner and start a local snapshot',
       );
+      expect(snapshotsOn(local).single['device_id'], _localDeviceId);
+
+      answer(cloud, snapshotsOn(cloud).single, 'Cloud Name');
+      await cloudLoad;
+      answer(local, snapshotsOn(local).single, 'Local Name');
+      await localLoad;
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.displayNamesFor('cloud-owner-1'),
+        isEmpty,
+        reason: 'the retired cloud completion is rejected as authority after local takeover',
+      );
+      expect(cubit.state.displayNamesFor(_localDeviceId), containsPair('a', 'Local Name'));
     },
   );
 

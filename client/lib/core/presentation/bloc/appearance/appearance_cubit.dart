@@ -20,14 +20,10 @@ class AppearanceCubit extends Cubit<AppearanceState> {
 
   String? _activeDeviceId;
   DeviceConfig? _activeAgent;
-  String? _appearanceDeviceId;
-  bool _appearanceDeviceOnline = false;
   DeviceConnectionCoordinator? _connectionCoordinator;
   final List<StreamSubscription> _socketSubscriptions = [];
   int _stateRevision = 0;
-  int _episodeToken = 0;
-  bool _appearancePullDispatched = false;
-  Future<void>? _appearancePullAdmission;
+  int _activationRevision = 0;
 
   AppearanceCubit(super.initialState, {DeviceConnectionCoordinator? connectionCoordinator})
       : _connectionCoordinator = connectionCoordinator {
@@ -104,58 +100,38 @@ class AppearanceCubit extends Cubit<AppearanceState> {
     emit(nextState);
   }
 
-  bool _isCurrentActivation(DeviceConfig agent, int expectedRevision) =>
+  bool _isCurrentActivation(String deviceId, int expectedRevision, int activation) =>
       !isClosed &&
-      _activeDeviceId == agent.id &&
-      _appearanceDeviceId == agent.id &&
-      _stateRevision == expectedRevision;
-
-  bool _isStillActiveDevice(DeviceConfig agent) =>
-      !isClosed && _activeDeviceId == agent.id && _appearanceDeviceId == agent.id;
+      _activeDeviceId == deviceId &&
+      _stateRevision == expectedRevision &&
+      _activationRevision == activation;
 
   Future<void> setActiveAgent(DeviceConfig agent, {Map<String, dynamic>? remoteAppearance}) async {
-    final isNewDevice = _appearanceDeviceId != agent.id;
-    final wasOnline = _appearanceDeviceOnline;
-    final cameOnline = !isNewDevice && !wasOnline && agent.isOnline;
-    final wentOffline = !isNewDevice && wasOnline && !agent.isOnline;
-
     _activeDeviceId = agent.id;
     _activeAgent = agent;
-    if (isNewDevice || cameOnline || wentOffline) {
-      _appearanceDeviceId = agent.id;
-      _appearanceDeviceOnline = agent.isOnline;
-      _episodeToken++;
-      _appearancePullDispatched = false;
-      _appearancePullAdmission = null;
-    } else {
-      _appearanceDeviceOnline = agent.isOnline;
-    }
+    final activation = ++_activationRevision;
+    final revision = _stateRevision;
+    // Pull-on-activation is intentionally not deduplicated: a duplicate
+    // get_appearance is cheap, and suppressing it can hide a needed pull.
+    unawaited(_fetchAppearanceFromAgent(agent));
 
-    if (isNewDevice || cameOnline) {
-      final revision = _stateRevision;
-      if (remoteAppearance != null && remoteAppearance.isNotEmpty) {
-        final remoteState = AppearanceState.fromJson(remoteAppearance);
-        await _persistStateLocally(remoteState, deviceId: agent.id);
-        if (_isCurrentActivation(agent, revision)) {
-          unawaited(_persistLastActiveAppearance(remoteState));
-          _emitState(remoteState);
-        }
-      } else {
-        // Load from device-scoped local cache, falling back to default appearance
-        final cached = await getSavedAppearance(
-          deviceId: agent.id,
-          fallbackDeviceId: agent.cloudDeviceId,
-        );
-        if (_isCurrentActivation(agent, revision)) {
-          unawaited(_persistLastActiveAppearance(cached));
-          _emitState(cached);
-        }
+    if (remoteAppearance != null && remoteAppearance.isNotEmpty) {
+      final remoteState = AppearanceState.fromJson(remoteAppearance);
+      await _persistStateLocally(remoteState, deviceId: agent.id);
+      if (_isCurrentActivation(agent.id, revision, activation)) {
+        unawaited(_persistLastActiveAppearance(remoteState));
+        _emitState(remoteState);
       }
-      if (!_isStillActiveDevice(agent)) return;
-    }
-
-    if (agent.isOnline || isNewDevice) {
-      await _admitAppearancePull(agent, _episodeToken);
+    } else {
+      // Load from device-scoped local cache, falling back to default appearance
+      final cached = await getSavedAppearance(
+        deviceId: agent.id,
+        fallbackDeviceId: agent.cloudDeviceId,
+      );
+      if (_isCurrentActivation(agent.id, revision, activation)) {
+        unawaited(_persistLastActiveAppearance(cached));
+        _emitState(cached);
+      }
     }
   }
 
@@ -168,8 +144,15 @@ class AppearanceCubit extends Cubit<AppearanceState> {
     final remoteState = AppearanceState.fromJson(remoteAppearance);
     if (remoteState == state) return;
     final revision = _stateRevision;
+    final activation = _activationRevision;
     await _persistStateLocally(remoteState, deviceId: deviceId);
-    if (isClosed || !matchesActive() || revision != _stateRevision || remoteState == state) return;
+    if (isClosed ||
+        !matchesActive() ||
+        revision != _stateRevision ||
+        activation != _activationRevision ||
+        remoteState == state) {
+      return;
+    }
     unawaited(_persistLastActiveAppearance(remoteState));
     _emitState(remoteState);
   }
@@ -215,6 +198,8 @@ class AppearanceCubit extends Cubit<AppearanceState> {
   }
 
   Future<void> _persistStateLocally(AppearanceState appearance, {String? deviceId}) async {
+    final activeId = _activeDeviceId;
+    final fallbackId = _activeAgent?.cloudDeviceId;
     final prefs = await SharedPreferences.getInstance();
     if (deviceId != null && deviceId.isNotEmpty) {
       await prefs.setString(_key(_themeStyleKey, deviceId), appearance.themeStyle.id);
@@ -223,7 +208,6 @@ class AppearanceCubit extends Cubit<AppearanceState> {
       await prefs.setString(_key(_fontSizeScaleKey, deviceId), appearance.fontSizeScale.id);
       await prefs.setString(_key(_backgroundOptionKey, deviceId), appearance.backgroundOption.id);
 
-      final fallbackId = _activeAgent?.cloudDeviceId;
       if (fallbackId != null && fallbackId.isNotEmpty && fallbackId != deviceId) {
         await prefs.setString(_key(_themeStyleKey, fallbackId), appearance.themeStyle.id);
         await prefs.setString(_key(_primaryColorKey, fallbackId), appearance.primaryColor.id);
@@ -232,7 +216,6 @@ class AppearanceCubit extends Cubit<AppearanceState> {
         await prefs.setString(_key(_backgroundOptionKey, fallbackId), appearance.backgroundOption.id);
       }
 
-      final activeId = _activeDeviceId;
       if (activeId != null && activeId.isNotEmpty && activeId != deviceId && activeId != fallbackId) {
         await prefs.setString(_key(_themeStyleKey, activeId), appearance.themeStyle.id);
         await prefs.setString(_key(_primaryColorKey, activeId), appearance.primaryColor.id);
@@ -270,36 +253,18 @@ class AppearanceCubit extends Cubit<AppearanceState> {
     }
   }
 
-  Future<void> _admitAppearancePull(DeviceConfig agent, int episodeToken) {
-    if (episodeToken != _episodeToken || _appearancePullDispatched) {
-      return Future<void>.value();
-    }
-    final pending = _appearancePullAdmission;
-    if (pending != null) return pending;
-    final admission = _fetchAppearanceFromAgent(agent, episodeToken);
-    _appearancePullAdmission = admission;
-    return admission.whenComplete(() {
-      if (identical(_appearancePullAdmission, admission)) {
-        _appearancePullAdmission = null;
-      }
-    });
-  }
-
-  Future<void> _fetchAppearanceFromAgent(DeviceConfig agent, int episodeToken) async {
+  Future<void> _fetchAppearanceFromAgent(DeviceConfig agent) async {
     final coordinator = _connectionCoordinator;
     if (coordinator == null) return;
     try {
       final endpoint = await coordinator.ensureConnectedEndpointForAgent(agent);
-      if (isClosed || episodeToken != _episodeToken || _appearancePullDispatched) return;
+      if (isClosed) return;
       if (endpoint.socketService.isConnected) {
         endpoint.socketService.sendDeviceCommand(
           deviceId: endpoint.protocolDeviceId,
           command: 'get_appearance',
           payload: {},
         );
-        if (episodeToken == _episodeToken) {
-          _appearancePullDispatched = true;
-        }
       }
     } catch (_) {
       // Best-effort remote fetch

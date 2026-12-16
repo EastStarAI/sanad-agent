@@ -224,13 +224,6 @@ abstract interface class ConversationResynchronizationSource {
   Stream<DeviceConfig> get resynchronizations;
 }
 
-/// Optional capability exposed by a repository/transport that reports the
-/// authoritative transport generation for a managed device. A changed
-/// generation retires in-flight work bound to the previous transport.
-abstract interface class ConversationTransportGenerationSource {
-  int? transportGenerationFor(DeviceConfig agent);
-}
-
 /// Optional capability exposed by a conversation client that can report and
 /// retry the resume/reconnect history refresh of its open conversation without
 /// requesting the session list.

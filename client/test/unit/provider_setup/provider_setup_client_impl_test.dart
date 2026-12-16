@@ -259,6 +259,9 @@ void main() {
         metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
+      final publications = <ModelSnapshotPublication>[];
+      final sub = c.modelSnapshots.listen(publications.add);
+      addTearDown(sub.cancel);
       final cloudFlight = c.modelSnapshot(agent: mergedLocal);
       await pumpEventQueue();
       expect(snapshotsOn(cloudReady), hasLength(1));
@@ -267,8 +270,23 @@ void main() {
       localDown.setConnected(true);
       final localFlight = c.modelSnapshot(agent: mergedLocal);
       await pumpEventQueue();
+      Object? cloudError;
+      final cloudOutcome = cloudFlight.then<String>(
+        (snapshot) => snapshot.instances.single.id,
+        onError: (Object error) {
+          cloudError = error;
+          return 'error:$error';
+        },
+      );
       answer(cloudReady, snapshotsOn(cloudReady).single, 'inst-cloud');
-      expect((await cloudFlight).instances.single.id, 'inst-cloud');
+      expect(await cloudOutcome, startsWith('error:'));
+      expect(cloudError, isA<StateError>());
+      expect(
+        publications,
+        isEmpty,
+        reason: 'a retired cloud completion must not publish as current after local takeover',
+      );
+
       final localOutcome = localFlight.then<String>(
         (snapshot) => snapshot.instances.single.id,
         onError: (Object error) => 'error:$error',
@@ -283,6 +301,10 @@ void main() {
       expect(snapshotsOn(localDown).single['device_id'], 'this-hardware');
       answer(localDown, snapshotsOn(localDown).single, 'inst-local');
       expect(await localOutcome, 'inst-local');
+      await pumpEventQueue();
+      expect(publications, hasLength(1));
+      expect(publications.single.deviceId, 'cloud-owner-1');
+      expect(publications.single.isCurrentDevice, isTrue);
     });
   });
 

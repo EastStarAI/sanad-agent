@@ -21,8 +21,16 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../mocks/mock_socket_service.dart';
+
+class _NoopConnectSocket extends FakeSanadSocketService {
+  _NoopConnectSocket({super.hardwareId});
+
+  @override
+  Future<void> connect() async {}
+}
 
 /// Reads the option ids of the built thinking menu without opening it, so route
 /// resolution can be asserted without tapping (and without mutating selection).
@@ -2496,6 +2504,117 @@ void main() {
 
       expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+    });
+
+    testWidgets('a delayed cloud completion after local takeover does not clear local Retry', (
+      tester,
+    ) async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final localDown = _NoopConnectSocket(hardwareId: 'this-hardware');
+      final cloudReady = FakeSanadSocketService(hardwareId: 'this-hardware')..setConnected(true);
+      final coord = DeviceConnectionCoordinator(
+        cloudSocketService: cloudReady,
+        localSocketService: localDown,
+        currentDeviceId: 'this-hardware',
+      );
+      addTearDown(() {
+        coord.dispose();
+        localDown.dispose();
+        cloudReady.dispose();
+      });
+      final impl = ProviderSetupClientImpl(connectionCoordinator: coord);
+      await getIt.unregister<ProviderSetupClient>();
+      getIt.registerSingleton<ProviderSetupClient>(impl);
+      final mergedLocal = DeviceConfig(
+        id: 'this-hardware',
+        name: 'Local',
+        hardwareId: 'this-hardware',
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
+        isOnline: true,
+      );
+      final inputSlice = createInputSlice(
+        nextMessageProviderId: 'provider-1',
+        nextMessageModel: 'model-a',
+      );
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      String requestIdOf(Map<String, dynamic> command) =>
+          (command['payload'] as Map)['request_id'] as String;
+
+      final oldCloud = impl.modelSnapshot(agent: mergedLocal);
+      await tester.pump();
+      await tester.pump();
+      expect(snapshotsOn(cloudReady), hasLength(1));
+      final cloudCommand = snapshotsOn(cloudReady).single;
+      expect(cloudCommand['device_id'], 'cloud-owner-1');
+
+      localDown.setConnected(true);
+      await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: mergedLocal));
+      await tester.pump();
+      expect(snapshotsOn(localDown), hasLength(1));
+      final localCommand = snapshotsOn(localDown).single;
+      expect(localCommand['device_id'], 'this-hardware');
+
+      localDown.debugEmitEvent({
+        'device_id': 'this-hardware',
+        'event': 'error',
+        'request_id': requestIdOf(localCommand),
+        'payload': {
+          'request_id': requestIdOf(localCommand),
+          'code': 'internal',
+          'message': 'local read failed',
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+
+      Object? retiredError;
+      final oldOutcome = oldCloud.then<String>(
+        (snapshot) => 'published',
+        onError: (Object error) {
+          retiredError = error;
+          return 'retired';
+        },
+      );
+      cloudReady.debugEmitEvent({
+        'device_id': 'cloud-owner-1',
+        'event': 'model.snapshot_result',
+        'request_id': requestIdOf(cloudCommand),
+        'payload': {
+          'request_id': requestIdOf(cloudCommand),
+          'instances': [
+            {
+              'id': 'provider-1',
+              'display_name': 'P1',
+              'status': 'ready',
+              'is_default': true,
+              'cache_status': 'fetched',
+              'models': [
+                {
+                  'id': 'model-a',
+                  'thinking_control': {
+                    'status': 'supported',
+                    'options': [
+                      {'id': 'high', 'label': 'High'},
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+          'recent': <Object>[],
+        },
+      });
+      expect(await oldOutcome, 'retired');
+      expect(retiredError, isA<StateError>());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('route_thinking_mode_fetch_failure')),
+        findsOneWidget,
+        reason: 'the retired cloud reply must not clear the local binding failure',
+      );
     });
 
     testWidgets(

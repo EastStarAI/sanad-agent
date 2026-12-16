@@ -88,7 +88,10 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
     final snapshot = await _loadSnapshot();
 
     // Step 2 — background: silently refresh all instances and update UI.
-    if (!isClosed && snapshot != null) {
+    // A successful initial snapshot is reused for the refresh loop; an initial
+    // failure keeps main's refresh path so the picker can recover when the
+    // transport becomes usable again.
+    if (!isClosed) {
       await _refreshAll(initialSnapshot: snapshot);
     }
   }

@@ -83,7 +83,7 @@ class _ProviderSetupFlowState extends State<ProviderSetupFlow> {
         (_ownsUsageCubit
             ? ProviderUsageCubit(
                 client: _client,
-                localDeviceId: widget.device?.canonicalDeviceKey ?? getIt<String>(instanceName: 'hardwareId'),
+                localDeviceId: widget.device?.id ?? getIt<String>(instanceName: 'hardwareId'),
               )
             : getIt<ProviderUsageCubit>());
 

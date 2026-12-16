@@ -229,59 +229,6 @@ void main() {
     expect(pending('get_sessions'), isEmpty);
   });
 
-  test('a new transport replaces an unanswered scoped section flight and ignores its late reply', () async {
-    await loadReadySidebar();
-    final baselineScoped = scopedUnscopedRequests().length;
-    final baselineWorkspaceRequests = workspaceScopedRequests().length;
-    final baselineResyncs = resynchronizations.length;
-
-    cloudSocket.setConnected(false);
-    await pumpEventQueue();
-    cloudSocket.setConnected(true);
-    await pumpEventQueue();
-    expect(resynchronizations, hasLength(baselineResyncs + 1));
-    expect(scopedUnscopedRequests(), hasLength(baselineScoped + 1));
-    // Leave the first scoped unscoped request unanswered on this transport.
-    final staleRequest = scopedUnscopedRequests().last;
-
-    cloudSocket.setConnected(false);
-    await pumpEventQueue();
-    cloudSocket.setConnected(true);
-    await pumpEventQueue();
-    expect(resynchronizations, hasLength(baselineResyncs + 2));
-    expect(
-      scopedUnscopedRequests(),
-      hasLength(baselineScoped + 2),
-      reason: 'a new transport must not join a dead section flight by key alone',
-    );
-    expect(workspaceScopedRequests(), hasLength(baselineWorkspaceRequests));
-    final freshRequest = scopedUnscopedRequests().last;
-
-    // The retired transport's late reply must not own the cache write.
-    reply(staleRequest, 'sessions_list', {
-      'sessions': [sessionJson('stale-transport', stamp: stampFor(0))],
-      'has_more': false,
-    });
-    await pumpEventQueue();
-    expect(
-      store.snapshot.contexts[deviceId]!.unscopedConversations.state,
-      ConversationResourceState.refreshing,
-      reason: 'a retired flight must not finalize the newer transport request',
-    );
-    expect(unscopedIds(), isNot(contains('stale-transport')));
-
-    reply(freshRequest, 'sessions_list', {
-      'sessions': [
-        sessionJson('unscoped-2', stamp: stampFor(0)),
-        sessionJson('unscoped-1', stamp: stampFor(1)),
-      ],
-      'has_more': false,
-    });
-    await pumpEventQueue();
-    expect(store.snapshot.contexts[deviceId]!.unscopedConversations.state, ConversationResourceState.ready);
-    expect(unscopedIds(), ['unscoped-2', 'unscoped-1']);
-  });
-
   test('one transport reconnect emits one resync kernel and one bounded request pair', () async {
     await loadReadySidebar();
     cloudSocket.clearCaptured();
@@ -421,11 +368,16 @@ void main() {
     expect(unscopedIds(), ['unscoped-2', 'unscoped-1']);
   });
 
-  test('a discarded default reply is not recorded as a successful resync list', () async {
+  test('a discarded default reply does not publish stale default sessions', () async {
     await loadReadySidebar();
     await pumpEventQueue();
     cloudSocket.clearCaptured();
     final baselineResyncs = resynchronizations.length;
+    final published = <List<String>>[];
+    final sub = client.sessions.listen(
+      (sessions) => published.add(sessions.map((session) => session.id).toList()),
+    );
+    addTearDown(sub.cancel);
 
     cloudSocket.setConnected(false);
     await pumpEventQueue();
@@ -444,15 +396,26 @@ void main() {
       'has_more': false,
     });
     await pumpEventQueue();
+    expect(
+      published.expand((ids) => ids),
+      isNot(contains('stale-default')),
+      reason: 'a superseded default reply must not publish as current',
+    );
+
+    final freshDefault = legacyDefaultRequests().last;
+    reply(freshDefault, 'sessions_list', {
+      'sessions': [sessionJson('fresh-default', stamp: stampFor(0))],
+      'has_more': false,
+    });
+    await pumpEventQueue();
+    expect(
+      published.any((ids) => ids.contains('fresh-default')),
+      isTrue,
+      reason: 'the current-generation default reply is the one that publishes',
+    );
     await answerAll(unscopedIds: ['unscoped-2', 'unscoped-1']);
     await refresh;
     await pumpEventQueue();
-
-    expect(
-      client.lastResyncListSucceeded,
-      isFalse,
-      reason: 'a current-generation publication is required for list success',
-    );
   });
 
   test('an Online re-announce after an unanswered resync runs the recovery kernel', () async {

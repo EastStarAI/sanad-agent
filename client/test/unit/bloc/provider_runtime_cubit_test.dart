@@ -16,6 +16,7 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
   int modelSnapshotCalls = 0;
   int modelRecentListCalls = 0;
   bool failRecentList = false;
+  int failSnapshotsRemaining = 0;
   List<ModelCacheInstanceDto> snapshotInstances = const [
     ModelCacheInstanceDto(
       id: 'inst-1',
@@ -34,6 +35,10 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     modelSnapshotCalls++;
     callOrder.add('snapshot');
+    if (failSnapshotsRemaining > 0) {
+      failSnapshotsRemaining--;
+      throw StateError('snapshot unavailable');
+    }
     return ModelCacheSnapshotDto(
       instances: snapshotInstances,
       recent: const [],
@@ -233,6 +238,23 @@ void main() {
     expect(cubit.state.error, isNull);
     expect(client.manualRefreshCalls, isNotEmpty, reason: 'the snapshot still enters provider revalidation');
     expect(client.modelSnapshotCalls, 2, reason: 'initial snapshot and one post-refresh snapshot');
+  });
+
+  test('an initial snapshot failure falls back to refreshAll and recovers', () async {
+    final client = _FakeProviderRuntimeClient()..failSnapshotsRemaining = 1;
+    final cubit = ProviderRuntimeCubit(client: client);
+    addTearDown(cubit.close);
+
+    await pumpEventQueue();
+
+    expect(cubit.state.groups, isNotEmpty);
+    expect(cubit.state.error, isNull);
+    expect(client.manualRefreshCalls, isNotEmpty, reason: 'the recovered snapshot enters provider revalidation');
+    expect(
+      client.callOrder,
+      ['snapshot', 'snapshot', 'refresh', 'snapshot'],
+      reason: 'initial failure falls back to the main refreshAll read and its post-refresh snapshot',
+    );
   });
 
   test('an empty manual refresh applies the empty snapshot and reloads recents without a second snapshot', () async {

@@ -158,18 +158,17 @@ the session snapshot first, captures the open session while connected, and
 dispatches the session-list refresh and the open conversation's tail history
 concurrently. Every proven-ready resync trigger runs one kernel: a
 transport-ready resync and an Online re-announce while transport is ready each
-run recovery, and list success never suppresses a later re-announce (cross-trigger
-coalescing within one episode is deferred). A scoped section refresh invalidates
-only its own query identity and cannot discard the default-list snapshot or
-another in-flight query; within one transport generation it coalesces with an
-in-flight section request, while a new transport generation retires the old
-flight and forbids its late reply from writing the cache. Reconnect and local
+run recovery, and earlier list success never suppresses a later re-announce
+(cross-trigger coalescing within one episode is deferred). A scoped section
+refresh invalidates only its own query identity and cannot discard the
+default-list snapshot or another in-flight query; concurrent section refresh
+starts coalesce by device and workspace key while in flight. Reconnect and local
 mutations keep full snapshot invalidation and supersession. The bounded default
 unfiltered page remains the legacy/no-cache hydration and session-resolution
-request for each kernel. Each run owns a generation token, and list/history
-failures are isolated: an unanswered, failed, or discarded list never delays,
-suppresses, or hides history, and a failed history never cancels or suppresses
-the list or counts as list success. A session resolved by any
+request for each kernel, and a superseded default reply does not publish. Each
+run owns a generation token, and list/history failures are isolated: an
+unanswered, failed, or discarded list never delays, suppresses, or hides
+history, and a failed history never cancels or suppresses the list. A session resolved by any
 list/query/create response or explicit activation refreshes history immediately;
 only an unresolved identity-placeholder stays list-first, and that path still
 adopts the authoritative session for workspace and permission projection. Both
@@ -388,6 +387,6 @@ history responses for deleted or superseded sessions are discarded.
 Device sidebar synchronization coordinates with `DeviceCubit` lifecycle transitions:
 - `SessionCubit` retains `_lastRefreshedDeviceId` and skips re-invoking `refreshDeviceSidebar` when peer device inventories update (such as Cloud Gateway authentication discovering remote devices) without changing the active device identity.
 - Explicit user refresh intents (`SessionCubit.refreshSessions`) force a full reload (`force: true`), bypassing debounce guards.
-- Every proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits through `ConversationResynchronizationSource.resynchronizations`; session-list success never suppresses a later Online re-announce, and cross-trigger coalescing within one connection episode is deferred. That same signal triggers the conversation client's snapshot invalidation and concurrent session-list/open-conversation tail refresh described under Resume and Reconnect Tail Reconciliation. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request only while the authoritative transport generation is unchanged; a new transport generation retires the old flight and prevents its late reply from writing the cache. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
+- Every proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits through `ConversationResynchronizationSource.resynchronizations`; session-list success never suppresses a later Online re-announce, and cross-trigger coalescing within one connection episode is deferred. That same signal triggers the conversation client's snapshot invalidation and concurrent session-list/open-conversation tail refresh described under Resume and Reconnect Tail Reconciliation. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
 - `ConversationCacheRepository._runRefreshDeviceSidebar` refreshes conversations only for expanded workspaces (`context.workspaceExpansion[workspace.id] ?? true`), so a collapsed section issues no conversation query at startup and startup never duplicates a request burst. Collapsing is a preference change only; a collapse→expand transition is a fetch intent that revalidates that section's first page through `SessionSidebarCubit.loadWorkspaceConversationsIfNeeded`. A section restored from the persisted cache counts as stale no matter how recent its `lastRefreshedAt` is, so the expand always asks the daemon and lets `applySectionRefreshed` replace the cached page, resetting cursor and `hasMore` to the new page. The cached rows keep rendering until that authoritative page arrives, and a failed expand falls back to the existing `staleError` retry row. Repeated toggles stay bounded by the section in-flight dedupe plus the repository debounce. Rebuilding or resizing the sidebar must never issue a fetch.
 

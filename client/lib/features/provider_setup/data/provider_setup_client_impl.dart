@@ -387,12 +387,12 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         '${_connectionCoordinator.transportGenerationFor(endpoint)}';
     final existing = _snapshotsInFlight[flightKey];
     if (existing != null) {
-      existing.addTarget(publicationDeviceId, isCurrentDevice);
-      return existing.future;
+      existing.addTarget(publicationDeviceId, target, isCurrentDevice);
+      return _awaitFlightForTarget(existing, target);
     }
 
-    final flight = _ModelSnapshotFlight();
-    flight.addTarget(publicationDeviceId, isCurrentDevice);
+    final flight = _ModelSnapshotFlight(endpoint);
+    flight.addTarget(publicationDeviceId, target, isCurrentDevice);
     final future = _request(
       command: 'model.snapshot',
       payload: const {},
@@ -402,12 +402,19 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     ).then((payload) {
       final snapshot = ModelCacheSnapshotDto.fromJson(payload);
       if (!_snapshotPublications.isClosed) {
-        for (final deviceId in flight.deviceIds) {
+        final currentIds = <String>{};
+        final currentDeviceIds = <String>{};
+        for (final target in flight.targets) {
+          if (!_isCurrentBinding(flight.endpoint, target.device)) continue;
+          currentIds.add(target.deviceId);
+          if (target.isCurrentDevice) currentDeviceIds.add(target.deviceId);
+        }
+        for (final deviceId in currentIds) {
           _snapshotPublications.add(
             ModelSnapshotPublication(
               deviceId: deviceId.isEmpty ? null : deviceId,
               snapshot: snapshot,
-              isCurrentDevice: flight.currentDeviceIds.contains(deviceId),
+              isCurrentDevice: currentDeviceIds.contains(deviceId),
             ),
           );
         }
@@ -416,10 +423,33 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     });
     flight.future = future;
     _snapshotsInFlight[flightKey] = flight;
-    return future.whenComplete(() {
-      if (identical(_snapshotsInFlight[flightKey], flight)) {
-        _snapshotsInFlight.remove(flightKey);
+    unawaited(
+      future.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_snapshotsInFlight[flightKey], flight)) {
+          _snapshotsInFlight.remove(flightKey);
+        }
+      }),
+    );
+    return _awaitFlightForTarget(flight, target);
+  }
+
+  bool _isCurrentBinding(ResolvedAgentEndpoint endpoint, DeviceConfig target) {
+    final current = _connectionCoordinator.resolve(target);
+    return current.scope == endpoint.scope &&
+        current.protocolDeviceId == endpoint.protocolDeviceId &&
+        _connectionCoordinator.transportGenerationFor(current) ==
+            _connectionCoordinator.transportGenerationFor(endpoint);
+  }
+
+  Future<ModelCacheSnapshotDto> _awaitFlightForTarget(
+    _ModelSnapshotFlight flight,
+    DeviceConfig target,
+  ) {
+    return flight.future.then((snapshot) {
+      if (!_isCurrentBinding(flight.endpoint, target)) {
+        throw StateError('Model snapshot transport binding changed before completion.');
       }
+      return snapshot;
     });
   }
 
@@ -684,12 +714,21 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 }
 
 class _ModelSnapshotFlight {
-  late Future<ModelCacheSnapshotDto> future;
-  final Set<String> deviceIds = {};
-  final Set<String> currentDeviceIds = {};
+  _ModelSnapshotFlight(this.endpoint);
 
-  void addTarget(String deviceId, bool isCurrentDevice) {
-    deviceIds.add(deviceId);
-    if (isCurrentDevice) currentDeviceIds.add(deviceId);
+  final ResolvedAgentEndpoint endpoint;
+  late Future<ModelCacheSnapshotDto> future;
+  final List<_ModelSnapshotTarget> targets = [];
+
+  void addTarget(String deviceId, DeviceConfig device, bool isCurrentDevice) {
+    targets.add(_ModelSnapshotTarget(deviceId, device, isCurrentDevice));
   }
+}
+
+class _ModelSnapshotTarget {
+  const _ModelSnapshotTarget(this.deviceId, this.device, this.isCurrentDevice);
+
+  final String deviceId;
+  final DeviceConfig device;
+  final bool isCurrentDevice;
 }

@@ -7,8 +7,7 @@ import 'package:sanad_client/features/conversations/domain/conversation_client.d
 
 import '../../devices/data/device_connection_coordinator.dart';
 
-class ConversationClientRegistryImpl
-    implements ManagedConversationClientRegistry, ConversationTransportGenerationSource {
+class ConversationClientRegistryImpl implements ManagedConversationClientRegistry {
   final DeviceConnectionCoordinator _connectionCoordinator;
   final DeviceCapabilitiesStore _capabilitiesStore;
   final Map<String, SocketConversationClient> _clientsByAgentId = {};
@@ -88,15 +87,6 @@ class ConversationClientRegistryImpl
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
     _synchronize(client);
-  }
-
-  /// Authoritative transport generation for [agent], when the coordinator can
-  /// resolve this managed device. Used to retire dead in-flight cache work on
-  /// a new transport instead of joining it by section key alone.
-  @override
-  int? transportGenerationFor(DeviceConfig agent) {
-    if (!_clientsByAgentId.containsKey(agent.id)) return null;
-    return _connectionCoordinator.transportGenerationFor(_connectionCoordinator.resolve(agent));
   }
 
   @override

@@ -749,10 +749,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     }
   }
 
-  /// Canonical device key shared by a device's merged local and cloud aliases.
-  String deviceKeyFor(DeviceConfig? agent) => agent?.canonicalDeviceKey ?? localDeviceId;
-
-  String _deviceId(DeviceConfig? agent) => deviceKeyFor(agent);
+  String _deviceId(DeviceConfig? agent) => agent?.id ?? localDeviceId;
 
   @override
   Future<void> close() async {

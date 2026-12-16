@@ -67,7 +67,7 @@ class ProviderUsageSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final deviceId = context.read<ProviderUsageCubit>().deviceKeyFor(agent);
+    final deviceId = agent?.id ?? context.read<ProviderUsageCubit>().localDeviceId;
 
     return BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
       buildWhen: (prev, next) {
