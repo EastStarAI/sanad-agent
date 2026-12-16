@@ -902,15 +902,24 @@ turn's provider history must end with its own root: promoted roots are marked
 `root_precommitted`; future roots are excluded from model-facing history until
 their turn dispatch, when the runner partitions them behind the already
 dispatched history, clears the marker on the current root, and saves that
-chronological history. Thus the first promoted call ends with the first
-promoted text and the second with the second, with one-to-one answers. When the
-promotion transaction does not commit after an interruption (including the
-`storage_unavailable` rollback), a separate finalization transaction commits
-the prepared cancelled tool terminals, cancels the captured active work items,
-and recomputes the execution snapshot; the daemon publishes committed cancelled
-terminals, the reused `stopped` acknowledgement when work was interrupted, and
-the result, then releases busy/send-now/active-run guards and drains queued work
-so normal sends and same-`request_id` retries proceed.
+chronological history. The marker is owned by the promoted queue item: Stop,
+queued-message delete, rollback/recovery cleanup, or any cancellation of that
+non-terminal work item clears `root_precommitted` in place on the visible root
+row (preserving row order and bumping history revision), and later normal turns
+also reconcile orphaned markers against durable non-terminal work, so the
+promoted row remains visible ordinary history and enters future provider
+requests. Thus the first promoted call ends with the first promoted text and
+the second with the second, with one-to-one answers. When the promotion
+transaction does not commit after an interruption (including the
+`storage_unavailable` rollback and an `already_delivered` race), a separate
+finalization transaction commits the prepared cancelled tool terminals, cancels
+the captured active work items, and recomputes the execution snapshot, retrying
+the minimal cancellation and snapshot in a fresh transaction after an
+unexpected cleanup failure so guards cannot stick; the daemon publishes
+committed cancelled terminals, the reused `stopped` acknowledgement when work
+was interrupted, the finalization snapshot, and the result, then releases
+busy/send-now/active-run guards and drains queued work so normal sends and
+same-`request_id` retries proceed.
 
 Pre-existing pending rows with null `message_id` are not backfilled: Clients
 cannot render `Send now` for them and a direct blank/unknown target returns

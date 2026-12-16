@@ -428,13 +428,16 @@ to the same command `request_id`. Restart reconciliation treats promoted rows
 as delivered history and never re-sends them.
 
 When promotion returns non-promoted after an interruption (including the
-`storage_unavailable` rollback), `PendingSteerSendNowCoordinator.finalizeInterruption`
+`storage_unavailable` rollback and an `already_delivered` race), `PendingSteerSendNowCoordinator.finalizeInterruption`
 commits the prepared cancelled tool terminals, cancels the captured active work
-items, and recomputes the execution snapshot in a separate transaction. The
-coordinator then publishes any committed cancelled terminals, the reused
-`stopped` acknowledgement when work had been interrupted, and the result, and
-releases busy/send-now/active-run guards and drains queued work so a normal
-send or same-`request_id` retry proceeds normally.
+items, and recomputes the execution snapshot in a separate transaction. If
+cleanup hits an unexpected non-SQLite failure, it retries the minimal active-work
+cancellation and snapshot recomputation in a fresh transaction and never leaves
+busy/send-now guards stuck. The coordinator then publishes any committed
+cancelled terminals, the reused `stopped` acknowledgement when work had been
+interrupted, the finalization snapshot, the result, and releases
+busy/send-now/active-run guards and drains queued work so a normal send or
+same-`request_id` retry proceeds normally.
 
 Only after commit does the coordinator publish: committed cancelled tool
 terminals (`status: cancelled`, reason `user_stop`), the reused `stopped`
@@ -447,13 +450,20 @@ drain. The pre-committed root rows are marked `root_precommitted` so
 `SessionTurnExecutor`/`AgentRunner` suppress a duplicate live user echo while
 still executing the exact committed root. Promotion persists all roots
 atomically in receipt order, but each turn's provider context must end with its
-own root: `RunnerContextProjector` omits `root_precommitted` user rows from the
-model-facing history, and at turn dispatch `AgentRunner` partitions
+own root: `RunnerContextProjector` omits pending `root_precommitted` user rows
+from the model-facing history, and at turn dispatch `AgentRunner` partitions
 not-yet-dispatched flagged roots behind the already-dispatched history, clears
 the marker on the current root, and saves that chronological history before
-building the provider prompt. Promoted work items run ahead of older queued
-normal work, and a second serialized intent for the same target returns
-`already_delivered` without a second interruption.
+building the provider prompt. A flagged root cannot outlive its queue ownership:
+when Stop, queued-message deletion, recovery/rollback cleanup, or a work-item
+transition cancels or deletes the owning non-terminal work item,
+`PrecommittedRootRelease` clears `root_precommitted` in place on the persisted
+active root row (preserving row id and chronological order) and bumps the
+session history revision once so cached snapshots reload. Every later
+`commitUserMessage` also reconciles any leftover flagged roots against durable
+non-terminal work items as a restart defense in depth. Promoted work items run
+ahead of older queued normal work, and a second serialized intent for the same
+target returns `already_delivered` without a second interruption.
 
 ### 5.1.1.2. Separate steer rows (Plan 566)
 
@@ -640,7 +650,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
 | `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
-| `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history and clearing of the current root marker before provider context construction | 65 |
+| `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history, clearing of the current root marker before provider context construction, and defense-in-depth reconciliation of orphaned flagged roots on later turn commits | 99 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
 | `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |

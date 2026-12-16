@@ -66,6 +66,10 @@ client's draft without loss or duplication.
 | New normal steer after a tool batch or at the final boundary | Non-interrupting append of a separate user row after the tool results; tool content is unchanged and contains no steer marker or steer text. |
 | Promoted/steered row edit or retry | The row is an ordinary replayable latest-root target; legacy embedded steer rows remain readable, `input_kind: steer`, and excluded from replay. |
 | Daemon restarts after promotion | Recovery never re-sends or re-promotes delivered rows; legacy embedded steer history remains readable. |
+| Stop after send-now promotion cancels queued promoted rows | The cancelled promoted roots stay visible as ordinary history with `root_precommitted` cleared; the next normal turn includes both roots in provider history and answers correctly. |
+| Delete a promoted queued message | Its queued work item and `root_precommitted` marker clear in the same transaction while the root row stays chronologically visible; the next normal turn includes the root. |
+| Restart/recovery cleanup drops queued promoted work | Cleanup clears each surviving promoted root's `root_precommitted` marker and bumps history revision; normal turns include the visible roots. |
+| Target becomes `already_delivered` while send-now is interrupting | Non-promoted finalization cancels active work, commits prepared tool terminals, publishes `stopped` and the `already_delivered` result, writes no receipt, and releases guards for the next turn. |
 
 ## Queue row actions
 

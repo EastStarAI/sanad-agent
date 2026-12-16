@@ -739,6 +739,11 @@ row, and records the new `message_id` on the delivered pending row. Promotion
 also persists each promoted root with `root_precommitted: true` and its
 transaction `history_revision`; dispatch clears the marker on the current root
 and the runner persists the chronological history for the next provider call.
+Cancellation or deletion of a promoted work item clears `root_precommitted` in
+place on its active persisted root (same row id and chronological order) and
+bumps `sessions.history_revision` once, via `PrecommittedRootRelease`; the
+root row remains visible ordinary history. Later turns reconcile any leftover
+flagged root whose owning work item is no longer non-terminal.
 
 ### 5.6.1. `session_pending_steer_send_now_receipts` (Plan 566)
 

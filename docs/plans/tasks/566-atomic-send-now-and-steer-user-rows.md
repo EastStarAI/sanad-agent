@@ -2,7 +2,7 @@
 title: "Atomic send-now and first-class steer user rows"
 status: in-progress
 current_gate: G4
-remaining: "G1–G3 implemented; review findings addressed; G4 docs/QA/focused verification complete; live Test Home verification, re-review/CI, and merge closure pending"
+remaining: "G1–G3 implemented; review findings B1–B3 addressed; G4 docs/QA/focused verification complete; live Test Home verification, final re-review/CI, and merge closure pending"
 ---
 
 # 566 — Atomic send-now and first-class steer user rows
@@ -146,4 +146,4 @@ Every gate must leave all of these true:
 
 ## Current status
 
-Current gate: **G4** — implementation, documentation, QA matrices, and focused verification for G1–G3 and the code/doc portions of G4 are complete in the single `feat/566-atomic-send-now-steer-rows` branch. Agent and Client analyzers are clean; focused Agent/Client suites, schema snapshot fixtures, localization/UI-string guards, and file-size ratchet guards pass (allowlisted ratchet entries were only lowered, never raised). Independent review findings B1–B2, W1–W3, and S1–S3 were addressed with focused regression tests and documentation updates. Remaining before closure: live Test Home acceptance with a matched `sanad-dev` runtime and scripted provider, independent re-review, exact-head CI, and merge; the plan stays in `docs/plans/tasks/` until closure.
+Current gate: **G4** — implementation, documentation, QA matrices, and focused verification for G1–G3 and the code/doc portions of G4 are complete in the single `feat/566-atomic-send-now-steer-rows` branch. Agent and Client analyzers are clean; focused Agent/Client suites, schema snapshot fixtures, localization/UI-string guards, and file-size ratchet guards pass (allowlisted ratchet entries were only lowered, never raised). Independent review findings B1–B2, W1–W3, and S1–S3 were addressed with focused regression tests and documentation updates; the follow-up re-review confirmed them and found the B3 orphaned `root_precommitted` marker regression, which is now fixed by clearing the marker on every work-item cancellation/deletion/cleanup path, reconciling stale markers on later turn commits, and hardening unexpected cleanup-failure recovery with focused stop/delete/restart/race tests. Remaining before closure: live Test Home acceptance with a matched `sanad-dev` runtime and scripted provider, final independent re-review, exact-head CI, and merge; the plan stays in `docs/plans/tasks/` until closure.
