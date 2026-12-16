@@ -85,7 +85,7 @@ class ConversationEventHandler {
           sessionId: eventSessionId,
         );
       } else if (eventType != null && _streamChunkEvents.contains(eventType)) {
-        _latencyTrace.recordStreamChunk(eventSessionId);
+        _latencyTrace.recordStreamChunk(eventSessionId, runId: runId);
       }
     }
 

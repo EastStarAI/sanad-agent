@@ -789,13 +789,17 @@ class DeviceConversationStore {
     Map<String, dynamic> payload, {
     String? expectedSessionId,
   }) {
+    final arrivalMicros = _latencyTrace.captureArrivalMicros();
     final result = applyExecutionSnapshot(
       SessionExecutionSnapshot.fromJson(
         payload,
         expectedSessionId: expectedSessionId,
       ),
     );
-    _latencyTrace.recordExecutionApply(result);
+    _latencyTrace.recordExecutionApply(
+      result,
+      arrivedAtMicros: arrivalMicros,
+    );
     return result;
   }
 

@@ -72,7 +72,7 @@ void main() {
       logs.messages.where((message) => message.contains('marker=$token'));
 
   String? fieldToken(String line, String field) =>
-      RegExp('$field=([0-9a-f]{8}|-)').firstMatch(line)?.group(1);
+      RegExp('$field=([0-9a-f]{8}|unattributed|-)').firstMatch(line)?.group(1);
 
   test('four markers fire once per send with durations and no content', () async {
     const secret = 'private-message-body-canary-never-logged';
@@ -146,6 +146,7 @@ void main() {
     final idle = marker('completion.idle').single;
     expect(idle, contains('session_id=$sessionToken'));
     expect(idle, contains('request_id=$requestToken'));
+    expect(idle, matches(RegExp(r'turn_id=[0-9a-f]{8} ')));
     expect(idle, contains('revision=2'));
     expect(idle, contains('state=idle'));
     expect(idle, contains('disposition=applied'));
@@ -438,8 +439,19 @@ void main() {
   });
 
   test('streamed chunks never log per event and diagnostic state stays bounded', () async {
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-heavy',
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: 'req-heavy',
+      ),
+    );
+    logs.messages.clear();
     for (var index = 0; index < 5000; index++) {
-      trace.recordStreamChunk('session-heavy');
+      trace.recordStreamChunk('session-heavy', runId: 'run-heavy');
     }
     await Future<void>.delayed(Duration.zero);
     expect(logs.messages, isEmpty);
@@ -450,7 +462,7 @@ void main() {
       trace,
       _snapshot(
         sessionId: 'session-heavy',
-        revision: 1,
+        revision: 2,
         state: SessionExecutionState.idle,
       ),
     );
@@ -461,9 +473,21 @@ void main() {
     expect(marker('execution.apply'), hasLength(1));
 
     // More sessions than the bounded tracker capacity: the oldest session's
-    // chunk state is evicted instead of growing diagnostic memory.
+    // active turn and chunk state are evicted instead of growing diagnostic
+    // memory.
     for (var index = 0; index < ConversationLatencyTrace.maxTrackedEntries + 4; index++) {
-      trace.recordStreamChunk('session-many-$index');
+      final sessionId = 'session-many-$index';
+      _apply(
+        registry,
+        trace,
+        _snapshot(
+          sessionId: sessionId,
+          revision: 1,
+          state: SessionExecutionState.running,
+          requestId: 'req-many-$index',
+        ),
+      );
+      trace.recordStreamChunk(sessionId, runId: 'run-many-$index');
     }
     logs.messages.clear();
     _apply(
@@ -471,13 +495,196 @@ void main() {
       trace,
       _snapshot(
         sessionId: 'session-many-0',
-        revision: 1,
+        revision: 2,
         state: SessionExecutionState.idle,
       ),
     );
     await Future<void>.delayed(Duration.zero);
     expect(marker('completion.idle'), isEmpty);
     expect(marker('execution.apply'), hasLength(1));
+  });
+
+  test('completion is attributed to the completing execution, not the latest dispatch', () async {
+    trace.recordDispatch(
+      requestId: 'req-overlap-a',
+      sessionId: 'session-overlap',
+      intent: 'auto',
+      attachmentCount: 0,
+      textLength: 1,
+    );
+    clock.advanceMs(10);
+    trace.recordDispatch(
+      requestId: 'req-overlap-b',
+      sessionId: 'session-overlap',
+      intent: 'auto',
+      attachmentCount: 0,
+      textLength: 1,
+    );
+    clock.advanceMs(5);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-overlap',
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: 'req-overlap-a',
+      ),
+    );
+    clock.advanceMs(20);
+    trace.recordStreamChunk('session-overlap', runId: 'run-a');
+    clock.advanceMs(30);
+    trace.recordStreamChunk('session-overlap', runId: 'run-a');
+    clock.advanceMs(50);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-overlap',
+        revision: 2,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    clock.advanceMs(5);
+    trace.recordCompletionPaint('session-overlap');
+    // Late delta from the completed run must not start a chunk record.
+    trace.recordStreamChunk('session-overlap', runId: 'run-a');
+
+    // A later dispatch is accepted as a zero-chunk turn.
+    clock.advanceMs(10);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-overlap',
+        revision: 3,
+        state: SessionExecutionState.running,
+        requestId: 'req-overlap-b',
+      ),
+    );
+    // A late delta from the retired run is ignored even under the new turn.
+    trace.recordStreamChunk('session-overlap', runId: 'run-a');
+    clock.advanceMs(20);
+    trace.recordStreamChunk('session-overlap', runId: 'run-b');
+    clock.advanceMs(40);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-overlap',
+        revision: 4,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    clock.advanceMs(15);
+    trace.recordCompletionPaint('session-overlap');
+    await Future<void>.delayed(Duration.zero);
+
+    final dispatches = marker('send.dispatch').toList();
+    expect(dispatches, hasLength(2));
+    final tokenA = fieldToken(dispatches[0], 'request_id')!;
+    final tokenB = fieldToken(dispatches[1], 'request_id')!;
+    expect(tokenA, isNot(tokenB));
+
+    final idles = marker('completion.idle').toList();
+    expect(idles, hasLength(2));
+    expect(idles[0], contains('request_id=$tokenA'));
+    expect(idles[0], isNot(contains('request_id=$tokenB')));
+    expect(idles[0], contains('chunks=2'));
+    expect(idles[0], contains('last_chunk_to_idle_ms=50'));
+    expect(idles[1], contains('request_id=$tokenB'));
+    expect(idles[1], contains('chunks=1'));
+    expect(idles[1], contains('last_chunk_to_idle_ms=40'));
+
+    final paints = marker('completion.paint').toList();
+    expect(paints, hasLength(2));
+    expect(paints[0], contains('request_id=$tokenA'));
+    expect(paints[1], contains('request_id=$tokenB'));
+  });
+
+  test('completion reports unattributed when the active execution identity is unknown', () async {
+    trace.recordDispatch(
+      requestId: 'req-guess-never-used',
+      sessionId: 'session-unattr',
+      intent: 'auto',
+      attachmentCount: 0,
+      textLength: 1,
+    );
+    _apply(
+      registry,
+      trace,
+      const SessionExecutionSnapshot(
+        sessionId: 'session-unattr',
+        state: SessionExecutionState.running,
+        workItemId: null,
+        requestId: null,
+        revision: 1,
+        updatedAt: null,
+      ),
+    );
+    clock.advanceMs(10);
+    trace.recordStreamChunk('session-unattr', runId: 'run-unknown');
+    clock.advanceMs(25);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-unattr',
+        revision: 2,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    clock.advanceMs(30);
+    trace.recordCompletionPaint('session-unattr');
+    await Future<void>.delayed(Duration.zero);
+
+    final dispatch = marker('send.dispatch').single;
+    final guessToken = fieldToken(dispatch, 'request_id')!;
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('request_id=unattributed'));
+    expect(idle, contains('turn_id=unattributed'));
+    expect(idle, isNot(contains(guessToken)));
+    expect(idle, contains('chunks=1'));
+    expect(idle, contains('last_chunk_to_idle_ms=25'));
+    final paint = marker('completion.paint').single;
+    expect(paint, contains('request_id=unattributed'));
+    expect(paint, contains('turn_id=unattributed'));
+    expect(paint, isNot(contains(guessToken)));
+  });
+
+  test('idle arrival timestamp is shared by chunk-to-idle and idle-to-paint', () async {
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-arrival',
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: 'req-arrival',
+      ),
+    );
+    trace.recordStreamChunk('session-arrival', runId: 'run-arrival');
+    clock.advanceMs(10);
+    final arrivedAt = clock.call();
+    // Apply/publication work happens after the live payload arrival.
+    clock.advanceMs(100);
+    final result = registry.apply(
+      _snapshot(
+        sessionId: 'session-arrival',
+        revision: 2,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    trace.recordExecutionApply(result, arrivedAtMicros: arrivedAt);
+    clock.advanceMs(40);
+    trace.recordCompletionPaint('session-arrival');
+    await Future<void>.delayed(Duration.zero);
+
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('last_chunk_to_idle_ms=10'));
+    final paint = marker('completion.paint').single;
+    // 100 ms of apply/publication plus 40 ms until the matching frame.
+    expect(paint, contains('idle_to_paint_ms=140'));
   });
 
   test('completion markers require an active turn and do not log idle hydration', () async {

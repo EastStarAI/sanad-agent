@@ -298,6 +298,81 @@ void main() {
     expect(logs.messages, isEmpty);
   });
 
+  test('overlapping sends attribute completion to the completing execution and ignore late deltas', () async {
+    await commands.sendMessage('first overlap', sessionId: sessionId);
+    await commands.sendMessage('second overlap', sessionId: sessionId);
+    final requestIds = socket.capturedCommands
+        .map((command) => (command['payload'] as Map<String, dynamic>)['request_id'] as String)
+        .toList();
+    expect(requestIds, hasLength(2));
+    final requestA = requestIds[0];
+    final requestB = requestIds[1];
+
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 1,
+        requestId: requestA,
+      ),
+    );
+    for (var index = 0; index < 2; index++) {
+      clock.advanceMs(25);
+      handler.handleIncomingEvent(
+        _envelope('thought_stream', {
+          'content': '$canary-delta-$index',
+          'session_id': sessionId,
+          'run_id': 'run-a',
+        }),
+      );
+    }
+    clock.advanceMs(50);
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 2),
+    );
+    // Late delta from the completed run must not become the next turn's chunk.
+    clock.advanceMs(10);
+    handler.handleIncomingEvent(
+      _envelope('thought_stream', {
+        'content': '$canary-late',
+        'session_id': sessionId,
+        'run_id': 'run-a',
+      }),
+    );
+
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 3,
+        requestId: requestB,
+      ),
+    );
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 4),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final dispatches = marker('send.dispatch').toList();
+    expect(dispatches, hasLength(2));
+    final tokenA = RegExp(r'request_id=([0-9a-f]{8})')
+        .firstMatch(dispatches[0])!
+        .group(1)!;
+    final tokenB = RegExp(r'request_id=([0-9a-f]{8})')
+        .firstMatch(dispatches[1])!
+        .group(1)!;
+
+    final idles = marker('completion.idle').toList();
+    expect(idles, hasLength(2));
+    expect(idles[0], contains('request_id=$tokenA'));
+    expect(idles[0], isNot(contains('request_id=$tokenB')));
+    expect(idles[0], contains('chunks=2'));
+    expect(idles[0], contains('last_chunk_to_idle_ms=50'));
+    expect(idles[1], contains('request_id=$tokenB'));
+    expect(idles[1], contains('chunks=0'));
+    expect(idles[1], contains('last_chunk_to_idle_ms=-1'));
+  });
+
   test('live execution events log conflicting, stale, and refreshed dispositions once each', () async {
     handler.handleIncomingEvent(
       _executionEnvelope(sessionId, state: 'running', revision: 3),

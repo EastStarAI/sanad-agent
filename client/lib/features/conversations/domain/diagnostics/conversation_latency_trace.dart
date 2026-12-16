@@ -61,9 +61,10 @@ class ConversationLatencyTrace {
       LinkedHashMap<String, _DispatchRecord>();
   final LinkedHashMap<String, _ChunkRecord> _lastChunksBySession =
       LinkedHashMap<String, _ChunkRecord>();
-  final LinkedHashMap<String, String> _latestRequestBySession =
-      LinkedHashMap<String, String>();
-  final LinkedHashSet<String> _activeSessions = LinkedHashSet<String>();
+  final LinkedHashMap<String, _ActiveTurn> _activeTurns =
+      LinkedHashMap<String, _ActiveTurn>();
+  final LinkedHashMap<String, LinkedHashSet<String>> _retiredRunsBySession =
+      LinkedHashMap<String, LinkedHashSet<String>>();
   final LinkedHashMap<String, _PendingCompletion> _pendingCompletions =
       LinkedHashMap<String, _PendingCompletion>();
 
@@ -107,7 +108,6 @@ class ConversationLatencyTrace {
         ? (now - tap.atMicros) ~/ 1000
         : -1;
     final requestKey = _idKey(requestId);
-    final sessionKey = _idKey(sessionId);
     final requestToken = _idToken(requestId);
     final sessionToken = _idToken(sessionId);
     _remember(
@@ -118,7 +118,6 @@ class ConversationLatencyTrace {
         sessionId: sessionToken,
       ),
     );
-    _remember(_latestRequestBySession, sessionKey, requestToken);
     _logger.info(
       _singleLine(
         'marker=send.dispatch '
@@ -151,11 +150,32 @@ class ConversationLatencyTrace {
     );
   }
 
+  /// Captures the arrival timestamp of an execution payload before apply and
+  /// publication work runs; returns null when diagnostics are disabled.
+  int? captureArrivalMicros() => enabled ? _monotonicMicros() : null;
+
   /// Records one streamed thought/content chunk arrival without logging it.
-  void recordStreamChunk(String? sessionId) {
+  ///
+  /// Chunks only attach to an accepted active execution for the session. A
+  /// late delta after terminal idle, or from a retired run, is ignored so it
+  /// cannot leak into the next turn's chunk count or timestamp.
+  void recordStreamChunk(String? sessionId, {String? runId}) {
     if (!enabled) return;
     if (sessionId == null || sessionId.isEmpty) return;
     final sessionKey = _idKey(sessionId);
+    final active = _activeTurns[sessionKey];
+    if (active == null) return;
+    final runKey = runId == null || runId.isEmpty ? null : _idKey(runId);
+    if (runKey != null) {
+      if (_isRetiredRun(sessionKey, runKey)) return;
+      if (active.runKey == null) {
+        active.runKey = runKey;
+      } else if (active.runKey != runKey) {
+        _retireRun(sessionKey, active.runKey);
+        _lastChunksBySession.remove(sessionKey);
+        active.runKey = runKey;
+      }
+    }
     final now = _monotonicMicros();
     final current = _lastChunksBySession[sessionKey];
     if (current != null) {
@@ -172,7 +192,10 @@ class ConversationLatencyTrace {
 
   /// Logs every non-idempotent execution apply disposition and emits the
   /// completion idle marker when an active turn settles to idle.
-  void recordExecutionApply(SessionExecutionApplyResult result) {
+  void recordExecutionApply(
+    SessionExecutionApplyResult result, {
+    int? arrivedAtMicros,
+  }) {
     if (!enabled) return;
     final incoming = result.incoming;
     final sessionKey = _idKey(incoming.sessionId);
@@ -196,19 +219,19 @@ class ConversationLatencyTrace {
     }
     if (incoming.state != SessionExecutionState.idle) {
       _pendingCompletions.remove(sessionKey);
-      _rememberSet(_activeSessions, sessionKey);
+      _syncActiveTurn(sessionKey, incoming);
       return;
     }
     if (result.disposition != SessionExecutionApplyDisposition.applied) return;
 
+    final active = _activeTurns.remove(sessionKey);
     final chunk = _lastChunksBySession.remove(sessionKey);
-    final wasActive = _activeSessions.remove(sessionKey) || chunk != null;
-    if (!wasActive) return;
+    if (active == null) return;
+    _retireRun(sessionKey, active.runKey);
 
-    final now = _monotonicMicros();
-    final requestToken = incoming.requestId != null
-        ? _idToken(incoming.requestId)
-        : _latestRequestBySession[sessionKey];
+    final now = arrivedAtMicros ?? _monotonicMicros();
+    final requestToken = active.requestToken ?? 'unattributed';
+    final turnToken = active.turnToken;
     final chunkCount = chunk?.count ?? 0;
     final lastChunkToIdleMs = chunk == null ? -1 : (now - chunk.atMicros) ~/ 1000;
     _remember(
@@ -217,6 +240,7 @@ class ConversationLatencyTrace {
       _PendingCompletion(
         idleAtMicros: now,
         sessionToken: sessionToken,
+        turnToken: turnToken,
         requestToken: requestToken,
         revision: incoming.revision,
         lastChunkAtMicros: chunk?.atMicros,
@@ -226,10 +250,37 @@ class ConversationLatencyTrace {
     _logger.info(
       _singleLine(
         'marker=completion.idle session_id=$sessionToken '
-        'request_id=${requestToken ?? '-'} revision=${incoming.revision} '
+        'request_id=$requestToken turn_id=$turnToken '
+        'revision=${incoming.revision} '
         'state=idle disposition=applied '
         'last_chunk_to_idle_ms=$lastChunkToIdleMs chunks=$chunkCount',
       ),
+    );
+  }
+
+  void _syncActiveTurn(
+    String sessionKey,
+    SessionExecutionSnapshot incoming,
+  ) {
+    final turnToken = _turnTokenFor(incoming);
+    final requestToken = incoming.requestId == null
+        ? null
+        : _idToken(incoming.requestId);
+    final existing = _activeTurns[sessionKey];
+    if (existing != null && existing.turnToken == turnToken) {
+      if (existing.requestToken == null && requestToken != null) {
+        existing.requestToken = requestToken;
+      }
+      return;
+    }
+    if (existing != null) {
+      _retireRun(sessionKey, existing.runKey);
+      _lastChunksBySession.remove(sessionKey);
+    }
+    _remember(
+      _activeTurns,
+      sessionKey,
+      _ActiveTurn(turnToken: turnToken, requestToken: requestToken),
     );
   }
 
@@ -248,7 +299,8 @@ class ConversationLatencyTrace {
     _logger.info(
       _singleLine(
         'marker=completion.paint session_id=${pending.sessionToken} '
-        'request_id=${pending.requestToken ?? '-'} revision=${pending.revision} '
+        'request_id=${pending.requestToken} turn_id=${pending.turnToken} '
+        'revision=${pending.revision} '
         'state=idle idle_to_paint_ms=$idleToPaintMs '
         'last_chunk_to_paint_ms=$lastChunkToPaintMs '
         'chunks=${pending.chunkCount}',
@@ -261,10 +313,25 @@ class ConversationLatencyTrace {
     _pendingTap = null;
     _dispatchedRequests.clear();
     _lastChunksBySession.clear();
-    _latestRequestBySession.clear();
-    _activeSessions.clear();
+    _activeTurns.clear();
+    _retiredRunsBySession.clear();
     _pendingCompletions.clear();
   }
+
+  void _retireRun(String sessionKey, String? runKey) {
+    if (runKey == null || runKey.isEmpty) return;
+    var retired = _retiredRunsBySession.remove(sessionKey);
+    retired ??= LinkedHashSet<String>();
+    retired.remove(runKey);
+    retired.add(runKey);
+    while (retired.length > maxTrackedEntries) {
+      retired.remove(retired.first);
+    }
+    _remember(_retiredRunsBySession, sessionKey, retired);
+  }
+
+  bool _isRetiredRun(String sessionKey, String runKey) =>
+      _retiredRunsBySession[sessionKey]?.contains(runKey) ?? false;
 
   void _remember<K, V>(
     LinkedHashMap<K, V> entries,
@@ -278,13 +345,6 @@ class ConversationLatencyTrace {
     }
   }
 
-  void _rememberSet(LinkedHashSet<String> entries, String value) {
-    entries.remove(value);
-    entries.add(value);
-    while (entries.length > maxTrackedEntries) {
-      entries.remove(entries.first);
-    }
-  }
 }
 
 bool _isSafeIdChar(int unit) {
@@ -341,6 +401,22 @@ String _safeField(String? value) {
   return buffer.isEmpty ? '-' : buffer.toString();
 }
 
+/// Turn identity carried by an execution snapshot: the work item id when
+/// present, otherwise the turn start time. Unknown identity stays explicit.
+String _turnTokenFor(SessionExecutionSnapshot snapshot) {
+  final workItemId = snapshot.workItemId;
+  if (workItemId != null && workItemId.isNotEmpty) {
+    return _correlationToken('work-item:$workItemId');
+  }
+  final turnStartedAt = snapshot.turnStartedAt;
+  if (turnStartedAt != null) {
+    return _correlationToken(
+      'turn-start:${turnStartedAt.toUtc().microsecondsSinceEpoch}',
+    );
+  }
+  return 'unattributed';
+}
+
 /// Guarantees a single printable ASCII line within [maxLineLength].
 String _singleLine(String line) {
   final buffer = StringBuffer();
@@ -373,10 +449,19 @@ class _ChunkRecord {
   _ChunkRecord({required this.atMicros, required this.count});
 }
 
+class _ActiveTurn {
+  final String turnToken;
+  String? requestToken;
+  String? runKey;
+
+  _ActiveTurn({required this.turnToken, required this.requestToken});
+}
+
 class _PendingCompletion {
   final int idleAtMicros;
   final String sessionToken;
-  final String? requestToken;
+  final String turnToken;
+  final String requestToken;
   final int revision;
   final int? lastChunkAtMicros;
   final int chunkCount;
@@ -384,6 +469,7 @@ class _PendingCompletion {
   const _PendingCompletion({
     required this.idleAtMicros,
     required this.sessionToken,
+    required this.turnToken,
     required this.requestToken,
     required this.revision,
     required this.lastChunkAtMicros,
