@@ -625,8 +625,7 @@ class ToolExecutionCoordinator {
     final executionResults = <String, String>{};
 
     // Settle one sibling: persist its checkpoint, then publish its non-media
-    // completion descriptor. Media-bearing completions stay deferred until the
-    // batch-guarded typed result is durable in history.
+    // completion descriptor (media stays deferred past the group history commit).
     Future<void> finishCall(
       ToolCall toolCall,
       ToolExecutionResult typedResult,
@@ -637,7 +636,7 @@ class ToolExecutionCoordinator {
       toolTiming?[toolCall.id] = timing;
       typedResults[toolCall.id] = typedResult;
       executionResults[toolCall.id] = result;
-      remainingExecuting.remove(toolCall.id);
+      final nextExecuting = remainingExecuting.where((id) => id != toolCall.id).toList();
       checkpointCoordinator.saveCheckpoint(
         ctx: ctx,
         additionalToolResults: {toolCall.id: result},
@@ -650,8 +649,9 @@ class ToolExecutionCoordinator {
             sentToProvider: false,
           ),
         },
-        currentlyExecutingToolCallIds: remainingExecuting.toList(),
+        currentlyExecutingToolCallIds: nextExecuting,
       );
+      remainingExecuting.remove(toolCall.id);
       if (onToolEvent != null && !_defersMediaEvent(toolCall.name)) {
         await _maybeEmitToolEvent(
           cancellationScope,

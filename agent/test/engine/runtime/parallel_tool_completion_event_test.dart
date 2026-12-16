@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_output_guard.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -47,6 +48,54 @@ class _TestResultTool extends BaseTool {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async => (await executeResult(args, context: context)).displayText;
+}
+
+class _FailingCheckpointCoordinator extends ContinuationCheckpointCoordinator {
+  _FailingCheckpointCoordinator({
+    required super.sessionId,
+    required this.failingToolCallId,
+    required this.onFailure,
+  });
+
+  final String failingToolCallId;
+  final void Function() onFailure;
+  int attempts = 0;
+
+  @override
+  void saveCheckpoint({
+    required CheckpointContext ctx,
+    List<String>? currentlyExecutingToolCallIds,
+    Map<String, String>? additionalToolResults,
+    Map<String, ToolExecutionResult>? additionalToolResultsV2,
+    Map<String, Map<String, dynamic>>? additionalToolOutputs,
+    Map<String, Map<String, dynamic>>? additionalDeferredToolResults,
+    Iterable<String>? removeDeferredToolCallIds,
+    Iterable<String>? removeRestartTerminalizedToolCallIds,
+    Iterable<String>? removeCompletedToolCallIds,
+    Map<String, bool>? toolReplaySafety,
+    String? checkpointKind,
+    int? resumeHistoryLength,
+  }) {
+    if (additionalToolResults?.containsKey(failingToolCallId) == true) {
+      attempts++;
+      onFailure();
+      throw StateError('checkpoint write failed for $failingToolCallId');
+    }
+    super.saveCheckpoint(
+      ctx: ctx,
+      currentlyExecutingToolCallIds: currentlyExecutingToolCallIds,
+      additionalToolResults: additionalToolResults,
+      additionalToolResultsV2: additionalToolResultsV2,
+      additionalToolOutputs: additionalToolOutputs,
+      additionalDeferredToolResults: additionalDeferredToolResults,
+      removeDeferredToolCallIds: removeDeferredToolCallIds,
+      removeRestartTerminalizedToolCallIds: removeRestartTerminalizedToolCallIds,
+      removeCompletedToolCallIds: removeCompletedToolCallIds,
+      toolReplaySafety: toolReplaySafety,
+      checkpointKind: checkpointKind,
+      resumeHistoryLength: resumeHistoryLength,
+    );
+  }
 }
 
 class _RecordingCallbacks extends ToolExecutionCallbacks {
@@ -361,6 +410,167 @@ void main() {
       final outputs = meta['completed_tool_outputs'] as Map;
       expect(outputs['call-ok']['result'], 'fast-ok');
       expect(outputs['call-ok']['is_error'], isFalse);
+    },
+  );
+
+  test(
+    'a failed sibling checkpoint keeps that sibling in the executing set for the next write',
+    () async {
+      persisted.executionState.enqueueWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        state: SessionWorkState.running,
+        continuationMetadata: const {},
+      );
+      final badWriteFailed = Completer<void>();
+      final goodGate = Completer<void>();
+      final completions = <String>[];
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _TestResultTool(
+            'bad_write_tool',
+            () async => ToolExecutionResult.text('bad-ok'),
+          ),
+        )
+        ..registerTool(
+          _TestResultTool('good_read_tool', () async {
+            await goodGate.future;
+            return ToolExecutionResult.text('good-ok');
+          }),
+        );
+      final checkpoint = _FailingCheckpointCoordinator(
+        sessionId: sessionId,
+        failingToolCallId: 'call-bad',
+        onFailure: () {
+          if (!badWriteFailed.isCompleted) badWriteFailed.complete();
+        },
+      );
+      final coordinator = ToolExecutionCoordinator(
+        sessionId: sessionId,
+        registry: registry,
+        sessionManager: SessionManager(),
+        pluginManager: PluginManager(),
+        checkpointCoordinator: checkpoint,
+      );
+      final callbacks = _RecordingCallbacks();
+
+      final batch = coordinator.executeToolCalls(
+        [
+          ToolCall(id: 'call-bad', name: 'bad_write_tool', arguments: const {}),
+          ToolCall(id: 'call-good', name: 'good_read_tool', arguments: const {}),
+        ],
+        parallel: true,
+        callbacks: callbacks,
+        ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-4'),
+        onToolEvent:
+            ({
+              required String toolName,
+              String? input,
+              String? output,
+              ViewImageMediaMetadata? media,
+              required bool isError,
+              required bool isStart,
+              String? toolRunId,
+              DateTime? startedAt,
+              DateTime? terminalAt,
+              int? runtimeMs,
+              String? errorCode,
+            }) async {
+              if (!isStart) completions.add(toolRunId!);
+            },
+      );
+
+      await badWriteFailed.future.timeout(const Duration(seconds: 10));
+      goodGate.complete();
+      await expectLater(
+        batch.timeout(const Duration(seconds: 10)),
+        throwsStateError,
+      );
+
+      expect(checkpoint.attempts, 1);
+      final meta = activeMetadata();
+      final results = meta['completed_tool_results'] as Map;
+      expect(results.containsKey('call-bad'), isFalse);
+      expect(results['call-good'], 'good-ok');
+      expect(
+        meta['currently_executing_tools'],
+        ['call-bad'],
+        reason: 'the sibling whose write failed must stay marked executing',
+      );
+      expect(completions, ['call-good']);
+      expect(callbacks.results, isEmpty);
+    },
+  );
+
+  test(
+    'parallel Stop during settlement leaves no post-Stop checkpoint, event, or history mutation',
+    () async {
+      persisted.executionState.enqueueWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        state: SessionWorkState.running,
+        continuationMetadata: const {},
+      );
+      final started = Completer<void>();
+      final gate = Completer<void>();
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _TestResultTool('slow_read_tool', () async {
+            if (!started.isCompleted) started.complete();
+            await gate.future;
+            return ToolExecutionResult.text('late-ok');
+          }),
+        );
+      final coordinator = buildCoordinator(registry);
+      final callbacks = _RecordingCallbacks();
+      final scope = RunCancellationScope(
+        sessionId: sessionId,
+        runId: 'run-stop-during-settlement',
+        workItemId: workItemId,
+        generation: 1,
+      );
+      final completions = <String>[];
+      final batch = coordinator.executeToolCalls(
+        [
+          ToolCall(id: 'call-stop', name: 'slow_read_tool', arguments: const {}),
+        ],
+        parallel: true,
+        callbacks: callbacks,
+        ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-5'),
+        cancellationScope: scope,
+        onToolEvent:
+            ({
+              required String toolName,
+              String? input,
+              String? output,
+              ViewImageMediaMetadata? media,
+              required bool isError,
+              required bool isStart,
+              String? toolRunId,
+              DateTime? startedAt,
+              DateTime? terminalAt,
+              int? runtimeMs,
+              String? errorCode,
+            }) async {
+              if (!isStart) completions.add(toolRunId!);
+            },
+      );
+
+      await started.future.timeout(const Duration(seconds: 10));
+      scope.invalidate();
+      gate.complete();
+      await batch.timeout(const Duration(seconds: 10));
+
+      final meta = activeMetadata();
+      expect(
+        (meta['completed_tool_results'] as Map?)?.containsKey('call-stop') ??
+            false,
+        isFalse,
+      );
+      expect(meta['currently_executing_tools'], ['call-stop']);
+      expect(completions, isEmpty);
+      expect(callbacks.results, isEmpty);
+      expect(callbacks.historySaveCount, 0);
     },
   );
 }

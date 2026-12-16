@@ -82,7 +82,9 @@ class ConversationHistoryCommands {
         retainedEvents.isNotEmpty &&
         !retained.hasMore &&
         !retained.hasNewer;
-    final baselineEventIds = retainedEvents.map((event) => event.id).toSet();
+    final baselineEventsById = {
+      for (final event in retainedEvents) event.id: event,
+    };
 
     final requestId = generateConversationRequestId();
     final result = await _gateway.request(
@@ -128,7 +130,7 @@ class ConversationHistoryCommands {
       final queuedEvents = _mapper.mapHistory(queuedMessagesData);
       final inFlight = payload['in_flight'];
       final transientEvents = _conversationStore.currentMessages
-          .where((event) => !baselineEventIds.contains(event.id))
+          .where((event) => _isTransientOverBaseline(event, baselineEventsById[event.id]))
           .toList(growable: false);
 
       if (inFlight is Map) {
@@ -726,6 +728,25 @@ class ConversationHistoryCommands {
     final error = responseError(result);
     if (error == null) return;
     throw StateError('${error.code ?? 'history_failed'}: ${error.message ?? 'Session history request failed'}');
+  }
+
+  bool _isTransientOverBaseline(
+    CanonicalEvent current,
+    CanonicalEvent? baseline,
+  ) {
+    if (baseline == null) return true;
+    if (current.kind != EventKind.toolCall ||
+        baseline.kind != EventKind.toolCall) {
+      return false;
+    }
+    // A live completion can merge into a row already visible when the fetch
+    // started, keeping its id. Capture it when status advanced or a result
+    // payload arrived; the canonical terminal gates below still let durable
+    // history win.
+    return terminalStatusRank(current.status) >
+            terminalStatusRank(baseline.status) ||
+        (current.tool?.containsKey('isError') == true &&
+            baseline.tool?.containsKey('isError') != true);
   }
 
   bool _isAlreadyRepresentedInHistory(
