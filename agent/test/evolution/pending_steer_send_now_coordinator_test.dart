@@ -134,7 +134,8 @@ void main() {
       commit.result.promoted.map((e) => e.messageId).toSet(),
       hasLength(2),
     );
-    expect(commit.result.promoted.map((e) => e.turnId).toSet(), hasLength(2));
+    expect(commit.result.promoted.map((e) => e.turnId).toSet(), hasLength(1));
+    final sharedTurnId = commit.result.promoted.first.turnId;
 
     final messages = persistedMessages(sessionId);
     expect(messages, hasLength(2));
@@ -148,7 +149,7 @@ void main() {
       expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
       expect(identity.replayEligible, isTrue);
       expect(identity.messageId, isNotEmpty);
-      expect(identity.turnId, isNotEmpty);
+      expect(identity.turnId, sharedTurnId);
       expect(message.metadata?['steer'], isNull);
     }
     expect(
@@ -169,7 +170,7 @@ void main() {
       expect(record.state, PendingSteerState.delivered);
       expect(record.deliveryMode, 'user_row');
       expect(record.sendNowRequestId, 'cmd-1');
-      expect(record.turnId, isNotEmpty);
+      expect(record.turnId, sharedTurnId);
     }
     expect(
       delivered.map((record) => record.historyRevision).toSet(),
@@ -184,14 +185,19 @@ void main() {
       ..sort((a, b) => a.sequence.compareTo(b.sequence));
     expect(queued.map((item) => item.requestId).toList(), [
       'req-a',
-      'req-b',
       'req-queued-old',
     ]);
-    expect(queued.map((item) => item.sequence).toList(), [0, 1, 3]);
+    expect(queued.map((item) => item.sequence).toList(), [0, 2]);
     expect(queued.first.payload['message'], 'first by time');
     expect(
       (queued.first.payload['eventMetadata'] as Map)['root_precommitted'],
       isTrue,
+    );
+    expect(
+      runtime.findAllWorkItems(sessionId).where(
+        (item) => item.requestId == 'req-b',
+      ),
+      isEmpty,
     );
 
     final receipt = runtime.pendingInputs.findSendNowReceipt(
@@ -201,6 +207,7 @@ void main() {
     expect(receipt, isNotNull);
     expect(receipt!.outcome, 'promoted');
     expect(receipt.promoted, hasLength(2));
+    expect(receipt.promoted.map((e) => e.turnId).toSet(), {sharedTurnId});
   });
 
   test('exact receipt retry returns stored result without mutation', () {
@@ -343,7 +350,8 @@ void main() {
       deliveredResult.result.outcome,
       PendingSteerSendNowOutcome.alreadyDelivered,
     );
-    expect(deliveredResult.promotedTurns, isEmpty);
+    expect(deliveredResult.publicationRows, isEmpty);
+    expect(deliveredResult.dispatch, isNull);
     final cancelledResult = coordinator.promote(
       sessionId: sessionId,
       messageId: cancelled.messageId!,
@@ -354,7 +362,8 @@ void main() {
       cancelledResult.result.outcome,
       PendingSteerSendNowOutcome.alreadyCancelled,
     );
-    expect(cancelledResult.promotedTurns, isEmpty);
+    expect(cancelledResult.publicationRows, isEmpty);
+    expect(cancelledResult.dispatch, isNull);
     expect(persistedMessages(sessionId), isEmpty);
     expect(
       SessionHistoryRevisionRepository(state).read(sessionId)!.value,
@@ -570,10 +579,12 @@ void main() {
       ['req-legacy-null', 'req-target-sibling'],
     );
     final legacyEntry = commit.result.promoted.first;
+    final targetEntry = commit.result.promoted[1];
     expect(legacyEntry.messageId, isNotEmpty);
     expect(legacyEntry.messageId, isNot(equals(target.messageId)));
     expect(legacyEntry.messageId, isNot(equals(legacyBefore.messageId)));
     expect(legacyEntry.turnId, isNotEmpty);
+    expect(legacyEntry.turnId, targetEntry.turnId);
 
     final legacyAfter = runtime.pendingInputs.find(
       sessionId,
@@ -588,6 +599,16 @@ void main() {
 
     final messages = persistedMessages(sessionId);
     expect(messages, hasLength(2));
+    for (final message in messages) {
+      expect(MessageHistoryIdentity.read(message).turnId, legacyEntry.turnId);
+    }
+    expect(
+      runtime
+          .findAllWorkItems(sessionId)
+          .map((item) => item.requestId)
+          .toList(),
+      ['req-legacy-null'],
+    );
     final legacyRow = messages.firstWhere(
       (message) => message.metadata?['request_id'] == 'req-legacy-null',
     );

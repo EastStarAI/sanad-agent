@@ -25,8 +25,8 @@ import 'session_turn_executor.dart';
 ///    transaction (tool terminals, active work cancellation, root user rows,
 ///    queue-head work items, snapshot, receipt);
 /// 4. publishes `stopped` → pending changes → promoted user rows → result →
-///    snapshot only after commit, then dispatches the promoted turns ahead of
-///    older queued work.
+///    snapshot only after commit, then dispatches the single promoted batch
+///    turn ahead of older queued work.
 class SessionSendNowCoordinator {
   final SessionTurnExecutor _turnExecutor;
   final SessionStopCoordinator _stopCoordinator;
@@ -164,12 +164,12 @@ class SessionSendNowCoordinator {
       _sendNowInFlight.remove(sessionId);
       _busySessions.remove(sessionId);
       _turnExecutor.removeActiveRun(sessionId);
-      _queueCoordinator.prependQueuedRuns(
-        sessionId,
-        commit.promotedTurns
-            .map((turn) => _queuedRunFor(sessionId, turn))
-            .toList(growable: false),
-      );
+      final dispatch = commit.dispatch;
+      if (dispatch != null) {
+        _queueCoordinator.prependQueuedRuns(sessionId, [
+          _queuedRunFor(sessionId, dispatch),
+        ]);
+      }
       _drainNextQueuedEvent(sessionId);
     } finally {
       _sendNowInFlight.remove(sessionId);
@@ -210,12 +210,12 @@ class SessionSendNowCoordinator {
     for (final record in commit.promotedRecords) {
       _outcomePublisher.pendingSteerChanged(null, record);
     }
-    for (final turn in commit.promotedTurns) {
+    for (final row in commit.publicationRows) {
       _outcomePublisher.promotedUserMessage(
         sessionId: sessionId,
-        message: turn.rootMessage,
-        turnId: turn.entry.turnId,
-        requestId: turn.entry.requestId,
+        message: row.rootMessage,
+        turnId: row.entry.turnId,
+        requestId: row.entry.requestId,
       );
     }
     _outcomePublisher.pendingSteerSendNowResult(commit.result);
@@ -271,7 +271,7 @@ class SessionSendNowCoordinator {
     _drainNextQueuedEvent(sessionId);
   }
 
-  QueuedRun _queuedRunFor(String sessionId, PromotedSteerTurn turn) {
+  QueuedRun _queuedRunFor(String sessionId, PromotedSteerDispatch dispatch) {
     final authority = CommandAuthority.current;
     // Only turn flags belong here: `AgentTurnRequest.toMetadata()` is merged
     // into the assistant terminal metadata, so root identity fields
@@ -279,33 +279,33 @@ class SessionSendNowCoordinator {
     // or the next assistant row would inherit the root's durable identity.
     final requestMetadata = CommandAuthority.stampTurnMetadata({
       'root_precommitted': true,
-      'received_at': turn.receivedAt.toUtc().toIso8601String(),
+      'received_at': dispatch.receivedAt.toUtc().toIso8601String(),
     }, authority);
     final request = AgentTurnRequest(
       sessionId: sessionId,
-      message: turn.text,
-      workspaceId: turn.workspaceId,
-      providerInstanceId: turn.providerInstanceId,
-      model: turn.modelId,
-      thinkingMode: turn.thinkingMode,
-      requestId: turn.requestId,
+      message: dispatch.text,
+      workspaceId: dispatch.workspaceId,
+      providerInstanceId: dispatch.providerInstanceId,
+      model: dispatch.modelId,
+      thinkingMode: dispatch.thinkingMode,
+      requestId: dispatch.requestId,
       metadata: requestMetadata,
     );
     final eventMetadata = <String, dynamic>{
-      ...turn.eventMetadata,
+      ...dispatch.eventMetadata,
       CommandAuthority.payloadKey: authority.value,
     };
     final event = GatewayEvent(
       sessionId: sessionId,
       platformId: '',
-      message: Message(role: MessageRole.user, content: turn.text),
+      message: Message(role: MessageRole.user, content: dispatch.text),
       metadata: eventMetadata,
       turnRequest: request,
     );
     return QueuedRun(
       event: event,
       request: request,
-      workItemId: turn.workItemId,
+      workItemId: dispatch.workItemId,
     );
   }
 }

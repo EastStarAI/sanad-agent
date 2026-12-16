@@ -158,19 +158,19 @@ class _ScriptedAdapter implements LLMAdapter {
         ),
       );
     }
-    if (lastUser == 'First steer text') {
-      return AgentResponse(
-        message: Message(
-          role: MessageRole.assistant,
-          content: 'First steer answered',
-        ),
-      );
-    }
     if (lastUser == 'Second steer text') {
       return AgentResponse(
         message: Message(
           role: MessageRole.assistant,
-          content: 'Second steer answered',
+          content: 'Steers answered',
+        ),
+      );
+    }
+    if (lastUser == 'Batch second steer') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Batch steers answered',
         ),
       );
     }
@@ -187,14 +187,6 @@ class _ScriptedAdapter implements LLMAdapter {
         message: Message(
           role: MessageRole.assistant,
           content: 'Queued old answered',
-        ),
-      );
-    }
-    if (lastUser == 'Delete first promoted') {
-      return AgentResponse(
-        message: Message(
-          role: MessageRole.assistant,
-          content: 'Delete first answered',
         ),
       );
     }
@@ -539,8 +531,9 @@ void main() {
       );
       expect(
         promotedEntries.map((e) => e['turn_id']).toSet(),
-        hasLength(2),
+        hasLength(1),
       );
+      final sharedTurnId = promotedEntries.first['turn_id'] as String;
       for (final entry in promotedEntries) {
         expect(entry['role'], 'user');
         expect(entry['input_kind'], 'root_turn');
@@ -599,7 +592,7 @@ void main() {
       final nextTurnIndex = indexOfResponse(
         (r) =>
             r.message.role == MessageRole.assistant &&
-            r.message.content == 'First steer answered',
+            r.message.content == 'Steers answered',
       );
       expect(cancelledIndex, greaterThanOrEqualTo(0));
       expect(stoppedIndex, greaterThan(cancelledIndex));
@@ -628,36 +621,45 @@ void main() {
             .length,
         1,
       );
+      expect(
+        responses
+            .where(
+              (r) =>
+                  r.message.role == MessageRole.user &&
+                  r.message.content == 'Second steer text' &&
+                  r.message.metadata?['queued'] != true,
+            )
+            .length,
+        1,
+      );
 
-      // Promoted turns ran ahead of the older FIFO queued message.
+      // The promoted batch ran as one turn ahead of the older FIFO queued
+      // message, with both promoted user rows in receipt order.
       expect(adapter.lastUserByCall, [
         'Use gate tool',
-        'First steer text',
         'Second steer text',
         'Queued old text',
       ]);
       expect(adapter.userMessagesByCall[1], [
         'Use gate tool',
         'First steer text',
+        'Second steer text',
       ]);
       expect(adapter.userMessagesByCall[2], [
         'Use gate tool',
         'First steer text',
         'Second steer text',
+        'Queued old text',
       ]);
       int answerIndex(String content) => responses.indexWhere(
         (r) =>
             r.message.role == MessageRole.assistant &&
             r.message.content == content,
       );
-      expect(answerIndex('First steer answered'), greaterThan(resultIndex));
-      expect(
-        answerIndex('Second steer answered'),
-        greaterThan(answerIndex('First steer answered')),
-      );
+      expect(answerIndex('Steers answered'), greaterThan(resultIndex));
       expect(
         answerIndex('Queued old answered'),
-        greaterThan(answerIndex('Second steer answered')),
+        greaterThan(answerIndex('Steers answered')),
       );
 
       final messages = persistedMessages();
@@ -682,7 +684,7 @@ void main() {
         expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
         expect(identity.replayEligible, isTrue);
         expect(identity.messageId, isNotEmpty);
-        expect(identity.turnId, isNotEmpty);
+        expect(identity.turnId, sharedTurnId);
         expect(root.metadata?['steer'], isNull);
       }
       expect(firstRoot.metadata?['message_id'], pending1.messageId);
@@ -701,8 +703,10 @@ void main() {
       expect(delivered1.state, PendingSteerState.delivered);
       expect(delivered1.deliveryMode, 'user_row');
       expect(delivered1.sendNowRequestId, 'cmd-now-1');
+      expect(delivered1.turnId, sharedTurnId);
       expect(delivered2.state, PendingSteerState.delivered);
       expect(delivered2.deliveryMode, 'user_row');
+      expect(delivered2.turnId, sharedTurnId);
 
       final workItems = runtime.findAllWorkItems(sessionId);
       final rootItem = workItems.firstWhere(
@@ -715,16 +719,14 @@ void main() {
                 item.requestId == 'req-steer-1' ||
                 item.requestId == 'req-steer-2',
           )
-          .toList()
-        ..sort((a, b) => a.sequence.compareTo(b.sequence));
+          .toList(growable: false);
       expect(promotedWork.map((item) => item.requestId).toList(), [
         'req-steer-1',
-        'req-steer-2',
       ]);
       final queuedOld = workItems.firstWhere(
         (item) => item.requestId == 'req-queued-old',
       );
-      expect(queuedOld.sequence, greaterThan(promotedWork.last.sequence));
+      expect(queuedOld.sequence, greaterThan(promotedWork.single.sequence));
       expect(
         runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-now-1')
             ?.outcome,
@@ -1589,9 +1591,9 @@ void main() {
   });
 
   test(
-    'stop after promotion cancels queued promoted root and next turn includes it',
+    'stop after promotion interrupts the promoted batch and next turn includes both roots',
     () async {
-      adapter.responseGates['Stop first promoted'] = Completer<void>();
+      adapter.responseGates['Stop second promoted'] = Completer<void>();
       final rootTurn = orchestrator.handleEvent(
         think('req-root-b3-stop', message: 'Use gate tool'),
       );
@@ -1616,19 +1618,9 @@ void main() {
           .timeout(const Duration(seconds: 8));
       await waitFor(
         () =>
-            adapter.responseGateEntered['Stop first promoted']?.isCompleted ==
+            adapter.responseGateEntered['Stop second promoted']?.isCompleted ==
             true,
-        reason: 'first promoted turn active',
-      );
-      await waitFor(
-        () => runtime
-            .findAllWorkItems(sessionId)
-            .any(
-              (item) =>
-                  item.requestId == 'req-b3-stop-2' &&
-                  item.state == SessionWorkState.queued,
-            ),
-        reason: 'second promoted work queued',
+        reason: 'promoted batch turn active',
       );
 
       final stop = orchestrator.requestStop(sessionId);
@@ -1694,82 +1686,78 @@ void main() {
   );
 
   test(
-    'deleting queued promoted message clears flag and next turn includes root',
+    'deleting the queued promoted batch clears both flags and next turn includes both roots',
     () async {
-      adapter.responseGates['Delete first promoted'] = Completer<void>();
-      final rootTurn = orchestrator.handleEvent(
-        think('req-root-b3-delete', message: 'Use gate tool'),
+      final receivedAt = DateTime.utc(2026, 10, 22, 10);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-b3-delete-1',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Delete first promoted',
+        receivedAt: receivedAt,
       );
-      await gateTool.started.future.timeout(const Duration(seconds: 5));
-      await orchestrator.handleEvent(
-        steer('req-b3-delete-1', message: 'Delete first promoted'),
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-b3-delete-2',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Delete second promoted',
+        receivedAt: receivedAt.add(const Duration(minutes: 1)),
       );
-      await orchestrator.handleEvent(
-        steer('req-b3-delete-2', message: 'Delete second promoted'),
-      );
-      final pending = runtime.pendingInputs.find(
+      final target = runtime.pendingInputs.find(
         sessionId,
         'req-b3-delete-1',
       )!;
-
-      final sendNow = orchestrator
-          .sendPendingSteerNow(
-            sessionId: sessionId,
-            messageId: pending.messageId!,
-            requestId: 'cmd-b3-delete',
-          )
-          .timeout(const Duration(seconds: 8));
-      await waitFor(
-        () =>
-            adapter.responseGateEntered['Delete first promoted']?.isCompleted ==
-            true,
-        reason: 'first promoted turn active before delete',
+      final dbCoordinator = PendingSteerSendNowCoordinator(
+        state: state,
+        pendingInputs: runtime.pendingInputs,
+        workItems: runtime.workItems,
+        executionState: runtime.executionState,
       );
-      await waitFor(
-        () => runtime
-            .findAllWorkItems(sessionId)
-            .any(
-              (item) =>
-                  item.requestId == 'req-b3-delete-2' &&
-                  item.state == SessionWorkState.queued,
-            ),
-        reason: 'second promoted work queued before delete',
+      final commit = dbCoordinator.promote(
+        sessionId: sessionId,
+        messageId: target.messageId!,
+        commandRequestId: 'cmd-b3-delete',
+        activeWorkItemIds: const [],
       );
+      expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+      final batchWork = runtime
+          .findAllWorkItems(sessionId)
+          .where((item) => item.state == SessionWorkState.queued)
+          .toList(growable: false);
+      expect(batchWork.map((item) => item.requestId).toList(), [
+        'req-b3-delete-1',
+      ]);
 
       orchestrator.deleteQueuedMessage(
         sessionId: sessionId,
-        targetRequestId: 'req-b3-delete-2',
+        targetRequestId: 'req-b3-delete-1',
         commandRequestId: 'cmd-b3-delete-queued',
       );
       await waitFor(
         () => canonical('session.queued_message_delete_result').any(
           (result) => result['outcome'] == 'deleted',
         ),
-        reason: 'queued promoted delete result',
+        reason: 'queued promoted batch delete result',
       );
-      final deletedRoot = persistedMessages().firstWhere(
-        (message) =>
-            message.role == MessageRole.user &&
-            message.metadata?['request_id'] == 'req-b3-delete-2',
-      );
-      expect(deletedRoot.metadata?['root_precommitted'], isFalse);
+      final deletedRoots = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                (message.metadata?['request_id'] == 'req-b3-delete-1' ||
+                    message.metadata?['request_id'] == 'req-b3-delete-2'),
+          )
+          .toList(growable: false);
+      expect(deletedRoots, hasLength(2));
+      for (final root in deletedRoots) {
+        expect(root.metadata?['root_precommitted'], isFalse);
+      }
       expect(
-        runtime
-            .findAllWorkItems(sessionId)
-            .firstWhere((item) => item.requestId == 'req-b3-delete-2')
-            .state,
+        runtime.findWorkItem(batchWork.single.workItemId)!.state,
         SessionWorkState.cancelled,
       );
 
-      adapter.releaseResponseGates();
-      await sendNow;
-      await rootTurn.timeout(const Duration(seconds: 5));
-      await waitFor(
-        () =>
-            adapter.lastUserByCall.contains('Delete first promoted') &&
-            !orchestrator.isSessionBusy(sessionId),
-        reason: 'first promoted turn answered',
-      );
       await orchestrator.handleEvent(
         think('req-normal-after-delete', message: 'Normal after delete'),
       );
@@ -1781,7 +1769,6 @@ void main() {
       );
       expect(adapter.lastUserByCall.last, 'Normal after delete');
       expect(adapter.userMessagesByCall.last, [
-        'Use gate tool',
         'Delete first promoted',
         'Delete second promoted',
         'Normal after delete',
@@ -1834,6 +1821,13 @@ void main() {
         activeWorkItemIds: const [],
       );
       expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+      expect(
+        runtime
+            .findAllWorkItems(sessionId)
+            .map((item) => item.requestId)
+            .toList(),
+        ['req-b3-restart-1'],
+      );
       expect(
         persistedMessages()
             .where(
@@ -2014,6 +2008,96 @@ void main() {
         ),
         isTrue,
       );
+    },
+  );
+
+  test(
+    'two pending steers dispatch as one batch turn with one provider call and '
+    'one answer',
+    () async {
+      final receivedAt = DateTime.utc(2026, 7, 15, 10);
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-batch-1',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Batch first steer',
+        receivedAt: receivedAt,
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-batch-2',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Batch second steer',
+        receivedAt: receivedAt.add(const Duration(minutes: 1)),
+      );
+      final second = runtime.pendingInputs.find(sessionId, 'req-batch-2')!;
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: second.messageId!,
+            requestId: 'cmd-batch',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Batch second steer') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'batch promoted turn to finish',
+      );
+
+      expect(adapter.calls, 1);
+      expect(adapter.userMessagesByCall, [
+        ['Batch first steer', 'Batch second steer'],
+      ]);
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results, hasLength(1));
+      expect(results.single['outcome'], 'promoted');
+      final promotedEntries = (results.single['promoted'] as List)
+          .cast<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList();
+      expect(promotedEntries.map((e) => e['request_id']).toList(), [
+        'req-batch-1',
+        'req-batch-2',
+      ]);
+      expect(
+        promotedEntries.map((e) => e['turn_id']).toSet(),
+        hasLength(1),
+      );
+      final sharedTurnId = promotedEntries.first['turn_id'] as String;
+
+      final persisted = persistedMessages();
+      final userRows = persisted
+          .where((message) => message.role == MessageRole.user)
+          .toList(growable: false);
+      expect(userRows.map((message) => message.content).toList(), [
+        'Batch first steer',
+        'Batch second steer',
+      ]);
+      for (final row in userRows) {
+        expect(MessageHistoryIdentity.read(row).turnId, sharedTurnId);
+      }
+      final assistantRows = persisted
+          .where((message) => message.role == MessageRole.assistant)
+          .toList(growable: false);
+      expect(assistantRows, hasLength(1));
+      expect(assistantRows.single.content, 'Batch steers answered');
+
+      final batchWork = runtime
+          .findAllWorkItems(sessionId)
+          .where(
+            (item) =>
+                item.requestId == 'req-batch-1' ||
+                item.requestId == 'req-batch-2',
+          )
+          .toList(growable: false);
+      expect(batchWork.map((item) => item.requestId).toList(), [
+        'req-batch-1',
+      ]);
+      expect(batchWork.single.state, SessionWorkState.completed);
     },
   );
 }

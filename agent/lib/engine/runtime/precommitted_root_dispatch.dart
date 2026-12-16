@@ -5,76 +5,85 @@ import '../../evolution/db/runtime/precommitted_root_release.dart';
 import '../agent_runner.dart';
 
 /// Moves promoted roots that were pre-committed before dispatch behind the
-/// already-dispatched history and clears the pending-dispatch marker on the
-/// current root.
+/// already-dispatched history and clears the pending-dispatch markers on the
+/// current batch.
 ///
-/// Promotion persists every pending steer root in one atomic transaction. The
-/// first promoted turn must not see later roots in its model-facing history,
-/// and each later turn must run after the previous turn's assistant/tool rows.
-/// Keeping future roots marked `root_precommitted` lets the context projector
-/// omit them until their own turn claims them, while this dispatch-time
-/// partition makes the durable row order chronological for each turn.
+/// Promotion persists every pending steer root of one send-now batch in one
+/// atomic transaction with one shared batch `turn_id`; the first receipt-order
+/// row (the anchor) owns the single promoted work item. Keeping future roots
+/// marked `root_precommitted` lets the context projector omit them until their
+/// batch dispatches, while this dispatch-time partition keeps the durable row
+/// order stable as `already dispatched`, `current batch in receipt order`,
+/// `other flagged roots` and clears only the current batch's markers, so the
+/// batch's single provider prompt ends with every batch root in receipt order.
+/// Legacy promoted roots without a batch turn id keep singleton behavior.
 extension PrecommittedRootDispatch on AgentRunner {
   int preparePrecommittedRootForDispatch(int index, String? requestId) {
     if (index < 0 || index >= history.length) return index;
     final current = history[index];
-    if (current.role != MessageRole.user ||
-        current.metadata?['root_precommitted'] != true) {
+    if (!PrecommittedRootRelease.isPrecommittedRoot(current)) {
       return index;
     }
     final currentMessageId = current.metadata?['message_id']?.toString();
     final currentRequestId =
         requestId ?? current.metadata?['request_id']?.toString();
-    final rest = <Message>[];
-    final roots = <Message>[];
-    var currentOffset = 0;
+    final currentBatchTurnId = PrecommittedRootRelease.batchTurnIdOf(current);
+    final dispatched = <Message>[];
+    final batch = <Message>[];
+    final otherFlagged = <Message>[];
     var currentFound = false;
     for (final message in history) {
-      final isPrecommittedRoot =
-          message.role == MessageRole.user &&
-          message.metadata?['root_precommitted'] == true;
-      if (!isPrecommittedRoot) {
-        rest.add(message);
+      if (!PrecommittedRootRelease.isPrecommittedRoot(message)) {
+        dispatched.add(message);
         continue;
       }
-      final isCurrent =
-          !currentFound &&
-          (identical(message, current) ||
-              (currentMessageId != null &&
-                  currentMessageId.isNotEmpty &&
-                  message.metadata?['message_id']?.toString() ==
-                      currentMessageId) ||
-              (currentRequestId != null &&
-                  currentRequestId.isNotEmpty &&
-                  message.metadata?['request_id']?.toString() ==
-                      currentRequestId));
-      if (isCurrent) {
-        currentFound = true;
-        currentOffset = roots.length;
-        roots.add(
-          message.copyWith(
-            metadata: {...?message.metadata, 'root_precommitted': false},
-          ),
-        );
-      } else {
-        roots.add(message);
+      final belongsToCurrent = currentBatchTurnId != null
+          ? PrecommittedRootRelease.batchTurnIdOf(message) ==
+                currentBatchTurnId
+          : !currentFound &&
+                _matchesSingleton(
+                  message: message,
+                  current: current,
+                  currentMessageId: currentMessageId,
+                  currentRequestId: currentRequestId,
+                );
+      if (!belongsToCurrent) {
+        otherFlagged.add(message);
+        continue;
       }
+      currentFound = true;
+      batch.add(
+        message.copyWith(
+          metadata: {...?message.metadata, 'root_precommitted': false},
+        ),
+      );
     }
     if (!currentFound) return index;
-    history = <Message>[...rest, ...roots];
+    history = <Message>[...dispatched, ...batch, ...otherFlagged];
     sessionManager.saveSessionHistory(sessionId, history);
-    return rest.length + currentOffset;
+    return dispatched.length;
+  }
+
+  bool _matchesSingleton({
+    required Message message,
+    required Message current,
+    required String? currentMessageId,
+    required String? currentRequestId,
+  }) {
+    return identical(message, current) ||
+        (currentMessageId != null &&
+            currentMessageId.isNotEmpty &&
+            message.metadata?['message_id']?.toString() == currentMessageId) ||
+        (currentRequestId != null &&
+            currentRequestId.isNotEmpty &&
+            message.metadata?['request_id']?.toString() == currentRequestId);
   }
 
   /// Defense in depth for a normal turn or restart: clears stale
   /// `root_precommitted` markers whose owning work item is gone or terminal
   /// before any provider history is built.
   void releaseOrphanedPrecommittedRoots() {
-    final hasFlagged = history.any(
-      (message) =>
-          message.role == MessageRole.user &&
-          message.metadata?['root_precommitted'] == true,
-    );
+    final hasFlagged = history.any(PrecommittedRootRelease.isPrecommittedRoot);
     if (!hasFlagged) return;
     if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) return;
     final persisted = getIt<PersistedRuntimeStateRepository>();
@@ -83,11 +92,7 @@ extension PrecommittedRootDispatch on AgentRunner {
         transaction,
         sessionId,
         history
-            .where(
-              (message) =>
-                  message.role == MessageRole.user &&
-                  message.metadata?['root_precommitted'] == true,
-            )
+            .where(PrecommittedRootRelease.isPrecommittedRoot)
             .map((message) => message.metadata?['request_id']?.toString()),
       ),
     );

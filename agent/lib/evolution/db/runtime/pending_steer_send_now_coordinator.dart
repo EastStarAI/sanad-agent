@@ -26,27 +26,41 @@ class SendNowPrecheck {
   bool get canProceed => terminalResult == null;
 }
 
-/// One promoted turn ready for in-memory queue dispatch.
-class PromotedSteerTurn {
+/// One promoted canonical user row in receipt order for post-commit publication.
+class PromotedSteerPublication {
   final PromotedSteerEntry entry;
+  final Message rootMessage;
+
+  const PromotedSteerPublication({
+    required this.entry,
+    required this.rootMessage,
+  });
+}
+
+/// Singular dispatch descriptor for one promoted batch turn.
+///
+/// Every pending steer promoted by one send-now batch shares one fresh
+/// `turn_id`; the first receipt-order row (the anchor) owns the only promoted
+/// work item and the single queued run. Sibling rows stay durable history in
+/// the shared turn and never dispatch separately.
+class PromotedSteerDispatch {
+  final String turnId;
   final String workItemId;
   final String requestId;
   final String text;
   final DateTime receivedAt;
-  final Message rootMessage;
   final String? providerInstanceId;
   final String? modelId;
   final String? thinkingMode;
   final String? workspaceId;
   final Map<String, dynamic> eventMetadata;
 
-  const PromotedSteerTurn({
-    required this.entry,
+  const PromotedSteerDispatch({
+    required this.turnId,
     required this.workItemId,
     required this.requestId,
     required this.text,
     required this.receivedAt,
-    required this.rootMessage,
     required this.providerInstanceId,
     required this.modelId,
     required this.thinkingMode,
@@ -61,7 +75,8 @@ class SendNowPromotionCommit {
   final bool exactReceiptRetry;
   final List<String> committedToolCallIds;
   final List<PendingSteerRecord> promotedRecords;
-  final List<PromotedSteerTurn> promotedTurns;
+  final List<PromotedSteerPublication> publicationRows;
+  final PromotedSteerDispatch? dispatch;
   final SessionExecutionSnapshotChange? executionChange;
 
   const SendNowPromotionCommit({
@@ -69,7 +84,8 @@ class SendNowPromotionCommit {
     this.exactReceiptRetry = false,
     this.committedToolCallIds = const [],
     this.promotedRecords = const [],
-    this.promotedTurns = const [],
+    this.publicationRows = const [],
+    this.dispatch,
     this.executionChange,
   });
 
@@ -95,9 +111,11 @@ class SendNowInterruptionFinalization {
 ///
 /// One SQLite transaction composes the checked cancelled tool terminals,
 /// active-work-item cancellation, FIFO queue-head promotion of every pending
-/// steer into separate root user rows, the execution snapshot recomputation,
-/// and the durable `(session_id, request_id)` receipt. Any failure rolls the
-/// whole transaction back, leaving every pending row retryable.
+/// steer in receipt order as separate root user rows of one shared batch turn,
+/// one anchor-owned queued work item ahead of older queued work, the execution
+/// snapshot recomputation, and the durable `(session_id, request_id)` receipt.
+/// Any failure rolls the whole transaction back, leaving every pending row
+/// retryable.
 class PendingSteerSendNowCoordinator {
   static const _uuid = Uuid();
   final AgentStateDatabase _state;
@@ -476,16 +494,18 @@ class PendingSteerSendNowCoordinator {
 
     _workItems.shiftQueuedWorkItemSequences(
       sessionId,
-      pending.length,
+      1,
       transaction: tx,
     );
 
     final now = DateTime.now().toUtc();
     final nowIso = now.toIso8601String();
     final revisions = SessionHistoryRevisionRepository(_state);
+    final promotionTurnId = _uuid.v4();
     final entries = <PromotedSteerEntry>[];
     final promotedRecords = <PendingSteerRecord>[];
-    final promotedTurns = <PromotedSteerTurn>[];
+    final publicationRows = <PromotedSteerPublication>[];
+    PromotedSteerDispatch? dispatch;
     final providerInstanceId = sessionRow['provider_id'] as String?;
     final modelId = sessionRow['model']?.toString();
     final thinkingMode = sessionRow['thinking_mode']?.toString();
@@ -494,7 +514,6 @@ class PendingSteerSendNowCoordinator {
     for (var index = 0; index < pending.length; index++) {
       final row = pending[index];
       final promotedMessageId = row.messageId ?? _uuid.v4();
-      final turnId = _uuid.v4();
       final receivedAtIso = row.receivedAt.toUtc().toIso8601String();
       final root = Message(
         role: MessageRole.user,
@@ -503,7 +522,7 @@ class PendingSteerSendNowCoordinator {
           'request_id': row.requestId,
           'received_at': receivedAtIso,
           'message_id': promotedMessageId,
-          'turn_id': turnId,
+          'turn_id': promotionTurnId,
           'input_kind': MessageHistoryIdentity.rootTurn,
           'history_status': MessageHistoryIdentity.active,
           'root_precommitted': true,
@@ -541,7 +560,7 @@ class PendingSteerSendNowCoordinator {
         requestId: row.requestId,
         commandRequestId: commandRequestId,
         messageId: promotedMessageId,
-        turnId: turnId,
+        turnId: promotionTurnId,
         historyRevision: historyRevision,
         transaction: tx,
       );
@@ -549,6 +568,17 @@ class PendingSteerSendNowCoordinator {
         throw const _PromotionConflict();
       }
 
+      final entry = PromotedSteerEntry(
+        messageId: promotedMessageId,
+        turnId: promotionTurnId,
+        requestId: row.requestId,
+      );
+      entries.add(entry);
+      promotedRecords.add(record);
+      publicationRows.add(
+        PromotedSteerPublication(entry: entry, rootMessage: rootWithRevision),
+      );
+      if (index != 0) continue;
       final eventMetadata = <String, dynamic>{
         'root_precommitted': true,
         CommandAuthority.payloadKey: CommandAuthority.current.value,
@@ -560,7 +590,7 @@ class PendingSteerSendNowCoordinator {
           'received_at': receivedAtIso,
           'input_kind': MessageHistoryIdentity.rootTurn,
           'message_id': promotedMessageId,
-          'turn_id': turnId,
+          'turn_id': promotionTurnId,
         },
       };
       final workItem = _workItems.upsertPromotedQueuedWorkItem(
@@ -568,7 +598,7 @@ class PendingSteerSendNowCoordinator {
             'work_${DateTime.now().microsecondsSinceEpoch}_${_uuid.v4()}',
         sessionId: sessionId,
         requestId: row.requestId,
-        sequence: index,
+        sequence: 0,
         providerInstanceId: providerInstanceId,
         modelId: modelId,
         workspaceId: workspaceId,
@@ -579,28 +609,17 @@ class PendingSteerSendNowCoordinator {
         },
         transaction: tx,
       );
-
-      final entry = PromotedSteerEntry(
-        messageId: promotedMessageId,
-        turnId: turnId,
+      dispatch = PromotedSteerDispatch(
+        turnId: promotionTurnId,
+        workItemId: workItem.workItemId,
         requestId: row.requestId,
-      );
-      entries.add(entry);
-      promotedRecords.add(record);
-      promotedTurns.add(
-        PromotedSteerTurn(
-          entry: entry,
-          workItemId: workItem.workItemId,
-          requestId: row.requestId,
-          text: row.text,
-          receivedAt: row.receivedAt,
-          rootMessage: rootWithRevision,
-          providerInstanceId: providerInstanceId,
-          modelId: modelId,
-          thinkingMode: thinkingMode,
-          workspaceId: workspaceId,
-          eventMetadata: eventMetadata,
-        ),
+        text: row.text,
+        receivedAt: row.receivedAt,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        thinkingMode: thinkingMode,
+        workspaceId: workspaceId,
+        eventMetadata: eventMetadata,
       );
     }
 
@@ -625,7 +644,8 @@ class PendingSteerSendNowCoordinator {
       result: savedReceipt.toResult(),
       committedToolCallIds: committedToolCallIds,
       promotedRecords: promotedRecords,
-      promotedTurns: promotedTurns,
+      publicationRows: publicationRows,
+      dispatch: dispatch,
       executionChange: executionChange,
     );
   }
