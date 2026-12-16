@@ -150,7 +150,8 @@ class InteractiveKeyboardDismissController extends ChangeNotifier {
 ///   decides dismiss vs. restore, the widget keeps the layout in step.
 /// * Android API 30+: `WindowInsetsAnimationController`; the widget decides
 ///   with [thresholds].
-/// * Android 24–29: the keyboard is dismissed as soon as the drag enters it.
+/// * Android 24–29: the keyboard stays at rest during the drag and may close
+///   only when the release lands inside the keyboard area (`dismissOnRelease`).
 /// * Everywhere else it renders [child] unchanged.
 class InteractiveKeyboardDismiss extends StatefulWidget {
   /// Creates an interactive keyboard dismiss area around [child].

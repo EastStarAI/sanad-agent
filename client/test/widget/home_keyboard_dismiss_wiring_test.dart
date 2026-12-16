@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -343,6 +342,7 @@ class _FakeGatewayConnectionCubit extends Fake implements GatewayConnectionCubit
   @override
   Stream<GatewayConnectionStatus> get stream => _controller.stream;
 
+  @override
   Future<void> close() => _controller.close();
 }
 

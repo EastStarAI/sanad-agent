@@ -33,7 +33,9 @@ import kotlin.math.roundToInt
  * controller is finished shown or hidden.
  *
  * Below API 30, or when the system refuses control, `begin` answers
- * `started: false` and the Dart side dismisses the keyboard on drag instead.
+ * `started: false`; the Dart side keeps the keyboard at rest during the drag
+ * (`dismissOnRelease`) and may close it only when the release lands inside the
+ * keyboard area, restoring on reversal or cancellation.
  */
 class InteractiveKeyboardDismissPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware {
   private lateinit var channel: MethodChannel
