@@ -67,7 +67,7 @@ hosts return `service_unavailable` and do not exit. Force restart is a distinct
 red confirmation action and sends `force=true`; it may interrupt active work
 but still uses the supervised coordinator and durable recovery boundary.
 Non-boolean force values and timeouts outside 1–3600 seconds are rejected.
-Client success is Offline then Online, not disconnect alone.
+Client success is Offline then Online, not disconnect alone. Apply reconnect gates on the Agent-reported version without sending a new command: non-empty inventory `metadata.version`, otherwise the cached capability `agent_version` refreshed by the online transition. A reported mismatch keeps waiting and times out; an Agent that reports no version completes once online evidence and the capability refresh window settle, with an explicit Check for updates confirming the running version.
 
 ## Admission errors
 

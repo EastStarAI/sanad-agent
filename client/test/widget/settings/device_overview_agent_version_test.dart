@@ -48,8 +48,13 @@ class _FakeDeviceSettingsClient extends DeviceSettingsClient {
 }
 
 class _FakeDeviceControlClient extends DeviceControlClient {
-  _FakeDeviceControlClient(DeviceConnectionCoordinator coordinator)
-    : super(DeviceCommandClient(connectionCoordinator: coordinator));
+  _FakeDeviceControlClient(
+    DeviceConnectionCoordinator coordinator,
+    DeviceCapabilitiesStore capabilities,
+  ) : super(
+        DeviceCommandClient(connectionCoordinator: coordinator),
+        capabilities: capabilities,
+      );
 
   int checkCalls = 0;
   DeviceUpdateCheckSnapshot nextCheck = const DeviceUpdateCheckSnapshot(
@@ -118,7 +123,7 @@ void main() {
     );
     capabilities = DeviceCapabilitiesStore(coordinator);
     settingsClient = _FakeDeviceSettingsClient(coordinator);
-    controlClient = _FakeDeviceControlClient(coordinator);
+    controlClient = _FakeDeviceControlClient(coordinator, capabilities);
     if (getIt.isRegistered<DeviceSettingsClient>()) {
       await getIt.unregister<DeviceSettingsClient>();
     }
