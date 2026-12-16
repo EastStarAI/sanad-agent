@@ -60,8 +60,18 @@ class _FakeUsageClient implements ProviderSetupClient {
   @override
   int get modelSnapshotStartSequence => _snapshotStartSequence;
   String bindingKey = 'binding-1';
+  Completer<void>? firstBindingGate;
+  int bindingLookupCalls = 0;
   @override
-  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => bindingKey;
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async {
+    bindingLookupCalls += 1;
+    final resolved = bindingKey;
+    if (bindingLookupCalls == 1 && firstBindingGate != null) {
+      await firstBindingGate!.future;
+    }
+    return resolved;
+  }
+
   final modelUpdatesController = StreamController<ModelCacheUpdateEvent>.broadcast();
   final modelSnapshotsController = StreamController<ModelSnapshotPublication>.broadcast();
   @override
@@ -1443,7 +1453,6 @@ void main() {
         providerId: 'a',
         modelId: 'model-1',
       );
-      expect(identical(a, b), isTrue);
       await _flushMicrotasks();
       expect(client.modelSnapshotCalls, 1);
       expect(cubit.state.isModelSnapshotLoading(_localDeviceId), isTrue);
@@ -1451,6 +1460,7 @@ void main() {
       pending.complete();
       final results = await Future.wait([a, b]);
       expect(results, everyElement(isNotNull));
+      expect(identical(results[0], results[1]), isTrue);
       expect(client.modelSnapshotCalls, 1);
       expect(cubit.state.isModelSnapshotLoading(_localDeviceId), isFalse);
     });
@@ -1890,6 +1900,405 @@ void main() {
       );
       expect(result, isNull);
       expect(client.modelSnapshotCalls, 0);
+    });
+  });
+
+  group('review round 2 blockers (#544)', () {
+    test('cold empty snapshot with valid list fallback publishes names', () async {
+      final client = _FakeUsageClient()
+        ..scriptedInstances = const []
+        ..scriptedListInstances = const [
+          ProviderInstanceDto(
+            id: 'a',
+            templateId: 't',
+            displayName: 'Fallback Name',
+            protocol: 'http',
+            authMethod: 'api_key',
+            status: 'ready',
+            isDefault: true,
+            configRevision: 1,
+            credentialRevision: 1,
+          ),
+        ];
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureProviderDisplayNames(agent: _local);
+
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        {'a': 'Fallback Name'},
+        reason: 'initial binding resolution must not discard a valid fallback',
+      );
+    });
+
+    test('newer accepted publication while list fallback is pending discards stale names', () async {
+      final client = _FakeUsageClient();
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'seed',
+      );
+      cubit.invalidateProviderDisplayNames(agent: _local);
+      final listGate = Completer<void>();
+      client
+        ..scriptedInstances = const []
+        ..scriptedListInstances = const [
+          ProviderInstanceDto(
+            id: 'a',
+            templateId: 't',
+            displayName: 'Fallback Name',
+            protocol: 'http',
+            authMethod: 'api_key',
+            status: 'ready',
+            isDefault: true,
+            configRevision: 1,
+            credentialRevision: 1,
+          ),
+        ]
+        ..listInstancesLatency = (() => listGate.future);
+
+      final load = cubit.ensureProviderDisplayNames(agent: _local);
+      await _flushMicrotasks();
+      expect(client.listInstancesLatency, isNotNull);
+      client.modelSnapshotsController.add(
+        ModelSnapshotPublication(
+          deviceId: null,
+          snapshot: _snapshotWithModel('new-model', displayName: 'New Name'),
+          transportKey: client.bindingKey,
+          startSequence: client.modelSnapshotStartSequence + 1,
+        ),
+      );
+      await _flushMicrotasks();
+      listGate.complete();
+      await load;
+      await _flushMicrotasks();
+
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        {'a': 'Provider A'},
+        reason: 'newer accepted authority must discard the pending list fallback names',
+      );
+    });
+
+    test('delayed binding lookup does not join a new-binding same-target caller', () async {
+      final bindingGate = Completer<void>();
+      final client = _FakeUsageClient()
+        ..bindingKey = 'binding-old'
+        ..firstBindingGate = bindingGate
+        ..captureSnapshotAtStart = true
+        ..scriptedInstances = _snapshotWithModel('old-model').instances;
+      addTearDown(() {
+        if (!bindingGate.isCompleted) bindingGate.complete();
+      });
+      final cubit = ProviderUsageCubit(client: client, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+
+      final delayed = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 0);
+
+      client
+        ..bindingKey = 'binding-new'
+        ..scriptedInstances = _snapshotWithModel('new-model').instances;
+      final freshFuture = cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      await _flushMicrotasks();
+      expect(client.modelSnapshotCalls, 1, reason: 'new binding resolves independently');
+      bindingGate.complete();
+      final fresh = await freshFuture;
+      expect(await delayed, isNull);
+      expect(
+        fresh?.instances.single.models.single.id,
+        'new-model',
+        reason: 'new-binding caller must not wait on the old unresolved admission',
+      );
+      expect(client.modelSnapshotCalls, 1);
+    });
+
+    test('real transport joined pre-cutoff target response is rejected and followed up', () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final local = _NoopConnectSocket(hardwareId: _localDeviceId)..setConnected(false);
+      final cloud = FakeSanadSocketService(hardwareId: _localDeviceId)..setConnected(true);
+      final coordinator = DeviceConnectionCoordinator(
+        cloudSocketService: cloud,
+        localSocketService: local,
+        currentDeviceId: _localDeviceId,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        local.dispose();
+        cloud.dispose();
+      });
+      final impl = ProviderSetupClientImpl(
+        connectionCoordinator: coordinator,
+        commandClient: DeviceCommandClient(connectionCoordinator: coordinator),
+      );
+      final cubit = ProviderUsageCubit(client: impl, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+      final agent = DeviceConfig(
+        id: _localDeviceId,
+        name: 'Local',
+        hardwareId: _localDeviceId,
+        isOnline: true,
+      );
+
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String modelId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {
+                'id': 'a',
+                'display_name': 'Provider A',
+                'status': 'ready',
+                'is_default': true,
+                'cache_status': 'fetched',
+                'models': [
+                  {'id': modelId},
+                ],
+              },
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final first = cubit.ensureModelSnapshot(
+        agent: agent,
+        providerId: 'a',
+        modelId: 'old-model',
+      );
+      await pumpEventQueue();
+      expect(snapshotsOn(cloud), hasLength(1));
+
+      final second = cubit.ensureModelSnapshot(
+        agent: agent,
+        providerId: 'a',
+        modelId: 'new-model',
+      );
+      await pumpEventQueue();
+      expect(
+        snapshotsOn(cloud),
+        hasLength(1),
+        reason: '#593 joins B to A same-binding wire flight',
+      );
+
+      answer(cloud, snapshotsOn(cloud).single, 'stale-model');
+      await pumpEventQueue();
+      expect(
+        snapshotsOn(cloud),
+        hasLength(2),
+        reason: 'joined pre-cutoff target result must retire and queue a post-cutoff follow-up',
+      );
+      answer(cloud, snapshotsOn(cloud)[1], 'fresh-model');
+      await Future.wait([first, second]);
+      await pumpEventQueue();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'fresh-model',
+      );
+    });
+
+    test('real transport joined pre-update external flight is rejected and followed up', () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final local = _NoopConnectSocket(hardwareId: _localDeviceId)..setConnected(false);
+      final cloud = FakeSanadSocketService(hardwareId: _localDeviceId)..setConnected(true);
+      final coordinator = DeviceConnectionCoordinator(
+        cloudSocketService: cloud,
+        localSocketService: local,
+        currentDeviceId: _localDeviceId,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        local.dispose();
+        cloud.dispose();
+      });
+      final impl = ProviderSetupClientImpl(
+        connectionCoordinator: coordinator,
+        commandClient: DeviceCommandClient(connectionCoordinator: coordinator),
+      );
+      final cubit = ProviderUsageCubit(client: impl, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+      final agent = DeviceConfig(
+        id: _localDeviceId,
+        name: 'Local',
+        hardwareId: _localDeviceId,
+        isOnline: true,
+      );
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String modelId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {
+                'id': 'a',
+                'display_name': 'Provider A',
+                'status': 'ready',
+                'is_default': true,
+                'cache_status': 'fetched',
+                'models': [
+                  {'id': modelId},
+                ],
+              },
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final initial = cubit.ensureModelSnapshot(
+        agent: agent,
+        providerId: 'a',
+        modelId: 'model-old',
+      );
+      await pumpEventQueue();
+      expect(snapshotsOn(cloud), hasLength(1));
+      answer(cloud, snapshotsOn(cloud).single, 'initial-model');
+      await initial;
+      await pumpEventQueue();
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);
+
+      final external = impl.modelSnapshot(agent: agent);
+      await pumpEventQueue();
+      expect(snapshotsOn(cloud), hasLength(2));
+      cloud.debugEmitEvent({
+        'event': 'model.cache_updated',
+        'device_id': _localDeviceId,
+        'payload': {
+          'provider_instance_id': 'a',
+          'status': 'updated',
+        },
+      });
+      await pumpEventQueue();
+      expect(
+        snapshotsOn(cloud),
+        hasLength(2),
+        reason: 'owner force join of external same-binding flight issues no extra command yet',
+      );
+      answer(cloud, snapshotsOn(cloud)[1], 'external-stale-model');
+      await external;
+      await pumpEventQueue();
+      expect(
+        snapshotsOn(cloud),
+        hasLength(3),
+        reason: 'external pre-update joined result must retire and queue one follow-up',
+      );
+      answer(cloud, snapshotsOn(cloud)[2], 'external-fresh-model');
+      await pumpEventQueue();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'external-fresh-model',
+      );
+    });
+
+    test('real local transport attributes update without an agent row', () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final local = _NoopConnectSocket(hardwareId: _localDeviceId)..setConnected(true);
+      final cloud = FakeSanadSocketService(hardwareId: _localDeviceId)..setConnected(false);
+      final coordinator = DeviceConnectionCoordinator(
+        cloudSocketService: cloud,
+        localSocketService: local,
+        currentDeviceId: _localDeviceId,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        local.dispose();
+        cloud.dispose();
+      });
+      final impl = ProviderSetupClientImpl(
+        connectionCoordinator: coordinator,
+        commandClient: DeviceCommandClient(connectionCoordinator: coordinator),
+      );
+      final cubit = ProviderUsageCubit(client: impl, localDeviceId: _localDeviceId);
+      addTearDown(cubit.close);
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) =>
+          socket.capturedCommands.where((entry) => entry['command'] == 'model.snapshot').toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String modelId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {
+                'id': 'a',
+                'display_name': 'Provider A',
+                'status': 'ready',
+                'is_default': true,
+                'cache_status': 'fetched',
+                'models': [
+                  {'id': modelId},
+                ],
+              },
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final initial = cubit.ensureModelSnapshot(
+        agent: null,
+        providerId: 'a',
+        modelId: 'model-old',
+      );
+      await pumpEventQueue();
+      expect(snapshotsOn(local), hasLength(1));
+      answer(local, snapshotsOn(local).single, 'initial-model');
+      await initial;
+      await pumpEventQueue();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'initial-model',
+      );
+
+      local.debugEmitEvent({
+        'event': 'model.cache_updated',
+        'hardware_id': _localDeviceId,
+        'payload': {
+          'provider_instance_id': 'a',
+          'status': 'updated',
+        },
+      });
+      await pumpEventQueue();
+      expect(
+        snapshotsOn(local),
+        hasLength(2),
+        reason: 'real local update identity must trigger the capability refresh',
+      );
+      answer(local, snapshotsOn(local)[1], 'fresh-model');
+      await pumpEventQueue();
+      expect(
+        cubit.state.modelSnapshotFor(_localDeviceId)?.instances.single.models.single.id,
+        'fresh-model',
+      );
     });
   });
 }

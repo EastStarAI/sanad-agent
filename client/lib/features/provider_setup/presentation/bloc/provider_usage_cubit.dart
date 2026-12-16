@@ -323,8 +323,14 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     return key;
   }
 
+  /// Records an Offline->Online edge for the current logical device so the
+  /// owner can replay a failed request after a pending load or retry a failed
+  /// one once.
+  void noteDeviceCameOnline({DeviceConfig? agent}) {
+    _snapshotOwner.noteDeviceCameOnline(agent: agent);
+  }
+
   /// Owns the complete `model.snapshot` cache, transport admission and
-  /// capability lifecycle. Kept as a thin delegation because the dedicated
   /// [ProviderModelSnapshotOwner] is independently testable.
   Future<ModelCacheSnapshotDto?> ensureModelSnapshot({
     DeviceConfig? agent,
@@ -439,26 +445,21 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     required String deviceId,
   }) async {
     final revision = _currentCatalogRevision(deviceId);
-    final snapshotEpoch = _snapshotOwner.snapshotEpochFor(
-      agent: agent,
-      rowKey: deviceId,
-    );
     final names = <String, String>{};
+    ModelSnapshotAcceptanceToken? acceptanceToken;
     try {
-      final snapshot = await _snapshotOwner.fetchAcceptedSnapshotForCatalog(
+      final acceptance = await _snapshotOwner.fetchAcceptedSnapshotForCatalog(
         agent: agent,
         rowKey: deviceId,
       );
-      if (snapshot == null) {
-        if (isClosed ||
-            revision != _currentCatalogRevision(deviceId) ||
-            snapshotEpoch != _snapshotOwner.snapshotEpochFor(agent: agent, rowKey: deviceId)) {
-          return;
-        }
+      if (acceptance == null) {
+        if (isClosed || revision != _currentCatalogRevision(deviceId)) return;
         _catalogRetryUntil[deviceId] = _now().add(_catalogRetryCooldown);
         _catalogInvalidated[deviceId] = false;
         return;
       }
+      acceptanceToken = acceptance.token;
+      final snapshot = acceptance.snapshot;
       for (final instance in snapshot.instances) {
         final id = instance.id.trim();
         final displayName = instance.displayName.trim();
@@ -477,9 +478,11 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       // Keep the chip functional; retry is cooldown-bounded below.
       names.clear();
     }
-    if (isClosed ||
-        revision != _currentCatalogRevision(deviceId) ||
-        snapshotEpoch != _snapshotOwner.snapshotEpochFor(agent: agent, rowKey: deviceId)) {
+    if (isClosed || revision != _currentCatalogRevision(deviceId)) {
+      return;
+    }
+    final token = acceptanceToken;
+    if (token == null || !_snapshotOwner.isAcceptanceTokenCurrent(token)) {
       return;
     }
 

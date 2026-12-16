@@ -113,11 +113,24 @@ class _TestRealProviderSetupClient extends ProviderSetupClientImpl {
 
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
   int snapshotCallCount = 0;
+  int _snapshotSequence = 0;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _snapshotSequence;
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    return (await readModelSnapshot(agent: agent)).snapshot;
+  }
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
     snapshotCallCount++;
-    return snapshotResult;
+    _snapshotSequence += 1;
+    return ModelSnapshotReadResult(
+      snapshot: snapshotResult,
+      startSequence: _snapshotSequence,
+    );
   }
 }
 
@@ -626,6 +639,68 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(fakeClient.callCount, callsAfterFailure + 1);
+  });
+
+  testWidgets('Online arriving before the pending refresh fails retries once', (tester) async {
+    final online = DeviceConfig(id: 'device-a', name: 'A', isOnline: true);
+    final offline = online.copyWith(isOnline: false);
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+    final first = Completer<ModelCacheSnapshotDto>();
+    fakeClient.pendingSnapshotCompleter = first;
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online));
+    await tester.pump();
+    expect(fakeClient.callCount, 1);
+    expect(find.byKey(const Key('route_thinking_mode_loading')), findsOneWidget);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: offline));
+    await tester.pump();
+    final retry = Completer<ModelCacheSnapshotDto>();
+    fakeClient.pendingSnapshotCompleter = retry;
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online));
+    await tester.pump();
+    expect(
+      fakeClient.callCount,
+      1,
+      reason: 'Online while the first refresh is still pending cannot issue a parallel read',
+    );
+
+    first.completeError(StateError('pre-online failure'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      fakeClient.callCount,
+      2,
+      reason: 'the pre-failure Online edge must recover the failed request once',
+    );
+    retry.complete(
+      const ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: [
+              ModelCacheModelDto(
+                id: 'model-a',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
+    expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
   });
 
   testWidgets('an alias flip for the same hardware device keeps the loaded snapshot', (tester) async {

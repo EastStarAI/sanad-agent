@@ -370,13 +370,17 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
   final Map<String, _ModelSnapshotFlight> _snapshotsInFlight = {};
   final StreamController<ModelSnapshotPublication> _snapshotPublications =
       StreamController<ModelSnapshotPublication>.broadcast();
-  int _snapshotStartSequence = 0;
+  int _snapshotApiCallSequence = 0;
+  int _snapshotFlightSequence = 0;
 
   @override
   Stream<ModelSnapshotPublication> get modelSnapshots => _snapshotPublications.stream;
 
   @override
-  int get modelSnapshotStartSequence => _snapshotStartSequence;
+  int get modelSnapshotStartSequence => _snapshotApiCallSequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _snapshotFlightSequence;
 
   String _modelSnapshotFlightKey(ResolvedAgentEndpoint endpoint, int generation) =>
       '${endpoint.scope.name}\u0000${endpoint.protocolDeviceId}\u0000$generation';
@@ -393,7 +397,12 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
-    final startSequence = ++_snapshotStartSequence;
+    return (await readModelSnapshot(agent: agent)).snapshot;
+  }
+
+  @override
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    _snapshotApiCallSequence += 1;
     final currentDeviceId = _connectionCoordinator.currentDeviceId;
     final publicationDeviceId = agent?.canonicalDeviceKey ?? currentDeviceId;
     final isCurrentDevice =
@@ -405,13 +414,18 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     final existing = _snapshotsInFlight[flightKey];
     if (existing != null) {
       existing.addTarget(publicationDeviceId, target, isCurrentDevice);
-      return _awaitFlightForTarget(existing, target);
+      final snapshot = await _awaitFlightForTarget(existing, target);
+      return ModelSnapshotReadResult(
+        snapshot: snapshot,
+        transportKey: flightKey,
+        startSequence: existing.startSequence,
+      );
     }
 
     final flight = _ModelSnapshotFlight(
       endpoint,
       transportGeneration,
-      startSequence,
+      ++_snapshotFlightSequence,
     );
     flight.addTarget(publicationDeviceId, target, isCurrentDevice);
     final future =
@@ -454,7 +468,12 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
         }
       }),
     );
-    return _awaitFlightForTarget(flight, target);
+    final snapshot = await _awaitFlightForTarget(flight, target);
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      transportKey: flightKey,
+      startSequence: flight.startSequence,
+    );
   }
 
   bool _isCurrentBinding(_ModelSnapshotFlight flight, DeviceConfig target) {

@@ -105,7 +105,9 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
 
   /// The active device coming back Online (for example after an Agent restart)
   /// can answer again, so a failed snapshot load is retried once instead of
-  /// leaving the Retry chip until a tap or another consumer's load.
+  /// leaving the Retry chip until a tap or another consumer's load. The owner
+  /// also records the edge while a read is still pending so a late failure
+  /// replays it once against the current binding epoch.
   void _refetchWhenDeviceCameOnline(DeviceConfig? previous) {
     final current = widget.activeAgent;
     if (current == null || previous == null) return;
@@ -115,9 +117,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     if (!widget.capabilities.usesModelThinkingControls) return;
     final owner = _usageCubit();
     if (owner == null) return;
-    final entry = owner.state.modelSnapshotStateFor(_logicalDeviceKey(owner));
-    if (entry == null || !entry.hasError || entry.isLoading) return;
-    unawaited(_ensureSnapshot(force: true));
+    owner.noteDeviceCameOnline(agent: current);
   }
 
   /// Reads the owning composer cubit, or `null` when this control is mounted
