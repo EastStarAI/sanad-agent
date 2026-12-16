@@ -34,4 +34,27 @@ void main() {
       expect((payload['metadata'] as Map)['thinking_mode'], 'fast');
     },
   );
+
+  test('session payload encodes local instants as UTC with Z', () {
+    final local = DateTime(2026, 11, 13, 14, 50, 20);
+    final localSession = SessionState(
+      sessionId: 'session-local',
+      model: 'model-1',
+      createdAt: local,
+      updatedAt: local,
+      lastUserMessageAt: local,
+    );
+
+    final payload = buildSessionPayload(session: localSession);
+
+    for (final key in const [
+      'created_at',
+      'updated_at',
+      'last_user_message_at',
+    ]) {
+      final text = payload[key] as String;
+      expect(text, endsWith('Z'), reason: '$key must end with Z: $text');
+      expect(DateTime.parse(text), local.toUtc());
+    }
+  });
 }

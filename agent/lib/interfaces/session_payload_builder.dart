@@ -1,6 +1,8 @@
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 
+import 'wire_instant.dart';
+
 /// Builds the canonical projection of one session.
 ///
 /// [sessionMetadata] is the session's durable metadata, read at projection time.
@@ -73,10 +75,11 @@ Map<String, dynamic> buildSessionPayload({
     'id': session.sessionId,
     'session_id': session.sessionId,
     'title': session.title ?? 'Untitled Session',
-    'created_at': session.createdAt.toIso8601String(),
-    'updated_at': session.updatedAt.toIso8601String(),
-    'last_user_message_at': (session.lastUserMessageAt ?? session.createdAt)
-        .toIso8601String(),
+    'created_at': WireInstant.encode(session.createdAt),
+    'updated_at': WireInstant.encode(session.updatedAt),
+    'last_user_message_at': WireInstant.encode(
+      session.lastUserMessageAt ?? session.createdAt,
+    ),
     'model': session.model,
     if (persistedMetadata['model_display'] != null)
       'model_display': persistedMetadata['model_display'],
@@ -84,7 +87,7 @@ Map<String, dynamic> buildSessionPayload({
       'provider_instance_id': provider,
       'model_provider': provider,
       'route_revision': session.routeRevision,
-      'route_updated_at': session.routeUpdatedAt.toUtc().toIso8601String(),
+      'route_updated_at': WireInstant.encode(session.routeUpdatedAt),
     },
     'history_revision': session.historyRevision,
     'lineage_id': session.lineageId,

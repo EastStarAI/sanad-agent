@@ -21,11 +21,14 @@ on:
 permissions:
   contents: read
 
-# A superseded `main` run has no value once a newer merge is proven, so a new
-# push cancels the older run instead of doubling the macOS queue draw.
+# Every pushed commit owns its own run: a later merge must never cancel the
+# post-merge proof of an earlier `main` commit. The group includes the commit
+# because GitHub keeps only one pending run per group, so a ref-only group with
+# `cancel-in-progress: false` would still drop the queued run when a third merge
+# landed.
 concurrency:
-  group: macos-full-suite-${{ github.ref }}
-  cancel-in-progress: true
+  group: macos-full-suite-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
