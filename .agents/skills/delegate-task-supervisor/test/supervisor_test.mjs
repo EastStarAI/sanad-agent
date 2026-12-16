@@ -2540,7 +2540,7 @@ test('a task waiting for a busy concurrency slot is reported, never journaled as
 function writeSanadMock(root) {
   const scriptPath = join(root, 'mock_sanad.mjs');
   writeFileSync(scriptPath, `
-    import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+    import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
     const args = process.argv.slice(2);
     const log = process.env.MOCK_LOG;
     const record = (entry) => { if (log) appendFileSync(log, JSON.stringify({...entry, time: Date.now()}) + '\\n'); };
@@ -2718,7 +2718,7 @@ function writeSanadMock(root) {
     // this task, so one run can hold tasks with different lengths.
     const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
-    setTimeout(() => {
+    const complete = () => {
       writeFileSync(outDir + '/result.json', JSON.stringify({
         status: process.env.MOCK_STATUS || 'completed',
         exit_code: 0,
@@ -2732,7 +2732,19 @@ function writeSanadMock(root) {
       }));
       emit({type: 'completed'});
       process.exit(0);
-    }, runMs);
+    };
+    // The fixture stays live until the test creates the release marker, so a
+    // loaded host can never complete the task before the snapshot reads it.
+    const holdFile = process.env.MOCK_HOLD_FILE;
+    if (holdFile) {
+      const hold = setInterval(() => {
+        if (!existsSync(holdFile)) return;
+        clearInterval(hold);
+        setTimeout(complete, runMs);
+      }, 20);
+    } else {
+      setTimeout(complete, runMs);
+    }
     }
   `, 'utf8');
   return createSanadWrapper(root, scriptPath);
@@ -3196,45 +3208,52 @@ test('status --brief summarises several runs with queue, progress, and result fa
   };
   writeBrief(root, 'brief.md', 'brief');
 
-  // Run A: one slot, so the second task is honestly queued behind it.
-  const slowEnv = { ...env, MOCK_RUN_MS: '1500' };
+  // Run A: one slot, so the second task is honestly queued behind it. The
+  // fixture holds its completion until this test creates the gate marker, so a
+  // loaded host cannot finish the active task before the snapshot reads it.
+  const releaseGate = join(root, 'release-active');
+  const gatedEnv = { ...env, MOCK_RUN_MS: '0', MOCK_HOLD_FILE: releaseGate };
   const specA = writeSpec(root, [
     sanadTask(root, 'active'),
     sanadTask(root, 'waiting', { briefFile: writeBrief(root, 'brief-waiting.md', 'waiting brief') }),
   ], 'tasks-a.json');
-  runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], slowEnv);
+  runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], gatedEnv);
 
   // Run B: finished, with result facts.
   const specB = writeSpec(root, [sanadTask(root, 'done')], 'tasks-b.json');
   runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], env);
   runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], env);
 
-  const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
-  assert.match(brief, new RegExp(`RUN ${runA.replace(/[/\\]/g, '.')}`));
-  assert.match(brief, new RegExp(`RUN ${runB.replace(/[/\\]/g, '.')}`));
-  assert.match(brief, /active {2}running {2}elapsed /);
-  assert.match(brief, /waiting {2}queued {2}elapsed .*queue #1\/1 awaiting_slot/);
-  assert.match(brief, /done {2}completed .*result completed {2}pr https:\/\/example\.test\/pr\/267/);
-  assert.match(brief, /sha 0e0c7fb0deadbeef/);
-  assert.match(brief, /branch fix\/supervisor-queue-controls/);
-  // Only the first line of the final summary is carried: the completion line
-  // stays one line per task.
-  assert.match(brief, /summary W7 rich completion line( {2}|$)/);
+  try {
+    const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
+    assert.match(brief, new RegExp(`RUN ${runA.replace(/[/\\]/g, '.')}`));
+    assert.match(brief, new RegExp(`RUN ${runB.replace(/[/\\]/g, '.')}`));
+    assert.match(brief, /active {2}running {2}elapsed /);
+    assert.match(brief, /waiting {2}queued {2}elapsed .*queue #1\/1 awaiting_slot/);
+    assert.match(brief, /done {2}completed .*result completed {2}pr https:\/\/example\.test\/pr\/267/);
+    assert.match(brief, /sha 0e0c7fb0deadbeef/);
+    assert.match(brief, /branch fix\/supervisor-queue-controls/);
+    // Only the first line of the final summary is carried: the completion line
+    // stays one line per task.
+    assert.match(brief, /summary W7 rich completion line( {2}|$)/);
 
-  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief', '--json'], env));
-  assert.equal(json.version, 'delegate-status-brief.v1');
-  assert.equal(json.runs.length, 2);
-  const runAView = json.runs.find((entry) => entry.runDir === runA);
-  assert.equal(runAView.tasks.find((task) => task.id === 'waiting').queue.reason, 'awaiting_slot');
-  const runBView = json.runs.find((entry) => entry.runDir === runB);
-  assert.equal(runBView.tasks[0].resultStatus, 'completed');
-  assert.equal(runBView.tasks[0].prUrl, 'https://example.test/pr/267');
-  assert.equal(runBView.tasks[0].headSha, '0e0c7fb0deadbeef');
+    const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief', '--json'], env));
+    assert.equal(json.version, 'delegate-status-brief.v1');
+    assert.equal(json.runs.length, 2);
+    const runAView = json.runs.find((entry) => entry.runDir === runA);
+    assert.equal(runAView.tasks.find((task) => task.id === 'waiting').queue.reason, 'awaiting_slot');
+    const runBView = json.runs.find((entry) => entry.runDir === runB);
+    assert.equal(runBView.tasks[0].resultStatus, 'completed');
+    assert.equal(runBView.tasks[0].prUrl, 'https://example.test/pr/267');
+    assert.equal(runBView.tasks[0].headSha, '0e0c7fb0deadbeef');
 
-  // The default output is unchanged (verbose), so existing callers keep working.
-  const verbose = runNode(SUPERVISOR, ['status', '--run', runB], env);
-  assert.match(verbose, /TASK\tIMPLEMENTER\tSTATUS\tPID\tWORKSPACE/);
-  runNode(SUPERVISOR, ['close', '--run', runA, '--abort-queued', '--wait'], slowEnv);
+    // The default output is unchanged (verbose), so existing callers keep working.
+    const verbose = runNode(SUPERVISOR, ['status', '--run', runB], env);
+    assert.match(verbose, /TASK\tIMPLEMENTER\tSTATUS\tPID\tWORKSPACE/);
+  } finally {
+    writeFileSync(releaseGate, 'release\n', 'utf8');
+  }
+  runNode(SUPERVISOR, ['close', '--run', runA, '--abort-queued', '--wait'], gatedEnv);
 });
 
 test('start and enqueue verify the observed launch and fail on a spawn error', async () => {
