@@ -57,6 +57,7 @@ class SocketConversationClient
   List<Session>? _lastSessionsSnapshot;
   final Map<String, SessionQueryResult> _sessionQueryCache = {};
   final Map<String, Future<SessionQueryResult>> _sessionQueryRequests = {};
+  final Map<String, int> _sessionQueryGenerations = {};
   bool _sessionsHydrationPending = true;
   Future<SessionQueryResult>? _defaultRefreshInFlight;
   int _defaultRefreshGeneration = 0;
@@ -454,9 +455,7 @@ class SocketConversationClient
       }
       return await _fetchSessionQuery(resolvedQuery, queryKey: queryKey);
     } catch (error) {
-      _logger.severe(
-        '[SocketConversationClient] Failed to fetch sessions: $error',
-      );
+      _logger.severe('[SocketConversationClient] Failed to fetch sessions: $error');
       if (exactCached != null) {
         return exactCached;
       }
@@ -470,19 +469,19 @@ class SocketConversationClient
     }
   }
 
-  Future<SessionQueryResult> _fetchSessionQuery(
-    SessionQueryRequest query, {
-    required String queryKey,
-  }) {
+  Future<SessionQueryResult> _fetchSessionQuery(SessionQueryRequest query, {required String queryKey}) {
     final inFlight = _sessionQueryRequests[queryKey];
     if (inFlight != null) {
       return inFlight;
     }
 
     final generation = _sessionQueryGeneration;
+    final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
     final future = _commands!.getSessions(query: query).then((result) {
-      if (generation == _sessionQueryGeneration) {
-        _resyncCoordinator.markSessionsResolved(result.sessions);
+      // An authoritative list reply resolves its rows even when a concurrent
+      // snapshot invalidation already superseded this cache generation.
+      _resyncCoordinator.markSessionsResolved(result.sessions);
+      if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -497,16 +496,12 @@ class SocketConversationClient
 
   Future<SessionQueryResult> _fetchLegacyDefaultSessions() {
     final inFlight = _defaultRefreshInFlight;
-    if (inFlight != null) {
-      return inFlight;
-    }
+    if (inFlight != null) return inFlight;
     final generation = ++_defaultRefreshGeneration;
     final future = _fetchLegacyDefaultSessionsUncached(generation);
     _defaultRefreshInFlight = future;
     return future.whenComplete(() {
-      if (identical(_defaultRefreshInFlight, future)) {
-        _defaultRefreshInFlight = null;
-      }
+      if (identical(_defaultRefreshInFlight, future)) _defaultRefreshInFlight = null;
     });
   }
 
@@ -516,9 +511,7 @@ class SocketConversationClient
   /// walk: no cursor is sent and no second request is issued, so cold start,
   /// reconnect, and the legacy manual refresh stay bounded. Further rows are
   /// available only through an explicit paginated query.
-  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(
-    int generation,
-  ) async {
+  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(int generation) async {
     final page = await _commands!.getSessions(
       query: SessionQueryRequest(limit: _legacyDefaultPageSize),
     );
@@ -530,8 +523,10 @@ class SocketConversationClient
       }
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    // A superseded default reply does not publish, but its sessions are still
+    // authoritative for resume resolution.
+    _resyncCoordinator.markSessionsResolved(sessions);
     if (generation == _defaultRefreshGeneration) {
-      _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
@@ -561,7 +556,11 @@ class SocketConversationClient
 
   @override
   Future<SessionQueryResult> refreshSessions({SessionQueryRequest? query}) {
-    _invalidateSessionsSnapshot();
+    if (query == null || query.isDefault) {
+      _invalidateSessionsSnapshot();
+    } else {
+      _invalidateSessionQuery(query);
+    }
     return getSessions(query: query);
   }
 
@@ -761,7 +760,13 @@ class SocketConversationClient
     _sessionQueryGeneration++;
     _sessionQueryRequests.clear();
     _sessionsHydrationPending = true;
-    _clearSessionQueryCache();
+    _sessionQueryCache.clear();
+  }
+
+  void _invalidateSessionQuery(SessionQueryRequest query) {
+    _sessionQueryCache.remove(query.cacheKey);
+    final _ = _sessionQueryRequests.remove(query.cacheKey);
+    _sessionQueryGenerations[query.cacheKey] = (_sessionQueryGenerations[query.cacheKey] ?? 0) + 1;
   }
 
   void _bindSocketService(SanadSocketService socketService) {
@@ -778,6 +783,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,
@@ -795,9 +801,7 @@ class SocketConversationClient
       supported: _capabilitiesStore.getForAgent(_config.id).supportsStreamSequence,
     );
     _sessionEventsSubscription = gateway.events.listen(_forwardSessionEvent);
-    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((
-      state,
-    ) {
+    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
         _sessionsHydrationPending = true;
       }
@@ -858,10 +862,6 @@ class SocketConversationClient
     if (!_sessionsController.isClosed) {
       _sessionsController.add(sessions);
     }
-  }
-
-  void _clearSessionQueryCache() {
-    _sessionQueryCache.clear();
   }
 
   String _sessionQueryCacheKeyFor(SessionQueryRequest? query) =>

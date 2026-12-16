@@ -44,6 +44,30 @@ class DeviceCommandClient {
     bool Function(Map<String, dynamic> payload)? payloadMatches,
   }) async {
     final endpoint = await _connectionCoordinator.ensureConnectedEndpointForAgent(device);
+    return requestViaEndpoint(
+      endpoint: endpoint,
+      device: device,
+      command: command,
+      expectedEvent: expectedEvent,
+      acceptedEvents: acceptedEvents,
+      payload: payload,
+      timeout: timeout,
+      payloadMatches: payloadMatches,
+    );
+  }
+
+  /// Sends [command] over an already-resolved endpoint so transport-bound
+  /// coalescing can key on the exact wire target and generation that sends.
+  Future<Map<String, dynamic>> requestViaEndpoint({
+    required ResolvedAgentEndpoint endpoint,
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
     if (!endpoint.socketService.isConnected) {
       throw StateError('Device ${device.name} is not connected.');
     }

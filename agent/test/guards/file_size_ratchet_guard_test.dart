@@ -24,7 +24,7 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/engine/adapters/base_openai_adapter.dart': 1515,
   'lib/engine/agent_runner.dart': 2025,
   'lib/engine/context/context_compaction_engine.dart': 2026,
-  'lib/engine/runtime/tool_execution_coordinator.dart': 1116,
+  'lib/engine/runtime/tool_execution_coordinator.dart': 1053,
   'lib/evolution/db/compaction_boundary_repository.dart': 1173,
   'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1227,
   'lib/evolution/scheduling/schedule_model.dart': 1143,
@@ -154,8 +154,10 @@ String _offenderMessage(List<String> offenders) {
   buffer
     ..writeln('')
     ..writeln(
-      'Split each file by responsibility, or move lines into the owner that '
-      'already implements them, until it fits the limit.',
+      'Each file above carries more than one responsibility: the line count is '
+      'a symptom, not the goal. Separate responsibilities into cohesive owners '
+      '(see AGENTS.md File Size Ratchet); do not compress lines or move '
+      'arbitrary code just to fit the number.',
     )
     ..writeln(
       'Never raise the recorded number and never add an allowlist entry to '

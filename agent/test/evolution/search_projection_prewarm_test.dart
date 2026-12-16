@@ -5,6 +5,7 @@
 // search, it is bounded in chunks, and it leaves the database answering exactly
 // the same hits throughout.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:sanad_agent/core/constants.dart';
@@ -65,17 +66,40 @@ void main() {
         ''')
       .first['c'] as int;
 
-  test('the prewarm starts a build and returns without waiting for it', () {
-    expect(SearchProjectionWriter.hasIncompleteSessions(state.db), isTrue);
-    final watch = Stopwatch()..start();
-    final started = db.startSearchPrewarmBeforeNeed();
-    watch.stop();
-    expect(started, isTrue);
-    expect(
-      watch.elapsedMilliseconds,
-      lessThan(50),
-      reason: 'the readiness path must not wait for a chunk',
+  test('the prewarm starts a build and returns without waiting for it',
+      () async {
+    // Hold the build's first yield behind a gate the test controls, so the
+    // assertion does not depend on how fast a loaded runner executes a chunk.
+    final gate = Completer<void>();
+    final reachedGate = Completer<void>();
+    final backfill = SearchProjectionBackfill(
+      state,
+      chunkSize: 1,
+      yieldToEventLoop: () {
+        if (!reachedGate.isCompleted) reachedGate.complete();
+        return gate.future;
+      },
     );
+    final gated = SessionRepository.withSearchBackfill(state, backfill);
+
+    expect(SearchProjectionWriter.hasIncompleteSessions(state.db), isTrue);
+    final started = gated.startSearchPrewarmBeforeNeed();
+    expect(started, isTrue);
+    expect(gate.isCompleted, isFalse);
+    expect(
+      pending(),
+      greaterThan(0),
+      reason: 'the readiness path must return before the build drains',
+    );
+
+    await reachedGate.future;
+    expect(gate.isCompleted, isFalse);
+    expect(backfill.isRunning, isTrue);
+    expect(pending(), greaterThan(0));
+
+    gate.complete();
+    await backfill.ensureStarted();
+    expect(pending(), 0);
   });
 
   test('the prewarm is single-flight with the first search', () async {

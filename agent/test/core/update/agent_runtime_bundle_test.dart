@@ -327,6 +327,153 @@ void main() {
       );
     });
 
+    test('Windows stages the nested sherpa runtime subtree', () async {
+      final archive = archiveWith('windows-x64', {
+        'sanad_whisper.dll': 'shim',
+        'sherpa/onnxruntime.dll': 'onnx',
+        'sherpa/sherpa-onnx-c-api.dll': 'api',
+      });
+      final manifest = await manifestFor(
+        archive,
+        platform: 'windows',
+        architecture: 'x64',
+      );
+
+      final result = await AgentRuntimeBundle(
+        client: MockClient(
+          (request) async => http.Response.bytes(archive.readAsBytesSync(), 200),
+        ),
+        operatingSystem: 'windows',
+        architecture: 'x64',
+      ).refresh(manifest: manifest, executablePath: executable.path);
+
+      expect(result.status, AgentRuntimeBundleStatus.stagedForRestart);
+      final staged = Directory(result.stagedPath!);
+      expect(File('${staged.path}/sanad_whisper.dll').readAsStringSync(), 'shim');
+      expect(
+        File('${staged.path}/sherpa/onnxruntime.dll').readAsStringSync(),
+        'onnx',
+      );
+      expect(
+        File('${staged.path}/sherpa/sherpa-onnx-c-api.dll').readAsStringSync(),
+        'api',
+      );
+    });
+
+    test('extracted paths normalize host separators before layout matching', () {
+      expect(
+        AgentRuntimeBundle.normalizeExtractedRelativePath(
+          r'sherpa\onnxruntime.dll',
+        ),
+        'sherpa/onnxruntime.dll',
+      );
+      expect(
+        AgentRuntimeBundle.normalizeExtractedRelativePath(
+          r'sherpa\sherpa_onnx_macos\sherpa-onnx.xcframework\'
+          r'macos-arm64_x86_64\libsherpa-onnx-c-api.dylib',
+        ),
+        'sherpa/sherpa_onnx_macos/sherpa-onnx.xcframework/'
+            'macos-arm64_x86_64/libsherpa-onnx-c-api.dylib',
+      );
+      expect(
+        const {'sherpa/onnxruntime.dll'}.contains(
+          AgentRuntimeBundle.normalizeExtractedRelativePath(
+            r'sherpa\onnxruntime.dll',
+          ),
+        ),
+        isTrue,
+        reason: 'Windows Directory.list uses backslashes while tar names use /',
+      );
+    });
+
+    test('an unusable host tar is an extraction failure, not a layout rejection',
+        () async {
+      for (final runner in <
+        Future<ProcessResult> Function(String, List<String>)
+      >[
+        (executable, args) async => ProcessResult(0, 1, '', 'tar unavailable'),
+        (executable, args) async => throw const ProcessException('tar', []),
+      ]) {
+        final archive = archiveWith('linux-x64', {'libsanad_whisper.so': 'shim'});
+        final manifest = await manifestFor(archive);
+        final result = await AgentRuntimeBundle(
+          client: MockClient(
+            (request) async =>
+                http.Response.bytes(archive.readAsBytesSync(), 200),
+          ),
+          operatingSystem: 'linux',
+          architecture: 'x64',
+          processRunner: runner,
+        ).refresh(manifest: manifest, executablePath: executable.path);
+
+        expect(result.status, AgentRuntimeBundleStatus.extractFailed);
+        expect(
+          NativeRuntimeInstall.read(Directory('${installDir.path}/native')),
+          NativeRuntimeInstall.extractFailed,
+        );
+        expect(
+          NativeRuntimeInstall.readDetail(
+            Directory('${installDir.path}/native'),
+          ),
+          contains('no usable tar on this host'),
+        );
+      }
+    });
+
+    test('a layout rejection keeps its diagnostic detail', () async {
+      final archive = archiveWith('linux-x64', {'ggml-tiny.bin': 'model'});
+      final manifest = await manifestFor(archive);
+
+      final result = await bundleFor(archive).refresh(
+        manifest: manifest,
+        executablePath: executable.path,
+      );
+
+      expect(result.status, AgentRuntimeBundleStatus.layoutRejected);
+      expect(
+        NativeRuntimeInstall.readDetail(Directory('${installDir.path}/native')),
+        contains('non-library member'),
+      );
+    });
+
+    test('a staged Windows runtime keeps the prior failure until it commits',
+        () async {
+      final archive = archiveWith('windows-x64', {
+        'sanad_whisper.dll': 'shim',
+        'sherpa/onnxruntime.dll': 'onnx',
+      });
+      final manifest = await manifestFor(
+        archive,
+        platform: 'windows',
+        architecture: 'x64',
+      );
+      final nativeRoot = Directory('${installDir.path}/native');
+      await NativeRuntimeInstall.record(
+        nativeRoot,
+        NativeRuntimeInstall.layoutRejected,
+        detail: 'the previous runtime was rejected',
+      );
+
+      final result = await AgentRuntimeBundle(
+        client: MockClient(
+          (request) async => http.Response.bytes(archive.readAsBytesSync(), 200),
+        ),
+        operatingSystem: 'windows',
+        architecture: 'x64',
+      ).refresh(manifest: manifest, executablePath: executable.path);
+
+      expect(result.status, AgentRuntimeBundleStatus.stagedForRestart);
+      expect(
+        NativeRuntimeInstall.read(nativeRoot),
+        NativeRuntimeInstall.layoutRejected,
+        reason: 'only the restart script commits the replacement',
+      );
+      expect(
+        NativeRuntimeInstall.readDetail(nativeRoot),
+        'the previous runtime was rejected',
+      );
+    });
+
     test('a runtime failure is a dictation problem, never a success status', () {
       expect(AgentRuntimeBundleStatus.notPublished.isFailure, isFalse);
       expect(AgentRuntimeBundleStatus.installed.isFailure, isFalse);
@@ -336,6 +483,7 @@ void main() {
         AgentRuntimeBundleStatus.checksumFailed,
         AgentRuntimeBundleStatus.trustFailed,
         AgentRuntimeBundleStatus.layoutRejected,
+        AgentRuntimeBundleStatus.extractFailed,
         AgentRuntimeBundleStatus.replaceFailed,
       ]) {
         expect(status.isFailure, isTrue);
@@ -354,6 +502,7 @@ void main() {
       await NativeRuntimeInstall.record(
         nativeRoot(),
         NativeRuntimeInstall.downloadFailed,
+        detail: 'the previous download failed',
       );
 
       final result = await bundleFor(archive).refresh(
@@ -363,6 +512,7 @@ void main() {
 
       expect(result.status, AgentRuntimeBundleStatus.installed);
       expect(NativeRuntimeInstall.read(nativeRoot()), isNull);
+      expect(NativeRuntimeInstall.readDetail(nativeRoot()), isNull);
     });
 
     test('a checksum mismatch records its own cause', () async {

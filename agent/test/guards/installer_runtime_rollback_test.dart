@@ -136,6 +136,9 @@ void main() {
       File(sandbox.runtimeFailureMarker.path)
         ..createSync(recursive: true)
         ..writeAsStringSync('runtime_download_failed\n');
+      File(sandbox.runtimeFailureDetail.path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('the previous runtime was rejected\n');
       try {
         final result = sandbox.run();
         final stderr = result.stderr as String;
@@ -150,6 +153,11 @@ void main() {
           sandbox.runtimeFailureMarker.existsSync(),
           isFalse,
           reason: 'a successful install clears the recorded reason',
+        );
+        expect(
+          sandbox.runtimeFailureDetail.existsSync(),
+          isFalse,
+          reason: 'a successful install clears the recorded diagnostic too',
         );
       } finally {
         sandbox.dispose();
@@ -441,6 +449,9 @@ void main() {
       File(sandbox.runtimeFailureMarker.path)
         ..createSync(recursive: true)
         ..writeAsStringSync('runtime_download_failed\n');
+      File(sandbox.runtimeFailureDetail.path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('the previous runtime was rejected\n');
       try {
         final result = sandbox.run();
         final stderr = result.stderr as String;
@@ -460,6 +471,11 @@ void main() {
           sandbox.runtimeFailureMarker.existsSync(),
           isFalse,
           reason: 'publishing no runtime is not a recorded failure',
+        );
+        expect(
+          sandbox.runtimeFailureDetail.existsSync(),
+          isFalse,
+          reason: 'publishing no runtime clears the stale diagnostic too',
         );
       } finally {
         sandbox.dispose();
@@ -704,6 +720,10 @@ class _Sandbox {
   /// runtime failure.
   File get runtimeFailureMarker =>
       File('${home.path}/bin/native/.runtime-install-failed');
+
+  /// The bounded single-line diagnostic recorded beside the failure marker.
+  File get runtimeFailureDetail =>
+      File('${runtimeFailureMarker.path}.detail');
 
   ProcessResult run() {
     final environment = Map<String, String>.from(Platform.environment)

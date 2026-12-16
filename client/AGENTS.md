@@ -92,7 +92,7 @@ Do not introduce convenience code that weakens these boundaries.
 - A setup attempt that persisted a provisional instance always offers a non-destructive way back to the configured list; `Cancel -> Discard` may never be the only exit from a rejected-credential form.
 - Setup verification is discovery-only (`probe: false`) and blocks only on a definitive failure (`failure.definitive`); a probe can never reject a valid key. The Test action consumes the same result and must distinguish a proven route (models plus probe round-trip), a partial success (key accepted, no model selected), and a non-blocking warning (the selected model did not answer) from a rejected credential.
 - Never expose raw access,refresh,polling,device,provider,or recovery-owner credentials in logs or UI state. Socket and user-visible-error diagnostics must also omit command payloads,event content,custom names,and raw Client-instance identity;log bounded lifecycle/type/count metadata only.
-- A streamed surface logs once per kind per run, not once per event. `thought_stream`, `reasoning_stream`, and `dictation_event` arrive hundreds of times per second (a dictation install writes ~600 progress frames/s), so each rate-limited kind emits its INFO line once per run even when `thought_stream` and `reasoning_stream` interleave; a non-stream event ends the run and the next stream kind logs again. Streamed lines carry only bounded metadata — short session id, model step id, stream sequence, delta length, and the bounded field count — never payload content.
+- A streamed reasoning surface logs once per kind per model step, not once per delta. `thought_stream` and `reasoning_stream` arrive hundreds of times per second, so each kind emits one INFO line per `(session, model step)` even when the two kinds interleave, `tool_use`/`tool_result` events arrive between deltas, or another session streams concurrently; a new model step or reconnect logs each kind again. `dictation_event` progress frames (a model download writes ~600/s) log once per run, and any non-stream event ends that run. Streamed lines carry only the bounded field count and a typed `code` when present — never payload content, session id, model step id, stream sequence, or delta length.
 
 ## Development & Testing Requirements
 Before concluding any task or development iteration in `sanad-agent/client`, choose verification based on the blast radius of the change:
@@ -112,7 +112,7 @@ When interface or runtime ownership changes affect the local daemon contract, pr
 3. Analysis (`fvm flutter analyze`) passes without errors.
 4. Targeted tests covering the changed behavior pass.
 5. Full fast-suite and E2E results are provided only when the change scope requires them under the testing requirements above.
-6. A new or grown non-generated `lib/` file stays inside the size ratchet: over 1000 lines it fails `test/guards/file_size_ratchet_guard_test.dart`, and an allowlisted file never exceeds its recorded count; split the file instead of raising the number.
+6. A new or grown non-generated `lib/` file stays inside the size ratchet: over 1000 lines it fails `test/guards/file_size_ratchet_guard_test.dart`, and an allowlisted file never exceeds its recorded count; separate responsibilities per the root `AGENTS.md` File Size Ratchet law instead of raising the number.
 
 ## User-visible feedback
 - Transient feedback goes through `ToastUtils` (`showInfo` / `showSuccess` / `showError`), which owns placement, duration, RTL and the close button.

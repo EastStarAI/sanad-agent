@@ -44,8 +44,10 @@ class WindowManagerService with WindowListener {
     _onCloseRequested = handler;
   }
 
-  /// The macOS delegate forwards Dock/Finder reopen requests to the Dart window
-  /// owner, because AppKit cannot un-hide a window that was ordered out.
+  /// Native desktop runners forward reopen requests to the Dart window owner:
+  /// macOS Dock/Finder open (AppKit cannot un-hide an ordered-out window) and
+  /// Windows repeated launch (the single-instance guard signals the running
+  /// window) both arrive as `reopenRequested` on this channel.
   static const String windowLifecycleChannelName = 'com.eaststarai.sanad/windowLifecycle';
 
   static Future<void> Function()? _onReopenRequested;
@@ -208,9 +210,7 @@ class WindowManagerService with WindowListener {
   static Future<void> initialize() async {
     if (!AppPlatform.isDesktop) return;
 
-    if (AppPlatform.isMacOS) {
-      _registerReopenChannel();
-    }
+    _registerReopenChannel();
 
     await windowManager.ensureInitialized();
     windowManager.addListener(_instance);

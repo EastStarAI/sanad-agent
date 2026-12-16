@@ -19,6 +19,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -274,6 +275,7 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
     unawaited(
       showDialog(
         context: context,
+        requestFocus: !AppPlatform.isMobile,
         builder: (dialogContext) => ModelPickerDialog(
           agent: widget.activeAgent,
           activeProviderId: activeProviderId,
@@ -318,6 +320,7 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
         : (l10n?.workspacePermissionModeTooltip ?? 'Select Permission Mode');
 
     return PopupMenuButton<WorkspacePermissionMode>(
+      requestFocus: AppPlatform.isMobile ? false : null,
       tooltip: tooltipText,
       enabled: !isLoading,
       child: _buildActionText(label),

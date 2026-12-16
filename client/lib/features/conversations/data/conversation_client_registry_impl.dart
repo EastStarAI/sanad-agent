@@ -77,9 +77,9 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   }
 
   /// A device turning Online in inventory is its re-announce on the Gateway.
-  /// A re-sync started when the Client socket became ready may have raced it
-  /// and gone unanswered, so the session list and the open conversation are
-  /// synchronized again once the device can answer.
+  /// A transport-ready re-sync can have raced it, so the session list, open
+  /// history, and sections always run the recovery kernel once the device can
+  /// answer; branch-specific success is not inferred from the list reply.
   void _synchronizeOnReannounce(DeviceConfig agent) {
     final wasOnline = _lastOnlineState[agent.id];
     _lastOnlineState[agent.id] = agent.isOnline;

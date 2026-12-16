@@ -1,0 +1,35 @@
+name: interactive_keyboard_dismiss
+description: "iOS-style interactive keyboard dismissal for Flutter: the keyboard follows your finger as a scroll view is dragged into it, on iOS and Android 11+."
+version: 0.1.2+1
+# Vendored from pub.dev 0.1.2 with local safety patches; see PATCHES.md.
+homepage: https://flutterdev.in/packages/interactive_keyboard_dismiss/
+repository: https://github.com/Manish1Pandey/interactive_keyboard_dismiss
+issue_tracker: https://github.com/Manish1Pandey/interactive_keyboard_dismiss/issues
+topics:
+  - keyboard
+  - scroll
+  - chat
+  - gestures
+  - ime
+
+environment:
+  sdk: ">=3.9.0 <4.0.0"
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.manishpanday.interactive_keyboard_dismiss
+        pluginClass: InteractiveKeyboardDismissPlugin
+      ios:
+        pluginClass: InteractiveKeyboardDismissPlugin
