@@ -5,6 +5,7 @@ import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/settings/data/device_control_client.dart';
 
 import '../../mocks/mock_socket_service.dart';
@@ -14,6 +15,7 @@ void main() {
   late FakeSanadSocketService cloud;
   late DeviceConnectionCoordinator coordinator;
   late DeviceCommandClient commands;
+  late DeviceCapabilitiesStore capabilities;
   late DeviceControlClient client;
 
   setUp(() {
@@ -25,21 +27,32 @@ void main() {
       currentDeviceId: 'this-hardware',
     );
     commands = DeviceCommandClient(connectionCoordinator: coordinator);
-    client = DeviceControlClient(commands);
+    capabilities = DeviceCapabilitiesStore(coordinator);
+    client = DeviceControlClient(commands, capabilities: capabilities);
   });
 
   tearDown(() {
+    capabilities.dispose();
     coordinator.dispose();
     local.dispose();
     cloud.dispose();
   });
 
-  DeviceConfig cloudDevice({bool online = true}) => DeviceConfig(
+  DeviceConfig cloudDevice({
+    bool online = true,
+    Map<String, dynamic>? metadata,
+  }) => DeviceConfig(
     id: 'cloud-device',
     name: 'Other device',
     hardwareId: 'other-hardware',
     isOnline: online,
+    metadata: metadata,
   );
+
+  Future<void> reportCapabilities(Map<String, dynamic> payload) async {
+    cloud.autoCapabilitiesPayload = payload;
+    await capabilities.ensureFreshForAgent(cloudDevice(), force: true);
+  }
 
   test('sends update check to the cloud device without a local HTTP call', () async {
     final future = client.checkForUpdates(cloudDevice());
@@ -133,6 +146,190 @@ void main() {
     final restored = await waiting;
     expect(restored.isOnline, isTrue);
     expect(restored.metadata?['version'], '1.1.0');
+  });
+
+  test('waitForReconnect completes for real inventory without metadata when the capability reports the expected version', () async {
+    await reportCapabilities({'agent_version': '1.1.0'});
+    final inventory = _MemoryInventory(cloudDevice());
+    final waiting = client.waitForReconnect(
+      inventory: inventory,
+      deviceId: 'cloud-device',
+      expectedVersion: '1.1.0',
+      timeout: const Duration(milliseconds: 200),
+    );
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+
+    final restored = await waiting;
+    expect(restored.isOnline, isTrue);
+    expect(restored.metadata, isNull);
+  });
+
+  test('waitForReconnect keeps waiting on a capability version mismatch and completes after the store updates', () async {
+    await reportCapabilities({'agent_version': '1.0.0'});
+    final inventory = _MemoryInventory(cloudDevice());
+    var completed = false;
+    final waiting = client
+        .waitForReconnect(
+          inventory: inventory,
+          deviceId: 'cloud-device',
+          expectedVersion: '1.1.0',
+          timeout: const Duration(milliseconds: 500),
+        )
+        .then((device) {
+          completed = true;
+          return device;
+        });
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+
+    await reportCapabilities({'agent_version': '1.1.0'});
+    final restored = await waiting;
+    expect(restored.isOnline, isTrue);
+  });
+
+  test('waitForReconnect times out when the reported capability version stays wrong', () async {
+    await reportCapabilities({'agent_version': '1.0.5'});
+    final inventory = _MemoryInventory(cloudDevice());
+    final waiting = client.waitForReconnect(
+      inventory: inventory,
+      deviceId: 'cloud-device',
+      expectedVersion: '1.1.0',
+      timeout: const Duration(milliseconds: 60),
+    );
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+
+    await expectLater(
+      waiting,
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Timed out waiting for version 1.1.0 to come online.',
+        ),
+      ),
+    );
+  });
+
+  test('waitForReconnect completes once the online-triggered capability refresh reports the expected version', () async {
+    final inventory = _MemoryInventory(cloudDevice());
+    var completed = false;
+    final waiting = client
+        .waitForReconnect(
+          inventory: inventory,
+          deviceId: 'cloud-device',
+          expectedVersion: '1.1.0',
+          timeout: const Duration(milliseconds: 500),
+        )
+        .then((device) {
+          completed = true;
+          return device;
+        });
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+
+    await reportCapabilities({'agent_version': '1.1.0'});
+    final restored = await waiting;
+    expect(restored.isOnline, isTrue);
+  });
+
+  test('waitForReconnect completes for an older Agent that reports no version after the capability refresh window', () async {
+    final inventory = _MemoryInventory(cloudDevice());
+    var completed = false;
+    final waiting = client
+        .waitForReconnect(
+          inventory: inventory,
+          deviceId: 'cloud-device',
+          expectedVersion: '1.1.0',
+          timeout: const Duration(milliseconds: 500),
+          capabilityRefreshTimeout: const Duration(milliseconds: 20),
+        )
+        .then((device) {
+          completed = true;
+          return device;
+        });
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+
+    final restored = await waiting;
+    expect(restored.isOnline, isTrue);
+  });
+
+  test('waitForReconnect does not treat a late mismatching capability version as success', () async {
+    final inventory = _MemoryInventory(cloudDevice());
+    final waiting = client.waitForReconnect(
+      inventory: inventory,
+      deviceId: 'cloud-device',
+      expectedVersion: '1.1.0',
+      timeout: const Duration(milliseconds: 250),
+      capabilityRefreshTimeout: const Duration(milliseconds: 100),
+    );
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+    await reportCapabilities({'agent_version': '1.0.5'});
+
+    await expectLater(
+      waiting,
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Timed out waiting for version 1.1.0 to come online.',
+        ),
+      ),
+    );
+  });
+
+  test('waitForReconnect waits for a metadata mismatch to clear before completing', () async {
+    final inventory = _MemoryInventory(
+      cloudDevice(metadata: const {'version': '1.0.0'}),
+    );
+    var completed = false;
+    final waiting = client
+        .waitForReconnect(
+          inventory: inventory,
+          deviceId: 'cloud-device',
+          expectedVersion: '1.1.0',
+          timeout: const Duration(milliseconds: 500),
+        )
+        .then((device) {
+          completed = true;
+          return device;
+        });
+    inventory.emit(
+      cloudDevice(online: false, metadata: const {'version': '1.0.0'}),
+    );
+    inventory.emit(
+      cloudDevice(online: true, metadata: const {'version': '1.0.0'}),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+
+    inventory.emit(
+      cloudDevice(online: true, metadata: const {'version': '1.1.0'}),
+    );
+    final restored = await waiting;
+    expect(restored.metadata?['version'], '1.1.0');
+  });
+
+  test('waitForReconnect restart path completes on offline then online without a version', () async {
+    final inventory = _MemoryInventory(cloudDevice());
+    final waiting = client.waitForReconnect(
+      inventory: inventory,
+      deviceId: 'cloud-device',
+    );
+    inventory.emit(cloudDevice(online: false));
+    inventory.emit(cloudDevice(online: true));
+
+    final restored = await waiting;
+    expect(restored.isOnline, isTrue);
   });
 }
 
