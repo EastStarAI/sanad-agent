@@ -178,20 +178,25 @@ class ProviderModelSnapshotOwner {
     final logicalKey = _logicalDeviceId(agent);
     final slot = _cache.peekSlot(logicalKey);
     if (slot == null) return;
+    final fallbackSuppressed = _fallback.isSuppressed(logicalKey);
+    final fallbackInFlight = _fallback.isInFlight(logicalKey);
+    _fallback.noteDeviceCameOnline(logicalKey);
+    final retriesEmptySnapshotNames = slot.snapshotState.snapshot != null &&
+        slot.snapshotState.displayNames.isEmpty &&
+        (fallbackSuppressed || fallbackInFlight);
     if (slot.targetKey == null && slot.providerId == null && slot.modelId == null) {
       final hadError = slot.snapshotState.hasError;
-      final fallbackSuppressed = _fallback.isSuppressed(logicalKey);
-      _fallback.noteDeviceCameOnline(logicalKey);
       if (slot.hasActiveWork) {
         _catalogOnlineRetry.add(logicalKey);
         return;
       }
-      if (!hadError && !fallbackSuppressed) return;
+      if (!hadError && !retriesEmptySnapshotNames) return;
       if (hadError) _scheduler.noteDeviceCameOnline(logicalKey);
       scheduleMicrotask(() {
         if (_closed) return;
         if (!identical(_cache.peekSlot(logicalKey), slot)) return;
         if (slot.snapshotState.snapshot != null) {
+          if (slot.snapshotState.displayNames.isNotEmpty) return;
           unawaited(
             _fallback.ensure(
               slot: slot,
@@ -203,6 +208,29 @@ class ProviderModelSnapshotOwner {
         } else {
           unawaited(ensureDisplayNames(agent: agent ?? slot.agent));
         }
+      });
+      return;
+    }
+    if (retriesEmptySnapshotNames) {
+      if (fallbackInFlight) {
+        // The pending list flight owns the single retry against the current token.
+        return;
+      }
+      if (slot.hasActiveWork) return;
+      scheduleMicrotask(() {
+        if (_closed) return;
+        if (!identical(_cache.peekSlot(logicalKey), slot)) return;
+        if (slot.snapshotState.snapshot == null || slot.snapshotState.displayNames.isNotEmpty) {
+          return;
+        }
+        unawaited(
+          _fallback.ensure(
+            slot: slot,
+            agent: agent ?? slot.agent,
+            token: _cache.currentTokenFor(slot),
+            force: true,
+          ),
+        );
       });
       return;
     }

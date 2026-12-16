@@ -475,6 +475,77 @@ void main() {
     expect(client.listInstancesCalls, 2, reason: 'suppressed again after the retry');
   });
 
+  test('Offline->Online retries a suppressed empty-snapshot names list with an active thinking target', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+    expect(entries['device-1']?.snapshot, isNotNull);
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'empty snapshot triggers the single list fallback');
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 1, reason: 'suppressed once per accepted snapshot authority');
+
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.modelSnapshotCalls, 1, reason: 'Online retries only the list, never a second snapshot');
+    expect(client.listInstancesCalls, 2, reason: 'Online clears suppression and retries the names list once');
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 2, reason: 'suppressed again after the Online retry');
+  });
+
+  test('Offline->Online arriving during the first names list flight retries the list once', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    final gate = Completer<List<ProviderInstanceDto>>();
+    client
+      ..snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: [])
+      ..listInstancesResult = const []
+      ..listInstancesLatency = (() => gate.future);
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+
+    final load = owner.ensureDisplayNames(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.listInstancesCalls, 1);
+
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    gate.complete(const []);
+    await load;
+    expect(client.modelSnapshotCalls, 1, reason: 'the edge must not refetch the accepted snapshot');
+    expect(client.listInstancesCalls, 2, reason: 'the edge during the first list flight retries the list once');
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.listInstancesCalls, 2, reason: 'the failed retry is suppressed again');
+  });
+
+
   test('publication accepted by the owner updates projected display names', () async {
     final client = _FakeOwnerClient();
     final entries = <String, ProviderModelSnapshotState?>{};

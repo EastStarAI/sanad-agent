@@ -625,6 +625,10 @@ void main() {
     );
     await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: online));
     await tester.pumpAndSettle();
+    // The stable composer device owner delivers the single Offline->Online
+    // edge to the shared usage owner (the selector itself does not forward).
+    usageCubit!.noteDeviceCameOnline(agent: online);
+    await tester.pumpAndSettle();
 
     expect(fakeClient.callCount, callsAfterFailure + 1);
     expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsNothing);
@@ -666,6 +670,9 @@ void main() {
       1,
       reason: 'Online while the first refresh is still pending cannot issue a parallel read',
     );
+    // The stable composer device owner delivers the Offline->Online edge.
+    usageCubit!.noteDeviceCameOnline(agent: online);
+    await tester.pump();
 
     first.completeError(StateError('pre-online failure'));
     await tester.pump();
