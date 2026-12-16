@@ -20,7 +20,6 @@ class ProviderModelSnapshotCache {
     required bool Function() isClosed,
     required void Function(String logicalKey, ProviderModelSnapshotState? entry) onEntryChanged,
     required int maxCachedDevices,
-    void Function(String rowKey, ModelCacheSnapshotDto snapshot)? onAcceptedSnapshot,
     void Function(ProviderModelSnapshotSlot slot)? onAuthorityAccepted,
     bool Function(String logicalKey)? hasActiveFlights,
   }) : _localDeviceId = localDeviceId,
@@ -29,7 +28,6 @@ class ProviderModelSnapshotCache {
        _isClosed = isClosed,
        _onEntryChanged = onEntryChanged,
        _maxCachedDevices = maxCachedDevices,
-       _onAcceptedSnapshot = onAcceptedSnapshot,
        _onAuthorityAccepted = onAuthorityAccepted,
        _hasActiveFlights = hasActiveFlights;
 
@@ -39,7 +37,6 @@ class ProviderModelSnapshotCache {
   final bool Function() _isClosed;
   final void Function(String logicalKey, ProviderModelSnapshotState? entry) _onEntryChanged;
   final int _maxCachedDevices;
-  final void Function(String rowKey, ModelCacheSnapshotDto snapshot)? _onAcceptedSnapshot;
   final void Function(ProviderModelSnapshotSlot slot)? _onAuthorityAccepted;
   final bool Function(String logicalKey)? _hasActiveFlights;
 
@@ -116,6 +113,10 @@ class ProviderModelSnapshotCache {
   }
 
   int authorityVersionFor(String logicalKey) => _provenance[logicalKey]?.authorityVersion ?? 0;
+
+  bool hasActiveCatalogWork(String logicalKey, ProviderModelSnapshotSlot slot) {
+    return slot.hasActiveWork || (_hasActiveFlights?.call(logicalKey) ?? false);
+  }
 
   bool applyBinding(ProviderModelSnapshotSlot slot, String bindingKey, int ordinal) {
     if (closed) return false;
@@ -227,13 +228,77 @@ class ProviderModelSnapshotCache {
     provenance.authorityVersion += 1;
   }
 
+  /// Provider display names projected from [snapshot], keyed by instance id.
+  static Map<String, String> displayNamesFromSnapshot(ModelCacheSnapshotDto snapshot) {
+    final names = <String, String>{};
+    for (final instance in snapshot.instances) {
+      final id = instance.id.trim();
+      final displayName = instance.displayName.trim();
+      if (id.isNotEmpty && displayName.isNotEmpty) names[id] = displayName;
+    }
+    return Map<String, String>.unmodifiable(names);
+  }
+
+  /// Applies validated empty-snapshot list-fallback names to the slot entry
+  /// without advancing [ProviderModelSnapshotState.snapshotRevision], so
+  /// thinking selection is not re-applied for a name-only update.
+  bool applyDisplayNamesForToken(
+    ModelSnapshotAcceptanceToken token,
+    Map<String, String> names,
+  ) {
+    if (closed || !isTokenCurrent(token)) return false;
+    final slot = _slots[token.logicalKey];
+    if (slot == null || slot.slotId != token.slotId) return false;
+    final normalized = Map<String, String>.unmodifiable(names);
+    if (_sameDisplayNames(slot.snapshotState.displayNames, normalized)) return true;
+    slot.snapshotState = slot.snapshotState.copyWith(displayNames: normalized);
+    _emit(slot);
+    return true;
+  }
+
+  /// Applies authoritative provider-instance names supplied by a successful
+  /// setup mutation/load: updates the same slot entry's names and retires its
+  /// snapshot authority (epoch/cutoff) so stale flights cannot repopulate
+  /// names or thinking options. Name-only state keeps snapshotRevision at 0.
+  bool applyAuthoritativeDisplayNames({
+    required ProviderModelSnapshotSlot slot,
+    required Map<String, String> names,
+    required int cutoff,
+  }) {
+    if (closed) return false;
+    final provenance = slot.provenance;
+    provenance.invalidationEpoch += 1;
+    provenance.invalidationCutoff = cutoff;
+    provenance.capabilityEpoch += 1;
+    provenance.authorityVersion += 1;
+    slot.needsCapabilityRefresh = false;
+    slot.acceptanceOrder = 0;
+    slot.acceptedStartSequence = null;
+    slot.recoveryIntent = null;
+    slot.targetKey = null;
+    slot.providerId = null;
+    slot.modelId = null;
+    slot.snapshotState = ProviderModelSnapshotState(
+      displayNames: Map<String, String>.unmodifiable(names),
+    );
+    _emit(slot);
+    evictIdleSlotsIfNeeded();
+    return true;
+  }
+
+  static bool _sameDisplayNames(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
   SnapshotAcceptanceDecision acceptWithProvenance({
     required ProviderModelSnapshotSlot slot,
     required ModelCacheSnapshotDto snapshot,
     required SnapshotTransportProvenance provenance,
     required int order,
-    String? rowKey,
-    required bool updateDisplayNames,
   }) {
     if (closed) return const SnapshotAcceptanceDecision.rejected();
     if (provenance.transportKey != null && slot.bindingKey != null && provenance.transportKey != slot.bindingKey) {
@@ -266,6 +331,9 @@ class ProviderModelSnapshotCache {
           isAuthoritative: true,
           fetchedAt: current.fetchedAt ?? _now(),
           snapshotRevision: current.snapshotRevision + 1,
+          displayNames: current.snapshot != null && current.displayNames.isEmpty
+              ? displayNamesFromSnapshot(current.snapshot!)
+              : current.displayNames,
         );
       }
       final previousStart = slot.acceptedStartSequence;
@@ -284,9 +352,6 @@ class ProviderModelSnapshotCache {
       if (!identical(next, current)) {
         slot.snapshotState = next;
         _emit(slot);
-      }
-      if (updateDisplayNames && rowKey != null) {
-        _onAcceptedSnapshot?.call(rowKey, snapshot);
       }
       if (newerAuthority) _onAuthorityAccepted?.call(slot);
       return SnapshotAcceptanceDecision.accepted(currentTokenFor(slot), snapshot);
@@ -308,11 +373,9 @@ class ProviderModelSnapshotCache {
       hasError: false,
       isAuthoritative: true,
       snapshotRevision: current.snapshotRevision + 1,
+      displayNames: displayNamesFromSnapshot(snapshot),
     );
     _emit(slot);
-    if (updateDisplayNames && rowKey != null) {
-      _onAcceptedSnapshot?.call(rowKey, snapshot);
-    }
     _onAuthorityAccepted?.call(slot);
     return SnapshotAcceptanceDecision.accepted(currentTokenFor(slot), snapshot);
   }

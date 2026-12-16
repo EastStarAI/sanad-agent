@@ -122,7 +122,7 @@ void main() {
     expect(entries.containsKey('device-3'), isFalse);
   });
 
-  test('closed owner returns early for ensure and catalog fetches', () async {
+  test('closed owner returns early for ensure and catalog ensures', () async {
     final client = _FakeOwnerClient();
     var closed = false;
     final owner = _owner(
@@ -141,13 +141,7 @@ void main() {
       ),
       isNull,
     );
-    expect(
-      await owner.fetchAcceptedSnapshotForCatalog(
-        agent: _device('device-1'),
-        rowKey: 'device-1',
-      ),
-      isNull,
-    );
+    await owner.ensureDisplayNames(agent: _device('device-1'));
     expect(client.modelSnapshotCalls, 0);
     expect(owner.cachedDeviceCount, 0);
   });
@@ -170,13 +164,7 @@ void main() {
       ),
       isNull,
     );
-    expect(
-      await owner.fetchAcceptedSnapshotForCatalog(
-        agent: _device('device-1'),
-        rowKey: 'device-1',
-      ),
-      isNull,
-    );
+    await owner.ensureDisplayNames(agent: _device('device-1'));
     expect(client.modelSnapshotCalls, 0);
     expect(entries, isEmpty);
   });

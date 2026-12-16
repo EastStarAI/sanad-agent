@@ -20,18 +20,6 @@ class ModelSnapshotAcceptanceToken {
   final int authorityVersion;
 }
 
-/// A catalog read accepted through the owner together with the exact slot
-/// generation token that must still be current after a list fallback awaits.
-class ModelSnapshotCatalogAcceptance {
-  const ModelSnapshotCatalogAcceptance({
-    required this.snapshot,
-    required this.token,
-  });
-
-  final ModelCacheSnapshotDto snapshot;
-  final ModelSnapshotAcceptanceToken token;
-}
-
 /// Transport provenance shared by a `model.snapshot` future result and its
 /// stream publication.
 class SnapshotTransportProvenance {

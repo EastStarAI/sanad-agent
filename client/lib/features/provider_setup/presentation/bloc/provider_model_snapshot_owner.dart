@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_display_name_fallback.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_cache.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_event_router.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_scheduler.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_model_snapshot_types.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 
-export 'provider_model_snapshot_types.dart' show ModelSnapshotAcceptanceToken, ModelSnapshotCatalogAcceptance;
+export 'provider_model_snapshot_types.dart' show ModelSnapshotAcceptanceToken;
 
 /// Thin app-scoped orchestration for the complete `model.snapshot` cache.
 ///
@@ -17,8 +18,11 @@ export 'provider_model_snapshot_types.dart' show ModelSnapshotAcceptanceToken, M
 /// [ProviderModelSnapshotScheduler]; ordered acceptance, bounded LRU retention
 /// and persistent invalidation/capability provenance live in
 /// [ProviderModelSnapshotCache]; transport event routing lives in
-/// [ProviderModelSnapshotEventRouter]. This owner coordinates their public
-/// lifecycle plus one-shot Offline->Online recovery intent.
+/// [ProviderModelSnapshotEventRouter]; the empty-snapshot display-name list
+/// fallback lives in [ProviderDisplayNameFallback]. This owner coordinates
+/// their public lifecycle plus one-shot Offline->Online recovery intent. The
+/// accepted cache entry is the single authority for provider display names
+/// and thinking-control snapshots, keyed by canonical logical device.
 class ProviderModelSnapshotOwner {
   ProviderModelSnapshotOwner({
     required ProviderSetupClient client,
@@ -27,7 +31,6 @@ class ProviderModelSnapshotOwner {
     required DateTime Function() now,
     required bool Function() isClosed,
     required void Function(String logicalKey, ProviderModelSnapshotState? entry) onEntryChanged,
-    void Function(String rowKey, ModelCacheSnapshotDto snapshot)? onAcceptedSnapshot,
     this.maxCachedDevices = 32,
   }) : _localDeviceId = localDeviceId,
        _isClosed = isClosed {
@@ -38,7 +41,6 @@ class ProviderModelSnapshotOwner {
       isClosed: () => _closed,
       onEntryChanged: onEntryChanged,
       maxCachedDevices: maxCachedDevices,
-      onAcceptedSnapshot: onAcceptedSnapshot,
       onAuthorityAccepted: _handleAuthorityAccepted,
       hasActiveFlights: (logicalKey) => _scheduler.hasActiveActivityForKey(logicalKey),
     );
@@ -54,6 +56,11 @@ class ProviderModelSnapshotOwner {
       isClosed: () => _closed,
       onCapabilityRefresh: _scheduleCapabilityRefresh,
     );
+    _fallback = ProviderDisplayNameFallback(
+      client: client,
+      cache: _cache,
+      isClosed: () => _closed,
+    );
   }
 
   final String _localDeviceId;
@@ -63,6 +70,8 @@ class ProviderModelSnapshotOwner {
   late final ProviderModelSnapshotCache _cache;
   late final ProviderModelSnapshotScheduler _scheduler;
   late final ProviderModelSnapshotEventRouter _router;
+  late final ProviderDisplayNameFallback _fallback;
+  final Set<String> _catalogOnlineRetry = {};
   int _recoverySequence = 0;
   bool _disposed = false;
 
@@ -75,6 +84,8 @@ class ProviderModelSnapshotOwner {
   String _logicalDeviceId(DeviceConfig? agent) => _scheduler.logicalDeviceIdFor(agent);
 
   void _handleAuthorityAccepted(ProviderModelSnapshotSlot slot) {
+    _catalogOnlineRetry.remove(slot.logicalKey);
+    _fallback.onAuthorityAccepted(slot.logicalKey);
     if (slot.recoveryIntent != null) {
       slot.recoveryIntent = null;
     }
@@ -82,6 +93,18 @@ class ProviderModelSnapshotOwner {
 
   void _handleFailureRecorded(ProviderModelSnapshotSlot slot) {
     if (_closed) return;
+    if (slot.targetKey == null && slot.providerId == null && slot.modelId == null) {
+      if (_catalogOnlineRetry.remove(slot.logicalKey)) {
+        final agent = slot.agent;
+        scheduleMicrotask(() {
+          if (_closed) return;
+          if (!identical(_cache.peekSlot(slot.logicalKey), slot)) return;
+          _scheduler.noteDeviceCameOnline(slot.logicalKey);
+          unawaited(ensureDisplayNames(agent: agent));
+        });
+      }
+      return;
+    }
     final intent = slot.recoveryIntent;
     if (intent == null || !intent.matchesEpochs(slot)) return;
     slot.recoveryIntent = null;
@@ -154,7 +177,36 @@ class ProviderModelSnapshotOwner {
     if (_closed) return;
     final logicalKey = _logicalDeviceId(agent);
     final slot = _cache.peekSlot(logicalKey);
-    if (slot == null || slot.targetKey == null || slot.providerId == null || slot.modelId == null) {
+    if (slot == null) return;
+    if (slot.targetKey == null && slot.providerId == null && slot.modelId == null) {
+      final hadError = slot.snapshotState.hasError;
+      final fallbackSuppressed = _fallback.isSuppressed(logicalKey);
+      _fallback.noteDeviceCameOnline(logicalKey);
+      if (slot.snapshotState.isLoading || slot.pendingLookups > 0) {
+        _catalogOnlineRetry.add(logicalKey);
+        return;
+      }
+      if (!hadError && !fallbackSuppressed) return;
+      if (hadError) _scheduler.noteDeviceCameOnline(logicalKey);
+      scheduleMicrotask(() {
+        if (_closed) return;
+        if (!identical(_cache.peekSlot(logicalKey), slot)) return;
+        if (slot.snapshotState.snapshot != null) {
+          unawaited(
+            _fallback.ensure(
+              slot: slot,
+              agent: agent ?? slot.agent,
+              token: _cache.currentTokenFor(slot),
+              force: true,
+            ),
+          );
+        } else {
+          unawaited(ensureDisplayNames(agent: agent ?? slot.agent));
+        }
+      });
+      return;
+    }
+    if (slot.targetKey == null || slot.providerId == null || slot.modelId == null) {
       return;
     }
     if (slot.snapshotState.isLoading || slot.pendingLookups > 0) {
@@ -196,25 +248,70 @@ class ProviderModelSnapshotOwner {
     );
   }
 
-  /// Fetches a snapshot for the display-name catalog through the shared
-  /// binding-keyed raw flight and ordered acceptance point, returning both the
-  /// accepted snapshot and its exact authority-generation token.
-  Future<ModelSnapshotCatalogAcceptance?> fetchAcceptedSnapshotForCatalog({
-    required DeviceConfig? agent,
-    required String rowKey,
+  /// Ensures provider display names are projected from the accepted owner
+  /// entry for [agent]'s canonical logical device.
+  ///
+  /// An existing accepted snapshot is reused without a request. An empty
+  /// snapshot uses the single list-fallback owner (once per authority until
+  /// force/invalidation/Online retry). When no snapshot exists, one raw
+  /// snapshot read is shared with thinking ensure flights.
+  Future<void> ensureDisplayNames({
+    DeviceConfig? agent,
+    bool force = false,
   }) async {
-    if (_closed) return null;
-    return _scheduler.fetchAcceptedSnapshotForCatalog(agent: agent, rowKey: rowKey);
+    if (_closed) return;
+    final logicalKey = _logicalDeviceId(agent);
+    final token = await _scheduler.ensureCatalogSnapshot(agent: agent, force: force);
+    if (_closed) return;
+    final slot = _cache.peekSlot(logicalKey);
+    if (slot == null || slot.snapshotState.snapshot == null) return;
+    if (slot.snapshotState.displayNames.isNotEmpty) return;
+    await _fallback.ensure(
+      slot: slot,
+      agent: agent,
+      token: token,
+      force: force,
+    );
   }
 
-  bool isAcceptanceTokenCurrent(ModelSnapshotAcceptanceToken token) {
-    return !_closed && _cache.isTokenCurrent(token);
+  /// Applies authoritative provider-instance display names supplied by a
+  /// successful setup load/mutation. Identical names with no active catalog
+  /// work are a no-op that preserves the accepted snapshot; changed names
+  /// update the same entry and retire its snapshot authority so stale flights
+  /// and thinking options invalidate together without an extra request.
+  void applyAuthoritativeDisplayNames({
+    DeviceConfig? agent,
+    required Map<String, String> displayNames,
+  }) {
+    if (_closed) return;
+    final logicalKey = _logicalDeviceId(agent);
+    final names = Map<String, String>.unmodifiable(
+      <String, String>{
+        for (final entry in displayNames.entries)
+          if (entry.key.trim().isNotEmpty && entry.value.trim().isNotEmpty)
+            entry.key: entry.value,
+      },
+    );
+    if (_fallback.isInFlight(logicalKey)) return;
+    final slot = _cache.peekSlot(logicalKey);
+    final sameNames = slot != null && _sameDisplayNames(slot.snapshotState.displayNames, names);
+    if (sameNames && !_cache.hasActiveCatalogWork(logicalKey, slot)) return;
+    final targetSlot = slot ?? _cache.obtainSlot(logicalKey, agent: agent);
+    _fallback.onSlotInvalidated(logicalKey);
+    _catalogOnlineRetry.remove(logicalKey);
+    _cache.applyAuthoritativeDisplayNames(
+      slot: targetSlot,
+      names: names,
+      cutoff: _scheduler.clientStartSequence,
+    );
   }
 
-  /// Opaque generation value for callers that only need equality; catalog
-  /// consumers should hold the [ModelSnapshotCatalogAcceptance.token] instead.
-  int snapshotEpochFor({DeviceConfig? agent, required String rowKey}) {
-    return _cache.authorityVersionFor(_logicalDeviceId(agent));
+  static bool _sameDisplayNames(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   /// Marks a device's snapshot cache authoritative-invalidated. The persistent
@@ -228,13 +325,17 @@ class ProviderModelSnapshotOwner {
       cutoff: _scheduler.clientStartSequence,
       notify: notify,
     );
+    _catalogOnlineRetry.remove(logicalKey);
     _scheduler.onSlotInvalidated(logicalKey);
+    _fallback.onSlotInvalidated(logicalKey);
     return hadEntry;
   }
 
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _catalogOnlineRetry.clear();
+    _fallback.dispose();
     _router.dispose();
     _scheduler.dispose();
     _cache.dispose();

@@ -143,8 +143,6 @@ class ProviderModelSnapshotEventRouter {
         startSequence: publication.startSequence,
       ),
       order: _cache.allocateOrder(),
-      rowKey: null,
-      updateDisplayNames: false,
     );
     if (decision.accepted) {
       _cache.evictIdleSlotsIfNeeded();
