@@ -23,6 +23,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dar
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 import 'session_state.dart';
 
@@ -1174,11 +1175,8 @@ class SessionCubit extends Cubit<SessionState> {
       'timestamp',
       'created_at',
     ]) {
-      final raw = payload[key];
-      if (raw is String) {
-        final parsed = DateTime.tryParse(raw);
-        if (parsed != null) return parsed;
-      }
+      final parsed = WireInstant.tryParse(payload[key]);
+      if (parsed != null) return parsed;
     }
     return null;
   }

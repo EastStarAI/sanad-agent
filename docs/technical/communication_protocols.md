@@ -1031,6 +1031,21 @@ Every `device_event` carries a canonical delivery contract alongside the existin
 }
 ```
 
+#### Wire instant encoding
+
+Every canonical wire instant — `timestamp`, `created_at`, `updated_at`,
+`last_user_message_at`, `route_updated_at`, `started_at`, `terminal_at`, and
+`received_at` — is an absolute UTC instant encoded as ISO-8601 with a `Z`
+suffix. The Agent encodes and normalizes these values through `WireInstant`
+(`agent/lib/interfaces/wire_instant.dart`); a local `DateTime.toIso8601String()`
+must never cross the wire because Dart omits both the zone and the offset on
+local values, so a Client would read the digits as its own local time. The
+Client reads a zone-less legacy string as UTC (appending `Z` before parsing)
+rather than local time and preserves explicit `Z` or numeric offsets; display
+formatting still converts the parsed instant to the user's local zone. No data
+migration is required: durable session timestamps are already UTC-normalized,
+and the Client boundary accepts any historical zone-less string.
+
 ### 6.2. Delivery Scopes
 - **`origin`** — returns to the originating platform instance/conversation only. Used for query/snapshot results, save confirmations, and pre-run errors. Requires `request_id` for cloud resolution; fail-closed when the route is missing.
 - **`platform_family`** — fans out to every platform instance of the declared family. Only `sanad_client` is supported for multicast; it covers `LocalDaemonServerPlatform` (transport `local`) and `ServerSanadGatewayPlatform` (transport `cloud`). Telegram/WhatsApp/CLI are NOT included.
