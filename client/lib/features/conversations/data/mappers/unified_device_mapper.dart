@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 /// Maps standardized agent events (live Redis stream + persisted history rows) into
 /// `CanonicalEvent`s.
@@ -93,6 +94,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       'tool_use' => <String, dynamic>{
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
         'input': row['input'] ?? metadata['input'] ?? toolMetadata?['input'],
+        'status': row['status'] ?? metadata['status'],
       },
       'tool_result' => <String, dynamic>{
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
@@ -156,7 +158,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     final flattened = <String, dynamic>{
       'type': type,
       'content': row['content'],
-      'timestamp': timestamp.toIso8601String(),
+      'timestamp': WireInstant.encode(timestamp),
       ...canonicalFields,
       ...historyStructuredFields,
       'metadata': metadata,
@@ -188,8 +190,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     final derivedRuntimeMs =
         rawRuntimeMs ??
         (() {
-          final startedAt = DateTime.tryParse(event['started_at']?.toString() ?? '');
-          final terminalAt = DateTime.tryParse(event['terminal_at']?.toString() ?? '');
+          final startedAt = WireInstant.tryParse(event['started_at']);
+          final terminalAt = WireInstant.tryParse(event['terminal_at']);
           if (startedAt != null && terminalAt != null) {
             final diff = terminalAt.difference(startedAt).inMilliseconds;
             return diff >= 0 ? diff : null;
@@ -677,12 +679,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     return normalized == null || normalized.isEmpty ? null : normalized;
   }
 
-  DateTime? _extractTimestamp(dynamic value) {
-    if (value == null) return null;
-    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
-    if (value is String) return DateTime.tryParse(value);
-    return null;
-  }
+  DateTime? _extractTimestamp(dynamic value) => WireInstant.tryParse(value);
 
   String _extractText(Map<String, dynamic> event) {
     final value = event['content'] ?? event['text'] ?? event['message'];
@@ -753,6 +750,11 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       if (event['error_code'] != null) 'error_code': event['error_code'],
       if (event['attachments'] is List) 'attachments': event['attachments'],
     };
+    for (final key in const ['received_at', 'started_at', 'terminal_at']) {
+      final raw = normalized[key];
+      if (raw == null) continue;
+      normalized[key] = WireInstant.normalize(raw) ?? raw;
+    }
     return normalized.isEmpty ? null : normalized;
   }
 

@@ -42,6 +42,7 @@ function followResultDigest(outcome, state, finishedAt) {
     cause: outcome.cause ?? null,
     error: outcome.error ?? null,
     text: outcome.note ?? null,
+    ...(outcome.warning ? { warning: outcome.warning } : {}),
     endedAt: finishedAt,
   };
 }
@@ -118,6 +119,7 @@ export function createFollower(ctx) {
       resultSource: outcome.resultSource ?? 'daemon_session',
       outcome: outcome.status,
       ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
+      ...(outcome.warning ? { warning: outcome.warning } : {}),
     };
     ctx.transition(task, outcome.status, {
       finishedAt,
@@ -165,6 +167,12 @@ export function createFollower(ctx) {
     const follow = state.follow;
     const nowIso = new Date().toISOString();
     const observedAt = snapshot.updatedAt ?? nowIso;
+    // Retain the runtime notice's structured reason/status across polls: the
+    // ended snapshot that settles a blocked turn may carry no notice of its own,
+    // and the outcome rule needs the last reason the daemon published. Only the
+    // structured fields are kept — never a provider message or body.
+    if (snapshot.noticeReason) follow.lastNoticeReason = snapshot.noticeReason;
+    if (snapshot.noticeStatus) follow.lastNoticeStatus = snapshot.noticeStatus;
 
     if (snapshot.kind === 'ended') {
       settleFollow(task, followOutcome({
@@ -175,6 +183,8 @@ export function createFollower(ctx) {
         // decide whether the turn actually finished.
         evidence: snapshot.evidence ?? null,
         baseline: follow.turnBaseline ?? null,
+        noticeReason: follow.lastNoticeReason ?? null,
+        noticeStatus: follow.lastNoticeStatus ?? null,
       }));
       return;
     }
@@ -596,6 +606,8 @@ export function createFollower(ctx) {
       lastSnapshot: null,
       lastLive: null,
       lastCause: null,
+      lastNoticeReason: null,
+      lastNoticeStatus: null,
       archived,
       workerExit: {
         at: since,

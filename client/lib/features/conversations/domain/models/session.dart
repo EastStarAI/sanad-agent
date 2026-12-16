@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 class Session {
   final String id; // Session ID or Session Key
@@ -71,17 +72,11 @@ class Session {
       id: (json['id'] ?? json['session_id'])?.toString() ?? '',
       title: json['title'] ?? 'New Chat',
       deviceId: json['device_id'],
-      createdAt: json['created_at'] != null
-          ? DateTime.parse(json['created_at'])
-          : DateTime.now(),
-      updatedAt: json['updated_at'] != null
-          ? DateTime.parse(json['updated_at'])
-          : DateTime.now(),
-      lastMessageAt: json['last_user_message_at'] != null
-          ? DateTime.parse(json['last_user_message_at'])
-          : (json['last_message_at'] != null
-                ? DateTime.parse(json['last_message_at'])
-                : null),
+      createdAt: WireInstant.tryParse(json['created_at']) ?? DateTime.now(),
+      updatedAt: WireInstant.tryParse(json['updated_at']) ?? DateTime.now(),
+      lastMessageAt:
+          WireInstant.tryParse(json['last_user_message_at']) ??
+          WireInstant.tryParse(json['last_message_at']),
       model: json['model']?.toString(),
       modelDisplay: json['model_display']?.toString(),
       modelProvider: json['provider_instance_id']?.toString(),

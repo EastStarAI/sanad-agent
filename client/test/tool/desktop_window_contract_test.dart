@@ -226,7 +226,80 @@ void main() {
     expect(appDelegate, contains('reopenRequested'));
   });
 
-  test('window service forwards the macOS reopen request to the lifecycle owner', () {
+  test('window service registers the reopen channel on every desktop platform', () {
+    final service = File(
+      'lib/infrastructure/platform/window_manager_service.dart',
+    ).readAsStringSync();
+    expect(
+      service,
+      isNot(contains('if (AppPlatform.isMacOS) {\n      _registerReopenChannel();\n    }')),
+    );
+    expect(service, contains('_registerReopenChannel();'));
+  });
+
+  test('windows runner guards single instance before creating a window and forwards reopen', () {
+    final mainCpp = File('windows/runner/main.cpp').readAsStringSync();
+    final flutterWindow = File('windows/runner/flutter_window.cpp').readAsStringSync();
+    final helperFile = File('windows/runner/single_instance.cpp');
+    expect(helperFile.existsSync(), isTrue);
+    final helper = helperFile.readAsStringSync();
+    expect(helper, contains('CreateMutexW'));
+    expect(helper, contains('ERROR_ALREADY_EXISTS'));
+    expect(helper, contains('AllowSetForegroundWindow'));
+    expect(helper, contains('RegisterWindowMessageW'));
+    expect(flutterWindow, contains('com.eaststarai.sanad/windowLifecycle'));
+    expect(flutterWindow, contains('reopenRequested'));
+    expect(mainCpp, contains('single_instance'));
+    expect(mainCpp.indexOf('single_instance'), lessThan(mainCpp.indexOf('FlutterWindow window')));
+  });
+
+  test('linux runner guards a single instance per executable path and forwards reopen', () {
+    final myApplication = File('linux/runner/my_application.cc').readAsStringSync();
+
+    // GApplication's own D-Bus uniqueness is the guard; the template opt-out
+    // that let every launch register as an anonymous primary is gone.
+    expect(myApplication, isNot(contains('G_APPLICATION_NON_UNIQUE')));
+    expect(myApplication, contains('G_APPLICATION_DEFAULT_FLAGS'));
+
+    // The application id is derived from the resolved executable path, so
+    // launches of one binary dedupe while worktree, debug, and installed
+    // Clients stay independent, matching the Windows per-path mutex.
+    expect(myApplication, contains('/proc/self/exe'));
+    expect(myApplication, contains('realpath'));
+    expect(myApplication, contains('com.eaststarai.sanad.a'));
+
+    // Desktop identity still maps to the .desktop file: GDK derives X11
+    // WM_CLASS and the Wayland app_id from g_set_prgname.
+    expect(myApplication, contains('g_set_prgname(APPLICATION_ID)'));
+    expect(myApplication, isNot(contains('gdk_set_program_class')));
+
+    // activate either creates the first window or forwards the reopen request
+    // to the Dart window owner; it must never create a second window.
+    expect(myApplication, contains('com.eaststarai.sanad/windowLifecycle'));
+    expect(myApplication, contains('reopenRequested'));
+    expect(myApplication, contains('fl_method_channel_invoke_method'));
+    // Scope the ordering check to activate() itself: the destroy handler also
+    // names self->lifecycle_channel, so a whole-file search would still pass
+    // if the reopen branch moved after window creation.
+    final activateStart = myApplication.indexOf(
+      'static void my_application_activate(GApplication* application) {',
+    );
+    expect(activateStart, greaterThanOrEqualTo(0));
+    final activateEnd = myApplication.indexOf('\n}\n', activateStart);
+    expect(activateEnd, greaterThan(activateStart));
+    final activateBody = myApplication.substring(activateStart, activateEnd);
+    final windowCreation = activateBody.indexOf('gtk_application_window_new');
+    final reopenCheck = activateBody.indexOf('self->lifecycle_channel');
+    expect(windowCreation, greaterThanOrEqualTo(0));
+    expect(reopenCheck, greaterThanOrEqualTo(0));
+    expect(
+      reopenCheck,
+      lessThan(windowCreation),
+      reason: 'the existing-window reopen path must run before window creation',
+    );
+  });
+
+  test('window service forwards desktop reopen requests to the lifecycle owner', () {
     final service = File(
       'lib/infrastructure/platform/window_manager_service.dart',
     ).readAsStringSync();

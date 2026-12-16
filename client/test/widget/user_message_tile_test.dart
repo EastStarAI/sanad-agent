@@ -551,6 +551,130 @@ void main() {
     expect(tokenLeft('/path/to/file.md'), lessThan(tokenLeft('path')));
   });
 
+  testWidgets('collapsed multiline user message keeps compact width and start alignment', (tester) async {
+    const text =
+        'خطوة نموذج جديدة \n'
+        'بعمني :\n'
+        'tool_use\n'
+        'tool_result\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'tool_use\n'
+        'tool_result\n'
+        '\n'
+        '\n'
+        'سوف تصبح \n'
+        'tool_use\n'
+        'tool_result\n'
+        'thought_stream\n'
+        'tool_use\n'
+        'tool_result';
+    final event = CanonicalEvent(
+      id: 'msg-collapsed-compact-width',
+      kind: EventKind.userMessage,
+      text: text,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(900, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 880,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-collapsed-compact-width'));
+    expect(find.text('Read more'), findsOneWidget);
+    final collapsedRect = tester.getRect(body);
+    expect(collapsedRect.width, lessThan(400));
+
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('خطوة'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final paragraphTopLeft = tester.getTopLeft(richFinder);
+    final plain = paragraph.text.toPlainText();
+    final start = plain.indexOf('خطوة');
+    expect(start, greaterThanOrEqualTo(0));
+    final firstLineBoxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + 'خطوة نموذج جديدة'.length),
+    );
+    expect(firstLineBoxes, isNotEmpty);
+    final lineRight = paragraphTopLeft.dx + firstLineBoxes.first.right;
+    expect(
+      collapsedRect.right - lineRight,
+      lessThan(4),
+      reason: 'RTL first line should start at the right edge of the compact bubble',
+    );
+
+    await tester.tap(find.text('Read more'));
+    await tester.pumpAndSettle();
+    final expandedRect = tester.getRect(body);
+    expect(collapsedRect.width, closeTo(expandedRect.width, 1.0));
+    expect(find.text('See less'), findsOneWidget);
+  });
+
+  testWidgets('long inline code in LTR user message stays in flow without overlapping lines', (tester) async {
+    const path = '/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/study-merge-queue';
+    final event = CanonicalEvent(
+      id: 'msg-ltr-long-code',
+      kind: EventKind.userMessage,
+      text: 'Worktree `$path` (detached origin/main).',
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(520, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 480,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-ltr-long-code'));
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('detached origin/main'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+    expect(find.text(path), findsNothing);
+    expect(plain, contains(path));
+
+    final start = plain.indexOf('(detached origin/main)');
+    expect(start, greaterThanOrEqualTo(0));
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + '(detached origin/main)'.length),
+    );
+    expect(boxes, isNotEmpty);
+    final pathStart = plain.indexOf(path);
+    final pathBoxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: pathStart, extentOffset: pathStart + path.length),
+    );
+    expect(pathBoxes, isNotEmpty);
+    expect(boxes.first.top - pathBoxes.last.bottom, greaterThanOrEqualTo(0));
+  });
+
   testWidgets('long file reference URIs do not trigger Read more for a short message', (tester) async {
     final longDir = List.generate(12, (index) => 'very-long-directory-segment-$index').join('/');
     final text = List.generate(

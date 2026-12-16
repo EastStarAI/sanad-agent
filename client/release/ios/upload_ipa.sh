@@ -11,6 +11,9 @@
 #   proves the IPA carries exactly those values and the reviewed signing identity
 #   client/release/ios/ExportOptions.plist owns the bundle identifier and team
 #
+# The exported app must also satisfy release/ios/sdk-requirement.txt (Xcode 27 /
+# iOS 27 SDK) through ios_sdk_assertion.sh before the upload tool is invoked.
+#
 # Usage (run from the repository root):
 #   client/release/ios/upload_ipa.sh --ipa <path> --version <marketing> --build <number>
 #     [--bundle-id <id>]
@@ -29,6 +32,10 @@ export_options=""
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export_options="$script_dir/ExportOptions.plist"
+sdk_assertion="$script_dir/ios_sdk_assertion.sh"
+test -f "$sdk_assertion" || { echo "Missing $sdk_assertion" >&2; exit 2; }
+# shellcheck source=client/release/ios/ios_sdk_assertion.sh
+. "$sdk_assertion"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -147,6 +154,8 @@ PY
     exit 1
   fi
 fi
+
+verify_ios_sdk "$app"
 
 test -n "${APPLE_API_KEY_ID:-}" || { echo "APPLE_API_KEY_ID is empty" >&2; exit 1; }
 test -n "${APPLE_API_ISSUER_ID:-}" || { echo "APPLE_API_ISSUER_ID is empty" >&2; exit 1; }

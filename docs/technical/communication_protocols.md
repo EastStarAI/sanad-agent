@@ -640,6 +640,7 @@ projection when one is persisted. The client displays `cached_tokens` as
   - per-session workspace metadata (`workspace_id`, `workspace_name`, `workspace_path`) when available
 - `get_session_history` always returns `execution_snapshot`, while still omitting `runtime_notice`, `metadata`, and `request_id` keys when absent. A durable notice is the same recovery state as the live `session.runtime_notice` broadcast: every non-`cleared` persisted row (a `waiting` scheduled wait, a `blocked` park, a `resuming` transition, or a `fatal` rejection) is surfaced from persisted recovery state with the recovery actions widened, and only a `cleared` row is omitted. The compaction `warning` is surfaced exactly as stored. A turn re-attached after a daemon restart therefore reads the wait its dead transport had already received instead of seeing no recovery state (2026-11-09).
 - Canonical `tool_use` events place their body only in `input`, and canonical `tool_result` events place their body only in `output`. This applies to live events and reconstructed history on both transports. The client mapper consumes those structured fields; duplicating either body in `content` unnecessarily inflates payloads.
+- Reconstructed history `tool_use` rows carry `status: running|done` from the active checkpoint; a call missing from `currently_executing_tools` is `done` even before any `tool_result` row exists. Clients must honor it and keep `running` as the absent-status fallback; a completed `tool_result` enriches an already-done `tool_use` without lowering terminal status.
 - Route fields (`route_revision`, `route_updated_at`) and `provider_instance_id`/`model_provider` are **conditionally emitted** per session row (and in `get_session_history`): they appear together only when the session has a resolved `providerId`. A legacy session with no `provider_id` (e.g. created before routing existed) is returned without any route keys, so legacy clients never receive a partial route snapshot that would force the client to raise a `FormatException`.
 
 ---
@@ -1031,6 +1032,21 @@ Every `device_event` carries a canonical delivery contract alongside the existin
 }
 ```
 
+#### Wire instant encoding
+
+Every canonical wire instant — `timestamp`, `created_at`, `updated_at`,
+`last_user_message_at`, `route_updated_at`, `started_at`, `terminal_at`, and
+`received_at` — is an absolute UTC instant encoded as ISO-8601 with a `Z`
+suffix. The Agent encodes and normalizes these values through `WireInstant`
+(`agent/lib/interfaces/wire_instant.dart`); a local `DateTime.toIso8601String()`
+must never cross the wire because Dart omits both the zone and the offset on
+local values, so a Client would read the digits as its own local time. The
+Client reads a zone-less legacy string as UTC (appending `Z` before parsing)
+rather than local time and preserves explicit `Z` or numeric offsets; display
+formatting still converts the parsed instant to the user's local zone. No data
+migration is required: durable session timestamps are already UTC-normalized,
+and the Client boundary accepts any historical zone-less string.
+
 ### 6.2. Delivery Scopes
 - **`origin`** — returns to the originating platform instance/conversation only. Used for query/snapshot results, save confirmations, and pre-run errors. Requires `request_id` for cloud resolution; fail-closed when the route is missing.
 - **`platform_family`** — fans out to every platform instance of the declared family. Only `sanad_client` is supported for multicast; it covers `LocalDaemonServerPlatform` (transport `local`) and `ServerSanadGatewayPlatform` (transport `cloud`). Telegram/WhatsApp/CLI are NOT included.
@@ -1053,7 +1069,7 @@ External families (`telegram`/`whatsapp`/`cli`) use `origin` delivery and never 
 - `event_id` is minted once at event creation as a UUID-backed identifier and preserved across all local/cloud copies. It is NOT regenerated per transport, NOT derived from content/timestamp alone, and NOT reused. Most producers use UUID-backed ids; durable lifecycle producers may use a deterministic opaque transition id when history must reconstruct the exact live identity. Compaction uses `context_compaction:<compaction_id>:<status>` while retaining one logical `compaction_id` for tile folding.
 - The Flutter client applies transition-race deduplication by canonical `event_id` via one shared `EventDeduplicator` injected into both transports by `DeviceConnectionCoordinator`. The first Local or Cloud copy is applied and every later copy of that logical event is dropped regardless of transport.
 - Incoming `device_event` debug logging happens after this check, so a dropped transport copy is not reported as a second applied event.
-- In debug Client builds, incoming streamed surfaces (`thought_stream`, `reasoning_stream`, `dictation_event`) log one INFO line per kind per run, independent of interleaving between stream kinds; a non-stream event ends the run. A streamed reasoning line carries only bounded metadata — a short `session_id`, `model_step_id`, `stream_seq`, `delta_length`, and the bounded `field_count` — never content or payload text.
+- In debug Client builds, incoming `thought_stream` and `reasoning_stream` deltas log one INFO line per stream kind per model step, independent of interleaving between the two kinds, `tool_use`/`tool_result` events in between, or other sessions streaming concurrently; a new model step or reconnect logs each kind again. `dictation_event` progress logs one INFO line per run, and a non-stream event ends that run. Streamed lines carry only the bounded `field_count` and a typed `code` when present — never content, payload text, `session_id`, `model_step_id`, `stream_seq`, or `delta_length`.
 - The dedupe cache is bounded (LRU + age), in-memory only, independent of the durable conversation log, and cleared on full logout — NOT on a same-device transport switch.
 - Events without `event_id` are still processed (backward compat) but producers are expected to stamp it.
 
@@ -1084,7 +1100,7 @@ Canonical conversation events carry ownership and presentation identities indepe
 | `tool_use`, `tool_result` | `run_id` | `tool_call_id` |
 | every canonical envelope | unchanged | opaque string `event_id` |
 
-A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool or steer creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts.
+A model step begins before each LLM invocation. Deltas merge only within that step; a later invocation after a tool or steer creates a new step. Tool use/result merge only when their `tool_call_id` matches. A final answer replaces only the running projection for its own `model_step_id` and preserves earlier completed thoughts. In a parallel tool group, a finished non-media call publishes its live completion event after its own checkpoint write without waiting for slower siblings, while durable history rows still land in original call order when the batch commits.
 
 `tool_use` also carries the `model_step_id` that produced the call and closes that thought projection as completed. An active-run `stopped` event carries `run_id + model_step_id`; the client removes only that unfinished projection. Recovery-only Stop may omit `model_step_id` and must preserve every stored thought because it has no active model projection to cancel.
 

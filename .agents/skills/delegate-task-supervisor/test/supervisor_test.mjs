@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 // The only sanctioned way for a test to signal a process, plus the ownership-
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
-import { groupMembers, sweepOrphanedFixtures } from './process_guard.mjs';
+import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -108,7 +108,11 @@ const FIXTURE_PREFIXES = [
 test.after(() => {
   const { reaped } = sweepOrphanedFixtures({ root: tmpdir(), prefixes: FIXTURE_PREFIXES });
   if (reaped.length > 0) {
-    const detail = reaped.map((entry) => `${entry.pid}@${basename(entry.needle)}`).join(', ');
+    const detail = reaped.map((entry) => {
+      const commands = entry.commands ?? (entry.command ? [entry.command] : []);
+      const shown = commands.join(' | ').slice(0, 400);
+      return `${entry.pid}@${basename(entry.needle)}${shown ? ` "${shown}"` : ''}`;
+    }).join(', ');
     process.stderr.write(`[teardown] reaped ${reaped.length} leftover supervisor process(es): ${detail}\n`);
   }
 });
@@ -468,6 +472,7 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   const workspace = join(root, 'workspace');
   const runDir = join(root, 'run');
   const results = join(root, 'results');
+  const manifestPath = join(runDir, 'manifest.json');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(results, { recursive: true });
 
@@ -493,7 +498,9 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   // Start with empty spec
   const emptySpec = join(root, 'empty.json');
   writeFileSync(emptySpec, JSON.stringify({ tasks: [] }), 'utf8');
-  runNode(SUPERVISOR, ['start', '--spec', emptySpec, '--run-dir', runDir, '--max-concurrency', '2']);
+  const started = JSON.parse(runNode(SUPERVISOR, ['start', '--spec', emptySpec, '--run-dir', runDir, '--max-concurrency', '2']));
+  const supervisorPid = started.supervisorPid;
+  assert.ok(Number.isInteger(supervisorPid), 'the start handshake names the supervisor pid');
 
   // Add task in held state
   const heldSpec = join(root, 'held.json');
@@ -518,6 +525,17 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   ]));
   assert.equal(enqueueResult.enqueued, true);
 
+  // Capture the fixture's process set while it is recorded in the manifest:
+  // the live supervisor and task pids plus the task's process group.
+  const observed = await waitForCondition(() => {
+    const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const state = m.tasks['task-held'];
+    return Number.isInteger(state?.pid)
+      ? { supervisorPid: m.supervisorPid, taskPid: state.pid, taskPgid: state.pgid ?? null }
+      : null;
+  }, 8_000);
+  assert.equal(observed.supervisorPid, supervisorPid);
+
   // Close the run
   runNode(SUPERVISOR, ['close', '--run', runDir]);
 
@@ -531,13 +549,46 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
   assert.match(enqueueAfterCloseError, /closed run|already completed/);
 
   // Wait for run to drain and complete
-  const manifestPath = join(runDir, 'manifest.json');
   const completed = await waitForFileChange(runDir, () => {
     const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
     return m.status === 'completed' ? m : null;
   });
   assert.equal(completed.status, 'completed');
   assert.equal(completed.tasks['task-held'].status, 'completed');
+  // The completed manifest still names the same process set the run owned.
+  assert.equal(completed.supervisorPid, supervisorPid);
+  assert.equal(completed.tasks['task-held'].pid, observed.taskPid);
+  assert.equal(completed.tasks['task-held'].pgid ?? null, observed.taskPgid);
+
+  // A completed run leaves no process behind: the supervisor, the task pid, and
+  // the task's process group must all be gone before teardown sweeps.
+  const survivors = () => {
+    const alive = [];
+    if (processIsAlive(supervisorPid)) {
+      alive.push(`supervisor pid ${supervisorPid}: ${processCommand(supervisorPid).slice(0, 400)}`);
+    }
+    if (processIsAlive(observed.taskPid)) {
+      alive.push(`task pid ${observed.taskPid}: ${processCommand(observed.taskPid).slice(0, 400)}`);
+    }
+    if (observed.taskPgid != null) {
+      for (const member of groupMembers(observed.taskPgid)) {
+        alive.push(`task group ${observed.taskPgid} member pid ${member.pid}: ${member.command.slice(0, 400)}`);
+      }
+    }
+    return alive;
+  };
+  try {
+    await waitForCondition(() => (survivors().length === 0 ? true : null), 5_000);
+  } catch {
+    assert.fail(`a completed run left a process behind: ${survivors().join('; ')}`);
+  }
+  const sweep = sweepOrphanedFixtures({ root: tmpdir(), prefix: basename(root), dryRun: true });
+  assert.ok(sweep.scanned > 0, 'the dry-run sweep inspected this fixture manifest');
+  assert.deepEqual(
+    sweep.reaped,
+    [],
+    `a completed run left a reapable process: ${sweep.reaped.map((entry) => `${entry.pid}@${entry.command ?? ''}`).join(', ')}`,
+  );
 });
 
 test('Sanad fixture writing G2 events: intervention and resuming states wake default watch-once, session identity recorded', async () => {
@@ -2489,7 +2540,7 @@ test('a task waiting for a busy concurrency slot is reported, never journaled as
 function writeSanadMock(root) {
   const scriptPath = join(root, 'mock_sanad.mjs');
   writeFileSync(scriptPath, `
-    import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+    import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
     const args = process.argv.slice(2);
     const log = process.env.MOCK_LOG;
     const record = (entry) => { if (log) appendFileSync(log, JSON.stringify({...entry, time: Date.now()}) + '\\n'); };
@@ -2667,7 +2718,7 @@ function writeSanadMock(root) {
     // this task, so one run can hold tasks with different lengths.
     const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
-    setTimeout(() => {
+    const complete = () => {
       writeFileSync(outDir + '/result.json', JSON.stringify({
         status: process.env.MOCK_STATUS || 'completed',
         exit_code: 0,
@@ -2681,7 +2732,19 @@ function writeSanadMock(root) {
       }));
       emit({type: 'completed'});
       process.exit(0);
-    }, runMs);
+    };
+    // The fixture stays live until the test creates the release marker, so a
+    // loaded host can never complete the task before the snapshot reads it.
+    const holdFile = process.env.MOCK_HOLD_FILE;
+    if (holdFile) {
+      const hold = setInterval(() => {
+        if (!existsSync(holdFile)) return;
+        clearInterval(hold);
+        setTimeout(complete, runMs);
+      }, 20);
+    } else {
+      setTimeout(complete, runMs);
+    }
     }
   `, 'utf8');
   return createSanadWrapper(root, scriptPath);
@@ -3145,45 +3208,52 @@ test('status --brief summarises several runs with queue, progress, and result fa
   };
   writeBrief(root, 'brief.md', 'brief');
 
-  // Run A: one slot, so the second task is honestly queued behind it.
-  const slowEnv = { ...env, MOCK_RUN_MS: '1500' };
+  // Run A: one slot, so the second task is honestly queued behind it. The
+  // fixture holds its completion until this test creates the gate marker, so a
+  // loaded host cannot finish the active task before the snapshot reads it.
+  const releaseGate = join(root, 'release-active');
+  const gatedEnv = { ...env, MOCK_RUN_MS: '0', MOCK_HOLD_FILE: releaseGate };
   const specA = writeSpec(root, [
     sanadTask(root, 'active'),
     sanadTask(root, 'waiting', { briefFile: writeBrief(root, 'brief-waiting.md', 'waiting brief') }),
   ], 'tasks-a.json');
-  runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], slowEnv);
+  runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], gatedEnv);
 
   // Run B: finished, with result facts.
   const specB = writeSpec(root, [sanadTask(root, 'done')], 'tasks-b.json');
   runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], env);
   runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], env);
 
-  const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
-  assert.match(brief, new RegExp(`RUN ${runA.replace(/[/\\]/g, '.')}`));
-  assert.match(brief, new RegExp(`RUN ${runB.replace(/[/\\]/g, '.')}`));
-  assert.match(brief, /active {2}running {2}elapsed /);
-  assert.match(brief, /waiting {2}queued {2}elapsed .*queue #1\/1 awaiting_slot/);
-  assert.match(brief, /done {2}completed .*result completed {2}pr https:\/\/example\.test\/pr\/267/);
-  assert.match(brief, /sha 0e0c7fb0deadbeef/);
-  assert.match(brief, /branch fix\/supervisor-queue-controls/);
-  // Only the first line of the final summary is carried: the completion line
-  // stays one line per task.
-  assert.match(brief, /summary W7 rich completion line( {2}|$)/);
+  try {
+    const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
+    assert.match(brief, new RegExp(`RUN ${runA.replace(/[/\\]/g, '.')}`));
+    assert.match(brief, new RegExp(`RUN ${runB.replace(/[/\\]/g, '.')}`));
+    assert.match(brief, /active {2}running {2}elapsed /);
+    assert.match(brief, /waiting {2}queued {2}elapsed .*queue #1\/1 awaiting_slot/);
+    assert.match(brief, /done {2}completed .*result completed {2}pr https:\/\/example\.test\/pr\/267/);
+    assert.match(brief, /sha 0e0c7fb0deadbeef/);
+    assert.match(brief, /branch fix\/supervisor-queue-controls/);
+    // Only the first line of the final summary is carried: the completion line
+    // stays one line per task.
+    assert.match(brief, /summary W7 rich completion line( {2}|$)/);
 
-  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief', '--json'], env));
-  assert.equal(json.version, 'delegate-status-brief.v1');
-  assert.equal(json.runs.length, 2);
-  const runAView = json.runs.find((entry) => entry.runDir === runA);
-  assert.equal(runAView.tasks.find((task) => task.id === 'waiting').queue.reason, 'awaiting_slot');
-  const runBView = json.runs.find((entry) => entry.runDir === runB);
-  assert.equal(runBView.tasks[0].resultStatus, 'completed');
-  assert.equal(runBView.tasks[0].prUrl, 'https://example.test/pr/267');
-  assert.equal(runBView.tasks[0].headSha, '0e0c7fb0deadbeef');
+    const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief', '--json'], env));
+    assert.equal(json.version, 'delegate-status-brief.v1');
+    assert.equal(json.runs.length, 2);
+    const runAView = json.runs.find((entry) => entry.runDir === runA);
+    assert.equal(runAView.tasks.find((task) => task.id === 'waiting').queue.reason, 'awaiting_slot');
+    const runBView = json.runs.find((entry) => entry.runDir === runB);
+    assert.equal(runBView.tasks[0].resultStatus, 'completed');
+    assert.equal(runBView.tasks[0].prUrl, 'https://example.test/pr/267');
+    assert.equal(runBView.tasks[0].headSha, '0e0c7fb0deadbeef');
 
-  // The default output is unchanged (verbose), so existing callers keep working.
-  const verbose = runNode(SUPERVISOR, ['status', '--run', runB], env);
-  assert.match(verbose, /TASK\tIMPLEMENTER\tSTATUS\tPID\tWORKSPACE/);
-  runNode(SUPERVISOR, ['close', '--run', runA, '--abort-queued', '--wait'], slowEnv);
+    // The default output is unchanged (verbose), so existing callers keep working.
+    const verbose = runNode(SUPERVISOR, ['status', '--run', runB], env);
+    assert.match(verbose, /TASK\tIMPLEMENTER\tSTATUS\tPID\tWORKSPACE/);
+  } finally {
+    writeFileSync(releaseGate, 'release\n', 'utf8');
+  }
+  runNode(SUPERVISOR, ['close', '--run', runA, '--abort-queued', '--wait'], gatedEnv);
 });
 
 test('start and enqueue verify the observed launch and fail on a spawn error', async () => {
