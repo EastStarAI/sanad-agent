@@ -1,8 +1,8 @@
 ---
 title: "Client pending-steer projection mirrors daemon authority across hydration"
 status: in-progress
-current_gate: G1
-remaining: "Task plan; red-first test, hydration fix, contracts/verification remain"
+current_gate: G3
+remaining: "Hydration replacement fix, contracts/verification remain"
 ---
 
 # Client pending-steer projection mirrors daemon authority across hydration
@@ -59,13 +59,14 @@ Scope:
 - [x] Commit the task plan on `fix/621-stale-pending-steer`
 
 ### G2 — Red-first regression test
-- [ ] Add a focused test covering: pending steer in X → switch to Y → daemon
+- [x] Add a focused test covering: pending steer in X → switch to Y → daemon
       delivers it (event while X is not current, and missed-event case) →
       return to X with a history snapshot that no longer lists it → exactly one
       user row (the durable one), no transient copy, and still one row after a
       later reconcile.
-- [ ] Cover a `delivering` record absent from the hydration snapshot.
-- [ ] Run the focused test file alone and record the red failure line.
+- [x] Cover a `delivering` record absent from the hydration snapshot.
+- [x] Run the focused test file alone and record the red failure line.
+      Red: `Expected: null / Actual: {'steer-1': PendingSteerRecord(..., PendingSteerState.delivered, ...)}` (3 tests failed).
 
 ### G3 — Authoritative hydration replacement
 - [ ] In `hydratePendingSteers`, remove every record absent from the incoming
