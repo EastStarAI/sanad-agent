@@ -98,12 +98,12 @@ leaving the caller waiting.
 
 ## 5. Background Operation and the System Tray
 
-On macOS and Windows, closing the main window hides it: the Client keeps its
-connections, background work, and CLI endpoint available.
+On macOS, Windows, and Linux, closing the main window hides it: the Client keeps
+its connections, background work, and CLI endpoint available.
 
-On Windows, launching the Client again while it is running does not open a
-second window, process, or tray icon: the existing window is restored and
-brought to the front. The single-instance guard is scoped to the executable
+On Windows and Linux, launching the Client again while it is running does not
+open a second window, process, or tray icon: the existing window is restored
+and brought to the front. The single-instance guard is scoped to the executable
 path, so a development or source build from another path runs independently of
 the installed Client.
 

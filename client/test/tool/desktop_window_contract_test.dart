@@ -253,6 +253,39 @@ void main() {
     expect(mainCpp.indexOf('single_instance'), lessThan(mainCpp.indexOf('FlutterWindow window')));
   });
 
+  test('linux runner guards a single instance per executable path and forwards reopen', () {
+    final myApplication = File('linux/runner/my_application.cc').readAsStringSync();
+
+    // GApplication's own D-Bus uniqueness is the guard; the template opt-out
+    // that let every launch register as an anonymous primary is gone.
+    expect(myApplication, isNot(contains('G_APPLICATION_NON_UNIQUE')));
+    expect(myApplication, contains('G_APPLICATION_DEFAULT_FLAGS'));
+
+    // The application id is derived from the resolved executable path, so
+    // launches of one binary dedupe while worktree, debug, and installed
+    // Clients stay independent, matching the Windows per-path mutex.
+    expect(myApplication, contains('/proc/self/exe'));
+    expect(myApplication, contains('realpath'));
+    expect(myApplication, contains('com.eaststarai.sanad.a'));
+
+    // Desktop identity still maps to the .desktop file and WM_CLASS.
+    expect(myApplication, contains('g_set_prgname(APPLICATION_ID)'));
+    expect(myApplication, contains('gdk_set_program_class(APPLICATION_ID)'));
+
+    // activate either creates the first window or forwards the reopen request
+    // to the Dart window owner; it must never create a second window.
+    expect(myApplication, contains('com.eaststarai.sanad/windowLifecycle'));
+    expect(myApplication, contains('reopenRequested'));
+    expect(myApplication, contains('fl_method_channel_invoke_method'));
+    final reopenCheck = myApplication.indexOf('self->lifecycle_channel');
+    expect(reopenCheck, greaterThanOrEqualTo(0));
+    expect(
+      reopenCheck,
+      lessThan(myApplication.indexOf('gtk_application_window_new')),
+      reason: 'the existing-window reopen path must run before window creation',
+    );
+  });
+
   test('window service forwards desktop reopen requests to the lifecycle owner', () {
     final service = File(
       'lib/infrastructure/platform/window_manager_service.dart',
