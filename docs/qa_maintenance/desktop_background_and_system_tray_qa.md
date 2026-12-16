@@ -23,8 +23,12 @@ Technical spec: `docs/technical/desktop_background_and_system_tray.md`
 | Tray restart invariant | After any Client hot restart the menu bar still shows exactly one tray icon, and the previous isolate's icon and callbacks are gone | A second tray icon appears per hot restart, or clicking a stale icon reaches a dead isolate |
 | Tray artwork | macOS shows the white background-free mark in the menu bar tint; Windows/Linux show the brand-blue mark; both come from `client/assets/tray/` | The icon draws the opaque app logo as a black square, or is tinted wrong for the platform |
 | macOS close survivor | On macOS, closing the last window hides it and the process, tray icon, sockets, and CLI endpoint stay alive, because `macos/Runner/AppDelegate.swift` answers `false` to `applicationShouldTerminateAfterLastWindowClosed` | macOS terminates the process on window close (`Platform exit requested` right after `Hiding desktop window`) and the tray icon disappears |
+| Single instance (Windows) | Launching the same installed executable again signals the running Client to restore/focus its window and exits before creating a window, engine, or tray icon; process count and tray icon count stay at one, including when the window is hidden, minimized, or the first instance is still starting | A second process, window, or tray icon appears on repeated launch, or the running window stays hidden |
+| Single instance (macOS) | Normal Finder/Dock/`open -a` launches focus the running app through LaunchServices and `applicationShouldHandleReopen`; `open -n` and direct binary launches bypass single-instance protection (no repository mutex on macOS) and are documented as a scope limit | A normal Dock/Finder launch creates a duplicate, or the docs claim `open -n` is protected |
+| Single instance (Linux) | Known broken: `G_APPLICATION_NON_UNIQUE` and unconditional window creation remain; tracked as a separate follow-up and not claimed fixed by #444 | Linux single-instance is reported fixed or silently changed outside the follow-up |
 
 Automated owners:
+- `client/test/tool/desktop_window_contract_test.dart`
 - `client/test/unit/infrastructure/platform/desktop_lifecycle_manager_test.dart`
 - `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart`
 - `client/linux/CMakeLists.txt` GLib compatibility shim (verified by `fvm flutter build linux --debug`)
@@ -36,9 +40,10 @@ Automated owners:
 
 | Area | Pass | Fail |
 |---|---|---|
-| Close-to-hide | `handleWindowClose(isLinux: false)` hides the window and keeps sockets, caches, and the CLI endpoint alive | Process exits, or state/sockets are disposed on close |
+| Close-to-hide | `handleWindowClose()` hides the window and keeps sockets, caches, and the CLI endpoint alive | Process exits, or state/sockets are disposed on close |
 | Restore | `showWindow()` shows and focuses the existing window | A second window is created or focus is lost |
 | Dock reopen (macOS) | After closing the window, clicking the Dock icon, opening the app from Finder/Spotlight, or running `open -a <bundle>` restores and focuses the window and logs `Restoring desktop window from background` | Nothing happens and only the tray `Show` item can restore the window |
+| Repeated launch (Windows) | After hiding, minimizing, or leaving the window visible, launching the same installed Client again keeps the same PID, restores and foregrounds the window, and logs `Restoring desktop window from background`; no second window, process, tray icon, or gateway socket is created | The duplicate opens a second window/tray, the hidden window stays hidden, or focus does not move to the running window |
 | Re-entrancy | Repeated close/show/quit requests stay deterministic; `quit()` runs its cleanup once | Duplicate cleanup, double exit, or a half-disposed app |
 | Quit cleanup | Each cleanup step is attempted even when an earlier step throws | One failing step aborts the remaining teardown |
 
@@ -95,12 +100,58 @@ complete:
 | `sanad-dev restart client` (hot restart) with the tray icon visible | Menu bar still shows exactly one tray icon; its menu still acts on the live Client |
 | Linux control | Window close hides the window, the tray item and CLI endpoint stay alive, and `Quit` ends the process |
 
+### Windows single-instance verification
+
+Preflight (expect 0 running instances; exit any running Client through the tray
+right-click `Quit` first):
+
+```powershell
+(Get-Process sanad-client -ErrorAction SilentlyContinue | Measure-Object).Count
+Get-Process sanad-client -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle, MainWindowHandle
+```
+
+| Step | Expected |
+|---|---|
+| Launch once from `Sanad.lnk` | Process count 1; one window; one tray icon |
+| Click `Sanad.lnk` five more times while visible | Process count stays 1, same PID, no second window or tray icon, existing window restored and focused |
+| Bring another app (for example Notepad) to the front, click `Sanad.lnk`, run the focus probe | Foreground process is `sanad-client` |
+| Close with X (hide-to-tray), click `Sanad.lnk` | Count stays 1, same PID, hidden window restored and focused; log shows `Restoring desktop window from background` |
+| Minimize the window, click `Sanad.lnk` | Window restores and is focused; count stays 1, same PID |
+| Launch and click `Sanad.lnk` immediately before the first frame | Final count 1 and the first window is visible; no duplicate process survives |
+| Tray regression: left-click, right-click menu, `Show`, `Quit` | Left-click and `Show` restore the window; right-click menu opens; `Quit` ends the process and removes its tray icon; close-to-tray is unchanged |
+| Launch a separate source/debug Windows build from another executable path | It starts independently of the installed Client (path-scoped mutex) |
+| Repeated-launch log check | No second `System tray icon initialized` line; a successful repeated launch logs `Restoring desktop window from background` |
+
+Foreground probe:
+
+```powershell
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class SanadFocusProbe {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+}
+'@
+$fg = [SanadFocusProbe]::GetForegroundWindow()
+$fgPid = 0
+[void][SanadFocusProbe]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+(Get-Process -Id $fgPid).ProcessName
+```
+
+Expected: `sanad-client`.
+
+Scope limits:
+- **Linux:** single-instance remains broken by construction (`G_APPLICATION_NON_UNIQUE` and unconditional window creation); tracked as a separate follow-up, not expected to pass here.
+- **macOS:** normal LaunchServices launches reopen the running app through `applicationShouldHandleReopen`; `open -n` and direct binary launches can still create duplicates (no repository mutex on macOS).
+
 ---
 
 ## Verification commands
 
 ```bash
 cd client && fvm flutter analyze 2>&1 | tail -5
+cd client && fvm flutter test test/tool/desktop_window_contract_test.dart test/unit/infrastructure/platform/desktop_lifecycle_manager_test.dart 2>&1 | tail -5
 cd client && fvm flutter test test/unit/infrastructure/platform/ 2>&1 | tail -5
 cd client && fvm flutter build web --debug --target lib/driver_main.dart 2>&1 | tail -5
 cd client && fvm flutter build linux --debug 2>&1 | tail -5

@@ -226,7 +226,34 @@ void main() {
     expect(appDelegate, contains('reopenRequested'));
   });
 
-  test('window service forwards the macOS reopen request to the lifecycle owner', () {
+  test('window service registers the reopen channel on every desktop platform', () {
+    final service = File(
+      'lib/infrastructure/platform/window_manager_service.dart',
+    ).readAsStringSync();
+    expect(
+      service,
+      isNot(contains('if (AppPlatform.isMacOS) {\n      _registerReopenChannel();\n    }')),
+    );
+    expect(service, contains('_registerReopenChannel();'));
+  });
+
+  test('windows runner guards single instance before creating a window and forwards reopen', () {
+    final mainCpp = File('windows/runner/main.cpp').readAsStringSync();
+    final flutterWindow = File('windows/runner/flutter_window.cpp').readAsStringSync();
+    final helperFile = File('windows/runner/single_instance.cpp');
+    expect(helperFile.existsSync(), isTrue);
+    final helper = helperFile.readAsStringSync();
+    expect(helper, contains('CreateMutexW'));
+    expect(helper, contains('ERROR_ALREADY_EXISTS'));
+    expect(helper, contains('AllowSetForegroundWindow'));
+    expect(helper, contains('RegisterWindowMessageW'));
+    expect(flutterWindow, contains('com.eaststarai.sanad/windowLifecycle'));
+    expect(flutterWindow, contains('reopenRequested'));
+    expect(mainCpp, contains('single_instance'));
+    expect(mainCpp.indexOf('single_instance'), lessThan(mainCpp.indexOf('FlutterWindow window')));
+  });
+
+  test('window service forwards desktop reopen requests to the lifecycle owner', () {
     final service = File(
       'lib/infrastructure/platform/window_manager_service.dart',
     ).readAsStringSync();
