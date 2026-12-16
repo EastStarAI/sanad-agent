@@ -154,8 +154,10 @@ String _offenderMessage(List<String> offenders) {
   buffer
     ..writeln('')
     ..writeln(
-      'Split each file by responsibility, or move lines into the owner that '
-      'already implements them, until it fits the limit.',
+      'Each file above carries more than one responsibility: the line count is '
+      'a symptom, not the goal. Separate responsibilities into cohesive owners '
+      '(see AGENTS.md File Size Ratchet); do not compress lines or move '
+      'arbitrary code just to fit the number.',
     )
     ..writeln(
       'Never raise the recorded number and never add an allowlist entry to '
