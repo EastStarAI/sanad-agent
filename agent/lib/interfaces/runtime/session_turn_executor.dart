@@ -8,6 +8,8 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -255,6 +257,7 @@ class SessionTurnExecutor {
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
     if (content.isEmpty && !hasAttachments) return;
 
+    final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
     final runId =
@@ -313,6 +316,7 @@ class SessionTurnExecutor {
       );
       if (!isResume) {
         agentRunner.configureRootMessageCommitted((message) {
+          final echoWatch = trace?.begin();
           committedRoot = message;
           final identity = MessageHistoryIdentity.read(message);
           owner.bindTurnId(identity.turnId);
@@ -327,6 +331,7 @@ class SessionTurnExecutor {
               turnId: owner.turnId,
             ),
           );
+          recordTurnEchoTrace(trace, echoWatch, message);
         });
       }
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
@@ -337,6 +342,7 @@ class SessionTurnExecutor {
         );
       }
       final persistedState = getPersistedState();
+      final ownershipWatch = trace?.begin();
       if (persistedState != null && activeRun.workItemId != null) {
         final bound = persistedState.bindRunOwnership(
           sessionId: event.sessionId,
@@ -344,6 +350,7 @@ class SessionTurnExecutor {
           runId: runId,
           generation: generation,
         );
+        recordTurnOwnershipTrace(trace, ownershipWatch, bound);
         if (!bound) {
           return;
         }
@@ -359,10 +366,12 @@ class SessionTurnExecutor {
 
       final fullContent = StringBuffer();
       bool stoppedCleanly = false;
+      final metadataWatch = trace?.begin();
       final sessionMetadata = isResume
           ? (sessionManager.getSessionMetadata(event.sessionId) ??
                 const <String, dynamic>{})
           : await runtimeOrchestrator.buildSessionMetadata(turnRequest);
+      recordTurnMetadataTrace(trace, metadataWatch, sessionMetadata);
       if (!ownsRun(activeRun)) return;
       if (sessionMetadata.isNotEmpty) {
         sessionManager.saveSessionMetadata(event.sessionId, {
@@ -516,10 +525,12 @@ class SessionTurnExecutor {
         return;
       }
 
+      final contextUsageWatch = trace?.begin();
       final contextUsage = await _captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: agentRunner,
       );
+      recordContextUsageTrace(trace, contextUsageWatch, contextUsage != null);
       final contextTokens = await agentRunner.getContextTokens();
       if (!ownsRun(activeRun)) return;
       final turnMetadata = <String, dynamic>{
@@ -548,6 +559,7 @@ class SessionTurnExecutor {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
+      final terminalWatch = trace?.begin();
       final repo = getPersistedState();
       final terminalOutcome = repo != null && activeRun.workItemId != null
           ? repo.commitTerminal(
@@ -558,6 +570,7 @@ class SessionTurnExecutor {
               assistantResult: terminalMessage,
             )
           : TerminalCommitOutcome.committed;
+      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome);
       if (terminalOutcome == TerminalCommitOutcome.persistenceFailed) {
         emitResponse(
           GatewayResponse(
@@ -590,7 +603,9 @@ class SessionTurnExecutor {
         sessionId: event.sessionId,
         role: MessageRole.assistant,
         runId: activeRun.runId,
+        stage: 'post_commit_lookup',
       );
+      final terminalEmitWatch = trace?.begin();
       emitResponse(
         GatewayResponse(
           sessionId: event.sessionId,
@@ -608,6 +623,12 @@ class SessionTurnExecutor {
           provider: agentRunner.activeProvider,
           contextTokens: contextTokens,
         ),
+      );
+      recordTerminalEmitTrace(
+        trace,
+        terminalEmitWatch,
+        durable: durableTerminal != null,
+        emitted: durableTerminal ?? terminalMessage,
       );
 
       if (!ownsRun(activeRun)) return;
@@ -877,18 +898,31 @@ class SessionTurnExecutor {
     required MessageRole role,
     String? requestId,
     String? runId,
+    String stage = 'find_durable_message',
   }) {
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
     final messages = getIt<SessionManager>().getMessages(sessionId);
+    Message? found;
     for (final message in messages.reversed) {
       if (message.role != role) continue;
       final metadata = message.metadata;
       if (requestId != null && metadata?['request_id'] == requestId) {
-        return message;
+        found = message;
+        break;
       }
       if (runId != null && metadata?['run_id'] == runId) {
-        return message;
+        found = message;
+        break;
       }
     }
-    return null;
+    recordDurableMessageLookupTrace(
+      trace,
+      watch,
+      stage,
+      messages,
+      found != null,
+    );
+    return found;
   }
 }

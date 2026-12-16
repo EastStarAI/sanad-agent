@@ -24,6 +24,7 @@ import '../evolution/memory/file_memory_store.dart';
 import '../plugins/plugin_manager.dart';
 import '../core/models/tool_call.dart';
 import '../core/utils/scrubber.dart';
+import '../core/utils/turn_stage_trace.dart';
 import '../core/provider_runtime/runtime_recovery_exception.dart';
 import '../core/provider_thinking/thinking_route_preference.dart';
 import '../core/provider_thinking/thinking_route_preference_store.dart';
@@ -59,6 +60,7 @@ import 'runtime/runner_compaction_orchestrator.dart';
 import 'runtime/runner_resume_coordinator.dart';
 import 'runtime/runner_admission_gate.dart';
 import 'runtime/runner_context_projector.dart';
+import 'runtime/runner_construction_trace.dart';
 import 'runtime/runner_stream_coordinator.dart';
 import 'runtime/precommitted_root_dispatch.dart';
 
@@ -262,6 +264,8 @@ class AgentRunner
         );
 
   Future<void> _admitTurnCapabilityProfile() async {
+    final trace = TurnStageTrace.current;
+    final capabilityWatch = trace?.begin();
     _turnCapabilityProfileAdmitted = true;
     final routing = _turnRoute.resolveTurnRouting();
     final pId = routing.providerId;
@@ -291,6 +295,11 @@ class AgentRunner
     } else {
       _turnCapabilityProfile = null;
     }
+    trace?.stage(
+      'capability',
+      watch: capabilityWatch,
+      fields: {'resolved': _turnCapabilityProfile != null},
+    );
   }
 
   @override
@@ -491,12 +500,19 @@ class AgentRunner
   }) : pluginManager = pluginManager ?? PluginManager(),
        _deferredToolResultResolver = deferredToolResultResolver,
        _attachmentStore = attachmentStore {
+    final trace = TurnStageTrace.current;
+    final ctorWatch = trace?.begin();
+    SessionHistoryReadInfo? sessionRead;
+    HistoryHealReport? healReport;
     if (existingSessionId != null) {
-      final session = sessionManager.getSession(existingSessionId);
+      final session = sessionManager.getSession(
+        existingSessionId,
+        onHistoryRead: trace == null ? null : (read) => sessionRead = read,
+      );
       if (session != null) {
         sessionId = session.sessionId;
         history = session.messages.toList();
-        _healHistory();
+        healReport = _healHistory();
       } else {
         final defaultModel = getIt.isRegistered<Config>()
             ? getIt<Config>().llmModel
@@ -515,6 +531,7 @@ class AgentRunner
     _initCollaborators();
     _initPlugins();
     _initMemory();
+    recordRunnerCtorTrace(trace, ctorWatch, sessionRead, healReport);
   }
 
   void _initCollaborators() {
@@ -552,7 +569,9 @@ class AgentRunner
   }
 
   void _saveHistory() {
+    final watch = TurnStageTrace.current?.begin();
     sessionManager.saveSessionHistory(sessionId, history);
+    recordHistorySaveTrace(watch, history);
   }
 
   void _pruneProcessedHistoryImages() {
@@ -575,7 +594,7 @@ class AgentRunner
   void pruneProcessedHistoryImages() => _pruneProcessedHistoryImages();
 
   void _reloadPersistedHistory() {
-    final session = sessionManager.getSession(sessionId);
+    final session = loadSessionWithReloadTrace(sessionManager, sessionId);
     if (session != null) history = session.messages.toList();
   }
 
@@ -613,6 +632,7 @@ class AgentRunner
     String? requestId,
     DateTime? receivedAt,
   }) async {
+    final trace = TurnStageTrace.current;
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
     _reloadPersistedHistory();
@@ -636,6 +656,7 @@ class AgentRunner
         if (requestId == null || requestId.isEmpty) {
           throw StateError('Attachment admission requires a request identity.');
         }
+        final appendWatch = trace?.begin();
         index = _appendOrReuseUserMessage(candidate, requestId);
         final attachmentStore = getIt<AttachmentStore>();
         history = attachmentStore.claimAdmissionAndPersist(
@@ -653,20 +674,27 @@ class AgentRunner
             );
           },
         );
+        recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
         _reloadPersistedHistory();
         index = _persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
+          final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(history[index]);
+          recordNotifyMessageTrace(trace, notifyWatch);
         }
       } else {
+        final appendWatch = trace?.begin();
         final commit = sessionManager.appendRootUserMessage(
           sessionId,
           candidate,
         );
+        recordAppendRootTrace(trace, appendWatch, inserted: commit.inserted);
         if (commit.inserted) {
           history.add(commit.message);
           index = history.length - 1;
+          final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(commit.message);
+          recordNotifyMessageTrace(trace, notifyWatch);
         } else {
           _reloadPersistedHistory();
           index = _persistedUserMessageIndex(requestId);
@@ -688,45 +716,14 @@ class AgentRunner
     return history[index];
   }
 
-  void _healHistory() {
-    final suspendedToolCallIds = sessionManager
-        .listSuspendedCheckpoints(status: 'awaiting_permission')
-        .where((checkpoint) => checkpoint.sessionId == sessionId)
-        .map((checkpoint) => checkpoint.toolCallId)
-        .toSet();
-    final deferredToolCallIds =
-        getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? HistoryHealer.deferredToolCallIds(
-            workItems: getIt<PersistedRuntimeStateRepository>()
-                .findAllWorkItems(sessionId),
-            sessionId: sessionId,
-          )
-        : const <String>{};
-    final activeToolCallIds =
-        getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? getIt<PersistedRuntimeStateRepository>()
-              .findAllWorkItems(sessionId)
-              .where(
-                (item) =>
-                    item.state != SessionWorkState.completed &&
-                    item.state != SessionWorkState.cancelled,
-              )
-              .expand(
-                (item) => List<String>.from(
-                  item.continuationMetadata['currently_executing_tools']
-                          as List? ??
-                      const [],
-                ),
-              )
-              .toSet()
-        : const <String>{};
-    HistoryHealer.healHistory(
+  HistoryHealReport? _healHistory() {
+    return HistoryHealer.healForSession(
       history: history,
       sessionManager: sessionManager,
       sessionId: sessionId,
-      suspendedToolCallIds: suspendedToolCallIds,
-      deferredToolCallIds: deferredToolCallIds,
-      activeToolCallIds: activeToolCallIds,
+      persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+          ? getIt<PersistedRuntimeStateRepository>()
+          : null,
     );
   }
 
