@@ -1549,6 +1549,58 @@ void main() {
     expect(tool.toolOutput, 'fresh completed output');
   });
 
+  test('loadSessionHistory keeps live terminal tool output when done history tool_use has no result yet', () async {
+    final future = commands.loadSessionHistory('session-1');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+
+    store.apply(
+      CanonicalEvent(
+        id: 'tool_call-1',
+        kind: EventKind.toolCall,
+        status: EventStatus.done,
+        tool: const {
+          'name': 'search_grep',
+          'input': {'pattern': 'needle'},
+          'output': 'needle.txt:1:match',
+          'isError': false,
+        },
+        timestamp: DateTime.parse('2026-08-14T12:00:01Z'),
+        sessionId: 'session-1',
+        runId: 'run-1',
+        toolCallId: 'call-1',
+      ),
+    );
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'payload': {
+        'request_id': payload['request_id'],
+        'messages': [
+          {
+            'id': 1,
+            'type': 'tool_use',
+            'status': 'done',
+            'tool_call_id': 'call-1',
+            'run_id': 'run-1',
+            'session_id': 'session-1',
+            'tool': 'search_grep',
+            'input': {'pattern': 'needle'},
+            'created_at': '2026-08-14T12:00:00Z',
+          },
+        ],
+      },
+    });
+
+    await future;
+
+    expect(store.currentMessages, hasLength(1));
+    final tool = store.currentMessages.single;
+    expect(tool.status, EventStatus.done);
+    expect(tool.toolInput, {'pattern': 'needle'});
+    expect(tool.toolOutput, 'needle.txt:1:match');
+  });
+
   test('loadSessionHistory hydrates the durable cancelled projection', () async {
     final future = commands.loadSessionHistory('session-1');
     final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;

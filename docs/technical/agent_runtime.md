@@ -443,7 +443,8 @@ manual repair and remains fail-closed for ambiguous unsafe execution.
 
 Checkpoint completion state is per tool: each settled call records its
 completed result and leaves `currently_executing_tools` immediately, so a
-restarted runner reuses finished siblings while survivors keep executing. The
+restarted runner reuses finished siblings while unfinished siblings resume under
+their replay-safety policy (re-executed when safe, neutralized otherwise). The
 aggregate batch guard and the tool-result history commit stay per group, so
 history rows always land in original call order once the whole batch settles.
 Live parallel non-media completion events follow each call's own checkpoint

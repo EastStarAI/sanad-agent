@@ -562,17 +562,9 @@ class ConversationState {
       return existing.status == incoming.status;
     }
     if (isNewerToolTerminalEvent(existing, incoming)) return true;
-    // A hydrated tool_result is the only carrier of a completed tool's output.
-    // When the daemon already projected its tool_use as done, both rows are
-    // equally terminal and versionless; fold the result in without letting
-    // status regress (status still advances through _mergedToolStatus).
-    return existing.generation == null &&
-        incoming.generation == null &&
-        existing.revision == null &&
-        incoming.revision == null &&
-        terminalStatusRank(incoming.status) ==
-            terminalStatusRank(existing.status) &&
-        incoming.tool?.containsKey('isError') == true;
+    // Fold a hydrated tool_result into an already-terminal tool_use without
+    // letting status regress (status still advances through _mergedToolStatus).
+    return canEnrichToolTerminal(existing, incoming);
   }
 
   void dispose() {}

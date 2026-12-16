@@ -299,4 +299,68 @@ void main() {
       expect(eventErrorCode, 'execution_failed');
     },
   );
+
+  test(
+    'a completion event sink failure never reclassifies a successful parallel tool result',
+    () async {
+      persisted.executionState.enqueueWorkItem(
+        workItemId: workItemId,
+        sessionId: sessionId,
+        state: SessionWorkState.running,
+        continuationMetadata: const {},
+      );
+
+      final registry = ToolsRegistry()
+        ..registerTool(
+          _TestResultTool(
+            'fast_read_tool',
+            () async => ToolExecutionResult.text('fast-ok'),
+          ),
+        );
+      final coordinator = buildCoordinator(registry);
+      final callbacks = _RecordingCallbacks();
+      var completionInvocations = 0;
+
+      await expectLater(
+        coordinator.executeToolCalls(
+          [
+            ToolCall(id: 'call-ok', name: 'fast_read_tool', arguments: const {}),
+          ],
+          parallel: true,
+          callbacks: callbacks,
+          ctx: (currentTurnStartIndex: 0, currentModelStepId: 'model-step-3'),
+          onToolEvent:
+              ({
+                required String toolName,
+                String? input,
+                String? output,
+                ViewImageMediaMetadata? media,
+                required bool isError,
+                required bool isStart,
+                String? toolRunId,
+                DateTime? startedAt,
+                DateTime? terminalAt,
+                int? runtimeMs,
+                String? errorCode,
+              }) async {
+                if (isStart) return;
+                completionInvocations++;
+                throw StateError('event sink failed');
+              },
+        ),
+        throwsStateError,
+      );
+
+      expect(completionInvocations, 1);
+      final meta = activeMetadata();
+      expect(
+        (meta['completed_tool_results'] as Map)['call-ok'],
+        'fast-ok',
+        reason: 'the successful tool result must survive an observer failure',
+      );
+      final outputs = meta['completed_tool_outputs'] as Map;
+      expect(outputs['call-ok']['result'], 'fast-ok');
+      expect(outputs['call-ok']['is_error'], isFalse);
+    },
+  );
 }

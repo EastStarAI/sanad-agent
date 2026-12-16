@@ -742,13 +742,17 @@ class ConversationHistoryCommands {
     final isRepresented = matchingHistory.isNotEmpty;
 
     // A live tool result can arrive while the history request is in flight.
-    // The returned snapshot may still contain the matching tool as running, so
-    // identity alone is not enough: reapply the terminal live event to merge
-    // its output and advance the stale history row.
+    // The returned snapshot may still contain the matching tool as running or
+    // as a result-less terminal tool_use (a settled sibling mid parallel group),
+    // so identity alone is not enough: reapply the terminal live event to merge
+    // its output into the stale or result-less history row.
     if (transient.kind == EventKind.toolCall &&
         transient.status != EventStatus.running &&
         matchingHistory.any(
-          (persisted) => persisted.status == EventStatus.running || isNewerToolTerminalEvent(persisted, transient),
+          (persisted) =>
+              persisted.status == EventStatus.running ||
+              isNewerToolTerminalEvent(persisted, transient) ||
+              canEnrichToolTerminal(persisted, transient),
         )) {
       return false;
     }

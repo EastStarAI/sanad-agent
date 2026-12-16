@@ -384,6 +384,13 @@ class ToolExecutionCoordinator {
   bool _canPublishToolEvents(RunCancellationScope? cancellationScope) =>
       cancellationScope?.isPublicationOpen ?? true;
 
+  ({DateTime startedAt, DateTime terminalAt, int runtimeMs}) _toolTimingFor(
+    DateTime startedAt,
+  ) {
+    final terminalAt = DateTime.now().toUtc();
+    return (startedAt: startedAt, terminalAt: terminalAt, runtimeMs: terminalAt.difference(startedAt).inMilliseconds);
+  }
+
   /// Returns the live continuation metadata for the active work item, used to
   /// validate result ownership against the persisted checkpoint on every reuse
   /// decision (so deferred/tool resolution in-flight writes are observed).
@@ -626,13 +633,8 @@ class ToolExecutionCoordinator {
       DateTime startedAt,
     ) async {
       final result = typedResult.displayText;
-      final terminalAt = DateTime.now().toUtc();
-      final runtimeMs = terminalAt.difference(startedAt).inMilliseconds;
-      toolTiming?[toolCall.id] = (
-        startedAt: startedAt,
-        terminalAt: terminalAt,
-        runtimeMs: runtimeMs,
-      );
+      final timing = _toolTimingFor(startedAt);
+      toolTiming?[toolCall.id] = timing;
       typedResults[toolCall.id] = typedResult;
       executionResults[toolCall.id] = result;
       remainingExecuting.remove(toolCall.id);
@@ -667,8 +669,8 @@ class ToolExecutionCoordinator {
             errorCode: typedResult.errorCodeWire,
             toolRunId: toolCall.id,
             startedAt: startedAt,
-            terminalAt: terminalAt,
-            runtimeMs: runtimeMs,
+            terminalAt: timing.terminalAt,
+            runtimeMs: timing.runtimeMs,
           ),
         );
       }
@@ -701,8 +703,9 @@ class ToolExecutionCoordinator {
           );
           return;
         }
+        ToolExecutionResult typedResult;
         try {
-          final typedResult = _guardTypedResult(
+          typedResult = _guardTypedResult(
             _applyLateResultIsolation(
               toolCall.id,
               await resolution.tool.executeResult(
@@ -715,22 +718,17 @@ class ToolExecutionCoordinator {
               ),
             ),
           );
-          if (!_canPublishToolEvents(cancellationScope)) return;
-          await finishCall(toolCall, typedResult, startedAt);
         } catch (e) {
-          if (!_canPublishToolEvents(cancellationScope)) return;
-          await finishCall(
-            toolCall,
-            _guardTypedResult(
-              ToolExecutionResult.text(
-                'Error executing tool: $e',
-                isError: true,
-                errorCode: _errorCodeFor(e),
-              ),
+          typedResult = _guardTypedResult(
+            ToolExecutionResult.text(
+              'Error executing tool: $e',
+              isError: true,
+              errorCode: _errorCodeFor(e),
             ),
-            startedAt,
           );
         }
+        if (!_canPublishToolEvents(cancellationScope)) { toolTiming?[toolCall.id] = _toolTimingFor(startedAt); return; }
+        await finishCall(toolCall, typedResult, startedAt);
       }),
     );
     return executionResults;
