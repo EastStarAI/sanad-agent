@@ -363,11 +363,11 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
 
   // ── Plan 29 Model Cache & Recent Commands ──────────────────────────────
 
-  /// In-flight `model.snapshot` per target device. The snapshot is a
-  /// read-only projection, so concurrent callers (provider setup and the usage
-  /// catalog both load it when a screen opens) share one request instead of
-  /// relaying the same catalog several times over the cloud path.
-  final Map<String, Future<ModelCacheSnapshotDto>> _snapshotsInFlight = {};
+  /// In-flight `model.snapshot` keyed by the resolved wire target and transport
+  /// generation. The snapshot is a read-only projection, so concurrent callers
+  /// for the same target epoch share one request; callers resolving a different
+  /// protocol device id or a retired transport never join it.
+  final Map<String, _ModelSnapshotFlight> _snapshotsInFlight = {};
   final StreamController<ModelSnapshotPublication> _snapshotPublications =
       StreamController<ModelSnapshotPublication>.broadcast();
 
@@ -375,33 +375,51 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
   Stream<ModelSnapshotPublication> get modelSnapshots => _snapshotPublications.stream;
 
   @override
-  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) {
-    final key = agent?.canonicalDeviceKey ?? _connectionCoordinator.currentDeviceId;
-    final inFlight = _snapshotsInFlight[key];
-    if (inFlight != null) return inFlight;
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    final currentDeviceId = _connectionCoordinator.currentDeviceId;
+    final publicationDeviceId = agent?.canonicalDeviceKey ?? currentDeviceId;
+    final isCurrentDevice =
+        agent == null || (currentDeviceId.isNotEmpty && agent.ownsProviderDeviceId(currentDeviceId));
+    final target = _targetDevice(agent);
+    final endpoint = await _connectionCoordinator.ensureConnectedEndpointForAgent(target);
+    final flightKey =
+        '${endpoint.scope.name}\u0000${endpoint.protocolDeviceId}\u0000'
+        '${_connectionCoordinator.transportGenerationFor(endpoint)}';
+    final existing = _snapshotsInFlight[flightKey];
+    if (existing != null) {
+      existing.addTarget(publicationDeviceId, isCurrentDevice);
+      return existing.future;
+    }
+
+    final flight = _ModelSnapshotFlight();
+    flight.addTarget(publicationDeviceId, isCurrentDevice);
     final future = _request(
       command: 'model.snapshot',
       payload: const {},
       expectedEvent: 'model.snapshot_result',
       agent: agent,
+      endpoint: endpoint,
     ).then((payload) {
       final snapshot = ModelCacheSnapshotDto.fromJson(payload);
       if (!_snapshotPublications.isClosed) {
-        final currentDeviceId = _connectionCoordinator.currentDeviceId;
-        _snapshotPublications.add(
-          ModelSnapshotPublication(
-            deviceId: key.isEmpty ? null : key,
-            snapshot: snapshot,
-            isCurrentDevice:
-                agent == null || (currentDeviceId.isNotEmpty && agent.representsDeviceId(currentDeviceId)),
-          ),
-        );
+        for (final deviceId in flight.deviceIds) {
+          _snapshotPublications.add(
+            ModelSnapshotPublication(
+              deviceId: deviceId.isEmpty ? null : deviceId,
+              snapshot: snapshot,
+              isCurrentDevice: flight.currentDeviceIds.contains(deviceId),
+            ),
+          );
+        }
       }
       return snapshot;
     });
-    _snapshotsInFlight[key] = future;
+    flight.future = future;
+    _snapshotsInFlight[flightKey] = flight;
     return future.whenComplete(() {
-      if (identical(_snapshotsInFlight[key], future)) unawaited(_snapshotsInFlight.remove(key));
+      if (identical(_snapshotsInFlight[flightKey], flight)) {
+        _snapshotsInFlight.remove(flightKey);
+      }
     });
   }
 
@@ -619,12 +637,22 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     return ProviderUsageSupportDto.fromJson(payload);
   }
 
+  DeviceConfig _targetDevice(DeviceConfig? agent) =>
+      agent ??
+      DeviceConfig(
+        id: _connectionCoordinator.currentDeviceId,
+        name: 'This device',
+        hardwareId: _connectionCoordinator.currentDeviceId,
+        isOnline: _connectionCoordinator.localSocketService.isConnected,
+      );
+
   Future<Map<String, dynamic>> _request({
     required String command,
     required Map<String, dynamic> payload,
     required String expectedEvent,
     required DeviceConfig? agent,
     Duration timeout = const Duration(seconds: 10),
+    ResolvedAgentEndpoint? endpoint,
 
     /// Optional predicate over the payload; the response is matched only when
     /// it returns true. Used to disambiguate multi-stage responses (e.g.
@@ -632,14 +660,18 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
     /// event name + request_id — only `updated`/`failed` complete the request).
     bool Function(Map<String, dynamic> payload)? payloadFilter,
   }) async {
-    final target =
-        agent ??
-        DeviceConfig(
-          id: _connectionCoordinator.currentDeviceId,
-          name: 'This device',
-          hardwareId: _connectionCoordinator.currentDeviceId,
-          isOnline: _connectionCoordinator.localSocketService.isConnected,
-        );
+    final target = _targetDevice(agent);
+    if (endpoint != null) {
+      return _commandClient.requestViaEndpoint(
+        endpoint: endpoint,
+        device: target,
+        command: command,
+        payload: payload,
+        expectedEvent: expectedEvent,
+        timeout: timeout,
+        payloadMatches: payloadFilter,
+      );
+    }
     return _commandClient.request(
       device: target,
       command: command,
@@ -648,5 +680,16 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
       timeout: timeout,
       payloadMatches: payloadFilter,
     );
+  }
+}
+
+class _ModelSnapshotFlight {
+  late Future<ModelCacheSnapshotDto> future;
+  final Set<String> deviceIds = {};
+  final Set<String> currentDeviceIds = {};
+
+  void addTarget(String deviceId, bool isCurrentDevice) {
+    deviceIds.add(deviceId);
+    if (isCurrentDevice) currentDeviceIds.add(deviceId);
   }
 }

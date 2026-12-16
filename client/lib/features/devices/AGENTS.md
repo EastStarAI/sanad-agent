@@ -60,6 +60,6 @@ This contract applies to `client/lib/features/devices/`.
 
 ## Cross-Feature Boundary
 - Device selection comes from `DeviceCubit`; conversation cache/session selection belongs to the conversations feature.
-- Provider snapshots, provider display-name catalogs, and composer lookups key their device identity through `DeviceConfig.canonicalDeviceKey` (hardware id when known, otherwise device id), so the merged local row and its cloud row share one logical device.
+- Provider snapshots, provider display-name catalogs, and composer lookups key device identity through `DeviceConfig.canonicalDeviceKey`: the non-empty inventory-owned `cloudDeviceId` when known, otherwise the row's own `id`. A coincident hardware id without that alias is never enough to merge two account devices. Asynchronous provider/model publications target only device ids a row owns through `DeviceConfig.ownsProviderDeviceId` (its own id, and its cloud alias or hardware id only when the alias relationship is proven).
 - A device switch must publish the device identity before device-scoped conversation data is refreshed.
 - Device models may expose routing context, but conversation sessions must not depend on device runtime-type discriminators.

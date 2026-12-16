@@ -92,7 +92,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     final deviceId = publication.deviceId;
     final matches = activeAgent == null
         ? publication.isCurrentDevice || deviceId == null
-        : deviceId != null && activeAgent.representsDeviceId(deviceId);
+        : deviceId != null && deviceId == activeAgent.canonicalDeviceKey;
     if (!matches) return;
     _loadToken = null;
     setState(() {
@@ -123,7 +123,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     final activeAgent = widget.activeAgent;
     if (activeAgent != null) {
       final devId = event.deviceId;
-      if (devId == null || devId.isEmpty || !activeAgent.representsDeviceId(devId)) {
+      if (devId == null || devId.isEmpty || !activeAgent.ownsProviderDeviceId(devId)) {
         return;
       }
     } else if (event.deviceId != null) {

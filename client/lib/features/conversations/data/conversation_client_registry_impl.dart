@@ -7,15 +7,14 @@ import 'package:sanad_client/features/conversations/domain/conversation_client.d
 
 import '../../devices/data/device_connection_coordinator.dart';
 
-class ConversationClientRegistryImpl implements ManagedConversationClientRegistry {
+class ConversationClientRegistryImpl
+    implements ManagedConversationClientRegistry, ConversationTransportGenerationSource {
   final DeviceConnectionCoordinator _connectionCoordinator;
   final DeviceCapabilitiesStore _capabilitiesStore;
   final Map<String, SocketConversationClient> _clientsByAgentId = {};
   final Map<String, ConnectionScope> _scopeByAgentId = {};
   final Map<String, bool> _lastConnectedState = {};
   final Map<String, bool> _lastOnlineState = {};
-  final Map<String, int> _resyncAttempts = {};
-  final Map<String, bool> _transportReadyResyncSucceeded = {};
   final Map<String, DateTime> _localFallbackDeadlines = {};
   final Map<String, Timer> _localFallbackTimers = {};
   final Duration localReconnectGracePeriod;
@@ -40,7 +39,6 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
       if (!_connectionCoordinator.isTransportReadyForAgent(config)) {
         _lastConnectedState[config.id] = false;
-        _transportReadyResyncSucceeded.remove(config.id);
         continue;
       }
 
@@ -56,35 +54,19 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
         _scopeByAgentId[config.id] = endpoint.scope;
         _lastConnectedState[config.id] = isNowConnected;
 
-        if (isNowConnected) _synchronize(client, fromTransportReady: true);
+        if (isNowConnected) _synchronize(client);
       } else {
         _lastConnectedState[config.id] = isNowConnected;
       }
     }
   }
 
-  void _synchronize(SocketConversationClient client, {required bool fromTransportReady}) {
-    final agentId = client.config.id;
-    final attempt = (_resyncAttempts[agentId] ?? 0) + 1;
-    _resyncAttempts[agentId] = attempt;
-    if (fromTransportReady) {
-      _transportReadyResyncSucceeded[agentId] = false;
-    }
+  void _synchronize(SocketConversationClient client) {
     _notifyResynchronized(client);
     unawaited(
       client.synchronizeAfterReconnect().catchError((Object error) {
         // Reconnect reconciliation is best-effort; retained snapshots
         // remain visible until the next successful synchronization.
-      }),
-    );
-    if (!fromTransportReady) return;
-    final listSettled = client.currentResyncListSettled;
-    unawaited(
-      listSettled.then((_) {
-        if (_resyncAttempts[agentId] != attempt || !_clientsByAgentId.containsKey(agentId)) return;
-        if (client.lastResyncListSucceeded) {
-          _transportReadyResyncSucceeded[agentId] = true;
-        }
       }),
     );
   }
@@ -96,17 +78,25 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   }
 
   /// A device turning Online in inventory is its re-announce on the Gateway.
-  /// A re-sync started when the Client socket became ready may have raced it
-  /// and gone unanswered, so the session list and the open conversation are
-  /// synchronized again once the device can answer.
+  /// A transport-ready re-sync can have raced it, so the session list, open
+  /// history, and sections always run the recovery kernel once the device can
+  /// answer; branch-specific success is not inferred from the list reply.
   void _synchronizeOnReannounce(DeviceConfig agent) {
     final wasOnline = _lastOnlineState[agent.id];
     _lastOnlineState[agent.id] = agent.isOnline;
     if (wasOnline != false || !agent.isOnline) return;
     final client = _clientsByAgentId[agent.id];
     if (client == null || !_connectionCoordinator.isTransportReadyForAgent(agent)) return;
-    if (_transportReadyResyncSucceeded.remove(agent.id) == true) return;
-    _synchronize(client, fromTransportReady: false);
+    _synchronize(client);
+  }
+
+  /// Authoritative transport generation for [agent], when the coordinator can
+  /// resolve this managed device. Used to retire dead in-flight cache work on
+  /// a new transport instead of joining it by section key alone.
+  @override
+  int? transportGenerationFor(DeviceConfig agent) {
+    if (!_clientsByAgentId.containsKey(agent.id)) return null;
+    return _connectionCoordinator.transportGenerationFor(_connectionCoordinator.resolve(agent));
   }
 
   @override
@@ -153,8 +143,6 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       _scopeByAgentId.remove(id);
       _lastConnectedState.remove(id);
       _lastOnlineState.remove(id);
-      _resyncAttempts.remove(id);
-      _transportReadyResyncSucceeded.remove(id);
       _localFallbackDeadlines.remove(id);
       _localFallbackTimers.remove(id)?.cancel();
     }
@@ -169,8 +157,6 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     _scopeByAgentId.clear();
     _lastConnectedState.clear();
     _lastOnlineState.clear();
-    _resyncAttempts.clear();
-    _transportReadyResyncSucceeded.clear();
     _localFallbackDeadlines.clear();
     for (final timer in _localFallbackTimers.values) {
       timer.cancel();

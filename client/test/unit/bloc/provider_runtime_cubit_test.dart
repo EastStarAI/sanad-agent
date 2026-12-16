@@ -14,26 +14,29 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
   final List<bool> manualRefreshCalls = [];
   final List<String> callOrder = [];
   int modelSnapshotCalls = 0;
+  int modelRecentListCalls = 0;
+  bool failRecentList = false;
+  List<ModelCacheInstanceDto> snapshotInstances = const [
+    ModelCacheInstanceDto(
+      id: 'inst-1',
+      displayName: 'Z.AI Coding Plan',
+      defaultModel: 'glm-5.1',
+      status: 'ready',
+      isDefault: false,
+      cacheStatus: 'fetched',
+      models: [
+        ModelCacheModelDto(id: 'glm-5.1'),
+      ],
+    ),
+  ];
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     modelSnapshotCalls++;
     callOrder.add('snapshot');
-    return const ModelCacheSnapshotDto(
-      instances: [
-        ModelCacheInstanceDto(
-          id: 'inst-1',
-          displayName: 'Z.AI Coding Plan',
-          defaultModel: 'glm-5.1',
-          status: 'ready',
-          isDefault: false,
-          cacheStatus: 'fetched',
-          models: [
-            ModelCacheModelDto(id: 'glm-5.1'),
-          ],
-        ),
-      ],
-      recent: [],
+    return ModelCacheSnapshotDto(
+      instances: snapshotInstances,
+      recent: const [],
     );
   }
 
@@ -48,7 +51,13 @@ class _FakeProviderRuntimeClient extends ProviderSetupClient {
   }
 
   @override
-  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async {
+    modelRecentListCalls++;
+    if (failRecentList) {
+      throw StateError('recent list unavailable');
+    }
+    return const [];
+  }
 
   @override
   Future<ProviderReadinessDto> setupStatus({DeviceConfig? agent}) async =>
@@ -210,5 +219,38 @@ void main() {
 
     expect(client.modelSnapshotCalls, 2);
     expect(client.callOrder, ['snapshot', 'refresh', 'snapshot']);
+  });
+
+  test('a successful snapshot survives a failed recent list and still revalidates providers', () async {
+    final client = _FakeProviderRuntimeClient()..failRecentList = true;
+    final cubit = ProviderRuntimeCubit(client: client);
+    addTearDown(cubit.close);
+
+    await pumpEventQueue();
+
+    expect(cubit.state.groups, isNotEmpty);
+    expect(cubit.state.loading, isFalse);
+    expect(cubit.state.error, isNull);
+    expect(client.manualRefreshCalls, isNotEmpty, reason: 'the snapshot still enters provider revalidation');
+    expect(client.modelSnapshotCalls, 2, reason: 'initial snapshot and one post-refresh snapshot');
+  });
+
+  test('an empty manual refresh applies the empty snapshot and reloads recents without a second snapshot', () async {
+    final client = _FakeProviderRuntimeClient();
+    final cubit = ProviderRuntimeCubit(client: client);
+    addTearDown(cubit.close);
+
+    await pumpEventQueue();
+    expect(cubit.state.groups, isNotEmpty);
+    client.snapshotInstances = const [];
+    final snapshotsBefore = client.modelSnapshotCalls;
+    final recentCallsBefore = client.modelRecentListCalls;
+
+    await cubit.refreshModels();
+
+    expect(cubit.state.groups, isEmpty);
+    expect(cubit.state.isRefreshing, isFalse);
+    expect(client.modelSnapshotCalls, snapshotsBefore + 1, reason: 'manual refresh reuses the fetched empty snapshot');
+    expect(client.modelRecentListCalls, recentCallsBefore + 1, reason: 'recents still refresh independently');
   });
 }

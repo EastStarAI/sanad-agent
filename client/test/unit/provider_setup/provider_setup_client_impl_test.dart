@@ -5,8 +5,16 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../mocks/mock_socket_service.dart';
+
+class _NoopConnectSocket extends FakeSanadSocketService {
+  _NoopConnectSocket({super.hardwareId});
+
+  @override
+  Future<void> connect() async {}
+}
 
 void main() {
   late FakeSanadSocketService local;
@@ -91,13 +99,13 @@ void main() {
         id: 'this-hardware',
         name: 'Local',
         hardwareId: 'this-hardware',
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
       final cloudRow = DeviceConfig(
         id: 'cloud-owner-1',
         name: 'Cloud',
         hardwareId: 'this-hardware',
-        metadata: {'cloud_device_id': 'cloud-owner-1'},
         isOnline: true,
       );
 
@@ -135,6 +143,146 @@ void main() {
         },
       });
       expect((await third).instances.single.id, 'inst-other');
+    });
+
+    test('no-local fallback and a valid cloud inventory row do not join different wire targets', () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final localDown = _NoopConnectSocket(hardwareId: 'this-hardware');
+      final cloudReady = FakeSanadSocketService(hardwareId: 'this-hardware')..setConnected(true);
+      final coord = DeviceConnectionCoordinator(
+        cloudSocketService: cloudReady,
+        localSocketService: localDown,
+        currentDeviceId: 'this-hardware',
+      );
+      final c = ProviderSetupClientImpl(
+        connectionCoordinator: coord,
+        commandClient: DeviceCommandClient(connectionCoordinator: coord),
+      );
+      addTearDown(() {
+        coord.dispose();
+        localDown.dispose();
+        cloudReady.dispose();
+      });
+      List<Map<String, dynamic>> cloudSnapshots() => cloudReady.capturedCommands
+          .where((entry) => entry['command'] == 'model.snapshot')
+          .toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String instanceId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {'id': instanceId, 'display_name': instanceId, 'models': <Object>[]},
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final synthetic = c.modelSnapshot();
+      await pumpEventQueue();
+      expect(cloudSnapshots(), hasLength(1));
+      expect(cloudSnapshots().single['device_id'], 'this-hardware');
+
+      final cloudRow = DeviceConfig(
+        id: 'cloud-owner-1',
+        name: 'Cloud',
+        hardwareId: 'this-hardware',
+        isOnline: true,
+      );
+      final cloudRequest = c.modelSnapshot(agent: cloudRow);
+      await pumpEventQueue();
+      answer(cloudReady, cloudSnapshots().first, 'inst-synthetic');
+      expect((await synthetic).instances.single.id, 'inst-synthetic');
+      final cloudOutcome = cloudRequest.then<String>(
+        (snapshot) => snapshot.instances.single.id,
+        onError: (Object error) => 'error:$error',
+      );
+      await pumpEventQueue();
+
+      expect(
+        cloudSnapshots(),
+        hasLength(2),
+        reason: 'hardware-addressed fallback and backend-addressed cloud row are different wire flights',
+      );
+      expect(cloudSnapshots().last['device_id'], 'cloud-owner-1');
+      answer(cloudReady, cloudSnapshots().last, 'inst-cloud');
+      expect(await cloudOutcome, 'inst-cloud');
+    });
+
+    test('local takeover does not join an unanswered cloud snapshot flight', () async {
+      AppPlatform.overrideIsDesktop = true;
+      addTearDown(() => AppPlatform.overrideIsDesktop = null);
+      final localDown = _NoopConnectSocket(hardwareId: 'this-hardware');
+      final cloudReady = FakeSanadSocketService(hardwareId: 'this-hardware')..setConnected(true);
+      final coord = DeviceConnectionCoordinator(
+        cloudSocketService: cloudReady,
+        localSocketService: localDown,
+        currentDeviceId: 'this-hardware',
+      );
+      final c = ProviderSetupClientImpl(
+        connectionCoordinator: coord,
+        commandClient: DeviceCommandClient(connectionCoordinator: coord),
+      );
+      addTearDown(() {
+        coord.dispose();
+        localDown.dispose();
+        cloudReady.dispose();
+      });
+      List<Map<String, dynamic>> snapshotsOn(FakeSanadSocketService socket) => socket.capturedCommands
+          .where((entry) => entry['command'] == 'model.snapshot')
+          .toList();
+      void answer(FakeSanadSocketService socket, Map<String, dynamic> command, String instanceId) {
+        final requestId = (command['payload'] as Map)['request_id'] as String;
+        socket.debugEmitEvent({
+          'device_id': command['device_id'],
+          'event': 'model.snapshot_result',
+          'request_id': requestId,
+          'payload': {
+            'request_id': requestId,
+            'instances': [
+              {'id': instanceId, 'display_name': instanceId, 'models': <Object>[]},
+            ],
+            'recent': <Object>[],
+          },
+        });
+      }
+
+      final mergedLocal = DeviceConfig(
+        id: 'this-hardware',
+        name: 'Local',
+        hardwareId: 'this-hardware',
+        metadata: {'cloud_device_id': 'cloud-owner-1'},
+        isOnline: true,
+      );
+      final cloudFlight = c.modelSnapshot(agent: mergedLocal);
+      await pumpEventQueue();
+      expect(snapshotsOn(cloudReady), hasLength(1));
+      expect(snapshotsOn(cloudReady).single['device_id'], 'cloud-owner-1');
+
+      localDown.setConnected(true);
+      final localFlight = c.modelSnapshot(agent: mergedLocal);
+      await pumpEventQueue();
+      answer(cloudReady, snapshotsOn(cloudReady).single, 'inst-cloud');
+      expect((await cloudFlight).instances.single.id, 'inst-cloud');
+      final localOutcome = localFlight.then<String>(
+        (snapshot) => snapshot.instances.single.id,
+        onError: (Object error) => 'error:$error',
+      );
+      await pumpEventQueue();
+
+      expect(
+        snapshotsOn(localDown),
+        hasLength(1),
+        reason: 'local takeover must issue a fresh local flight instead of joining the cloud request',
+      );
+      expect(snapshotsOn(localDown).single['device_id'], 'this-hardware');
+      answer(localDown, snapshotsOn(localDown).single, 'inst-local');
+      expect(await localOutcome, 'inst-local');
     });
   });
 

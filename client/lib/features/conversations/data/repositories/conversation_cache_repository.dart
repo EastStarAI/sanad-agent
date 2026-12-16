@@ -35,6 +35,7 @@ class ConversationCacheRepository {
   final Map<String, Future<void>> _workspacesRefreshInFlight = {};
   final Map<String, Future<void>> _deviceSidebarRefreshInFlight = {};
   final Map<String, Future<void>> _sectionRefreshInFlight = {};
+  final Map<String, int?> _sectionRefreshTransportGeneration = {};
   final Map<String, Future<void>> _loadMoreInFlight = {};
   final Map<String, DateTime> _lastSectionRefreshStartedAt = {};
   final Map<String, DateTime> _lastDeviceSidebarRefreshStartedAt = {};
@@ -60,6 +61,14 @@ class ConversationCacheRepository {
   }
 
   static String _sectionKey(String deviceId, String? workspaceId) => '$deviceId:${workspaceId ?? ''}';
+
+  int? _transportGenerationFor(DeviceConfig device) {
+    final transport = _transport;
+    if (transport is ConversationTransportGenerationSource) {
+      return (transport as ConversationTransportGenerationSource).transportGenerationFor(device);
+    }
+    return null;
+  }
 
   // ---------------------------------------------------------------------------
   // Device context
@@ -267,8 +276,11 @@ class ConversationCacheRepository {
     bool force = false,
   }) {
     final key = _sectionKey(device.id, workspaceId);
+    final transportGeneration = _transportGenerationFor(device);
     final existing = _sectionRefreshInFlight[key];
-    if (existing != null) return existing;
+    if (existing != null && _sectionRefreshTransportGeneration[key] == transportGeneration) {
+      return existing;
+    }
 
     if (!force && debounceDuration > Duration.zero) {
       final last = _lastSectionRefreshStartedAt[key];
@@ -283,9 +295,11 @@ class ConversationCacheRepository {
     _lastSectionRefreshStartedAt[key] = DateTime.now();
     final future = _runRefreshSection(device, workspaceId: workspaceId, key: key);
     _sectionRefreshInFlight[key] = future;
+    _sectionRefreshTransportGeneration[key] = transportGeneration;
     return future.whenComplete(() {
       if (identical(_sectionRefreshInFlight[key], future)) {
         unawaited(_sectionRefreshInFlight.remove(key));
+        _sectionRefreshTransportGeneration.remove(key);
       }
     });
   }
@@ -784,6 +798,7 @@ class ConversationCacheRepository {
     _lastDeviceSidebarRefreshStartedAt.remove(deviceId);
     final prefix = '$deviceId:';
     _sectionRefreshInFlight.removeWhere((k, _) => k.startsWith(prefix));
+    _sectionRefreshTransportGeneration.removeWhere((k, _) => k.startsWith(prefix));
     _loadMoreInFlight.removeWhere((k, _) => k.startsWith(prefix));
     _lastSectionRefreshStartedAt.removeWhere((k, _) => k.startsWith(prefix));
     _unscopedAdmissionSeen.remove(deviceId);

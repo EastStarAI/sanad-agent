@@ -4,7 +4,6 @@ import 'package:logging/logging.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
-import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 
 /// Owns the ordering, generation token, and settled state of one conversation
 /// client's reconnect/re-announce re-sync.
@@ -17,7 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 class ConversationResyncCoordinator {
   static final _logger = Logger('ConversationResyncCoordinator');
 
-  final Future<SessionQueryResult> Function() _listSessions;
+  final Future<bool> Function() _listSessions;
   final String? Function() _activeSessionId;
   final bool Function() _isConnected;
   final ConversationCommands? Function() _commands;
@@ -29,7 +28,7 @@ class ConversationResyncCoordinator {
   bool _lastListSucceeded = false;
 
   ConversationResyncCoordinator({
-    required Future<SessionQueryResult> Function() listSessions,
+    required Future<bool> Function() listSessions,
     required String? Function() activeSessionId,
     required bool Function() isConnected,
     required ConversationCommands? Function() commands,
@@ -123,8 +122,7 @@ class ConversationResyncCoordinator {
   Future<void> _issueList(int generation, Completer<void> listSettled) async {
     var succeeded = false;
     try {
-      await _listSessions();
-      succeeded = true;
+      succeeded = await _listSessions();
     } catch (error) {
       if (generation == _generation) {
         _logger.fine('Session-list re-sync failed: ${error.runtimeType}');

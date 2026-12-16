@@ -37,9 +37,28 @@ class DeviceConfig {
   /// The account-owned id that can be used for inventory mutations.
   String? get accountDeviceId => cloudDeviceId ?? (isLocalInventoryDevice ? null : id);
 
-  /// Stable key shared by the merged local row and its cloud row: the hardware
-  /// id when known, otherwise the device id.
-  String get canonicalDeviceKey => hardwareId != null && hardwareId!.isNotEmpty ? hardwareId! : id;
+  /// Proven logical key shared by a merged local row and its cloud alias.
+  ///
+  /// Only the inventory-owned `cloud_device_id` metadata links two Backend
+  /// identities. Otherwise the row keeps its own id, so distinct account
+  /// devices that merely report the same hardware id stay distinct.
+  String get canonicalDeviceKey {
+    final alias = cloudDeviceId;
+    if (alias != null && alias.isNotEmpty) return alias;
+    return id;
+  }
+
+  /// Whether [deviceId] is an identity carried by this row for provider/display
+  /// updates. A coincident hardware id is accepted only when inventory has
+  /// proven the local/cloud alias relationship.
+  bool ownsProviderDeviceId(String deviceId) {
+    if (deviceId == id) return true;
+    final alias = cloudDeviceId;
+    if (alias != null && alias.isNotEmpty) {
+      return deviceId == alias || deviceId == hardwareId;
+    }
+    return false;
+  }
 
   bool representsDeviceId(String deviceId) =>
       id == deviceId ||

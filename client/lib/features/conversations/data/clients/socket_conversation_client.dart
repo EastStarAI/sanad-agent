@@ -59,7 +59,7 @@ class SocketConversationClient
   final Map<String, Future<SessionQueryResult>> _sessionQueryRequests = {};
   final Map<String, int> _sessionQueryGenerations = {};
   bool _sessionsHydrationPending = true;
-  Future<SessionQueryResult>? _defaultRefreshInFlight;
+  Future<(SessionQueryResult, bool)>? _defaultRefreshInFlight;
   int _defaultRefreshGeneration = 0;
   int _sessionQueryGeneration = 0;
   late final _resyncCoordinator = ConversationResyncCoordinator(
@@ -492,18 +492,16 @@ class SocketConversationClient
     });
   }
 
-  Future<SessionQueryResult> _fetchLegacyDefaultSessions() {
+  Future<SessionQueryResult> _fetchLegacyDefaultSessions() async => (await _fetchLegacyDefaultFetch()).$1;
+
+  Future<(SessionQueryResult, bool)> _fetchLegacyDefaultFetch() {
     final inFlight = _defaultRefreshInFlight;
-    if (inFlight != null) {
-      return inFlight;
-    }
+    if (inFlight != null) return inFlight;
     final generation = ++_defaultRefreshGeneration;
     final future = _fetchLegacyDefaultSessionsUncached(generation);
     _defaultRefreshInFlight = future;
     return future.whenComplete(() {
-      if (identical(_defaultRefreshInFlight, future)) {
-        _defaultRefreshInFlight = null;
-      }
+      if (identical(_defaultRefreshInFlight, future)) _defaultRefreshInFlight = null;
     });
   }
 
@@ -513,7 +511,7 @@ class SocketConversationClient
   /// walk: no cursor is sent and no second request is issued, so cold start,
   /// reconnect, and the legacy manual refresh stay bounded. Further rows are
   /// available only through an explicit paginated query.
-  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(int generation) async {
+  Future<(SessionQueryResult, bool)> _fetchLegacyDefaultSessionsUncached(int generation) async {
     final page = await _commands!.getSessions(
       query: SessionQueryRequest(limit: _legacyDefaultPageSize),
     );
@@ -525,14 +523,15 @@ class SocketConversationClient
       }
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
-    if (generation == _defaultRefreshGeneration) {
+    final published = generation == _defaultRefreshGeneration;
+    if (published) {
       _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
       _publishDefaultSessions(sessions);
     }
-    return result;
+    return (result, published);
   }
 
   @override
@@ -691,9 +690,9 @@ class SocketConversationClient
 
   bool get lastResyncListSucceeded => _resyncCoordinator.lastResyncListSucceeded;
 
-  Future<SessionQueryResult> _fetchDefaultSessionsForResync() async {
+  Future<bool> _fetchDefaultSessionsForResync() async {
     if (!isConnected || _commands == null) throw StateError('Conversation transport is unavailable.');
-    return _fetchLegacyDefaultSessions();
+    return (await _fetchLegacyDefaultFetch()).$2;
   }
 
   @override

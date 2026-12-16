@@ -1,9 +1,39 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_socket.dart';
+
+/// Coordinator test double whose event stream is synchronous, so tests can
+/// inject a push while an earlier async activation/capability step is paused.
+class _ControllableAppearanceCoordinator extends Fake implements DeviceConnectionCoordinator {
+  final StreamController<Map<String, dynamic>> _events =
+      StreamController<Map<String, dynamic>>.broadcast(sync: true);
+  final List<Future<ResolvedAgentEndpoint> Function()> _pendingEnsure = [];
+  ResolvedAgentEndpoint? nextEndpoint;
+  int ensureCalls = 0;
+
+  void enqueueEnsure(Future<ResolvedAgentEndpoint> Function() handler) => _pendingEnsure.add(handler);
+
+  void emitEvent(Map<String, dynamic> event) => _events.add(event);
+
+  @override
+  List<Stream<Map<String, dynamic>>> get eventStreams => [_events.stream];
+
+  @override
+  Future<ResolvedAgentEndpoint> ensureConnectedEndpointForAgent(DeviceConfig agent) {
+    ensureCalls++;
+    if (_pendingEnsure.isNotEmpty) return _pendingEnsure.removeAt(0)();
+    return Future.value(nextEndpoint!);
+  }
+
+  @override
+  void dispose() => unawaited(_events.close());
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -395,6 +425,151 @@ void main() {
       await cubit.setActiveAgent(testAgent2);
       await pumpEventQueue();
       expect(pulls(), hasLength(3));
+    });
+
+    test('offline activation held across Online retires its resolution and pulls once', () async {
+      final socket = FakeSanadSocketService(hardwareId: 'device-1')..setConnected(true);
+      addTearDown(socket.dispose);
+      final coordinator = _ControllableAppearanceCoordinator();
+      addTearDown(coordinator.dispose);
+      final endpoint = ResolvedAgentEndpoint(
+        agent: testAgent1,
+        scope: ConnectionScope.local,
+        socketService: socket,
+        isLocalReachable: true,
+      );
+      final heldOffline = Completer<ResolvedAgentEndpoint>();
+      coordinator.enqueueEnsure(() => heldOffline.future);
+      coordinator.nextEndpoint = endpoint;
+      final cubit = AppearanceCubit(const AppearanceState(), connectionCoordinator: coordinator);
+      addTearDown(cubit.close);
+
+      final offlineActivation = cubit.setActiveAgent(testAgent1.copyWith(isOnline: false));
+      await pumpEventQueue();
+      expect(coordinator.ensureCalls, 1);
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+
+      heldOffline.complete(endpoint);
+      await offlineActivation;
+      await pumpEventQueue();
+
+      final pulls = socket.capturedCommands.where((cmd) => cmd['command'] == 'get_appearance').toList();
+      expect(pulls, hasLength(1), reason: 'only the current online episode may dispatch');
+    });
+
+    test('an unavailable first Online pull retries once the endpoint becomes ready', () async {
+      final disconnectedSocket = FakeSanadSocketService(hardwareId: 'device-1');
+      final connectedSocket = FakeSanadSocketService(hardwareId: 'device-1')..setConnected(true);
+      addTearDown(disconnectedSocket.dispose);
+      addTearDown(connectedSocket.dispose);
+      final coordinator = _ControllableAppearanceCoordinator();
+      addTearDown(coordinator.dispose);
+      coordinator.nextEndpoint = ResolvedAgentEndpoint(
+        agent: testAgent1,
+        scope: ConnectionScope.local,
+        socketService: disconnectedSocket,
+        isLocalReachable: false,
+      );
+      final cubit = AppearanceCubit(const AppearanceState(), connectionCoordinator: coordinator);
+      addTearDown(cubit.close);
+
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+      expect(
+        connectedSocket.capturedCommands.where((cmd) => cmd['command'] == 'get_appearance'),
+        isEmpty,
+      );
+
+      coordinator.nextEndpoint = ResolvedAgentEndpoint(
+        agent: testAgent1,
+        scope: ConnectionScope.local,
+        socketService: connectedSocket,
+        isLocalReachable: true,
+      );
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+      expect(
+        connectedSocket.capturedCommands.where((cmd) => cmd['command'] == 'get_appearance'),
+        hasLength(1),
+      );
+
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+      expect(
+        connectedSocket.capturedCommands.where((cmd) => cmd['command'] == 'get_appearance'),
+        hasLength(1),
+        reason: 'a dispatched episode does not re-pull on later same-online emissions',
+      );
+    });
+
+    test('a delayed cached appearance cannot roll back a newer pushed appearance', () async {
+      SharedPreferences.setMockInitialValues({
+        'appearance_theme_style_device-2': 'sepia',
+        'appearance_primary_color_device-2': 'orange',
+      });
+      final socket = FakeSanadSocketService(hardwareId: 'device-2')..setConnected(true);
+      addTearDown(socket.dispose);
+      final coordinator = _ControllableAppearanceCoordinator();
+      addTearDown(coordinator.dispose);
+      coordinator.nextEndpoint = ResolvedAgentEndpoint(
+        agent: testAgent2,
+        scope: ConnectionScope.cloud,
+        socketService: socket,
+        isLocalReachable: false,
+      );
+      final cubit = AppearanceCubit(const AppearanceState(), connectionCoordinator: coordinator);
+      addTearDown(cubit.close);
+
+      final activation = cubit.setActiveAgent(testAgent2);
+      coordinator.emitEvent({
+        'type': 'event',
+        'event': 'appearance_updated',
+        'device_id': 'device-2',
+        'payload': {
+          'appearance': {'theme_style': 'midnight', 'primary_color': 'teal'},
+        },
+      });
+      await activation;
+      await pumpEventQueue();
+
+      expect(cubit.state.themeStyle, AppThemeStyle.midnight);
+      expect(cubit.state.primaryColor, AppPrimaryColor.teal);
+    });
+
+    test('a delayed capability completion cannot roll back a newer pushed appearance', () async {
+      final socket = FakeSanadSocketService(hardwareId: 'device-1')..setConnected(true);
+      addTearDown(socket.dispose);
+      final coordinator = _ControllableAppearanceCoordinator();
+      addTearDown(coordinator.dispose);
+      coordinator.nextEndpoint = ResolvedAgentEndpoint(
+        agent: testAgent1,
+        scope: ConnectionScope.local,
+        socketService: socket,
+        isLocalReachable: true,
+      );
+      final cubit = AppearanceCubit(const AppearanceState(), connectionCoordinator: coordinator);
+      addTearDown(cubit.close);
+      await cubit.setActiveAgent(testAgent1);
+      await pumpEventQueue();
+
+      final capability = cubit.onCapabilitiesReceived('device-1', {
+        'theme_style': 'sepia',
+        'primary_color': 'orange',
+      });
+      coordinator.emitEvent({
+        'type': 'event',
+        'event': 'appearance_updated',
+        'device_id': 'device-1',
+        'payload': {
+          'appearance': {'theme_style': 'midnight', 'primary_color': 'teal'},
+        },
+      });
+      await capability;
+      await pumpEventQueue();
+
+      expect(cubit.state.themeStyle, AppThemeStyle.midnight);
+      expect(cubit.state.primaryColor, AppPrimaryColor.teal);
     });
   });
 }

@@ -93,93 +93,135 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
     }
   }
 
+  Future<List<RecentModelDto>?> _fetchRecent() async {
+    try {
+      return await _client.modelRecentList(agent: _agent);
+    } catch (_) {
+      // Recents are independent from the model catalog.
+      return null;
+    }
+  }
+
   Future<ModelCacheSnapshotDto?> _loadSnapshot() async {
     if (isClosed) return null;
     emit(state.copyWith(loading: true, error: null));
 
+    final snapshotFuture = _client.modelSnapshot(agent: _agent);
+    final recentFuture = _fetchRecent();
+    ModelCacheSnapshotDto? snapshot;
+    Object? snapshotError;
     try {
-      final results = await Future.wait([
-        _client.modelSnapshot(agent: _agent),
-        _client.modelRecentList(agent: _agent),
-      ]);
-      final snapshot = results[0] as ModelCacheSnapshotDto;
-      final recent = results[1] as List<RecentModelDto>;
-
-      if (!isClosed) {
-        emit(
-          state.copyWith(
-            groups: _buildGroups(snapshot),
-            recent: recent,
-            loading: false,
-          ),
-        );
-      }
-      return snapshot;
+      snapshot = await snapshotFuture;
     } catch (e) {
-      if (!isClosed) {
-        emit(
-          state.copyWith(
-            loading: false,
-            // Only show error if cache is empty (first-ever load).
-            error: state.groups.isEmpty ? e.toString() : null,
-          ),
-        );
-      }
+      snapshotError = e;
+    }
+    final recent = await recentFuture;
+    if (isClosed) return snapshot;
+
+    if (snapshot == null) {
+      emit(
+        state.copyWith(
+          loading: false,
+          // Only show error if cache is empty (first-ever load).
+          error: state.groups.isEmpty ? snapshotError.toString() : null,
+        ),
+      );
       return null;
     }
+    emit(
+      state.copyWith(
+        groups: _buildGroups(snapshot),
+        recent: recent ?? state.recent,
+        loading: false,
+        error: null,
+      ),
+    );
+    return snapshot;
   }
 
   Future<void> _refreshAll({bool manual = false, ModelCacheSnapshotDto? initialSnapshot}) async {
     if (isClosed) return;
     emit(state.copyWith(isRefreshing: true, error: null));
 
-    try {
-      // Refresh all instances that have cached models.
-      final snapshot = initialSnapshot ?? await _client.modelSnapshot(agent: _agent);
-      for (final inst in snapshot.instances) {
+    ModelCacheSnapshotDto snapshot;
+    if (initialSnapshot != null) {
+      snapshot = initialSnapshot;
+    } else {
+      try {
+        snapshot = await _client.modelSnapshot(agent: _agent);
+      } catch (e) {
         if (!isClosed) {
-          try {
-            await _client.modelRefresh(
-              providerInstanceId: inst.id,
-              manual: manual,
-              agent: _agent,
-            );
-          } catch (_) {
-            // Individual refresh failure is non-fatal; keep cached data.
-          }
+          emit(
+            state.copyWith(
+              isRefreshing: false,
+              error: state.groups.isEmpty ? e.toString() : null,
+            ),
+          );
         }
-      }
-
-      if (!isClosed) {
-        if (snapshot.instances.isEmpty) {
-          emit(state.copyWith(isRefreshing: false));
-          return;
-        }
-        final fresh = await Future.wait([
-          _client.modelSnapshot(agent: _agent),
-          _client.modelRecentList(agent: _agent),
-        ]);
-        final freshSnapshot = fresh[0] as ModelCacheSnapshotDto;
-        final recent = fresh[1] as List<RecentModelDto>;
-
-        emit(
-          state.copyWith(
-            groups: _buildGroups(freshSnapshot),
-            recent: recent,
-            isRefreshing: false,
-          ),
-        );
-      }
-    } catch (e) {
-      if (!isClosed) {
-        emit(
-          state.copyWith(
-            isRefreshing: false,
-            error: state.groups.isEmpty ? e.toString() : null,
-          ),
-        );
+        return;
       }
     }
+    if (isClosed) return;
+
+    // Refresh all instances that have cached models.
+    for (final inst in snapshot.instances) {
+      if (!isClosed) {
+        try {
+          await _client.modelRefresh(
+            providerInstanceId: inst.id,
+            manual: manual,
+            agent: _agent,
+          );
+        } catch (_) {
+          // Individual refresh failure is non-fatal; keep cached data.
+        }
+      }
+    }
+    if (isClosed) return;
+
+    if (snapshot.instances.isEmpty) {
+      final recent = await _fetchRecent();
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          groups: _buildGroups(snapshot),
+          recent: recent ?? state.recent,
+          isRefreshing: false,
+          error: null,
+        ),
+      );
+      return;
+    }
+
+    final freshSnapshotFuture = _client.modelSnapshot(agent: _agent);
+    final recentFuture = _fetchRecent();
+    ModelCacheSnapshotDto? freshSnapshot;
+    Object? snapshotError;
+    try {
+      freshSnapshot = await freshSnapshotFuture;
+    } catch (e) {
+      snapshotError = e;
+    }
+    final recent = await recentFuture;
+    if (isClosed) return;
+
+    if (freshSnapshot == null) {
+      emit(
+        state.copyWith(
+          isRefreshing: false,
+          error: state.groups.isEmpty ? snapshotError.toString() : null,
+        ),
+      );
+      return;
+    }
+    emit(
+      state.copyWith(
+        groups: _buildGroups(freshSnapshot),
+        recent: recent ?? state.recent,
+        isRefreshing: false,
+        error: null,
+      ),
+    );
   }
 
   List<ProviderModelGroupDto> _buildGroups(ModelCacheSnapshotDto snapshot) {

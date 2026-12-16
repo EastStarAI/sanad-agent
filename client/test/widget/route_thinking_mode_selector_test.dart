@@ -639,6 +639,107 @@ void main() {
     expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
   });
 
+  testWidgets('distinct account devices that report the same hardware id reload separately', (tester) async {
+    final accountA = DeviceConfig(
+      id: 'account-a',
+      name: 'Agent A',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    final accountB = DeviceConfig(
+      id: 'account-b',
+      name: 'Agent B',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'P1',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [
+            ModelCacheModelDto(
+              id: 'model-a',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+              ),
+            ),
+          ],
+        ),
+      ],
+      recent: [],
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountA));
+    await tester.pumpAndSettle();
+    expect(fakeClient.callCount, 1);
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountB));
+    await tester.pumpAndSettle();
+
+    expect(
+      fakeClient.callCount,
+      2,
+      reason: 'an unproven hardware-id overlap must not retain another account device snapshot',
+    );
+  });
+
+  testWidgets('a publication keyed only by another device hardware id does not clear failure', (tester) async {
+    fakeClient.shouldThrow = true;
+    final accountB = DeviceConfig(
+      id: 'account-b',
+      name: 'Agent B',
+      hardwareId: 'shared-hardware',
+      isOnline: true,
+    );
+    final inputSlice = createInputSlice(
+      nextMessageProviderId: 'provider-1',
+      nextMessageModel: 'model-a',
+    );
+
+    await tester.pumpWidget(createWidget(inputSlice: inputSlice, activeAgent: accountB));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+
+    fakeClient.modelSnapshotsController.add(
+      const ModelSnapshotPublication(
+        deviceId: 'shared-hardware',
+        snapshot: ModelCacheSnapshotDto(
+          instances: [
+            ModelCacheInstanceDto(
+              id: 'provider-1',
+              displayName: 'P1',
+              status: 'ready',
+              isDefault: true,
+              cacheStatus: 'fetched',
+              models: [
+                ModelCacheModelDto(
+                  id: 'model-a',
+                  thinkingControl: ThinkingControlDescriptorDto(
+                    status: ThinkingCapabilityStatus.supported,
+                    options: [ThinkingControlOptionDto(id: 'high', label: 'High')],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          recent: [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
+  });
+
   testWidgets(
     'renders a distinct unknown chip without Off label',
     (tester) async {
