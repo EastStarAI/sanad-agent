@@ -478,8 +478,10 @@ class SocketConversationClient
     final generation = _sessionQueryGeneration;
     final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
     final future = _commands!.getSessions(query: query).then((result) {
+      // An authoritative list reply resolves its rows even when a concurrent
+      // snapshot invalidation already superseded this cache generation.
+      _resyncCoordinator.markSessionsResolved(result.sessions);
       if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
-        _resyncCoordinator.markSessionsResolved(result.sessions);
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -521,8 +523,10 @@ class SocketConversationClient
       }
     }
     final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    // A superseded default reply does not publish, but its sessions are still
+    // authoritative for resume resolution.
+    _resyncCoordinator.markSessionsResolved(sessions);
     if (generation == _defaultRefreshGeneration) {
-      _resyncCoordinator.markSessionsResolved(sessions);
       _lastSessionsSnapshot = sessions;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
       _sessionsHydrationPending = false;
@@ -779,6 +783,7 @@ class SocketConversationClient
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,

@@ -12,8 +12,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 /// The session-list refresh and the open conversation's tail reconcile are
 /// independent: a failed or unanswered list never delays or suppresses history,
 /// and a failed history never suppresses the list. Only a session that has not
-/// yet been resolved from a list/query/create response or an explicit
-/// `activateSession` stays list-first.
+/// yet been resolved from a list/query/create response, a successful history
+/// hydration, or an explicit `activateSession` stays list-first.
 class ConversationResyncCoordinator {
   static final _logger = Logger('ConversationResyncCoordinator');
 
@@ -53,14 +53,33 @@ class ConversationResyncCoordinator {
     final generation = ++_generation;
     _completeCurrentRun();
     final activeSessionId = _activeSessionId();
-    final canRefreshOpen = activeSessionId != null && activeSessionId.isNotEmpty && _isConnected();
+    final activePresent = activeSessionId != null && activeSessionId.isNotEmpty;
+    final connected = _isConnected();
+    final canRefreshOpen = activePresent && connected;
+    final resolved = activePresent && _resolvedSessionIds.contains(activeSessionId);
+    final decision = !canRefreshOpen
+        ? 'skipped'
+        : resolved
+        ? 'concurrent'
+        : 'list_first';
+    final gate = !activePresent
+        ? 'no_active'
+        : !connected
+        ? 'disconnected'
+        : resolved
+        ? 'none'
+        : 'unresolved';
+    _logger.info(
+      'conv_resync active=${activePresent ? 'present' : 'absent'} '
+      'connected=$connected resolved=$resolved decision=$decision gate=$gate',
+    );
     final run = _ResyncRun(generation, canRefreshOpen ? activeSessionId : null);
     _currentRun = canRefreshOpen ? run : null;
     final listTask = _issueList(generation);
     if (!canRefreshOpen) return listTask;
 
     final Future<void> historyTask;
-    if (_resolvedSessionIds.contains(activeSessionId)) {
+    if (resolved) {
       historyTask = _dispatchHistory(run, activeSessionId);
     } else {
       historyTask = listTask.then((_) async {

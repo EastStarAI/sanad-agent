@@ -169,9 +169,15 @@ request for each kernel, and a superseded default reply does not publish. Each
 run owns a generation token, and list/history failures are isolated: an
 unanswered, failed, or discarded list never delays, suppresses, or hides
 history, and a failed history never cancels or suppresses the list. A session resolved by any
-list/query/create response or explicit activation refreshes history immediately;
-only an unresolved identity-placeholder stays list-first, and that path still
-adopts the authoritative session for workspace and permission projection. Both
+list/query/create response, successful `loadSessionHistory` hydration, or
+explicit activation refreshes history immediately; an authoritative list reply
+still marks its sessions resolved when a concurrent snapshot invalidation moved
+the cache generation. Only an unresolved identity-placeholder stays list-first,
+and that path still
+adopts the authoritative session for workspace and permission projection. Each
+resync emits one bounded, content-free INFO `conv_resync` decision line naming
+the path (active/connected/resolved booleans plus decision and gate enums); it
+never contains session ids or message content. Both
 paths request history with `HistoryHydrationIntent.reconcileTail`, while a real
 conversation switch, an anchored open, and replay hydration keep
 `HistoryHydrationIntent.navigate` and therefore keep their replace semantics.
