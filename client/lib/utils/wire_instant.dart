@@ -27,12 +27,7 @@ class WireInstant {
     if (value is String) {
       final trimmed = value.trim();
       if (trimmed.isEmpty) return null;
-      final candidate = _hasExplicitZone(trimmed)
-          ? trimmed
-          : _dateOnly.hasMatch(trimmed)
-          ? '${trimmed}T00:00:00Z'
-          : '${trimmed}Z';
-      return DateTime.tryParse(candidate)?.toUtc();
+      return DateTime.tryParse(_candidateFor(trimmed))?.toUtc();
     }
     return null;
   }
@@ -40,6 +35,33 @@ class WireInstant {
   /// Encodes [value] as a UTC ISO-8601 wire string with `Z`, or null when it
   /// does not parse.
   static String? encode(Object? value) => tryParse(value)?.toIso8601String();
+
+  /// Normalizes a wire metadata instant for presentation.
+  ///
+  /// An already-zoned string keeps its exact text so a pre-existing explicit
+  /// wire representation is not reformatted (for example
+  /// `2026-08-29T00:00:00Z` stays byte-identical rather than gaining `.000`).
+  /// A zone-less string gets `Z` appended (or `T00:00:00Z` for a date-only
+  /// value) when it parses. [DateTime] and epoch numbers encode as UTC
+  /// ISO-8601; unparseable values are returned unchanged.
+  static Object? normalize(Object? value) {
+    if (value == null) return null;
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return value;
+      if (_hasExplicitZone(trimmed)) return value;
+      final candidate = _candidateFor(trimmed);
+      return DateTime.tryParse(candidate) == null ? value : candidate;
+    }
+    return encode(value) ?? value;
+  }
+
+  static String _candidateFor(String trimmed) {
+    if (_hasExplicitZone(trimmed)) return trimmed;
+    return _dateOnly.hasMatch(trimmed)
+        ? '${trimmed}T00:00:00Z'
+        : '${trimmed}Z';
+  }
 
   static bool _hasExplicitZone(String value) => _dateTimeStart.hasMatch(value) && _explicitZoneSuffix.hasMatch(value);
 }

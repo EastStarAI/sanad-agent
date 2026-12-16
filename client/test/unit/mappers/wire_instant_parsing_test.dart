@@ -138,6 +138,31 @@ void main() {
       expect(events[1].runtimeMs, 5000);
     });
 
+    test('live tool metadata preserves explicit UTC Z text exactly', () {
+      final event = UnifiedDeviceMapper().mapLiveEvent({
+        'event': 'tool_result',
+        'payload': {
+          'session_id': 'session-1',
+          'tool': 'shell_execute',
+          'tool_call_id': 'call-1',
+          'status': 'cancelled',
+          'output': 'Command cancelled by user.',
+          'started_at': '2026-08-29T00:00:00Z',
+          'terminal_at': '2026-08-29T00:00:01Z',
+        },
+      });
+
+      expect(event, isNotNull);
+      expect(
+        event!.metadata?['started_at'],
+        '2026-08-29T00:00:00Z',
+      );
+      expect(
+        event.metadata?['terminal_at'],
+        '2026-08-29T00:00:01Z',
+      );
+    });
+
     test('live tool metadata normalizes zone-less timing fields', () {
       final event = UnifiedDeviceMapper().mapLiveEvent({
         'event': 'tool_result',
@@ -234,6 +259,25 @@ void main() {
     test('encodes a zone-less value as UTC with Z', () {
       expect(WireInstant.encode(zoneLess), '2026-11-13T14:50:20.123Z');
       expect(WireInstant.encode(utcInstant), '2026-11-13T14:50:20.123Z');
+    });
+
+    test('normalize preserves explicit-zone text and appends Z when absent', () {
+      expect(
+        WireInstant.normalize('2026-08-29T00:00:00Z'),
+        '2026-08-29T00:00:00Z',
+      );
+      expect(
+        WireInstant.normalize('2026-11-13T17:50:20.123+03:00'),
+        '2026-11-13T17:50:20.123+03:00',
+      );
+      expect(
+        WireInstant.normalize(zoneLess),
+        '2026-11-13T14:50:20.123Z',
+      );
+      expect(
+        WireInstant.normalize(utcInstant),
+        '2026-11-13T14:50:20.123Z',
+      );
     });
   });
 }

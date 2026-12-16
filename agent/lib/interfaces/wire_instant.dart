@@ -25,17 +25,21 @@ class WireInstant {
 
   /// Normalizes one parsed metadata instant to the wire invariant.
   ///
+  /// A string that already ends in UTC `Z` keeps its exact text, so a
+  /// pre-existing wire representation is not reformatted (for example
+  /// `2026-08-29T00:00:00Z` stays byte-identical rather than gaining `.000`).
   /// A zone-less string is parsed in the daemon's local zone (the producer's
-  /// local value) and re-encoded as UTC with `Z`; an explicit `Z` or numeric
-  /// offset keeps the same instant. A [DateTime] is encoded directly. Other
-  /// values and unparseable strings are returned unchanged so opaque metadata
-  /// stays intact.
+  /// local value) and re-encoded as UTC with `Z`; an explicit numeric offset is
+  /// converted to the same instant as UTC `Z`. A [DateTime] is encoded
+  /// directly. Other values and unparseable strings are returned unchanged so
+  /// opaque metadata stays intact.
   static Object? normalize(Object? raw) {
     if (raw == null) return null;
     if (raw is DateTime) return encode(raw);
     if (raw is String) {
       final trimmed = raw.trim();
       if (trimmed.isEmpty) return raw;
+      if (trimmed.endsWith('Z')) return trimmed;
       final parsed = DateTime.tryParse(trimmed);
       if (parsed == null) return raw;
       return encode(parsed);

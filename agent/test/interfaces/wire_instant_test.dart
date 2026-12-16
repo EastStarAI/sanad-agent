@@ -36,6 +36,10 @@ void main() {
 
       final zulu = WireInstant.normalize('2026-11-13T14:50:20.123Z') as String;
       expect(zulu, '2026-11-13T14:50:20.123Z');
+      expect(
+        WireInstant.normalize('2026-08-29T00:00:00Z'),
+        '2026-08-29T00:00:00Z',
+      );
     });
 
     test('normalize leaves opaque and unparseable metadata unchanged', () {

@@ -752,7 +752,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     for (final key in const ['received_at', 'started_at', 'terminal_at']) {
       final raw = normalized[key];
       if (raw == null) continue;
-      normalized[key] = WireInstant.encode(raw) ?? raw;
+      normalized[key] = WireInstant.normalize(raw) ?? raw;
     }
     return normalized.isEmpty ? null : normalized;
   }
