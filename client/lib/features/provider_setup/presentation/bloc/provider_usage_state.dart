@@ -105,6 +105,13 @@ class ProviderModelSnapshotState extends Equatable {
   /// options share one identity and invalidate together.
   final Map<String, String> displayNames;
 
+  /// Whether [displayNames] is a setup-supplied authoritative projection (for
+  /// example after a rename or last-instance removal) rather than derived from
+  /// an accepted snapshot. Non-forced catalog ensures reuse this projection,
+  /// including an authoritative empty map, until invalidation, eviction, or a
+  /// separately admitted snapshot replaces the entry.
+  final bool hasAuthoritativeDisplayNames;
+
   const ProviderModelSnapshotState({
     this.snapshot,
     this.fetchedAt,
@@ -113,6 +120,7 @@ class ProviderModelSnapshotState extends Equatable {
     this.isAuthoritative = false,
     this.snapshotRevision = 0,
     this.displayNames = const {},
+    this.hasAuthoritativeDisplayNames = false,
   });
 
   bool isStale(Duration freshness, {DateTime? now}) {
@@ -128,6 +136,7 @@ class ProviderModelSnapshotState extends Equatable {
     bool? isAuthoritative,
     int? snapshotRevision,
     Map<String, String>? displayNames,
+    bool? hasAuthoritativeDisplayNames,
   }) {
     return ProviderModelSnapshotState(
       snapshot: snapshot == _unset
@@ -141,6 +150,8 @@ class ProviderModelSnapshotState extends Equatable {
       isAuthoritative: isAuthoritative ?? this.isAuthoritative,
       snapshotRevision: snapshotRevision ?? this.snapshotRevision,
       displayNames: displayNames ?? this.displayNames,
+      hasAuthoritativeDisplayNames:
+          hasAuthoritativeDisplayNames ?? this.hasAuthoritativeDisplayNames,
     );
   }
 
@@ -153,6 +164,7 @@ class ProviderModelSnapshotState extends Equatable {
     isAuthoritative,
     snapshotRevision,
     displayNames,
+    hasAuthoritativeDisplayNames,
   ];
 }
 

@@ -969,7 +969,23 @@ void main() {
       expect(cubit.state.modelSnapshots[_localDeviceId]?.snapshotRevision, 0);
 
       await cubit.ensureProviderDisplayNames(agent: _local);
-      expect(client.modelSnapshotCalls, 2);
+      expect(client.modelSnapshotCalls, 1, reason: 'catalog ensure reuses the authoritative setup projection');
+      expect(client.listInstancesCalls, 0);
+      expect(
+        cubit.state.displayNamesFor(_localDeviceId),
+        {
+          'a': 'Provider A Renamed',
+          'b': 'Anthropic Compatible',
+        },
+      );
+      expect(cubit.state.modelSnapshotFor(_localDeviceId), isNull);
+
+      await cubit.ensureModelSnapshot(
+        agent: _local,
+        providerId: 'a',
+        modelId: 'model-1',
+      );
+      expect(client.modelSnapshotCalls, 2, reason: 'thinking ensure re-fetches once after snapshot authority retired');
       expect(client.listInstancesCalls, 0);
       expect(cubit.state.displayNamesFor(_localDeviceId), {'a': 'Provider A'});
       expect(cubit.state.modelSnapshotFor(_localDeviceId), isNotNull);

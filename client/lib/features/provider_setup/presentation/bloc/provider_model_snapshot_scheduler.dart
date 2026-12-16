@@ -195,7 +195,9 @@ class ProviderModelSnapshotScheduler {
     if (_closed) return null;
     final logicalKey = logicalDeviceIdFor(agent);
     final slot = _cache.obtainSlot(logicalKey, agent: agent);
-    if (!force && slot.snapshotState.snapshot != null) {
+    if (!force &&
+        (slot.snapshotState.snapshot != null ||
+            slot.snapshotState.hasAuthoritativeDisplayNames)) {
       return _cache.currentTokenFor(slot);
     }
     final onlineRetry = _onlineRetrySlots.remove(slot.logicalKey);
@@ -227,7 +229,9 @@ class ProviderModelSnapshotScheduler {
       return null;
     }
     if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
-    if (!force && slot.snapshotState.snapshot != null) {
+    if (!force &&
+        (slot.snapshotState.snapshot != null ||
+            slot.snapshotState.hasAuthoritativeDisplayNames)) {
       return _cache.currentTokenFor(slot);
     }
     final raw = await _requestRaw(

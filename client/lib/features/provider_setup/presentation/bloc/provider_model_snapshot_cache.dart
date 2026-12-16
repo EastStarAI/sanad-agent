@@ -182,6 +182,7 @@ class ProviderModelSnapshotCache {
     if (slot == null) return false;
     final hadEntry = slot.snapshotState.snapshot != null ||
         slot.snapshotState.displayNames.isNotEmpty ||
+        slot.snapshotState.hasAuthoritativeDisplayNames ||
         slot.snapshotState.isLoading ||
         slot.snapshotState.hasError;
     slot.needsCapabilityRefresh = false;
@@ -286,6 +287,7 @@ class ProviderModelSnapshotCache {
     slot.modelId = null;
     slot.snapshotState = ProviderModelSnapshotState(
       displayNames: Map<String, String>.unmodifiable(names),
+      hasAuthoritativeDisplayNames: true,
     );
     _emit(slot);
     evictIdleSlotsIfNeeded();

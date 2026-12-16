@@ -602,6 +602,76 @@ void main() {
     expect(emitted.length, before, reason: 'identical names with no active work emit nothing');
   });
 
+  test('authoritative setup name projection is reused by catalog ensure and thinking ensure replaces it', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {'a': 'Provider A'},
+    );
+    expect(entries['device-1']?.displayNames, {'a': 'Provider A'});
+    expect(entries['device-1']?.snapshot, isNull);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 0, reason: 'non-forced catalog ensure reuses the setup projection');
+    expect(client.listInstancesCalls, 0);
+    expect(entries['device-1']?.displayNames, {'a': 'Provider A'});
+
+    client.snapshotResult = _nonEmptySnapshot('model-1');
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'a',
+      modelId: 'model-1',
+    );
+    expect(client.modelSnapshotCalls, 1, reason: 'thinking ensure still fetches once after authority retires');
+    expect(entries['device-1']?.snapshot, isNotNull);
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+  });
+
+  test('authoritative empty names after last-instance removal survive catalog ensure until invalidation', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    client.snapshotResult = _nonEmptySnapshot('model-1');
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-1',
+    );
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+    expect(client.modelSnapshotCalls, 1);
+
+    owner.applyAuthoritativeDisplayNames(
+      agent: _device('device-1'),
+      displayNames: const {},
+    );
+    expect(entries['device-1']?.displayNames, isEmpty);
+    expect(entries['device-1']?.snapshot, isNull);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 1, reason: 'empty authoritative projection is reused by catalog ensure');
+    expect(client.listInstancesCalls, 0, reason: 'no list fallback for an authoritative empty projection');
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    owner.invalidate(agent: _device('device-1'));
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.modelSnapshotCalls, 2, reason: 'invalidation retires the projection and the next catalog ensure refetches once');
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+  });
+
   test('clearDevice-style invalidation removes names and snapshot together', () async {
     final client = _FakeOwnerClient();
     final entries = <String, ProviderModelSnapshotState?>{};
@@ -670,7 +740,17 @@ void main() {
       recent: const [],
     );
     await owner.ensureDisplayNames(agent: _device('device-1'));
-    expect(client.modelSnapshotCalls, 2);
+    expect(client.modelSnapshotCalls, 1, reason: 'catalog ensure reuses the authoritative setup projection');
+    expect(client.listInstancesCalls, 0);
+    expect(entries['device-1']?.displayNames, {'provider': 'Renamed Provider'});
+    expect(entries['device-1']?.snapshot, isNull);
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-1',
+    );
+    expect(client.modelSnapshotCalls, 2, reason: 'thinking ensure re-fetches once after snapshot authority retired');
     expect(entries['device-1']?.displayNames, {'provider': 'Fresh Provider'});
     expect(entries['device-1']?.snapshot?.instances.single.displayName, 'Fresh Provider');
   });
