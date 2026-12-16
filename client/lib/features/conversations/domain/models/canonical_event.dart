@@ -491,6 +491,12 @@ dynamic unwrapStopClassResultOutput(dynamic raw) {
   if (raw is String) {
     final trimmed = raw.trim();
     if (!trimmed.startsWith('{')) return raw;
+    // Cheap substring precheck keeps ordinary JSON tool outputs (which can be
+    // large) from being fully decoded on every tile build.
+    if (!trimmed.contains('"terminal_reason"') ||
+        !trimmed.contains('"duration_ms"')) {
+      return raw;
+    }
     try {
       decoded = jsonDecode(trimmed);
     } catch (_) {

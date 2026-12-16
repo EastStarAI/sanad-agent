@@ -1710,5 +1710,48 @@ void main() {
 
       expect(event.toolOutput, partial);
     });
+
+    test('ordinary large JSON output without envelope keys is unchanged', () {
+      final large = jsonEncode({
+        'items': List.generate(
+          2000,
+          (index) => {'id': index, 'value': 'x' * 64},
+        ),
+      });
+      expect(large.length, greaterThan(100000));
+      final event = toolEvent(
+        name: 'file_read',
+        output: large,
+        status: EventStatus.done,
+      );
+
+      expect(identical(event.toolOutput, large), isTrue);
+    });
+
+    test('malformed brace-prefixed output without envelope keys is unchanged', () {
+      const malformed = '{not-json payload';
+      final event = toolEvent(name: 'file_read', output: malformed);
+
+      expect(identical(event.toolOutput, malformed), isTrue);
+    });
+
+    test('decoded map without envelope keys is unchanged', () {
+      final map = {'output': phrase, 'isError': true};
+      final event = toolEvent(name: 'file_read', output: map);
+
+      expect(identical(event.toolOutput, map), isTrue);
+    });
+
+    test('envelope with reordered keys still unwraps', () {
+      final reordered = jsonEncode({
+        'terminal_reason': 'agent_interrupted',
+        'duration_ms': 0,
+        'output': phrase,
+        'isError': true,
+      });
+      final event = toolEvent(name: 'web_fetch', output: reordered);
+
+      expect(event.toolOutput, phrase);
+    });
   });
 }

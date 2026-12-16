@@ -1,7 +1,7 @@
 ---
 title: "Stop-class tool result duration envelope"
 status: done
-current_gate: G4
+current_gate: G5
 remaining: ""
 ---
 
@@ -193,6 +193,17 @@ Red-before lines on `main` `d5d07305`:
   labels matching the complete changed-path list.
 - [x] `docs/llms.txt`: index this plan record.
 
+### G5 — Review fix (coordinator)
+
+- [x] `unwrapStopClassResultOutput` requires the cheap substring precheck
+  `"terminal_reason"` and `"duration_ms"` before calling `jsonDecode`, so
+  ordinary JSON tool outputs are never decoded on the Client tile hot path.
+- [x] Unit tests cover an ordinary large JSON output, a malformed
+  brace-prefixed payload, and a decoded map without envelope keys staying
+  identical, while an envelope still unwraps.
+- [x] Run the changed Client test files one by one, `fvm flutter analyze`, and
+  the Client file-size ratchet guard.
+
 ## Acceptance Criteria
 
 - [x] Given a running tool call with durable `started_at`, when Stop
@@ -235,11 +246,12 @@ Red-before lines on `main` `d5d07305`:
 
 ## Current status
 
-Status: **done** — G0–G4 closed on `fix/483-stop-envelope` in draft PR #622.
+Status: **done** — G0–G5 closed on `fix/483-stop-envelope` in draft PR #622.
 Commits: `44671266` (task plan), `23d2236b` (G1 close), `e36a60f3` (G2
-red-first tests), `65fc7a02` (G3 implementation), and the G4 documentation
-commit. Agent and Client analyzers are clean; all six focused test files pass
-one per process. No protocol/wire, backend, or file-size-ratchet bound changed.
+red-first tests), `65fc7a02` (G3 implementation), `afa641ae` (G4 docs), and the
+G5 review-fix commit. Agent and Client analyzers are clean; all focused test
+files pass one per process. No protocol/wire, backend, or file-size-ratchet
+bound changed.
 
 
 ## Follow-ups
