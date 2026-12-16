@@ -31,6 +31,8 @@ abstract class ConversationClient {
   Stream<DeviceSuspendedRequest?> get pendingSuspendedRequest;
   Stream<RuntimeNotice?> get runtimeNotice;
   Stream<StopDraftRecovery> get stopRecoveries;
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
   Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
       const Stream<PendingSteerSendNowResult>.empty();
   Stream<Map<String, SessionAttentionState>> get attentionStates =>

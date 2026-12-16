@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/turn_replay_re
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -1043,6 +1044,60 @@ void main() {
     expect(recovery.inputs.single.requestId, 'pending-history-1');
     expect(recovery.inputs.single.source, 'pending_steer');
     expect(recovery.inputs.single.text, 'Restore from history');
+  });
+
+  test('history hydration records authoritative stop recovery presence and absence', () async {
+    store.activateSession('session-1');
+    final snapshots = <StopRecoveryHistorySnapshot>[];
+    final subscription = store.stopRecoveryHistory.listen(snapshots.add);
+    addTearDown(subscription.cancel);
+
+    Future<void> hydrate({Map<String, dynamic>? stopRecovery}) async {
+      final future = commands.loadSessionHistory('session-1');
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session_history',
+        'payload': {
+          'request_id': payload['request_id'],
+          'messages': const [],
+          'pending_steers': const [],
+          if (stopRecovery != null) 'stop_draft_recovery': stopRecovery,
+        },
+      });
+      await future;
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await hydrate();
+    expect(
+      snapshots.last,
+      const StopRecoveryHistorySnapshot(sessionId: 'session-1'),
+    );
+
+    snapshots.clear();
+    await hydrate(
+      stopRecovery: const {
+        'session_id': 'session-1',
+        'stop_request_id': 'delete-command-authority',
+        'recovery_reason': 'pending_delete',
+        'claim_required': false,
+        'items': [
+          {
+            'request_id': 'pending-authority-1',
+            'source': 'pending_steer',
+            'text': 'Authoritative recovery',
+          },
+        ],
+      },
+    );
+    expect(
+      snapshots.last,
+      const StopRecoveryHistorySnapshot(
+        sessionId: 'session-1',
+        stopRequestId: 'delete-command-authority',
+      ),
+    );
   });
 
   test('history hydration reconciles a delivered steer by request id', () async {

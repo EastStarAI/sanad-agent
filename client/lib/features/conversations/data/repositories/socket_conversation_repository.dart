@@ -93,6 +93,10 @@ class SocketConversationRepository
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _clientFor(agent).stopRecoveries;
 
   @override
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      _clientFor(agent).stopRecoveryHistory;
+
+  @override
   Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
     DeviceConfig agent,
   ) => _clientFor(agent).pendingSteerSendNowResults;

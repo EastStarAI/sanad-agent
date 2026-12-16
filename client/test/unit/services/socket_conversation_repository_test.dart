@@ -192,6 +192,10 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
 
   @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+
+  @override
   Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
       const Stream.empty();
 

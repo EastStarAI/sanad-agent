@@ -122,6 +122,8 @@ class SocketConversationClient
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => _store.stopRecoveries;
+  @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => _store.stopRecoveryHistory;
 
   @override
   Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _store.pendingSteerSendNowResults;

@@ -97,6 +97,8 @@ abstract class ConversationRepository {
   Stream<DeviceSuspendedRequest?> watchPendingSuspension(DeviceConfig agent);
   Stream<RuntimeNotice?> watchRuntimeNotice(DeviceConfig agent);
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent);
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
   Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
     DeviceConfig agent,
   ) => const Stream<PendingSteerSendNowResult>.empty();

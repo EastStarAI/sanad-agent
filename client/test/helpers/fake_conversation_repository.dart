@@ -45,14 +45,26 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final Map<String, Map<String, SessionRouteSnapshot>> _routesByAgentId = {};
   final Map<String, StreamController<Map<String, SessionRouteSnapshot>>> _routeControllers = {};
   final StreamController<StopDraftRecovery> _stopRecoveriesController = StreamController.broadcast();
+  final StreamController<StopRecoveryHistorySnapshot> _stopRecoveryHistoryController =
+      StreamController<StopRecoveryHistorySnapshot>.broadcast();
   final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultsController =
       StreamController<PendingSteerSendNowResult>.broadcast();
   int acknowledgeStopRecoveryCalls = 0;
   bool acknowledgeStopRecoverySucceeds = true;
+  Completer<void>? acknowledgeStopRecoveryGate;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
+  }
+
+  void emitStopRecoveryHistory(String sessionId, {String? stopRequestId}) {
+    _stopRecoveryHistoryController.add(
+      StopRecoveryHistorySnapshot(
+        sessionId: sessionId,
+        stopRequestId: stopRequestId,
+      ),
+    );
   }
 
   void emitPendingSteerSendNowResult(PendingSteerSendNowResult result) {
@@ -197,6 +209,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _stopRecoveriesController.stream;
+
+  @override
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      _stopRecoveryHistoryController.stream;
 
   @override
   Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(DeviceConfig agent) =>
@@ -472,6 +488,8 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? recoveryOwnerToken,
   }) async {
     acknowledgeStopRecoveryCalls++;
+    final gate = acknowledgeStopRecoveryGate;
+    if (gate != null) await gate.future;
     if (!acknowledgeStopRecoverySucceeds) return false;
     acknowledgedStopRecoveries.add({
       'sessionId': sessionId,

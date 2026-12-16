@@ -3217,6 +3217,10 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async => true;
 
   @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+
+  @override
   Future<TurnReplayResult> replayTurn({
     required String sessionId,
     required String targetRequestId,

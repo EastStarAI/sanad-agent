@@ -13,7 +13,6 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -56,7 +55,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   StreamSubscription? _messageSubscription;
   StreamSubscription? _queuedMessagesSubscription;
   StreamSubscription? _attentionSubscription;
-  StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
   DeviceConfig? _currentAgent;
   String? _selectedSessionId;
   final Map<String, String> _nextMessageModelByAgentId = {};
@@ -173,7 +171,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       unawaited(_messageSubscription?.cancel());
       unawaited(_queuedMessagesSubscription?.cancel());
       unawaited(_attentionSubscription?.cancel());
-      unawaited(_stopRecoverySubscription?.cancel());
+      _interventionCoordinator.unbindStopRecoveryStreams();
       _interventionCoordinator.clearInFlightStopRecoveryAcks();
       _selectedSessionId = null;
       emit(const SessionMessagesState());
@@ -647,7 +645,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     unawaited(_queuedMessagesSubscription?.cancel());
     unawaited(_attentionSubscription?.cancel());
     _workspaceCoordinator.cancelPolicySubscription();
-    unawaited(_stopRecoverySubscription?.cancel());
+    _interventionCoordinator.unbindStopRecoveryStreams();
 
     _currentAgent = agent;
 
@@ -820,9 +818,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _attentionSubscription = conversationRepository
           .watchAttentionStates(agent)
           .listen((_) => _emitAuthoritativeAttention(agent));
-      _stopRecoverySubscription = conversationRepository
-          .watchStopRecoveries(agent)
-          .listen((recovery) => unawaited(_interventionCoordinator.applyStopRecovery(agent, recovery)));
+      _interventionCoordinator.bindStopRecoveryStreams(agent);
       _interventionCoordinator.bindPendingSteerSendNow(agent);
     }
   }
@@ -1418,7 +1414,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     await _sessionStateSubscription?.cancel();
     await _messageSubscription?.cancel();
     await _queuedMessagesSubscription?.cancel();
-    await _stopRecoverySubscription?.cancel();
+    await _interventionCoordinator.disposeStopRecoveryStreams();
     await _attentionSubscription?.cancel();
     await _workspaceCoordinator.dispose();
     return super.close();

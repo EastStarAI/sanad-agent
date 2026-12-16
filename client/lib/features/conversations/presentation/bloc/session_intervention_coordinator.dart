@@ -43,15 +43,16 @@ class SessionInterventionCoordinator {
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
 
-  /// Stop-recovery acknowledgments already dispatched by this client.
+  /// Stop-recovery acknowledgments currently in flight.
   ///
-  /// A second delivery of the same recovery (a reconnect replay, a duplicate
-  /// stream event, or a rebuilt UI surface) must not dispatch a second
-  /// acknowledgment, so the request id is claimed for the whole in-flight
-  /// window and released only when the attempt settles.
+  /// A concurrent duplicate delivery of the same recovery is suppressed only
+  /// while the attempt is in flight. Once it settles, a redelivery while the
+  /// owner token is still retained re-sends the idempotent acknowledgment.
   final Set<String> _inFlightStopRecoveryAckIds = {};
 
   StreamSubscription<PendingSteerSendNowResult>? _pendingSteerSendNowResultSubscription;
+  StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
+  StreamSubscription<StopRecoveryHistorySnapshot>? _stopRecoveryHistorySubscription;
 
   /// Releases every in-flight stop-recovery acknowledgment claim and detaches
   /// the send-now result stream.
@@ -85,6 +86,36 @@ class SessionInterventionCoordinator {
   void cancelPendingSteerSendNowBinding() {
     unawaited(_pendingSteerSendNowResultSubscription?.cancel());
     _pendingSteerSendNowResultSubscription = null;
+  }
+
+  /// Binds the device-scoped stop-recovery outcome and authoritative history
+  /// streams that drive the coordinator's acknowledgment and cleanup rules.
+  void bindStopRecoveryStreams(DeviceConfig agent) {
+    unbindStopRecoveryStreams();
+    _stopRecoverySubscription = conversationRepository
+        .watchStopRecoveries(agent)
+        .listen((recovery) => unawaited(applyStopRecovery(agent, recovery)));
+    _stopRecoveryHistorySubscription = conversationRepository
+        .watchStopRecoveryHistory(agent)
+        .listen(
+          (snapshot) => unawaited(applyAuthoritativeStopRecoveryHistory(agent, snapshot)),
+        );
+  }
+
+  void unbindStopRecoveryStreams() {
+    unawaited(_stopRecoverySubscription?.cancel());
+    unawaited(_stopRecoveryHistorySubscription?.cancel());
+    _stopRecoverySubscription = null;
+    _stopRecoveryHistorySubscription = null;
+  }
+
+  Future<void> disposeStopRecoveryStreams() async {
+    final stopRecoverySubscription = _stopRecoverySubscription;
+    final stopRecoveryHistorySubscription = _stopRecoveryHistorySubscription;
+    _stopRecoverySubscription = null;
+    _stopRecoveryHistorySubscription = null;
+    await stopRecoverySubscription?.cancel();
+    await stopRecoveryHistorySubscription?.cancel();
   }
 
   /// Keeps only in-flight targets whose pending row is still authoritative.
@@ -350,7 +381,14 @@ class SessionInterventionCoordinator {
         recovery.recoveryReason == 'pending_delete';
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
-    if (!alreadyApplied) {
+    if (alreadyApplied) {
+      try {
+        await cache.flushStopRecoveryDraft();
+      } catch (_) {
+        _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+        return;
+      }
+    } else {
       try {
         final changed = await cache.prependStopRecoveryAndFlush(
           agent.id,
@@ -384,6 +422,14 @@ class SessionInterventionCoordinator {
       return;
     }
     _initiatedStopRequestIds.remove(recovery.stopRequestId);
+    if (ackByOwnerToken) {
+      // Local dispatch is not daemon acknowledgement. Keep the owner token
+      // persisted and release the in-flight guard so every history redelivery
+      // re-sends the idempotent ack until authoritative history no longer
+      // carries this outcome.
+      _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+      return;
+    }
     _stopRecoveryClaimIds.remove(recovery.stopRequestId);
     try {
       await cache.clearStopRecoveryClaimAndFlush(
@@ -392,12 +438,40 @@ class SessionInterventionCoordinator {
         recovery.stopRequestId,
       );
     } catch (_) {}
-    if (ackByOwnerToken) {
+  }
+
+  /// Clears retained owner tokens once an authoritative history snapshot no
+  /// longer carries their outcome (the daemon committed the acknowledgement).
+  Future<void> applyAuthoritativeStopRecoveryHistory(
+    DeviceConfig agent,
+    StopRecoveryHistorySnapshot snapshot,
+  ) async {
+    final cache = sessionCubit.conversationCacheRepository;
+    if (cache == null) return;
+    final draft = cache.sessionDraft(agent.id, snapshot.sessionId);
+    if (draft == null) return;
+    final staleStopRequestIds = draft.stopRecoveryOwnerTokens.keys.where(
+      (stopRequestId) =>
+          stopRequestId != snapshot.stopRequestId &&
+          draft.appliedStopRecoveryIds.contains(stopRequestId),
+    ).toList(growable: false);
+    if (staleStopRequestIds.isEmpty) return;
+    for (final stopRequestId in staleStopRequestIds) {
+      _initiatedStopRequestIds.remove(stopRequestId);
+      _stopRecoveryClaimIds.remove(stopRequestId);
+      _inFlightStopRecoveryAckIds.remove(stopRequestId);
       try {
         await cache.clearStopRecoveryOwnerTokenAndFlush(
           agent.id,
-          recovery.sessionId,
-          recovery.stopRequestId,
+          snapshot.sessionId,
+          stopRequestId,
+        );
+      } catch (_) {}
+      try {
+        await cache.clearStopRecoveryClaimAndFlush(
+          agent.id,
+          snapshot.sessionId,
+          stopRequestId,
         );
       } catch (_) {}
     }

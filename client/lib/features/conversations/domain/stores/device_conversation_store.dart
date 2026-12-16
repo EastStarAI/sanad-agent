@@ -60,6 +60,8 @@ class DeviceConversationStore {
   final StreamController<Map<String, SessionRouteSnapshot>> _routeController =
       StreamController<Map<String, SessionRouteSnapshot>>.broadcast();
   final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
+  final StreamController<StopRecoveryHistorySnapshot> _stopRecoveryHistoryController =
+      StreamController<StopRecoveryHistorySnapshot>.broadcast();
   final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultController = StreamController<PendingSteerSendNowResult>.broadcast();
 
   String? _currentSessionId;
@@ -157,6 +159,7 @@ class DeviceConversationStore {
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots => _routeController.stream;
   Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryController.stream;
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => _stopRecoveryHistoryController.stream;
   Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _pendingSteerSendNowResultController.stream;
   List<CanonicalEvent> get currentMessages => _conversation.events;
   List<CanonicalEvent> get currentQueuedMessages => List.unmodifiable(_queuedMessages);
@@ -514,6 +517,20 @@ class DeviceConversationStore {
     }
     if (!_stopRecoveryController.isClosed) {
       _stopRecoveryController.add(recovery);
+    }
+  }
+
+  void recordStopRecoveryHistory(
+    String sessionId, {
+    String? stopRequestId,
+  }) {
+    if (!_stopRecoveryHistoryController.isClosed) {
+      _stopRecoveryHistoryController.add(
+        StopRecoveryHistorySnapshot(
+          sessionId: sessionId,
+          stopRequestId: stopRequestId,
+        ),
+      );
     }
   }
 
@@ -907,6 +924,7 @@ class DeviceConversationStore {
     unawaited(_attentionController.close());
     unawaited(_routeController.close());
     unawaited(_stopRecoveryController.close());
+    unawaited(_stopRecoveryHistoryController.close());
     unawaited(_pendingSteerSendNowResultController.close());
   }
 

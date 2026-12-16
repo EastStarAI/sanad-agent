@@ -1029,11 +1029,13 @@ Before sending Stop, the initiating client persists a random
 payload. The daemon stores it as the private owner but omits it—and omits
 `claimed_by`—from every `user_stop` recovery payload. After the draft flush,
 `session.stop_recovery_ack` must carry the same `recovery_owner_token`; the
-public `stop_request_id` alone cannot acknowledge or clear the outcome. An
-already-applied owned outcome remains acknowledgement-eligible after restart or
-reconnect: the Client skips prepending again, retains the persisted token until
-the acknowledgement send succeeds, and releases its in-flight guard on an
-unsuccessful send so daemon redelivery can retry the acknowledgement.
+public `stop_request_id` alone cannot acknowledge or clear the outcome. Local
+dispatch is not daemon acknowledgement: the owner token stays persisted until an
+authoritative history load no longer carries that outcome (proving the daemon
+committed the ack). Every redelivery while the token is retained re-sends the
+idempotent acknowledgement after flushing the draft; an already-applied outcome
+never prepends again, a failed draft flush never acknowledges, and an
+unsuccessful acknowledgement keeps the token for later redelivery retries.
 
 Stop-recovery outcomes also carry `recovery_reason = pending_delete` for a
 successful pending-steer Delete with a client-supplied `recovery_owner_token`.

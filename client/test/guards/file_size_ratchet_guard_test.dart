@@ -20,7 +20,7 @@ const int productionLineLimit = 1000;
 const Map<String, int> allowlistedFiles = <String, int>{
   'lib/features/conversations/presentation/bloc/session_cubit.dart': 1216,
   'lib/features/conversations/presentation/bloc/session_messages_cubit.dart':
-      1426,
+      1422,
   'lib/features/conversations/presentation/screens/brain_activity_view.dart':
       1426,
   'lib/features/provider_setup/presentation/bloc/provider_setup_cubit.dart':
