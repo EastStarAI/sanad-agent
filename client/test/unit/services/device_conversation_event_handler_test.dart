@@ -1235,60 +1235,214 @@ void main() {
     Map<String, dynamic> pendingChanged({
       required String state,
       required int revision,
+      String requestId = 'steer-1',
+      String messageId = 'message-1',
+      String turnId = 'turn-promoted',
       String? deliveryMode,
       int? historyRevision,
     }) => _envelope('session.pending_steer_changed', {
       'session_id': 'session-1',
-      'request_id': 'steer-1',
+      'request_id': requestId,
       'run_id': 'run-1',
       'generation': 3,
       'text': 'move now',
       'received_at': '2026-07-15T10:00:00Z',
       'state': state,
       'revision': revision,
-      'message_id': 'message-1',
-      'turn_id': 'turn-promoted',
+      'message_id': messageId,
+      'turn_id': turnId,
       if (deliveryMode != null) 'delivery_mode': deliveryMode,
       if (historyRevision != null) 'history_revision': historyRevision,
     });
 
-    Map<String, dynamic> rootUserRow({int? historyRevision}) =>
-        _envelope('user_message', {
-          'content': 'move now',
-          'status': 'done',
-          'session_id': 'session-1',
-          'request_id': 'steer-1',
-          'message_id': 'message-1',
-          'turn_id': 'turn-promoted',
-          'input_kind': 'root_turn',
-          'history_status': 'active',
-          'replay_eligible': true,
-          if (historyRevision != null) 'history_revision': historyRevision,
-        });
+    Map<String, dynamic> rootUserRow({
+      int? historyRevision,
+      String content = 'move now',
+      String requestId = 'steer-1',
+      String messageId = 'message-1',
+      String turnId = 'turn-promoted',
+    }) => _envelope('user_message', {
+      'content': content,
+      'status': 'done',
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'message_id': messageId,
+      'turn_id': turnId,
+      'input_kind': 'root_turn',
+      'history_status': 'active',
+      'replay_eligible': true,
+      if (historyRevision != null) 'history_revision': historyRevision,
+    });
 
     Map<String, dynamic> resultEvent({
       required String outcome,
       String requestId = 'command-1',
+      String targetMessageId = 'message-1',
+      List<Map<String, dynamic>>? promoted,
       Map<String, dynamic>? error,
     }) => _envelope('session.pending_steer_send_now_result', {
       'request_id': requestId,
       'session_id': 'session-1',
-      'target_message_id': 'message-1',
+      'target_message_id': targetMessageId,
       'outcome': outcome,
       'stopped_tool_call_ids': const <String>[],
-      'promoted': outcome == 'promoted'
-          ? const [
-              {
-                'message_id': 'message-1',
-                'turn_id': 'turn-promoted',
-                'request_id': 'steer-1',
-                'role': 'user',
-                'input_kind': 'root_turn',
-                'replay_eligible': true,
-              },
-            ]
-          : const <Map<String, dynamic>>[],
+      'promoted': promoted ??
+          (outcome == 'promoted'
+              ? const <Map<String, dynamic>>[
+                  {
+                    'message_id': 'message-1',
+                    'turn_id': 'turn-promoted',
+                    'request_id': 'steer-1',
+                    'role': 'user',
+                    'input_kind': 'root_turn',
+                    'replay_eligible': true,
+                  },
+                ]
+              : const <Map<String, dynamic>>[]),
       if (error != null) 'error': error,
+    });
+
+    Future<void> routePromotedTwoTurnTimeline() async {
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'pending',
+          revision: 1,
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'pending',
+          revision: 1,
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'delivered',
+          revision: 2,
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+          deliveryMode: 'user_row',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'delivered',
+          revision: 2,
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+          deliveryMode: 'user_row',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        rootUserRow(
+          content: 'STEER-U1',
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        rootUserRow(
+          content: 'STEER-U2',
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        resultEvent(
+          outcome: 'promoted',
+          targetMessageId: 'message-1',
+          promoted: const <Map<String, dynamic>>[
+            {
+              'message_id': 'message-1',
+              'turn_id': 'turn-1',
+              'request_id': 'steer-1',
+              'role': 'user',
+              'input_kind': 'root_turn',
+              'replay_eligible': true,
+            },
+            {
+              'message_id': 'message-2',
+              'turn_id': 'turn-2',
+              'request_id': 'steer-2',
+              'role': 'user',
+              'input_kind': 'root_turn',
+              'replay_eligible': true,
+            },
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'STEER-U1-ACK',
+          'session_id': 'session-1',
+          'run_id': 'run-1',
+          'turn_id': 'turn-1',
+          'model_step_id': 'step-1',
+          'status': 'done',
+        }),
+      );
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'STEER-U2-ACK',
+          'session_id': 'session-1',
+          'run_id': 'run-2',
+          'turn_id': 'turn-2',
+          'model_step_id': 'step-2',
+          'status': 'done',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('promoted roots and their answers stay grouped per root live', () async {
+      await routePromotedTwoTurnTimeline();
+
+      expect(
+        store.currentMessages.map((event) => event.text).toList(),
+        ['STEER-U1', 'STEER-U1-ACK', 'STEER-U2', 'STEER-U2-ACK'],
+      );
+    });
+
+    test('accepted replay on the latest promoted root keeps the earlier turn answer', () async {
+      await routePromotedTwoTurnTimeline();
+
+      socket.eventRouter.routeEvent(
+        _envelope('session.turn_replay_result', {
+          'session_id': 'session-1',
+          'target_request_id': 'steer-2',
+          'target_message_id': 'message-2',
+          'target_turn_id': 'turn-2',
+          'replacement_message_id': 'replacement-message',
+          'replacement_turn_id': 'replacement-turn',
+          'history_revision': 9,
+          'outcome': 'accepted',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        store.currentMessages.map((event) => event.text).toList(),
+        ['STEER-U1', 'STEER-U1-ACK'],
+      );
+      expect(replayHydrationRequests, isEmpty);
     });
 
     test('promotion removes the transient row and preserves durable root metadata', () async {

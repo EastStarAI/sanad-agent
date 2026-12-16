@@ -48,7 +48,8 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - `final_answer` and `stopped` remove only the matching running model-step projection and preserve completed prior thoughts.
 - A stop without active model-step identity clears runtime controls only.
 - Unresolved pending steers follow the latest live activity and remain visible across session navigation. Once delivered, preserve steer ordering after its daemon-provided tool/message anchor and before the post-steer final answer; multiple delivered steers sharing one anchor retain daemon receive order, canonical reconciliation folds lifecycle and durable copies by domain identity even when event ids differ, and later tool-result merges must not move them.
-- Accepted replay removes only the matched visible tail and retains turn/run/message tombstones against late events; identity-incomplete legacy events remain blocked until authoritative reconciliation.
+- A live row whose `turn_id` already has a visible root user row stays in that root's turn block ahead of any later root, so a pre-published promoted or steered root never leaves an earlier turn's answer after a later root and live order matches hydrated history order. Rows without an identified visible root keep arrival order.
+- Accepted replay removes only the replayed root's turn from its matched visible boundary and retains turn/run/message tombstones against late events; rows attributed by `turn_id` to an earlier still-visible root remain in place, and identity-incomplete legacy events remain blocked until authoritative reconciliation.
 - Fold compaction transitions by logical `compaction_id`; terminal status is immutable, so hydration or retry may enrich the same terminal status but cannot switch `completed` and `failed`.
 
 ## Stream Ordering

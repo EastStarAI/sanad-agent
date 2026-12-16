@@ -167,10 +167,12 @@ resurrected by reconnect, cache hydration, or late live events.
 
 Clients reconcile by `message_id`, `turn_id`, `run_id`, and
 `history_revision`. They must not optimistically delete the original turn from
-local cache before `accepted`. After `accepted`, they remove the visible tail
-from the matched root boundary, retain turn/run/message tombstones against late
-stream and tool events, and wait for the durable replacement user echo. Legacy
-late events lacking both turn and run identity are blocked for that session.
+local cache before `accepted`. After `accepted`, they remove the replayed
+root's visible turn from the matched root boundary through the tail, keeping
+any row whose `turn_id` attributes it to an earlier root that is still visible
+before that boundary, retain turn/run/message tombstones against late stream
+and tool events, and wait for the durable replacement user echo. Legacy late
+events lacking both turn and run identity are blocked for that session.
 If the local boundary is absent (for example because pagination excluded it),
 the transport requests authoritative tail hydration instead of guessing from
 text, timestamps, or a local list index.
@@ -203,7 +205,10 @@ rows stay ordinary readable rows without Edit/Retry controls. Normal steer
 delivery publishes its canonical user row after commit (with `request_id`,
 `message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`, and
 `history_revision`), so the live timeline and history reload agree without
-duplicate row echo. Legacy `steer` rows stay excluded.
+duplicate row echo. Live rows carrying a `turn_id` whose root user row is
+already visible render in that root's turn block ahead of any later root, so
+the live timeline matches history order even when one promotion publishes
+every root before any promoted turn runs. Legacy `steer` rows stay excluded.
 
 ## Compatibility
 

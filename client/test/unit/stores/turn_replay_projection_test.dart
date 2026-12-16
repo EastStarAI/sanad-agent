@@ -209,6 +209,104 @@ void main() {
     expect(state.events.map((event) => event.id), ['prior-root']);
   });
 
+  test('live turn rows place under their own root matching hydrated history order', () {
+    final live = ConversationState();
+    final rootOne = user(
+      id: 'user-1',
+      requestId: 'request-1',
+      messageId: 'msg-1',
+      turnId: 'turn-1',
+      inputKind: 'root_turn',
+      replayEligible: true,
+      sessionId: 'session-1',
+    );
+    final rootTwo = user(
+      id: 'user-2',
+      requestId: 'request-2',
+      messageId: 'msg-2',
+      turnId: 'turn-2',
+      inputKind: 'root_turn',
+      replayEligible: true,
+      sessionId: 'session-1',
+    );
+    final answerOne = CanonicalEvent(
+      id: 'answer-1',
+      kind: EventKind.finalAnswer,
+      text: 'first answer',
+      timestamp: DateTime.utc(2026, 7, 18),
+      sessionId: 'session-1',
+      metadata: const {'turn_id': 'turn-1'},
+    );
+    final answerTwo = CanonicalEvent(
+      id: 'answer-2',
+      kind: EventKind.finalAnswer,
+      text: 'second answer',
+      timestamp: DateTime.utc(2026, 7, 18),
+      sessionId: 'session-1',
+      metadata: const {'turn_id': 'turn-2'},
+    );
+
+    live.apply(rootOne);
+    live.apply(rootTwo);
+    live.apply(answerOne);
+    live.apply(answerTwo);
+
+    final hydrated = ConversationState()
+      ..setHistory([rootOne, answerOne, rootTwo, answerTwo]);
+
+    expect(live.events.map((event) => event.id), ['user-1', 'answer-1', 'user-2', 'answer-2']);
+    expect(
+      live.events.map((event) => event.id),
+      hydrated.events.map((event) => event.id),
+    );
+  });
+
+  test('accepted replay keeps an earlier turn row that sits after the replayed root', () {
+    final state = ConversationState();
+    state.setHistory([
+      user(
+        id: 'user-1',
+        requestId: 'request-1',
+        messageId: 'msg-1',
+        turnId: 'turn-1',
+        sessionId: 'session-1',
+      ),
+      CanonicalEvent(
+        id: 'answer-1',
+        kind: EventKind.finalAnswer,
+        text: 'first answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-1'},
+      ),
+      user(
+        id: 'user-2',
+        requestId: 'request-2',
+        messageId: 'msg-2',
+        turnId: 'turn-2',
+        sessionId: 'session-1',
+      ),
+      CanonicalEvent(
+        id: 'answer-2',
+        kind: EventKind.finalAnswer,
+        text: 'second answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-2'},
+      ),
+    ]);
+    state.moveToEnd('answer-1');
+
+    state.hideSupersededTail(
+      sessionId: 'session-1',
+      targetRequestId: 'request-2',
+      turnId: 'turn-2',
+      messageId: 'msg-2',
+    );
+
+    expect(state.events.map((event) => event.id), ['user-1', 'answer-1']);
+  });
+
   test('only daemon-eligible roots are replayable across steer projections', () {
     expect(
       user(

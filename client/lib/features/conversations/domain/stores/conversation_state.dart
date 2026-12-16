@@ -164,7 +164,28 @@ class ConversationState {
     );
     final before = _events.length;
     if (boundary >= 0) {
-      _events.removeRange(boundary, _events.length);
+      final earlierRootTurnIds = <String>{
+        for (final event in _events.take(boundary))
+          if (event.kind == EventKind.userMessage &&
+              !event.isSteerInput &&
+              event.turnId != null)
+            event.turnId!,
+      };
+      final retained = _events.take(boundary).toList(growable: true);
+      for (var index = boundary; index < _events.length; index++) {
+        final event = _events[index];
+        final eventTurnId = event.turnId;
+        final belongsToEarlierTurn =
+            eventTurnId != null &&
+            eventTurnId != turnId &&
+            earlierRootTurnIds.contains(eventTurnId);
+        if (belongsToEarlierTurn) {
+          retained.add(event);
+        }
+      }
+      _events
+        ..clear()
+        ..addAll(retained);
     } else {
       _events.removeWhere(_isSuperseded);
     }
@@ -284,7 +305,7 @@ class ConversationState {
         }
       }
 
-      _events.add(event);
+      _insertInTurnBlock(event);
       return;
     }
 
@@ -293,6 +314,38 @@ class ConversationState {
       return;
     }
     _events[index] = _merge(existing, event);
+  }
+
+  /// Places a new live row under the visible root row of its own `turn_id`,
+  /// ahead of any later root, so a pre-published promoted root never leaves an
+  /// earlier turn's rows after a later root. Rows without an identified visible
+  /// root keep arrival order.
+  void _insertInTurnBlock(CanonicalEvent event) {
+    final turnId = event.turnId;
+    if (turnId != null) {
+      final rootIndex = _events.indexWhere(
+        (existing) =>
+            existing.kind == EventKind.userMessage &&
+            !existing.isSteerInput &&
+            existing.turnId == turnId,
+      );
+      if (rootIndex >= 0) {
+        var insertAt = _events.length;
+        for (var index = rootIndex + 1; index < _events.length; index++) {
+          final candidate = _events[index];
+          if (candidate.kind == EventKind.userMessage &&
+              !candidate.isSteerInput &&
+              candidate.turnId != null &&
+              candidate.turnId != turnId) {
+            insertAt = index;
+            break;
+          }
+        }
+        _events.insert(insertAt, event);
+        return;
+      }
+    }
+    _events.add(event);
   }
 
   bool _isRunningAssistantStream(CanonicalEvent event) =>
