@@ -10,11 +10,13 @@ import 'package:crypto/crypto.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
@@ -404,6 +406,12 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         oldWidget.hasNewerHistory != widget.hasNewerHistory ||
         oldWidget.newerHistoryError != widget.newerHistoryError) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
+    }
+    if (!sessionChanged && oldWidget.activityEligible && !widget.activityEligible) {
+      final completedSessionId = widget.sessionId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ConversationLatencyTrace.instance.recordCompletionPaint(completedSessionId);
+      });
     }
     _syncClockTimer();
   }
@@ -1291,6 +1299,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
   };
 
   void _handleSendMessage(String message, {MessageDeliveryIntent intent = MessageDeliveryIntent.auto}) {
+    ConversationLatencyTrace.instance.recordTap(textLength: message.length);
     _awaitingLocalUserMessage = true;
     widget.onSendMessage(message, intent: intent);
   }
@@ -1502,7 +1511,7 @@ class _BrainActivityViewState extends State<BrainActivityView> {
     return SizedBox(
       key: _eventViewportKeys.putIfAbsent(item.id, () => GlobalKey()),
       width: double.infinity,
-      child: _AgentEventEntrance(
+      child: AgentEventEntrance(
         key: ValueKey('agent-event-entrance:${item.id}'),
         animate: animateEntrance,
         child: item.isActivity
@@ -1604,83 +1613,6 @@ class _BrainActivityViewState extends State<BrainActivityView> {
         canFork: canFork,
         isForkPending: _forkPendingEventId == event.id,
         onFork: canFork ? () => _forkSession(event) : null,
-      ),
-    );
-  }
-}
-
-class _AgentEventEntrance extends StatefulWidget {
-  const _AgentEventEntrance({
-    super.key,
-    required this.animate,
-    required this.child,
-  });
-
-  final bool animate;
-  final Widget child;
-
-  @override
-  State<_AgentEventEntrance> createState() => _AgentEventEntranceState();
-}
-
-class _AgentEventEntranceState extends State<_AgentEventEntrance> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _progress;
-  late bool _isComplete;
-
-  @override
-  void initState() {
-    super.initState();
-    _isComplete = !widget.animate;
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: widget.animate ? 0 : 1,
-    )..addStatusListener(_handleAnimationStatus);
-    _progress = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
-    if (widget.animate) {
-      unawaited(_controller.forward());
-    }
-  }
-
-  void _handleAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted && !_isComplete) {
-      setState(() => _isComplete = true);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _AgentEventEntrance oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.animate && !oldWidget.animate) {
-      _isComplete = false;
-      _controller.value = 0;
-      unawaited(_controller.forward());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.removeStatusListener(_handleAnimationStatus);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isComplete) return widget.child;
-
-    return FadeTransition(
-      opacity: _progress,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.04),
-          end: Offset.zero,
-        ).animate(_progress),
-        child: widget.child,
       ),
     );
   }

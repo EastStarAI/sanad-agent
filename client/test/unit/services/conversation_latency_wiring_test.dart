@@ -1,0 +1,312 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
+import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+
+import '../../mocks/mock_socket_service.dart';
+
+const _testLoggerName = 'ConversationLatencyWiring';
+
+class _FakeClock {
+  int micros = 1000000;
+
+  int call() => micros;
+
+  void advanceMs(int ms) {
+    micros += ms * 1000;
+  }
+}
+
+class _LogCapture {
+  _LogCapture(this.loggerName);
+
+  final String loggerName;
+  final List<String> messages = [];
+  Level? _previousLevel;
+  StreamSubscription<LogRecord>? _subscription;
+
+  void start() {
+    _previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    _subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == loggerName) {
+        messages.add(record.message);
+      }
+    });
+  }
+
+  Future<void> stop() async {
+    final previous = _previousLevel;
+    if (previous != null) Logger.root.level = previous;
+    await _subscription?.cancel();
+  }
+}
+
+void main() {
+  late _FakeClock clock;
+  late _LogCapture logs;
+  late ConversationLatencyTrace trace;
+  late FakeSanadSocketService socket;
+  late SocketConversationCommandGateway gateway;
+  late DeviceConversationStore store;
+  late ConversationCommands commands;
+  late ConversationEventHandler handler;
+
+  const sessionId = 'session-latency-wiring';
+  const canary = 'private-wiring-message-canary-9f2d';
+
+  setUp(() {
+    clock = _FakeClock();
+    logs = _LogCapture(_testLoggerName)..start();
+    trace = ConversationLatencyTrace(
+      logger: Logger(_testLoggerName),
+      monotonicMicros: clock.call,
+    );
+    socket = FakeSanadSocketService()..setConnected(true);
+    final device = DeviceConfig(id: 'agent-1', name: 'SanadAgent');
+    gateway = SocketConversationCommandGateway(config: device, controller: socket);
+    store = DeviceConversationStore(latencyTrace: trace)..activateSession(sessionId);
+    commands = ConversationCommands(
+      gateway: gateway,
+      conversationStore: store,
+      mapper: UnifiedDeviceMapper(),
+      latencyTrace: trace,
+    );
+    handler = ConversationEventHandler(
+      device: device,
+      gateway: gateway,
+      conversationStore: store,
+      mapper: UnifiedDeviceMapper(),
+      latencyTrace: trace,
+    );
+  });
+
+  tearDown(() async {
+    handler.dispose();
+    gateway.dispose();
+    store.dispose();
+    socket.dispose();
+    await logs.stop();
+  });
+
+  Iterable<String> marker(String token) =>
+      logs.messages.where((message) => message.contains('marker=$token'));
+
+  test('send and completion markers fire once through commands, handler, and store without content', () async {
+    trace.recordTap(textLength: canary.length);
+    clock.advanceMs(80);
+    await commands.sendMessage(canary, sessionId: sessionId);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'think');
+    final requestId = (command['payload'] as Map<String, dynamic>)['request_id'] as String;
+
+    clock.advanceMs(250);
+    handler.handleIncomingEvent(
+      _envelope('user_message', {
+        'content': canary,
+        'status': 'done',
+        'session_id': sessionId,
+        'request_id': requestId,
+        'id': 'message-1',
+      }),
+    );
+    // Duplicate echo copy must not duplicate the marker.
+    handler.handleIncomingEvent(
+      _envelope('user_message', {
+        'content': canary,
+        'status': 'done',
+        'session_id': sessionId,
+        'request_id': requestId,
+        'id': 'message-1',
+      }),
+    );
+
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 1,
+        requestId: requestId,
+      ),
+    );
+    for (var index = 0; index < 3; index++) {
+      clock.advanceMs(10);
+      handler.handleIncomingEvent(
+        _envelope('thought_stream', {
+          'content': '$canary-delta-$index',
+          'session_id': sessionId,
+          'run_id': 'run-1',
+        }),
+      );
+    }
+    clock.advanceMs(400);
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'idle', revision: 2),
+    );
+    clock.advanceMs(35);
+    trace.recordCompletionPaint(sessionId);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(marker('send.dispatch'), hasLength(1));
+    expect(marker('send.echo'), hasLength(1));
+    expect(marker('completion.idle'), hasLength(1));
+    expect(marker('completion.paint'), hasLength(1));
+    expect(marker('execution.apply'), hasLength(2));
+
+    final dispatch = marker('send.dispatch').single;
+    expect(dispatch, contains('request_id=$requestId'));
+    expect(dispatch, contains('session_id=$sessionId'));
+    expect(dispatch, contains('intent=auto'));
+    expect(dispatch, contains('attachment_count=0'));
+    expect(dispatch, contains('tap_to_dispatch_ms=80'));
+
+    final echo = marker('send.echo').single;
+    expect(echo, contains('request_id=$requestId'));
+    expect(echo, contains('dispatch_to_echo_ms=250'));
+
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('session_id=$sessionId'));
+    expect(idle, contains('request_id=$requestId'));
+    expect(idle, contains('revision=2'));
+    expect(idle, contains('disposition=applied'));
+    expect(idle, contains('last_chunk_to_idle_ms=400'));
+    expect(idle, contains('chunks=3'));
+
+    final paint = marker('completion.paint').single;
+    expect(paint, contains('idle_to_paint_ms=35'));
+    expect(paint, contains('request_id=$requestId'));
+
+    for (final message in logs.messages) {
+      expect(message, isNot(contains(canary)));
+      expect(message, isNot(contains('content=')));
+      expect(message, isNot(contains('payload=')));
+      expect(message.length, lessThan(300));
+    }
+  });
+
+  test('attachment dispatch logs one marker with counts and no payload', () async {
+    clock.advanceMs(15);
+    await commands.sendMessageWithAttachments(
+      'inspect attachment canary',
+      sessionId: sessionId,
+      attachments: const [
+        {
+          'name': 'private-file-canary.png',
+          'mime_type': 'image/png',
+          'size_bytes': 3,
+          'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          'data_base64': 'cHJpdmF0ZQ==',
+        },
+      ],
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'think');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload['attachment_ids'], hasLength(1));
+
+    final dispatch = marker('send.dispatch').toList();
+    expect(dispatch, hasLength(1));
+    expect(dispatch.single, contains('session_id=$sessionId'));
+    expect(dispatch.single, contains('attachment_count=1'));
+    expect(dispatch.single, contains('tap_to_dispatch_ms=-1'));
+    for (final message in logs.messages) {
+      expect(message, isNot(contains('private-file-canary')));
+      expect(message, isNot(contains('cHJpdmF0ZQ==')));
+      expect(message, isNot(contains('inspect attachment canary')));
+    }
+  });
+
+  test('live execution events log conflicting, stale, and refreshed dispositions once each', () async {
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'running', revision: 3),
+    );
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'waiting', revision: 3),
+    );
+    handler.handleIncomingEvent(
+      _executionEnvelope(sessionId, state: 'blocked', revision: 2),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    var applies = marker('execution.apply').toList();
+    expect(applies, hasLength(3));
+    expect(
+      applies.where((line) => line.contains('disposition=applied')),
+      hasLength(1),
+    );
+    expect(
+      applies.where((line) => line.contains('disposition=rejectedConflictingRevision')),
+      hasLength(1),
+    );
+    expect(
+      applies.where((line) => line.contains('disposition=rejectedStaleRevision')),
+      hasLength(1),
+    );
+
+    logs.messages.clear();
+    const turnStartedAt = '2026-07-15T10:00:00.000Z';
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 4,
+        elapsedMs: 1000,
+        turnStartedAt: turnStartedAt,
+      ),
+    );
+    handler.handleIncomingEvent(
+      _executionEnvelope(
+        sessionId,
+        state: 'running',
+        revision: 4,
+        elapsedMs: 2000,
+        turnStartedAt: turnStartedAt,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    applies = marker('execution.apply').toList();
+    expect(applies, hasLength(2));
+    final refreshed = applies.singleWhere(
+      (line) => line.contains('disposition=refreshedObservation'),
+    );
+    expect(refreshed, contains('session_id=$sessionId'));
+    expect(refreshed, contains('revision=4'));
+    expect(refreshed, contains('state=running'));
+    expect(logs.messages.any((line) => line.contains(canary)), isFalse);
+  });
+}
+
+Map<String, dynamic> _envelope(String event, Map<String, dynamic> payload) => {
+  'device_id': 'agent-1',
+  'event': event,
+  'payload': payload,
+};
+
+Map<String, dynamic> _executionEnvelope(
+  String sessionId, {
+  required String state,
+  required int revision,
+  String? requestId,
+  int? elapsedMs,
+  String? turnStartedAt,
+}) => _envelope('session.execution_state_changed', {
+  'session_id': sessionId,
+  'state': state,
+  'work_item_id': state == 'idle' ? null : 'work-$sessionId',
+  'request_id': state == 'idle' ? null : requestId,
+  'revision': revision,
+  'updated_at': '2026-07-15T10:00:00Z',
+  if (turnStartedAt != null) 'turn_started_at': turnStartedAt,
+  if (elapsedMs != null) 'elapsed_ms': elapsedMs,
+});

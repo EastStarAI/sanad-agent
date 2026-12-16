@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_process
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
@@ -104,6 +105,7 @@ class DeviceConversationStore {
   final Set<String> _processingSessionIds = {};
   final SessionExecutionRegistry _executionRegistry = SessionExecutionRegistry();
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
+  final ConversationLatencyTrace _latencyTrace;
   final Map<String, DeviceSuspendedRequest> _pendingSuspendedRequestBySessionId = {};
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
@@ -138,10 +140,12 @@ class DeviceConversationStore {
     ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto,
     DeviceConversationStoreSnapshot? initialSnapshot,
     StreamDeltaOrderGate? streamDeltaGate,
+    ConversationLatencyTrace? latencyTrace,
   }) : _conversation = ConversationState(
          thinkingStreamMode: thinkingStreamMode,
        ),
-       _streamGate = streamDeltaGate ?? StreamDeltaOrderGate() {
+       _streamGate = streamDeltaGate ?? StreamDeltaOrderGate(),
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance {
     if (initialSnapshot != null) {
       _conversation.setHistory(initialSnapshot.messages);
       _currentSessionId = initialSnapshot.currentSessionId;
@@ -784,12 +788,16 @@ class DeviceConversationStore {
   SessionExecutionApplyResult applyExecutionPayload(
     Map<String, dynamic> payload, {
     String? expectedSessionId,
-  }) => applyExecutionSnapshot(
-    SessionExecutionSnapshot.fromJson(
-      payload,
-      expectedSessionId: expectedSessionId,
-    ),
-  );
+  }) {
+    final result = applyExecutionSnapshot(
+      SessionExecutionSnapshot.fromJson(
+        payload,
+        expectedSessionId: expectedSessionId,
+      ),
+    );
+    _latencyTrace.recordExecutionApply(result);
+    return result;
+  }
 
   SessionExecutionApplyResult hydrateExecutionSnapshot(
     Map<String, dynamic>? payload, {

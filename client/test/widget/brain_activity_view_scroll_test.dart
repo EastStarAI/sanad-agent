@@ -6,8 +6,12 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -1566,6 +1570,140 @@ void main() {
     expect(find.text('Listing directory content'), findsOneWidget);
   });
 
+  testWidgets('completion paint marker logs once when the activity bar disappears after idle', (
+    tester,
+  ) async {
+    ConversationLatencyTrace.instance.resetForTesting();
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance.resetForTesting();
+    });
+
+    final trace = ConversationLatencyTrace.instance;
+    final registry = SessionExecutionRegistry();
+    trace.recordStreamChunk('session-1');
+    trace.recordExecutionApply(
+      registry.apply(_executionSnapshot('session-1', SessionExecutionState.running, 1)),
+    );
+    trace.recordExecutionApply(
+      registry.apply(_executionSnapshot('session-1', SessionExecutionState.idle, 2)),
+    );
+
+    final eligible = ValueNotifier<bool>(true);
+    addTearDown(eligible.dispose);
+    final timeline = [
+      _event('user-1', EventKind.userMessage, 'run something'),
+      CanonicalEvent(
+        id: 'tool-shell',
+        kind: EventKind.toolCall,
+        status: EventStatus.running,
+        tool: const {
+          'name': 'shell_execute',
+          'input': {'command': 'ls', 'description': 'Listing directory content'},
+        },
+        timestamp: DateTime(2026, 1, 1),
+      ),
+    ];
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: timeline,
+      activityEligible: true,
+      activityEligibleNotifier: eligible,
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+
+    eligible.value = false;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    final paint = messages
+        .where((message) => message.contains('marker=completion.paint'))
+        .toList();
+    expect(paint, hasLength(1));
+    expect(paint.single, contains('session_id=session-1'));
+    expect(paint.single, contains('idle_to_paint_ms='));
+    expect(paint.single, isNot(contains('payload')));
+
+    await tester.pump();
+    await tester.pump();
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('composer send records the tap that the next dispatch consumes', (tester) async {
+    ConversationLatencyTrace.instance.resetForTesting();
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance.resetForTesting();
+    });
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+    );
+    await tester.pump();
+
+    const text = 'hello widget';
+    tester
+        .widget<ConversationInputPanel>(find.byType(ConversationInputPanel))
+        .onSendMessage(text, intent: MessageDeliveryIntent.auto);
+    ConversationLatencyTrace.instance.recordDispatch(
+      requestId: 'req-widget-tap',
+      sessionId: 'session-1',
+      intent: 'auto',
+      attachmentCount: 0,
+      textLength: text.length,
+    );
+    await tester.pump();
+
+    final dispatch = messages
+        .where((message) => message.contains('marker=send.dispatch'))
+        .toList();
+    expect(dispatch, hasLength(1));
+    expect(dispatch.single, contains('request_id=req-widget-tap'));
+    expect(dispatch.single, contains('tap_to_dispatch_ms='));
+    expect(dispatch.single, isNot(contains('tap_to_dispatch_ms=-1')));
+    expect(dispatch.single, isNot(contains('hello widget')));
+  });
+
   testWidgets('a short-circuited older-history request releases the prefetch latch', (tester) async {
     final notifier = ValueNotifier<List<CanonicalEvent>>([
       for (var i = 0; i < 30; i += 1) _event('row-$i', EventKind.finalAnswer, _lines(4)),
@@ -1621,6 +1759,7 @@ Future<void> _pumpBrainActivityView(
   String sessionId = 'session-1',
   String? composerSessionId,
   bool activityEligible = false,
+  ValueNotifier<bool>? activityEligibleNotifier,
   String? initialViewportAnchorEventId,
   bool followLatestOnOpen = false,
   ValueChanged<String>? onViewportAnchorChanged,
@@ -1632,13 +1771,13 @@ Future<void> _pumpBrainActivityView(
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
 }) {
-  Widget buildView(List<CanonicalEvent> messages) => BrainActivityView(
+  Widget buildView(List<CanonicalEvent> messages, bool activity) => BrainActivityView(
     messagesStream: messagesController.stream,
     initialMessages: messages,
     onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
     sessionId: sessionId,
     composerSessionId: composerSessionId ?? sessionId,
-    activityEligible: activityEligible,
+    activityEligible: activity,
     initialViewportAnchorEventId: initialViewportAnchorEventId,
     followLatestOnOpen: followLatestOnOpen,
     onViewportAnchorChanged: onViewportAnchorChanged,
@@ -1651,6 +1790,13 @@ Future<void> _pumpBrainActivityView(
     visualState: ConversationVisualState.activeSession,
   );
 
+  Widget buildWithMessages(bool activity) => messagesNotifier == null
+      ? buildView(initialMessages, activity)
+      : ValueListenableBuilder<List<CanonicalEvent>>(
+          valueListenable: messagesNotifier,
+          builder: (_, messages, _) => buildView(messages, activity),
+        );
+
   return pumpTestApp(
     tester,
     agentCubit: agentCubit,
@@ -1660,15 +1806,28 @@ Future<void> _pumpBrainActivityView(
     child: SizedBox(
       width: 800,
       height: 600,
-      child: messagesNotifier == null
-          ? buildView(initialMessages)
-          : ValueListenableBuilder<List<CanonicalEvent>>(
-              valueListenable: messagesNotifier,
-              builder: (_, messages, _) => buildView(messages),
+      child: activityEligibleNotifier == null
+          ? buildWithMessages(activityEligible)
+          : ValueListenableBuilder<bool>(
+              valueListenable: activityEligibleNotifier,
+              builder: (_, activity, _) => buildWithMessages(activity),
             ),
     ),
   );
 }
+
+SessionExecutionSnapshot _executionSnapshot(
+  String sessionId,
+  SessionExecutionState state,
+  int revision,
+) => SessionExecutionSnapshot(
+  sessionId: sessionId,
+  state: state,
+  workItemId: state == SessionExecutionState.idle ? null : 'work-1',
+  requestId: state == SessionExecutionState.idle ? null : 'request-1',
+  revision: revision,
+  updatedAt: DateTime.utc(2026, 7, 15, 10),
+);
 
 CanonicalEvent _event(
   String id,

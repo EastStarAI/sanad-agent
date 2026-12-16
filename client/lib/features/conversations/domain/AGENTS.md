@@ -66,3 +66,7 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - Runtime notices carry the authoritative execution revision. Reject a notice older than the accepted execution snapshot, remove an older notice when a newer snapshot arrives, and reject a stale clear that targets a newer notice.
 - Provider/model route confirmation changes only from the daemon-rebroadcast authoritative session preference.
 - Context usage is a latest typed snapshot, not an accumulated total; preserve cached-input reporting and never synthesize cache-write usage.
+
+## Latency Diagnostics
+- `ConversationLatencyTrace` owns bounded perceived-latency markers and execution-apply disposition logging for the conversations feature. Streamed chunks only update bounded per-session tracking; they never log per event.
+- Diagnostic lines carry opaque ids, revisions, states, counts, and monotonic durations only. Message content, attachment payloads, user file paths, and credentials never enter this owner, and its tracked maps stay capped.

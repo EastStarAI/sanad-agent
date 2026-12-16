@@ -1,0 +1,402 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
+
+const _testLoggerName = 'ConversationLatencyUnitTest';
+
+class _FakeClock {
+  int micros = 1000000;
+
+  int call() => micros;
+
+  void advanceMs(int ms) {
+    micros += ms * 1000;
+  }
+}
+
+class _LogCapture {
+  _LogCapture(this.loggerName);
+
+  final String loggerName;
+  final List<String> messages = [];
+  Level? _previousLevel;
+  StreamSubscription<LogRecord>? _subscription;
+
+  void start() {
+    _previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    _subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == loggerName) {
+        messages.add(record.message);
+      }
+    });
+  }
+
+  Future<void> stop() async {
+    final previous = _previousLevel;
+    if (previous != null) Logger.root.level = previous;
+    await _subscription?.cancel();
+  }
+}
+
+void main() {
+  late _FakeClock clock;
+  late _LogCapture logs;
+  late ConversationLatencyTrace trace;
+  late SessionExecutionRegistry registry;
+
+  setUp(() {
+    clock = _FakeClock();
+    logs = _LogCapture(_testLoggerName)..start();
+    trace = ConversationLatencyTrace(
+      logger: Logger(_testLoggerName),
+      monotonicMicros: clock.call,
+    );
+    registry = SessionExecutionRegistry();
+  });
+
+  tearDown(() async {
+    await logs.stop();
+  });
+
+  Iterable<String> marker(String token) =>
+      logs.messages.where((message) => message.contains('marker=$token'));
+
+  test('four markers fire once per send with durations and no content', () async {
+    const secret = 'private-message-body-canary-never-logged';
+    clock.advanceMs(10);
+    trace.recordTap(textLength: secret.length);
+    clock.advanceMs(120);
+    trace.recordDispatch(
+      requestId: 'req-latency-1',
+      sessionId: 'session-latency-1',
+      intent: 'auto',
+      attachmentCount: 2,
+      textLength: secret.length,
+    );
+    clock.advanceMs(350);
+    trace.recordUserMessageEcho(
+      requestId: 'req-latency-1',
+      sessionId: 'session-latency-1',
+    );
+    // Duplicate echo must not log again.
+    trace.recordUserMessageEcho(
+      requestId: 'req-latency-1',
+      sessionId: 'session-latency-1',
+    );
+
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        revision: 1,
+        state: SessionExecutionState.running,
+        requestId: 'req-latency-1',
+      ),
+    );
+    for (var index = 0; index < 64; index++) {
+      clock.advanceMs(5);
+      trace.recordStreamChunk('session-latency-1');
+    }
+    clock.advanceMs(900);
+    _apply(
+      registry,
+      trace,
+      _snapshot(revision: 2, state: SessionExecutionState.idle),
+    );
+    clock.advanceMs(40);
+    trace.recordCompletionPaint('session-latency-1');
+    // A second post-frame for the same completion must not log again.
+    trace.recordCompletionPaint('session-latency-1');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(marker('send.dispatch'), hasLength(1));
+    expect(marker('send.echo'), hasLength(1));
+    expect(marker('completion.idle'), hasLength(1));
+    expect(marker('completion.paint'), hasLength(1));
+    expect(marker('execution.apply'), hasLength(2));
+    expect(logs.messages, hasLength(6));
+
+    final dispatch = marker('send.dispatch').single;
+    expect(dispatch, contains('request_id=req-latency-1'));
+    expect(dispatch, contains('session_id=session-latency-1'));
+    expect(dispatch, contains('intent=auto'));
+    expect(dispatch, contains('attachment_count=2'));
+    expect(dispatch, contains('tap_to_dispatch_ms=120'));
+
+    final echo = marker('send.echo').single;
+    expect(echo, contains('request_id=req-latency-1'));
+    expect(echo, contains('dispatch_to_echo_ms=350'));
+
+    final idle = marker('completion.idle').single;
+    expect(idle, contains('session_id=session-latency-1'));
+    expect(idle, contains('request_id=req-latency-1'));
+    expect(idle, contains('revision=2'));
+    expect(idle, contains('state=idle'));
+    expect(idle, contains('disposition=applied'));
+    expect(idle, contains('last_chunk_to_idle_ms=900'));
+    expect(idle, contains('chunks=64'));
+
+    final paint = marker('completion.paint').single;
+    expect(paint, contains('session_id=session-latency-1'));
+    expect(paint, contains('request_id=req-latency-1'));
+    expect(paint, contains('idle_to_paint_ms=40'));
+    expect(paint, contains('last_chunk_to_paint_ms=940'));
+    expect(paint, contains('chunks=64'));
+
+    for (final message in logs.messages) {
+      expect(message.length, lessThan(300));
+      expect(message, isNot(contains(secret)));
+      expect(message, isNot(contains('content=')));
+      expect(message, isNot(contains('payload=')));
+      expect(message, isNot(contains('message=')));
+      expect(message, isNot(contains('base64')));
+      expect(message, isNot(contains('/Users')));
+    }
+  });
+
+  test('dispatch without a matching tap still emits one marker with a missing duration', () async {
+    trace.recordDispatch(
+      requestId: 'req-no-tap',
+      sessionId: 'session-no-tap',
+      intent: 'queued',
+      attachmentCount: 0,
+      textLength: 11,
+    );
+    clock.advanceMs(10);
+    trace.recordTap(textLength: 4);
+    clock.advanceMs(25);
+    trace.recordDispatch(
+      requestId: 'req-mismatch',
+      sessionId: 'session-no-tap',
+      intent: 'auto',
+      attachmentCount: 0,
+      textLength: 99,
+    );
+    // An echo without a dispatch record stays silent.
+    trace.recordUserMessageEcho(
+      requestId: 'req-unknown',
+      sessionId: 'session-no-tap',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(marker('send.dispatch'), hasLength(2));
+    expect(
+      marker('send.dispatch').first,
+      contains('tap_to_dispatch_ms=-1'),
+    );
+    expect(
+      marker('send.dispatch').last,
+      contains('tap_to_dispatch_ms=-1'),
+    );
+    expect(marker('send.echo'), isEmpty);
+  });
+
+  test('execution apply dispositions log once and suppress idempotent replays', () async {
+    final startedAt = DateTime.utc(2026, 7, 15, 10);
+    final running = _snapshot(
+      revision: 2,
+      state: SessionExecutionState.running,
+      requestId: 'req-disposition',
+      turnStartedAt: startedAt,
+      elapsedMs: 1000,
+    );
+    _apply(registry, trace, running);
+    _apply(registry, trace, running); // identical replay → idempotent
+
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        revision: 2,
+        state: SessionExecutionState.waiting,
+        requestId: 'req-disposition',
+      ),
+    );
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        revision: 1,
+        state: SessionExecutionState.blocked,
+        requestId: 'req-disposition',
+      ),
+    );
+
+    final refreshed = _snapshot(
+      revision: 3,
+      state: SessionExecutionState.running,
+      requestId: 'req-refresh',
+      turnStartedAt: startedAt,
+      elapsedMs: 1000,
+    );
+    _apply(registry, trace, refreshed);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        revision: 3,
+        state: SessionExecutionState.running,
+        requestId: 'req-refresh',
+        turnStartedAt: startedAt,
+        elapsedMs: 2000,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final applies = marker('execution.apply').toList();
+    expect(applies, hasLength(5));
+    expect(
+      applies.where((line) => line.contains('disposition=applied')),
+      hasLength(2),
+    );
+    expect(
+      applies.where((line) => line.contains('disposition=idempotent')),
+      isEmpty,
+    );
+    final conflict = applies.singleWhere(
+      (line) => line.contains('disposition=rejectedConflictingRevision'),
+    );
+    expect(conflict, contains('session_id=session-latency-1'));
+    expect(conflict, contains('revision=2'));
+    expect(conflict, contains('state=waiting'));
+    expect(conflict, contains('current_revision=2'));
+    expect(conflict, contains('current_state=running'));
+
+    final stale = applies.singleWhere(
+      (line) => line.contains('disposition=rejectedStaleRevision'),
+    );
+    expect(stale, contains('revision=1'));
+    expect(stale, contains('state=blocked'));
+    expect(stale, contains('current_revision=2'));
+    expect(stale, contains('current_state=running'));
+
+    final refreshedLine = applies.singleWhere(
+      (line) => line.contains('disposition=refreshedObservation'),
+    );
+    expect(refreshedLine, contains('revision=3'));
+    expect(refreshedLine, contains('state=running'));
+    expect(refreshedLine, contains('current_revision=3'));
+    for (final line in applies) {
+      expect(line, isNot(contains('content')));
+      expect(line, isNot(contains('payload')));
+      expect(line.length, lessThan(300));
+    }
+  });
+
+  test('streamed chunks never log per event and diagnostic state stays bounded', () async {
+    for (var index = 0; index < 5000; index++) {
+      trace.recordStreamChunk('session-heavy');
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(logs.messages, isEmpty);
+
+    clock.advanceMs(75);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-heavy',
+        revision: 1,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(marker('completion.idle'), hasLength(1));
+    expect(marker('completion.idle').single, contains('chunks=5000'));
+    expect(marker('completion.idle').single, contains('last_chunk_to_idle_ms=75'));
+    expect(marker('execution.apply'), hasLength(1));
+
+    // More sessions than the bounded tracker capacity: the oldest session's
+    // chunk state is evicted instead of growing diagnostic memory.
+    for (var index = 0; index < ConversationLatencyTrace.maxTrackedEntries + 4; index++) {
+      trace.recordStreamChunk('session-many-$index');
+    }
+    logs.messages.clear();
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        sessionId: 'session-many-0',
+        revision: 1,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(marker('completion.idle'), isEmpty);
+    expect(marker('execution.apply'), hasLength(1));
+  });
+
+  test('completion markers require an active turn and do not log idle hydration', () async {
+    await Future<void>.delayed(Duration.zero);
+    _apply(
+      registry,
+      trace,
+      _snapshot(
+        revision: 1,
+        state: SessionExecutionState.idle,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(marker('completion.idle'), isEmpty);
+    expect(marker('execution.apply'), hasLength(1));
+
+    _apply(
+      registry,
+      trace,
+      _snapshot(revision: 2, state: SessionExecutionState.running),
+    );
+    logs.messages.clear();
+    // A new turn clears a stale completion before its first frame.
+    clock.advanceMs(5);
+    _apply(
+      registry,
+      trace,
+      _snapshot(revision: 3, state: SessionExecutionState.idle),
+    );
+    trace.recordCompletionPaint('session-latency-1');
+    _apply(
+      registry,
+      trace,
+      _snapshot(revision: 4, state: SessionExecutionState.running),
+    );
+    trace.recordCompletionPaint('session-latency-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(marker('completion.idle'), hasLength(1));
+    expect(marker('completion.paint'), hasLength(1));
+  });
+}
+
+void _apply(
+  SessionExecutionRegistry registry,
+  ConversationLatencyTrace trace,
+  SessionExecutionSnapshot snapshot,
+) {
+  trace.recordExecutionApply(registry.apply(snapshot));
+}
+
+SessionExecutionSnapshot _snapshot({
+  String sessionId = 'session-latency-1',
+  required int revision,
+  required SessionExecutionState state,
+  String? requestId,
+  DateTime? turnStartedAt,
+  int? elapsedMs,
+}) {
+  final isIdle = state == SessionExecutionState.idle;
+  return SessionExecutionSnapshot(
+    sessionId: sessionId,
+    state: state,
+    workItemId: isIdle ? null : 'work-latency-1',
+    requestId: isIdle ? null : requestId,
+    revision: revision,
+    updatedAt: DateTime.utc(2026, 7, 15, 10),
+    turnStartedAt: turnStartedAt,
+    elapsedMs: elapsedMs,
+    baselineReceivedAt: elapsedMs == null ? null : DateTime.utc(2026, 7, 15, 10, 1),
+  );
+}

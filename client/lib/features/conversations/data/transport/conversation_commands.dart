@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -31,6 +32,7 @@ class ConversationCommands {
   final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
+  final ConversationLatencyTrace _latencyTrace;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
   /// never inherits the long command window.
@@ -53,6 +55,7 @@ class ConversationCommands {
     required DeviceEventMapper mapper,
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
+    ConversationLatencyTrace? latencyTrace,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
@@ -62,6 +65,7 @@ class ConversationCommands {
          conversationStore: conversationStore,
          mapper: mapper,
        ),
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
        _compactSettlementWindow = compactSettlementWindow;
 
@@ -87,6 +91,13 @@ class ConversationCommands {
       isDraftRequest: isDraftRequest,
     );
 
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: targetSessionId,
+      intent: intent.wireValue,
+      attachmentCount: 0,
+      textLength: message.length,
+    );
     _gateway.sendCommand(
       command: 'think',
       payload: {
@@ -166,6 +177,13 @@ class ConversationCommands {
       requestId: requestId,
       sessionId: sessionId,
       isDraftRequest: false,
+    );
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: sessionId,
+      intent: intent.wireValue,
+      attachmentCount: attachments.length,
+      textLength: message.length,
     );
     _gateway.sendCommand(
       command: 'think',

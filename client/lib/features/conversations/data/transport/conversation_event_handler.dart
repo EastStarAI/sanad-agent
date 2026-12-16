@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/runtime_notice
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -31,11 +32,19 @@ class ConversationEventHandler {
     'context_compaction.completed',
     'context_compaction.failed',
   };
+  static const Set<String> _streamChunkEvents = {
+    'thought_stream',
+    'reasoning_stream',
+    'thought',
+    'reasoning',
+    'thinking',
+  };
 
   final DeviceConfig _device;
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
+  final ConversationLatencyTrace _latencyTrace;
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
   late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
 
@@ -45,10 +54,12 @@ class ConversationEventHandler {
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
     Future<void> Function(String sessionId)? onReplayTailHydrationRequired,
+    ConversationLatencyTrace? latencyTrace,
   }) : _device = device,
        _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _onReplayTailHydrationRequired = onReplayTailHydrationRequired {
     _eventSubscription = _gateway.events.listen(handleIncomingEvent);
   }
@@ -66,6 +77,15 @@ class ConversationEventHandler {
     final eventType = event['event'] as String? ?? payload['type'] as String?;
     final eventSessionId = event['session_id'] as String? ?? payload['session_id'] as String?;
     final runtimeStatus = payload['status'] as String?;
+
+    if (eventType == 'user_message') {
+      _latencyTrace.recordUserMessageEcho(
+        requestId: requestId,
+        sessionId: eventSessionId,
+      );
+    } else if (eventType != null && _streamChunkEvents.contains(eventType)) {
+      _latencyTrace.recordStreamChunk(eventSessionId);
+    }
 
     if (eventType == 'session.stream_state_result') {
       // Reply to the ordering owner's narrow repair query. It is consumed by
