@@ -160,7 +160,15 @@ can last ~2 hours.
       dispatch before it (including after stopping A and reconstructing the
       runtime), a different instance can, B dispatches at/after expiry, with a
       counting upstream adapter and a fake clock.
-      (17 limiter tests + 2 adapter tests green.)
+- [x] Wired-boundary lifecycle evidence in
+      `agent/test/engine/runtime/usage_window_lifecycle_test.dart`, driving the
+      production `AgentRuntimeService.adapterForTurn` -> `RateLimitedLLMAdapter`
+      path over the durable hold repository, recovery service and coordinator.
+      Baseline failures recorded at the reviewed head `432e7ea8` (with only a
+      read accessor and the test seam added): the scheduled message still
+      carried relative seconds and the streaming terminal notice was `waiting`.
+      After the fix all 6 lifecycle tests pass, including reset-minus-one-tick
+      with zero upstream calls and one eligible call at reset.
 
 ### G5 — One deadline: cancelable retry wait, ownership on wake, Send semantics
 - [x] The notice, the dispatch hold, and the persisted retry share one UTC due
@@ -173,16 +181,28 @@ can last ~2 hours.
       existing routing and leaves no timer that can fire.
 - [x] Terminal usage-limit notice keeps only a trusted deadline, including when
       replay is unsafe; fallback time is never labelled as a provider reset.
-- [x] Red-first tests with fake time and persisted state: one upstream call
-      through reset minus one tick, exactly one eligible call at reset, matching
-      persisted/visible deadline, before/after reset restart, Stop before the
-      deadline and at the ownership race, same-provider Send and explicit
-      switch, and skew.
-      (11 coordinator + 32 recovery-service + 4 recovery-send-router tests
-      green. The recovery-Send routing moved out of `session_run_orchestrator`
-      into `session_recovery_send_router.dart`, which is the Send guard's owner
-      and where the same-provider / explicit-switch cases are proven. Skew and
-      the parser cases live in the adapter suite.)
+- [x] Wired-boundary tests in
+      `agent/test/engine/runtime/usage_window_lifecycle_test.dart` with an
+      injected UTC clock, recorded timers and persisted state: one upstream call
+      through reset minus one tick with zero calls, exactly one eligible call
+      and one wake claim at reset, matching persisted/active/hold due time, Stop
+      before the deadline with no stale wake, daemon restart restoring the
+      absolute wait and a route switch leaving no wake, same-provider Send
+      queued behind the wait with no second wake, explicit switch still waking,
+      and a terminal blocked notice after streaming started with no timer.
+      (6 wired lifecycle tests green; baseline failures recorded at `432e7ea8`.)
+- [x] Unit-boundary coverage that the wired suite complements: the restored
+      ownership race (a stale callback bound to a replaced run never claims;
+      an overdue wait is claimed once by its durable owner) in
+      `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
+      the same-provider / explicit-switch Send predicate in
+      `agent/test/interfaces/runtime/session_recovery_send_router_test.dart`,
+      and parser skew/sub-resolution/overflow/conflicting-header fixtures in
+      `agent/test/engine/adapters/llm_http_exception_test.dart`.
+      (16 coordinator + 35 recovery-service + 4 recovery-send-router + 23 parser
+      tests green. The recovery-Send routing moved out of
+      `session_run_orchestrator` into `session_recovery_send_router.dart`,
+      which is the Send guard's owner.)
 
 ### G6 — Client closed-window card (narrowed docs)
 - [x] Truthful notice datum lets the Client distinguish a usage-reset wait
