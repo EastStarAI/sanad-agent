@@ -4,6 +4,7 @@
 This contract applies to `agent/lib/engine/adapters/`.
 
 ## Adapter Boundary
+- Leaked textual tool-call classification and stream staging live in one shared adapter owner (`tool_call_leak.dart`) consumed by both Responses and Chat routes; route glue only feeds visible text and the final wire call list. A no-tool leaked response clears visible content, marks the response incomplete with the shared leak cause, and drops provider message items so the leaked text is never replayed; fenced, inline, and clearly quoted mentions are ordinary content, and only structured wire calls are executable.
 - Every adapter implements sync, stream, available-model, tools, model override, and immutable request-options contracts without retaining session state.
 - Wrappers forward the exact request-options object and must not drop session, request, provider, model, or thinking context.
 - Keep provider-specific endpoint, header, request, stream, and normalization behavior inside the adapter/codec/policy owner.

@@ -41,6 +41,7 @@ class _FakeGateway implements ConversationCommandGateway {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) async => const <String>[];
 
   @override

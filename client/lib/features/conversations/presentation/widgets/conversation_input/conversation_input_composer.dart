@@ -43,6 +43,7 @@ class ConversationInputComposer extends StatelessWidget {
     MessageDeliveryIntent intent,
     SendLatencyStamp? sendStamp,
   }) onSendAttempt;
+  final MessageDeliveryIntent lastSendIntent;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;
@@ -67,6 +68,7 @@ class ConversationInputComposer extends StatelessWidget {
     required this.chipBgColor,
     required this.onSelectSlashSuggestion,
     required this.onSendAttempt,
+    this.lastSendIntent = MessageDeliveryIntent.auto,
     required this.onStop,
     required this.onConfirmFullAccess,
     required this.agentSelectorKey,
@@ -143,6 +145,7 @@ class ConversationInputComposer extends StatelessWidget {
                 chipBgColor: chipBgColor,
                 onSelectSlashSuggestion: onSelectSlashSuggestion,
                 onSendAttempt: onSendAttempt,
+                lastSendIntent: lastSendIntent,
                 onStop: onStop,
                 sessionId: sessionId,
                 onConfirmFullAccess: onConfirmFullAccess,

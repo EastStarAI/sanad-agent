@@ -16,6 +16,7 @@ import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
 import '../adapters/llm_adapter.dart';
+import '../adapters/tool_call_leak.dart';
 import '../adapters/llm_request_options.dart';
 import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
@@ -401,6 +402,11 @@ class RunnerStreamCoordinator {
     var effectiveHistory = await host.prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    effectiveHistory = continuation.withLeakInstruction(
+      effectiveHistory,
+      applyLeakInstruction,
+    );
 
     // Streamed text is accumulated in growable buffers: a provider may emit
     // thousands of deltas per answer, and `+=` would copy the whole prefix on
@@ -683,8 +689,11 @@ class RunnerStreamCoordinator {
           finalizeMissingUnlessRecorded('route_failover');
         }
         try {
-          effectiveHistory = await host.prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = continuation.withLeakInstruction(
+            await host.prepareProviderHistory(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+            ),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissingUnlessRecorded('no_provider_usage');
@@ -701,6 +710,24 @@ class RunnerStreamCoordinator {
     if (host.admissionGate.stopRequested) return;
 
     if (lastMessage != null) {
+      if (lastMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
+          ToolCallLeak.causeMetadataValue) {
+        if (host.admissionGate.stopRequested) return;
+        _settleProviderRequest();
+        if (!continuation.claimLeakRetryFor(lastMessage)) {
+          throw const ToolCallLeakException();
+        }
+        yield* streamNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          onToolEvent: onToolEvent,
+          onSteerContinuation: onSteerContinuation,
+          continuation: continuation,
+          onThoughtDelta: onThoughtDelta,
+          onReasoningDelta: onReasoningDelta,
+          streamReservationHolder: streamReservationHolder,
+        );
+        return;
+      }
       if (lastMessage.toolCalls != null && lastMessage.toolCalls!.isNotEmpty) {
         isToolCall = true;
       }

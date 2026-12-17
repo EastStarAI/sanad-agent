@@ -27,6 +27,7 @@ import '../../core/di.dart';
 import '../../core/provider_runtime/provider_instance_repository.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import 'tool_result_wire_codec.dart';
+import 'tool_call_leak.dart';
 
 /// Stateless adapter for Responses-compatible Codex endpoints.
 ///
@@ -364,6 +365,8 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
 
     final accumulator = CodexResponsesSseAccumulator();
     final emittedContent = StringBuffer();
+    final rawContent = StringBuffer();
+    final leakStage = ToolCallLeakStage();
     final emittedThought = StringBuffer();
     final emittedReasoning = StringBuffer();
     try {
@@ -386,12 +389,16 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         if (!line.startsWith('data:')) continue;
         final delta = accumulator.addDataLine(line.substring(5));
         if (delta.content case final content?) {
-          emittedContent.write(content);
-          yield AgentResponse(
-            message: Message(role: MessageRole.assistant, content: content),
-            model: resolvedModel,
-            provider: provider,
-          );
+          rawContent.write(content);
+          final visible = leakStage.feed(content);
+          if (visible.isNotEmpty) {
+            emittedContent.write(visible);
+            yield AgentResponse(
+              message: Message(role: MessageRole.assistant, content: visible),
+              model: resolvedModel,
+              provider: provider,
+            );
+          }
         }
         if (delta.thought case final thought?) {
           emittedThought.write(thought);
@@ -417,6 +424,26 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         fallbackModel: resolvedModel,
         provider: provider,
       );
+      final normalizedLeaked =
+          normalized.message.metadata?[ToolCallLeak.causeMetadataKey] ==
+          ToolCallLeak.causeMetadataValue;
+      final releasedContent = leakStage.finish(
+        fullText: rawContent.toString(),
+        hasWireToolCalls:
+            normalized.message.toolCalls?.isNotEmpty ?? false,
+      );
+      final leaked = normalizedLeaked || leakStage.leaked;
+      if (releasedContent.isNotEmpty && !leaked) {
+        emittedContent.write(releasedContent);
+        yield AgentResponse(
+          message: Message(
+            role: MessageRole.assistant,
+            content: releasedContent,
+          ),
+          model: normalized.model,
+          provider: normalized.provider,
+        );
+      }
       final remainingContent = _remaining(
         normalized.message.content,
         emittedContent.toString(),
@@ -429,6 +456,11 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         normalized.message.reasoning,
         emittedReasoning.toString(),
       );
+      final terminalMetadata = <String, dynamic>{
+        ...?normalized.message.metadata,
+        if (leaked)
+          ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
+      };
       yield AgentResponse(
         message: Message(
           role: MessageRole.assistant,
@@ -436,14 +468,16 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
           thought: remainingThought,
           reasoning: remainingReasoning,
           toolCalls: normalized.message.toolCalls,
-          providerState: normalized.message.providerState,
-          metadata: normalized.message.metadata,
+          providerState: leaked ? null : normalized.message.providerState,
+          metadata: terminalMetadata,
         ),
         isToolCall: normalized.message.toolCalls?.isNotEmpty ?? false,
         usage: normalized.usage,
         model: normalized.model,
         provider: normalized.provider,
-        finishReason: normalized.finishReason,
+        finishReason: leaked
+            ? LLMFinishReason.incomplete
+            : normalized.finishReason,
       );
 
       if (LLMRequestDumper.isEnabled) {
