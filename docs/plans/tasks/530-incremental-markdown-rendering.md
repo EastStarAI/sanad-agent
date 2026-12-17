@@ -1,6 +1,6 @@
 # 530 — Incremental Assistant Markdown Rendering (Epic #526 T5)
 
-Status: G0–G7 complete; G8 measurement merge gate blocked in writer environment (unchecked, merge withheld).
+Status: G0–G7 and G9 review fixes complete; G8 measurement merge gate blocked in writer environment (unchecked, merge withheld).
 
 ## Goal
 

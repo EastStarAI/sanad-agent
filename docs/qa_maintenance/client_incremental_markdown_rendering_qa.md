@@ -25,15 +25,19 @@ conversation-scoped parse cache.
   line terminator so tail promotion keeps a stable parse key.
 - **Parse cache (`markdown_block_cache.dart`)**: exact source plus parser-config
   fingerprint lookup verified after hash bucketing, bounded by source characters
-  and AST node count, LRU eviction, active-row pins, settle grace pins, oversize
-  and budget bypass, one current tail slot per row, miss-reason accounting, and
-  protected ASTs cloned before `MarkdownBuilder.build`.
+  and AST node count, LRU eviction, active-row completed/tail-independent pins,
+  settle grace pins, forced parses isolated from shared pinned or settling
+  entries, oversize and budget bypass, only admitted tails indexed in tail
+  slots, fixed-size integer eviction metadata, obsolete fallback disposal on
+  replacement, miss-reason accounting, and protected ASTs cloned before
+  `MarkdownBuilder.build`.
 - **Render scope (`markdown_render_scope.dart`, `home_screen.dart`)**: a
-  conversation-scoped cache owned around `BrainActivityView` keyed by presented
+  conversation-scoped owned cache around `BrainActivityView` keyed by presented
   device id, session id, `historyOpenRevision`, and the `AuthCubit` ownership
-  epoch (nullable-safe `context.select<AuthCubit?, String>`). Scope changes and
-  disposal clear the cache in place without changing the timeline key or
-  resetting scroll.
+  generation (incremented on authenticated session establishment, not credit
+  refresh). A scope epoch change publishes a fresh owned cache/handle and
+  notifies mounted consumers so row entries reset without changing the timeline
+  key or resetting scroll; disposal clears it.
 - **Renderer (`incremental_markdown_body.dart`, `app_markdown_renderer.dart`,
   `event_tile.dart`)**: public `MarkdownBuilder`/delegate with package-matching
   `formatText`, latest-callback link recognizers with disposal, effective
@@ -42,25 +46,32 @@ conversation-scoped parse cache.
   false`, `selectable: false` under the single outer `SelectionArea`, one block
   spacing gap only between rendered block widgets, per-occurrence
   `(generation, startLine)` keys, and a stable wrapper so single-block rows do
-  not remount when a tail appears.
+  not remount when a tail appears. A probe-attached locked `MarkdownBody` arm
+  hooks the package parse and builder execution sites; materialization is
+  accounted at the `EventTile` canonical `event.text` read per revision.
 - **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
   exact whole-message direction/RTL predicate in the owning row. Direction/RTL
   is a render invalidation, not a parse invalidation: a late Arabic tail flips
   earlier English inline code from the chip `WidgetSpan` to the bidi-safe
-  `TextSpan` without reparse. Style/theme, `TextScaler`, effective width, RTL,
-  ambient `Directionality`, locale, builder configuration, effective
-  `DefaultTextStyle`, and `isFinal` changes rebuild children from cached ASTs.
+  `TextSpan` without reparse. Effective `ThemeData`, style/theme, `TextScaler`,
+  effective width, RTL, ambient `Directionality`, locale, builder
+  configuration, effective `DefaultTextStyle`, and `isFinal` changes rebuild
+  children from cached ASTs.
 - **T3 append proof**: only an identical non-null stream buffer with the same or
   newer fixed end is treated as append; plain text, different buffers, older
   views, and replacement modes bump the row generation and force a fresh parse.
 
 ## Symmetric Work Probe
 
-`MarkdownRenderProbe` counts work at the actual parse and builder execution
-sites: parse calls and source units, builder calls, completed-block builds, tail
-builds, materialization reads, direction scans, fallback revisions, promotions,
-cache hits and misses with reasons, and per-occurrence builds. No production
-bypass exists for tests.
+`MarkdownRenderProbe` counts work at equivalent execution sites in both arms:
+the incremental block arm counts each parse/build at its block or fallback site,
+while the probe-attached locked `MarkdownBody` arm subclass counts the package
+`document.parseLines` and `MarkdownBuilder.build` sites. Parse calls and source
+units, builder calls, completed-block builds, tail builds, canonical `EventTile`
+text-read materialization reads, direction scans, fallback revisions,
+promotions, cache hits and misses with reasons, and per-occurrence builds are
+counter-only; no production bypass exists for tests and no matched profile
+measurement has been run.
 
 ## Red-Before Evidence (G1)
 
@@ -72,15 +83,41 @@ Tests were committed and run against the pre-fix base before implementation:
   — `Error: Couldn't find constructor 'MarkdownParserConfig'` and
   `Method not found: 'parseMarkdownSource'`.
 
+## Red-Before Evidence (G9 Review Fixes)
+
+- Fence boundary: `markdown_block_splitter_test.dart:270` failed on the
+  `\u00a0` closing-fence prefix (expected `b` in `pre/code`, actual outside).
+- Cache/pins/scope: `markdown_block_cache_test.dart:192` tail slot count 1 vs 0;
+  `incremental_markdown_work_test.dart:703` retained fallback entries 2 vs 1;
+  `markdown_block_cache_test.dart:336` forced parse lost a shared pinned entry;
+  `markdown_block_cache_test.dart:633` scope epoch reused cache identity;
+  `incremental_markdown_work_test.dart:716` duplicate completed pin lost on tail
+  replacement (1 vs 0); `auth_cubit_flow_test.dart:37` ownership generation
+  missing.
+- Theme signature: `incremental_markdown_parity_test.dart:478` builder-consumed
+  `tertiaryContainer` change retained the stale `THEME_*` text.
+- Probe instrumentation: `incremental_markdown_work_test.dart:770` locked arm
+  parse count 0 vs 1; `incremental_markdown_work_test.dart:811` splitter
+  consumption recorded 1 materialization read vs 0 from non-canonical use.
+- Selection/clipboard/semantics oracle was oracle-only; no production
+  divergence was found (green after adding the exact oracles).
+
 ## Focused Verification
 
 - `test/unit/utils/markdown_block_splitter_test.dart`: 14/14.
-- `test/unit/widgets/markdown_block_cache_test.dart`: 13/13.
+- `test/unit/widgets/markdown_block_cache_test.dart`: 17/17.
+- `test/unit/bloc/auth_cubit_flow_test.dart`: 6/6.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
-- `test/widget/incremental_markdown_work_test.dart`: 8/8.
-- `test/widget/incremental_markdown_parity_test.dart`: 6/6.
+- `test/widget/incremental_markdown_work_test.dart`: 12/12.
+- `test/widget/incremental_markdown_parity_test.dart`: 11/11.
 - `test/widget/markdown_timeline_replay_test.dart`: 6/6.
 - `test/widget/reasoning_event_tile_test.dart`: 6/6.
+- G9 review-fix oracles cover NBSP fence closing, admitted tail/fallback
+  retention, forced-parse pin isolation, completed/tail pin ownership, scope
+  epoch fresh cache/handle with same-ID reset, theme builder invalidation,
+  exact selection/clipboard parity (LTR-first/RTL-first, completed/tail and
+  distinct-ID settle), separate semantics label/order parity, locked-arm probe
+  parse/build counts, and canonical-read materialization accounting.
 - Regression files (one file per process): `markdown_code_direction_test.dart`
   10/10, `message_body_inspection_test.dart` 3/3,
   `user_message_tile_test.dart` 27/27, `pending_steer_event_tile_test.dart`
@@ -95,9 +132,11 @@ Tests were committed and run against the pre-fix base before implementation:
   `home_keyboard_dismiss_wiring_test.dart` 7/7.
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
-- File sizes: `home_screen.dart` 985, `event_tile.dart` 873,
-  `incremental_markdown_body.dart` 656, `markdown_block_cache.dart` 468,
-  `markdown_block_splitter.dart` 734; `brain_activity_view.dart` untouched.
+- File sizes: `home_screen.dart` 989, `event_tile.dart` 914,
+  `incremental_markdown_body.dart` 692, `markdown_block_cache.dart` 514,
+  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 211,
+  `markdown_render_scope.dart` 114; `brain_activity_view.dart` untouched
+  (1426/1426 allowlisted, never raised).
 
 ## Fallback and Work Accounting
 
