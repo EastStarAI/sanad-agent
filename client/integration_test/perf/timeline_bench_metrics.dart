@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:sanad_client/features/conversations/presentation/utils/timeline_apply_plan.dart';
+import 'timeline_bench_work.dart';
 
 /// Collects profile-mode frame timings, owning-boundary work counters, and
 /// sampled memory for the timeline benchmark. Only aggregates are emitted: no
@@ -13,6 +13,9 @@ class TimelineBenchMetrics {
   int _expectedOperations = 0;
   int _deliveredOperations = 0;
   int _missingPlans = 0;
+  int _missingWork = 0;
+  bool _viewInstrumented = true;
+  bool _storeInstrumented = true;
   int _retentionMismatches = 0;
   int _cubitSyncFailures = 0;
   bool _hasRetained = false;
@@ -60,6 +63,14 @@ class TimelineBenchMetrics {
     _expectedOperations = count;
   }
 
+  /// Declares whether the running probe provides owner-work counters. A
+  /// pinned-base checkout reports both as false so its JSON never presents
+  /// absent instrumentation as measured zeros.
+  void setOwnerInstrumentation({required bool view, required bool store}) {
+    _viewInstrumented = view;
+    _storeInstrumented = store;
+  }
+
   void recordStoreBaseline(Map<String, int> counters) {
     _storeBaseline = Map<String, int>.of(counters);
     _storeLatest = Map<String, int>.of(counters);
@@ -82,18 +93,19 @@ class TimelineBenchMetrics {
   /// through the real store -> cubit -> view path and that the retained window
   /// matched the fixture expectation.
   void recordOperation({
-    required TimelineApplyPlan? plan,
+    required TimelineBenchWork? work,
     required int retainedEvents,
     required int expectedRetained,
     required bool delivered,
     required bool cubitSynchronized,
     required Map<String, int> storeCounters,
   }) {
-    if (delivered && plan != null) {
+    if (delivered) {
       _deliveredOperations += 1;
     } else {
       _missingPlans += 1;
     }
+    if (_viewInstrumented && work == null) _missingWork += 1;
     if (!cubitSynchronized) _cubitSyncFailures += 1;
     if (retainedEvents != expectedRetained) {
       _retentionMismatches += 1;
@@ -108,11 +120,10 @@ class TimelineBenchMetrics {
     }
     _finalRetainedEvents = retainedEvents;
     _storeLatest = Map<String, int>.of(storeCounters);
-    if (plan == null) return;
+    if (work == null) return;
     _observedPlans += 1;
-    final work = plan.work;
-    _add(_fastPathCounts, work.fastPath.name);
-    if (work.fastPath == TimelineFastPath.fullFallback) {
+    _add(_fastPathCounts, work.fastPath);
+    if (work.fastPath == 'fullFallback') {
       _add(
         _fallbackReasonCounts,
         work.fallbackReason ?? 'unknownFallbackReason',
@@ -141,10 +152,8 @@ class TimelineBenchMetrics {
     _snapshotElementCopies += work.snapshotElementCopies;
     _itemSnapshotDirectoryCopies += work.itemSnapshotDirectoryCopies;
     _itemSnapshotElementCopies += work.itemSnapshotElementCopies;
-    _nextSnapshotLogicalDirectoryEntries +=
-        work.nextSnapshotLogicalDirectoryEntries;
-    _itemSnapshotLogicalDirectoryEntries +=
-        work.itemSnapshotLogicalDirectoryEntries;
+    _nextSnapshotLogicalDirectoryEntries += work.nextSnapshotLogicalDirectoryEntries;
+    _itemSnapshotLogicalDirectoryEntries += work.itemSnapshotLogicalDirectoryEntries;
     _runningScanVisits += work.runningScanVisits;
     _replayRootScanVisits += work.replayRootScanVisits;
     _anchorScanVisits += work.anchorScanVisits;
@@ -168,6 +177,7 @@ class TimelineBenchMetrics {
 
   bool get _deliveryAndRetentionVerified =>
       _missingPlans == 0 &&
+      _missingWork == 0 &&
       _retentionMismatches == 0 &&
       _cubitSyncFailures == 0 &&
       _deliveredOperations == _expectedOperations;
@@ -178,15 +188,11 @@ class TimelineBenchMetrics {
     required int eventCount,
     required double refreshBudgetMs,
     bool legacyPath = false,
+    String baseline = 'after',
+    String probeLabel = 'none',
   }) {
-    final build = _frames
-        .map((f) => f.buildDuration.inMicroseconds / 1000)
-        .toList()
-      ..sort();
-    final raster = _frames
-        .map((f) => f.rasterDuration.inMicroseconds / 1000)
-        .toList()
-      ..sort();
+    final build = _frames.map((f) => f.buildDuration.inMicroseconds / 1000).toList()..sort();
+    final raster = _frames.map((f) => f.rasterDuration.inMicroseconds / 1000).toList()..sort();
     final overBudget = _frames.where((f) {
       final totalMs = (f.buildDuration + f.rasterDuration).inMicroseconds / 1000;
       return totalMs > refreshBudgetMs;
@@ -196,6 +202,8 @@ class TimelineBenchMetrics {
       'status': verified ? 'completed' : 'blocked-harness-validation',
       'arm': arm,
       'legacyPath': legacyPath,
+      'baseline': baseline,
+      'probeLabel': probeLabel,
       'fixture': fixtureName,
       'eventCount': eventCount,
       'frames': _frames.length,
@@ -215,6 +223,7 @@ class TimelineBenchMetrics {
         'expected': _expectedOperations,
         'delivered': _deliveredOperations,
         'missingPlans': _missingPlans,
+        'missingWork': _missingWork,
         'cubitSyncFailures': _cubitSyncFailures,
         'retentionMismatches': _retentionMismatches,
         'deliveryAndRetentionVerified': verified,
@@ -227,16 +236,17 @@ class TimelineBenchMetrics {
         'snapshotElementCopies': _snapshotElementCopies,
         'itemSnapshotDirectoryCopies': _itemSnapshotDirectoryCopies,
         'itemSnapshotElementCopies': _itemSnapshotElementCopies,
-        'nextSnapshotLogicalDirectoryEntries':
-            _nextSnapshotLogicalDirectoryEntries,
-        'itemSnapshotLogicalDirectoryEntries':
-            _itemSnapshotLogicalDirectoryEntries,
+        'nextSnapshotLogicalDirectoryEntries': _nextSnapshotLogicalDirectoryEntries,
+        'itemSnapshotLogicalDirectoryEntries': _itemSnapshotLogicalDirectoryEntries,
         'allocationEntries': _allocationEntries,
         'memberCopyEntries': _memberCopyEntries,
         'previousItemLookupEntries': _previousItemLookupEntries,
       },
       'ownerWork': <String, Object?>{
+        'viewInstrumented': _viewInstrumented,
+        'storeInstrumented': _storeInstrumented,
         'view': <String, Object?>{
+          'instrumented': _viewInstrumented,
           'plans': _observedPlans,
           'fastPaths': Map<String, int>.of(_fastPathCounts),
           'fallbackReasons': Map<String, int>.of(_fallbackReasonCounts),
@@ -263,10 +273,8 @@ class TimelineBenchMetrics {
           'snapshotElementCopies': _snapshotElementCopies,
           'itemSnapshotDirectoryCopies': _itemSnapshotDirectoryCopies,
           'itemSnapshotElementCopies': _itemSnapshotElementCopies,
-          'nextSnapshotLogicalDirectoryEntries':
-              _nextSnapshotLogicalDirectoryEntries,
-          'itemSnapshotLogicalDirectoryEntries':
-              _itemSnapshotLogicalDirectoryEntries,
+          'nextSnapshotLogicalDirectoryEntries': _nextSnapshotLogicalDirectoryEntries,
+          'itemSnapshotLogicalDirectoryEntries': _itemSnapshotLogicalDirectoryEntries,
           'runningScanVisits': _runningScanVisits,
           'replayRootScanVisits': _replayRootScanVisits,
           'anchorScanVisits': _anchorScanVisits,

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
@@ -7,6 +9,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/timeline_
 import '../../../integration_test/perf/timeline_bench_arm.dart';
 import '../../../integration_test/perf/timeline_bench_fixture.dart';
 import '../../../integration_test/perf/timeline_bench_metrics.dart';
+import '../../../integration_test/perf/timeline_bench_view_probe.dart';
 
 void main() {
   test('committed fixture covers stable-id deltas, history page, and replay', () async {
@@ -85,40 +88,61 @@ void main() {
     expect(after.isBlocked, isFalse);
     expect(after.arm, 'after');
     expect(after.legacyPath, isFalse);
+    expect(after.baseline, 'after');
+    expect(after.probeLabel, 'none');
 
-    final before = decideTimelineBenchArm(
+    final pinnedBefore = decideTimelineBenchArm(
       releaseMode: false,
-      legacyCompiled: true,
-      legacyDefine: true,
+      legacyCompiled: false,
+      legacyDefine: false,
       requestedArm: 'before',
+      pinnedBase: true,
     );
-    expect(before.isBlocked, isFalse);
-    expect(before.arm, 'before');
-    expect(before.legacyPath, isTrue);
+    expect(pinnedBefore.isBlocked, isFalse);
+    expect(pinnedBefore.arm, 'before');
+    expect(pinnedBefore.legacyPath, isFalse);
+    expect(pinnedBefore.baseline, 'pinned-base');
+    expect(pinnedBefore.probeLabel, 'none');
 
-    final beforeWithoutLegacy = decideTimelineBenchArm(
+    final beforeWithoutPinnedBase = decideTimelineBenchArm(
       releaseMode: false,
       legacyCompiled: false,
       legacyDefine: false,
       requestedArm: 'before',
     );
-    expect(beforeWithoutLegacy.blockedStatus, 'blocked-unsupported-arm');
-
-    final beforeInRelease = decideTimelineBenchArm(
-      releaseMode: true,
-      legacyCompiled: false,
-      legacyDefine: true,
-      requestedArm: 'before',
+    expect(
+      beforeWithoutPinnedBase.blockedStatus,
+      'blocked-before-requires-pinned-base',
     );
-    expect(beforeInRelease.blockedStatus, 'blocked-unsupported-arm');
 
-    final mismatched = decideTimelineBenchArm(
+    final pinnedWithLegacy = decideTimelineBenchArm(
       releaseMode: false,
       legacyCompiled: true,
       legacyDefine: true,
+      requestedArm: 'before',
+      pinnedBase: true,
+    );
+    expect(pinnedWithLegacy.blockedStatus, 'blocked-unsupported-probe');
+
+    final pinnedAfter = decideTimelineBenchArm(
+      releaseMode: false,
+      legacyCompiled: false,
+      legacyDefine: false,
+      requestedArm: 'after',
+      pinnedBase: true,
+    );
+    expect(
+      pinnedAfter.blockedStatus,
+      'blocked-pinned-base-requires-before-arm',
+    );
+
+    final releaseLegacyProbe = decideTimelineBenchArm(
+      releaseMode: true,
+      legacyCompiled: false,
+      legacyDefine: true,
       requestedArm: 'after',
     );
-    expect(mismatched.blockedStatus, 'blocked-arm-mismatch');
+    expect(releaseLegacyProbe.blockedStatus, 'blocked-unsupported-probe');
 
     final unknown = decideTimelineBenchArm(
       releaseMode: false,
@@ -136,6 +160,49 @@ void main() {
       legacyBeforeFlag: true,
     );
     expect(oldFlag.blockedStatus, 'blocked-unsupported-arm');
+  });
+
+  test('legacy flag is a labelled in-AFTER projection probe, not a BEFORE baseline', () {
+    final probe = decideTimelineBenchArm(
+      releaseMode: false,
+      legacyCompiled: true,
+      legacyDefine: true,
+      requestedArm: 'after',
+    );
+    expect(probe.isBlocked, isFalse);
+    expect(probe.arm, 'after');
+    expect(probe.legacyPath, isTrue);
+    expect(probe.baseline, 'after');
+    expect(probe.probeLabel, 'projection-fallback');
+  });
+
+  test('pinned-base probe build stays portable without plan or work APIs', () {
+    final template = File(
+      'integration_test/perf/pinned_base_probe.dart.template',
+    ).readAsStringSync();
+    expect(template, contains('bool get isPinnedBase => true;'));
+    expect(template, contains("import 'timeline_bench_work.dart';"));
+    expect(template, isNot(contains('timeline_apply_plan.dart')));
+    for (final path in <String>[
+      'integration_test/perf/timeline_structural_benchmark_test.dart',
+      'integration_test/perf/timeline_bench_metrics.dart',
+      'integration_test/perf/timeline_bench_arm.dart',
+      'integration_test/perf/timeline_bench_work.dart',
+      'integration_test/perf/timeline_bench_view_probe.dart',
+    ]) {
+      final source = File(path).readAsStringSync();
+      if (path.endsWith('view_probe.dart')) {
+        // The current probe is the only file allowed to read plan internals;
+        // pinned-base runs replace it with the portable template above.
+        expect(source, contains('timeline_apply_plan.dart'));
+      } else {
+        expect(
+          source,
+          isNot(contains('timeline_apply_plan.dart')),
+          reason: '$path must compile in a pinned-base checkout',
+        );
+      }
+    }
   });
 
   test('legacy compile-time arm forces full fallback only when enabled', () {
@@ -205,7 +272,7 @@ void main() {
     final metrics = TimelineBenchMetrics()..setExpectedOperations(1);
     metrics.recordStoreBaseline(<String, int>{'messagePublications': 0});
     metrics.recordOperation(
-      plan: plan,
+      work: benchWorkFromPlanWork(plan.work),
       retainedEvents: 1,
       expectedRetained: 1,
       delivered: true,
@@ -228,11 +295,51 @@ void main() {
     expect(copyCounters, contains('itemSnapshotDirectoryCopies'));
     expect(copyCounters, isNot(contains('reusedListPublications')));
     final ownerWork = json['ownerWork']! as Map<String, Object?>;
+    expect(ownerWork['viewInstrumented'], isTrue);
+    expect(ownerWork['storeInstrumented'], isTrue);
     final view = ownerWork['view']! as Map<String, Object?>;
+    expect(view['instrumented'], isTrue);
     expect(view['plans'], 1);
     final fallbackReasons = view['fallbackReasons']! as Map<String, int>;
     expect(fallbackReasons[TimelineFallbackReason.lineageMismatch], 1);
     final store = ownerWork['store']! as Map<String, int>;
     expect(store['messagePublications'], 1);
+  });
+
+  test('pinned-base metrics label absent instrumentation instead of zeros', () {
+    final metrics = TimelineBenchMetrics()
+      ..setExpectedOperations(1)
+      ..setOwnerInstrumentation(view: false, store: false);
+    metrics.recordStoreBaseline(const <String, int>{});
+    metrics.recordOperation(
+      work: null,
+      retainedEvents: 40,
+      expectedRetained: 40,
+      delivered: true,
+      cubitSynchronized: true,
+      storeCounters: const <String, int>{},
+    );
+    final json = metrics.toJson(
+      arm: 'before',
+      legacyPath: false,
+      baseline: 'pinned-base',
+      probeLabel: 'none',
+      fixtureName: 'fixture',
+      eventCount: 40,
+      refreshBudgetMs: 16,
+    );
+    expect(json['status'], 'completed');
+    expect(json['baseline'], 'pinned-base');
+    expect(json['probeLabel'], 'none');
+    final operations = json['operations']! as Map<String, Object?>;
+    expect(operations['delivered'], 1);
+    expect(operations['missingWork'], 0);
+    expect(operations['deliveryAndRetentionVerified'], isTrue);
+    final ownerWork = json['ownerWork']! as Map<String, Object?>;
+    expect(ownerWork['viewInstrumented'], isFalse);
+    expect(ownerWork['storeInstrumented'], isFalse);
+    final view = ownerWork['view']! as Map<String, Object?>;
+    expect(view['instrumented'], isFalse);
+    expect(view['plans'], 0);
   });
 }

@@ -13,7 +13,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/timeline_apply_plan.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -26,6 +25,7 @@ import '../../test/helpers/pump_app.dart';
 import 'timeline_bench_arm.dart';
 import 'timeline_bench_fixture.dart';
 import 'timeline_bench_metrics.dart';
+import 'timeline_bench_view_probe.dart';
 
 class _StoreBackedBenchRepository extends FakeConversationRepository {
   _StoreBackedBenchRepository(this.store);
@@ -33,20 +33,16 @@ class _StoreBackedBenchRepository extends FakeConversationRepository {
   final DeviceConversationStore store;
 
   @override
-  Stream<List<CanonicalEvent>> watchMessages(DeviceConfig agent) =>
-      store.messages;
+  Stream<List<CanonicalEvent>> watchMessages(DeviceConfig agent) => store.messages;
 
   @override
-  List<CanonicalEvent> currentMessages(DeviceConfig agent) =>
-      store.currentMessages;
+  List<CanonicalEvent> currentMessages(DeviceConfig agent) => store.currentMessages;
 
   @override
-  Stream<List<CanonicalEvent>> watchQueuedMessages(DeviceConfig agent) =>
-      store.queuedMessages;
+  Stream<List<CanonicalEvent>> watchQueuedMessages(DeviceConfig agent) => store.queuedMessages;
 
   @override
-  List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent) =>
-      store.currentQueuedMessages;
+  List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent) => store.currentQueuedMessages;
 }
 
 class _BenchTimelineHost extends StatefulWidget {
@@ -54,11 +50,13 @@ class _BenchTimelineHost extends StatefulWidget {
     required this.cubit,
     required this.sessionId,
     required this.epoch,
+    required this.onMessagesDelivered,
   });
 
   final SessionMessagesCubit cubit;
   final String sessionId;
   final DateTime epoch;
+  final void Function() onMessagesDelivered;
 
   @override
   State<_BenchTimelineHost> createState() => _BenchTimelineHostState();
@@ -70,7 +68,10 @@ class _BenchTimelineHostState extends State<_BenchTimelineHost> {
   @override
   void initState() {
     super.initState();
-    _messagesStream = widget.cubit.stream.map((state) => state.messages);
+    _messagesStream = widget.cubit.stream.map((state) {
+      widget.onMessagesDelivered();
+      return state.messages;
+    });
   }
 
   @override
@@ -95,8 +96,38 @@ class _BenchTimelineHostState extends State<_BenchTimelineHost> {
   }
 }
 
-Map<String, int> _storeCounters(DeviceConversationStore store) =>
-    store.work.counters();
+Map<String, int> _storeCounters(DeviceConversationStore store) {
+  try {
+    final dynamic dynamicStore = store;
+    final dynamic work = dynamicStore.work;
+    final dynamic counters = work.counters();
+    if (counters is Map) {
+      return <String, int>{
+        for (final entry in counters.entries)
+          if (entry.value is int) entry.key.toString(): entry.value as int,
+      };
+    }
+  } catch (_) {
+    // Pinned-base checkouts predate store owner-work counters; report absence
+    // rather than inventing zero counters.
+  }
+  return const <String, int>{};
+}
+
+bool _messagesSynchronized({
+  required bool supportsOwnerWork,
+  required List<CanonicalEvent> cubitMessages,
+  required List<CanonicalEvent> storeMessages,
+}) {
+  if (identical(cubitMessages, storeMessages)) return true;
+  if (supportsOwnerWork || cubitMessages.length != storeMessages.length) {
+    return false;
+  }
+  for (var index = 0; index < cubitMessages.length; index++) {
+    if (cubitMessages[index].id != storeMessages[index].id) return false;
+  }
+  return true;
+}
 
 void _applyOperation(
   DeviceConversationStore store,
@@ -160,12 +191,14 @@ void main() {
   const legacyBeforeFlag = bool.fromEnvironment('SANAD_TIMELINE_BENCH_BEFORE');
 
   testWidgets('timeline structural sharing profile benchmark', (tester) async {
+    final probe = TimelineBenchViewProbe();
     final armDecision = decideTimelineBenchArm(
       releaseMode: kReleaseMode,
-      legacyCompiled: kTimelineLegacyBenchmarkArm,
+      legacyCompiled: probe.legacyCompiled,
       legacyDefine: legacyDefine,
       requestedArm: requestedArm,
       legacyBeforeFlag: legacyBeforeFlag,
+      pinnedBase: probe.isPinnedBase,
     );
     if (armDecision.isBlocked) {
       writeTimelineBenchJson(
@@ -173,6 +206,8 @@ void main() {
           'status': armDecision.blockedStatus,
           'arm': armDecision.requestedArm,
           'legacyPath': false,
+          'baseline': armDecision.baseline,
+          'probeLabel': armDecision.probeLabel,
           'reason': armDecision.blockedReason,
         },
         outputPath,
@@ -182,11 +217,11 @@ void main() {
     if (fixturePath.isEmpty || !File(fixturePath).existsSync()) {
       writeTimelineBenchJson(
         <String, Object?>{
-          'status': fixturePath.isEmpty
-              ? 'blocked-missing-fixture-define'
-              : 'blocked-missing-fixture',
+          'status': fixturePath.isEmpty ? 'blocked-missing-fixture-define' : 'blocked-missing-fixture',
           'arm': armDecision.arm,
           'legacyPath': armDecision.legacyPath,
+          'baseline': armDecision.baseline,
+          'probeLabel': armDecision.probeLabel,
         },
         outputPath,
       );
@@ -201,14 +236,15 @@ void main() {
           'status': 'blocked-invalid-fixture',
           'arm': armDecision.arm,
           'legacyPath': armDecision.legacyPath,
+          'baseline': armDecision.baseline,
+          'probeLabel': armDecision.probeLabel,
         },
         outputPath,
       );
       return;
     }
 
-    final metrics = TimelineBenchMetrics()
-      ..setExpectedOperations(fixture.operations.length);
+    final metrics = TimelineBenchMetrics()..setExpectedOperations(fixture.operations.length);
     binding.addTimingsCallback(metrics.onTimings);
     const sessionId = 'bench-session';
     final epoch = DateTime.utc(2026, 1, 1);
@@ -238,8 +274,13 @@ void main() {
       conversationRepository: conversationRepository,
       preferencesRepository: FakeDevicePreferencesRepository(),
     );
-    final plans = <TimelineApplyPlan>[];
-    timelineApplyPlanObserver = plans.add;
+    var viewPublications = 0;
+    final baselineStoreCounters = _storeCounters(store);
+    metrics.setOwnerInstrumentation(
+      view: probe.supportsOwnerWork,
+      store: baselineStoreCounters.isNotEmpty,
+    );
+    probe.start();
 
     try {
       await pumpTestApp(
@@ -255,16 +296,18 @@ void main() {
             cubit: sessionMessagesCubit,
             sessionId: sessionId,
             epoch: epoch,
+            onMessagesDelivered: () => viewPublications += 1,
           ),
         ),
       );
       await tester.pump();
-      metrics.recordStoreBaseline(_storeCounters(store));
+      metrics.recordStoreBaseline(baselineStoreCounters);
       final budgetMs = 1000 / 60;
       String? validationFailure;
       for (var index = 0; index < fixture.operations.length; index++) {
         final operation = fixture.operations[index];
-        final beforePlans = plans.length;
+        final beforeView = viewPublications;
+        final beforePlans = probe.observedPlans;
         Object? failure;
         await tester.runAsync(() async {
           try {
@@ -278,22 +321,28 @@ void main() {
           } catch (error) {
             failure = error;
           }
-          for (var attempt = 0;
-              attempt < 10 && plans.length == beforePlans;
-              attempt++) {
+          for (
+            var attempt = 0;
+            attempt < 10 &&
+                (viewPublications == beforeView || (probe.supportsOwnerWork && probe.observedPlans == beforePlans));
+            attempt++
+          ) {
             await Future<void>.delayed(Duration.zero);
           }
         });
         await tester.pump(const Duration(milliseconds: 16));
-        final delivered = plans.length > beforePlans;
-        final plan = delivered ? plans.last : null;
+        final deliveredToStream = viewPublications > beforeView;
+        final deliveredToPlan = !probe.supportsOwnerWork || probe.observedPlans > beforePlans;
+        final work = probe.supportsOwnerWork && probe.observedPlans > beforePlans ? probe.latestWork() : null;
+        final delivered = deliveredToStream && deliveredToPlan;
         final retainedEvents = store.currentMessages.length;
-        final cubitSynchronized = identical(
-          sessionMessagesCubit.state.messages,
-          store.currentMessages,
+        final cubitSynchronized = _messagesSynchronized(
+          supportsOwnerWork: probe.supportsOwnerWork,
+          cubitMessages: sessionMessagesCubit.state.messages,
+          storeMessages: store.currentMessages,
         );
         metrics.recordOperation(
-          plan: plan,
+          work: work,
           retainedEvents: retainedEvents,
           expectedRetained: operation.expectedRetained,
           delivered: delivered,
@@ -303,7 +352,7 @@ void main() {
         metrics.sampleMemory();
         if (failure != null ||
             !delivered ||
-            plan == null ||
+            (probe.supportsOwnerWork && work == null) ||
             !cubitSynchronized ||
             retainedEvents != operation.expectedRetained) {
           validationFailure = 'operation $index failed delivery or retained-window verification';
@@ -323,6 +372,8 @@ void main() {
         fixtureName: fixture.name,
         eventCount: fixture.expectedRetainedEvents,
         refreshBudgetMs: budgetMs,
+        baseline: armDecision.baseline,
+        probeLabel: armDecision.probeLabel,
       );
       if (validationFailure != null) {
         payload['status'] = 'blocked-harness-validation';
@@ -330,7 +381,7 @@ void main() {
       }
       writeTimelineBenchJson(payload, outputPath);
     } finally {
-      timelineApplyPlanObserver = null;
+      probe.stop();
       binding.removeTimingsCallback(metrics.onTimings);
       await sessionMessagesCubit.close();
       await sessionCubit.close();
