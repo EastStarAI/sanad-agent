@@ -13,7 +13,7 @@ import '../runtime/run_cancellation_scope.dart';
 /// Verified attachment data was missing, unavailable, or corrupt.
 final class AttachmentVerificationException extends StateError
     implements LocalAttachmentFailure {
-  AttachmentVerificationException(String message) : super(message);
+  AttachmentVerificationException(super.message);
 
   @override
   String get safeMessage => message;

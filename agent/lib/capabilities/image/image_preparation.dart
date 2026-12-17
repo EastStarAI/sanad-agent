@@ -111,7 +111,7 @@ abstract interface class LocalAttachmentFailure implements Exception {
 /// Verified attachment bytes did not match their declared image format.
 final class ImageFormatMismatchException extends FormatException
     implements LocalAttachmentFailure {
-  ImageFormatMismatchException(String message) : super(message);
+  ImageFormatMismatchException(super.message);
 
   @override
   String get safeMessage => message;
