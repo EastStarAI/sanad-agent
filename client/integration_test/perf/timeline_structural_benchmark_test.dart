@@ -96,16 +96,7 @@ class _BenchTimelineHostState extends State<_BenchTimelineHost> {
 }
 
 Map<String, int> _storeCounters(DeviceConversationStore store) =>
-    <String, int>{
-      'messagePublications': store.messagePublications,
-      'queuedPublications': store.queuedPublications,
-      'queuedPublicationEntries': store.queuedPublicationEntries,
-      'retainedTimelineStores': store.retainedTimelineStores,
-      'retainedTimelineEvictions': store.retainedTimelineEvictions,
-      'queuedPruneVisits': store.queuedPruneVisits,
-      'queuedRemovalEntries': store.queuedRemovalEntries,
-      'queuedAllocationEntries': store.queuedAllocationEntries,
-    };
+    store.work.counters();
 
 void _applyOperation(
   DeviceConversationStore store,

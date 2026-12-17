@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/domain/stores/session_route_
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_store_work.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/domain/stores/stream_delta_order_gate.dart';
 
@@ -93,16 +94,7 @@ class DeviceConversationStore {
   int? _displayedHistoryGeneration;
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
-  /// Owning-boundary allocation/publication diagnostics. They describe work
-  /// actually performed by this store; production does not branch on them.
-  int messagePublications = 0;
-  int queuedPublications = 0;
-  int queuedPublicationEntries = 0;
-  int retainedTimelineStores = 0;
-  int retainedTimelineEvictions = 0;
-  int queuedPruneVisits = 0;
-  int queuedRemovalEntries = 0;
-  int queuedAllocationEntries = 0;
+  final ConversationStoreWork work = ConversationStoreWork();
 
   /// The latest typed refusal (`final_answer.error_code`) of each session.
   ///
@@ -288,7 +280,7 @@ class DeviceConversationStore {
       return;
     }
     _retainedSessionHistories.remove(sessionId);
-    retainedTimelineStores += 1;
+    work.retainedTimelineStores += 1;
     _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
       messages: _conversation.events,
       hasMore: _historyHasMore,
@@ -299,7 +291,7 @@ class DeviceConversationStore {
     );
     while (_retainedSessionHistories.length > _maxRetainedSessionHistories) {
       _retainedSessionHistories.remove(_retainedSessionHistories.keys.first);
-      retainedTimelineEvictions += 1;
+      work.retainedTimelineEvictions += 1;
     }
   }
 
@@ -458,7 +450,7 @@ class DeviceConversationStore {
         _queuedMessages[existingIndex] = event;
       } else {
         _queuedMessages.add(event);
-        queuedAllocationEntries += 1;
+        work.queuedAllocationEntries += 1;
       }
       _emitQueuedMessages();
     } else {
@@ -664,7 +656,7 @@ class DeviceConversationStore {
   void setQueuedMessages(List<CanonicalEvent> events) {
     _queuedMessages.clear();
     _queuedMessages.addAll(events);
-    queuedAllocationEntries += events.length;
+    work.queuedAllocationEntries += events.length;
     _emitQueuedMessages();
   }
 
@@ -946,15 +938,15 @@ class DeviceConversationStore {
 
   void _emitMessages() {
     if (!_messagesController.isClosed) {
-      messagePublications += 1;
+      work.messagePublications += 1;
       _messagesController.add(_conversation.events);
     }
   }
 
   void _emitQueuedMessages() {
     if (!_queuedMessagesController.isClosed) {
-      queuedPublications += 1;
-      queuedPublicationEntries += _queuedMessages.length;
+      work.queuedPublications += 1;
+      work.queuedPublicationEntries += _queuedMessages.length;
       _queuedMessagesController.add(List.unmodifiable(_queuedMessages));
     }
   }
@@ -962,13 +954,13 @@ class DeviceConversationStore {
   int _removeQueuedWhere(bool Function(CanonicalEvent) predicate) {
     var removed = 0;
     for (var index = _queuedMessages.length - 1; index >= 0; index--) {
-      queuedPruneVisits += 1;
+      work.queuedPruneVisits += 1;
       if (predicate(_queuedMessages[index])) {
         _queuedMessages.removeAt(index);
         removed += 1;
       }
     }
-    queuedRemovalEntries += removed;
+    work.queuedRemovalEntries += removed;
     return removed;
   }
 
