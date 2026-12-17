@@ -1,8 +1,8 @@
 ---
 title: "526 — Early root commit, history/terminal-save cleanup and T6 failure-answer contract"
-status: pending
-current_gate: "none (G0–G3 pending)"
-remaining: "G1 implementation, G2 implementation, G3 coordinator-run evidence (one branch, one PR #628)"
+status: "in_review"
+current_gate: "G3"
+remaining: "G3 coordinator-run evidence (one branch, one PR #628)"
 ---
 
 # 526 — Early root commit and history/terminal-save cleanup (T6)
@@ -120,8 +120,8 @@ Prerequisites: T1/T2 comparable markers on both sides, viable read-only source c
 - [x] **Warning 1 — command-result disposition path:** route `acceptanceDisposition` and executor refusal emissions through the existing request-correlated command-result path (not forwarded to the conversation event stream / no timeline row), or explicitly suppress them from live conversation mapping and hydration; extend the pinned-client guard to consume the actual translated wire event and assert no timeline row and no retained refusal.
 - [x] **Warning 2 — verify accepted-root evidence before recovery transitions:** verify claimed running work in `SessionRecoveryRestorer` before any requeue/resume/interrupt/wait transition, blocking with a recovery notice on missing/mismatched/ambiguous evidence.
 - [x] **Warning 3 — cache invalidation before failure idle publication:** commit failure answer returns the execution change without publishing; `deliverTurnFailureAnswer` invalidates cache/clears in-flight and publishes idle state before emitting the terminal response.
-- [ ] **Warning 4 — corruption-typed acceptance classification:** select/filter root candidates without premature `LIMIT 2` hiding roots behind non-root rows; wrap candidate decode and return expired (`acceptance_evidence_expired`) on malformed required candidates in both classification and `verifyForWorkItem`.
-- [ ] **Warning 5 — task-file status:** update frontmatter and current status to reflect G1/G2 completed and only G3 coordinator-run evidence remaining.
+- [x] **Warning 4 — corruption-typed acceptance classification:** select/filter root candidates without premature `LIMIT 2` hiding roots behind non-root rows; wrap candidate decode and return expired (`acceptance_evidence_expired`) on malformed required candidates in both classification and `verifyForWorkItem`.
+- [x] **Warning 5 — task-file status:** update frontmatter and current status to reflect G1/G2 completed and only G3 coordinator-run evidence remaining.
 - [ ] **Review verification and cross-PR note:** owning docs/AGENTS updated; changed tests rerun one file at a time; ratchets and analyzers clean; shared files with open PR #629 named in delivery report.
 
 ## Acceptance Criteria
@@ -146,7 +146,7 @@ Prerequisites: T1/T2 comparable markers on both sides, viable read-only source c
 
 ## Current status
 
-This plan (design revision 3 with the critic's locked landing edits applied) is landed on the single T6 branch `docs/526-t6-plan` / PR #628 with the plan, `docs/llms.txt`, and Gate 0 fix-up. G1 is **next/pending**; G2 and G3 are **pending** (G3 is coordinator-run evidence). No source edits, runtime start/stop, Test Home creation or primary-state access were performed for this plan update.
+This plan (design revision 3 with the critic's locked landing edits applied) is landed on the single T6 branch `docs/526-t6-plan` / PR #628 with the plan, `docs/llms.txt`, Gate 0 fix-up, G1 implementation/tests, G2 implementation/tests and the review-628 blocker/warning fixes. G0, G1 and G2 are **complete**; only **G3 coordinator-run evidence** remains pending as the final merge gate (coordinator-run, not executed by this update). No runtime start/stop, Test Home creation or primary-state access were performed for this update.
 
 ## Revision 3 changelog — critic edits to locations
 
