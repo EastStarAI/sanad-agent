@@ -80,6 +80,17 @@ parity against today's single-document renderer.
   live-runtime G8 procedure. G8 stays open as a merge blocker until the
   coordinator runs the full matched measurement; this writer environment only
   smoke-proves the harness and quotes no performance numbers.
+- Owner decision D10 (2026-12-17, locked): **G8's primary and default harness
+  mode is FOLLOW-TAIL.** It reproduces `BrainActivityView` auto-follow after
+  each streamed update using the app's shared extracted follow helper (the same
+  bottom-follow threshold, boundary activation rule, and reveal/jump scroll
+  mechanism); static mode remains selectable only via
+  `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static` for secondary comparison.
+  The harness must use the real conversation column geometry and text styling
+  (max content width/constraints, padding, theme, and default text scale)
+  instead of ad-hoc 900×700 values, with the chosen values documented in G8.
+  Aggregates report per-pass scroll work (jumps per pass) identically on both
+  arms.
 - Extras outside this issue are recorded under Follow-ups, not implemented.
 
 ## Execution Gates
@@ -329,7 +340,17 @@ counterbalanced runs, predeclared warm-up/exclusions. G8 remains open until the
 coordinator runs the full matched measurement with the real fixture; the writer
 only smoke-proves the harness and reports no performance numbers.
 
-Harness (G9 item 16; hardened by items 18–19): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+Owner decision D10 (2026-12-17, locked): follow-tail is the default and primary
+G8 mode. The harness must reproduce the app's auto-follow after every streamed
+update using the shared follow helper extracted from `BrainActivityView` (same
+threshold/eligibility/reveal-jump mechanism), not a duplicated approximation.
+It must render in the real conversation column geometry and app styling rather
+than a 900×700 ad-hoc box, and report per-pass scroll work (jump count)
+identically on both arms. Static mode is retained only as a secondary mode
+selected by `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`; the default
+(omitted define) is follow-tail.
+
+Harness (G9 item 16; hardened by items 18–19 and 21): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 is the profile target and `markdown_perf_benchmark_driver.dart` is the
 `flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
 (`MaterialApp` -> `MarkdownRenderScope` -> `ListView` -> actual `EventTile`
@@ -729,6 +750,18 @@ been run.
       rejected-run accounting; harness unit test 7/7, analyzer clean, ratchet
       3/3, each test file in its own process. No paired measurement run; G8
       stays unchecked/open.
+
+- [ ] (21, owner observation D10 follow-tail + real conversation geometry)
+      Make follow-tail the default and primary G8 harness mode by reusing an
+      extracted shared app follow helper (same threshold/eligibility/reveal
+      scroll mechanism as `BrainActivityView`) rather than duplicated logic;
+      keep static mode selectable via
+      `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`. Render in the real
+      conversation column geometry and default app theme/text scale (document
+      chosen values in G8). Report per-pass scroll work (jumps per pass)
+      identically on both arms. Smoke one short run per arm on macOS in default
+      follow-tail mode with the synthetic fixture and quote no performance
+      numbers.
 
 ## Acceptance Criteria
 
