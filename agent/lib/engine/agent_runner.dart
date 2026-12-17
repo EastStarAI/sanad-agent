@@ -1662,6 +1662,8 @@ class AgentRunner
       );
     } on RuntimeRecoveryRequired {
       return false;
+    } on RuntimeTurnFailed {
+      return false;
     }
   }
 
