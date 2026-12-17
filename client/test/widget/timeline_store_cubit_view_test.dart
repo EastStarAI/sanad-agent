@@ -64,10 +64,15 @@ class _CubitTimelineHostState extends State<_CubitTimelineHost> {
   }
 }
 
-CanonicalEvent _answer(int index) => CanonicalEvent(
+CanonicalEvent _answer(
+  int index, {
+  EventStatus status = EventStatus.done,
+  String? text,
+}) => CanonicalEvent(
   id: 'answer-$index',
   kind: EventKind.finalAnswer,
-  text: 'answer-$index',
+  status: status,
+  text: text ?? 'answer-$index',
   timestamp: DateTime.utc(2026, 12, 17, 0, 0, index),
   sessionId: 'session-1',
 );
@@ -250,6 +255,110 @@ void main() {
       final replacePlan = plans.last;
       expect(replacePlan.work.fastPath, TimelineFastPath.fullFallback);
       expect(replacePlan.work.fallbackReason, TimelineFallbackReason.lineageMismatch);
+    },
+  );
+
+  testWidgets(
+    'plain stream delta keeps publication identity and bounded snapshot copies through store-cubit-view',
+    (tester) async {
+      Future<void> deliver(VoidCallback update) async {
+        await tester.runAsync(() async {
+          update();
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      store.activateSession('session-1');
+      await pumpTestApp(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionMessagesCubit: messagesCubit,
+        capabilities: capabilities,
+        child: SizedBox(
+          width: 800,
+          height: 600,
+          child: _CubitTimelineHost(cubit: messagesCubit),
+        ),
+      );
+      await tester.pump();
+      final published = <List<CanonicalEvent>>[];
+      final subscription = store.messages.listen(published.add);
+      addTearDown(subscription.cancel);
+
+      final history = List<CanonicalEvent>.generate(
+        100,
+        (index) => _answer(
+          index,
+          status: index == 5 ? EventStatus.running : EventStatus.done,
+        ),
+      );
+      await deliver(() => store.setHistory(history));
+      expect(plans, isNotEmpty);
+      final historyPlan = plans.last;
+      final historySnapshot =
+          store.currentMessages as TimelineSnapshot<CanonicalEvent>;
+      expect(identical(historyPlan.nextEvents, historySnapshot), isTrue);
+      expect(identical(published.last, historySnapshot), isTrue);
+      expect(identical(messagesCubit.state.messages, historySnapshot), isTrue);
+      final historyItems =
+          historyPlan.items as TimelineSnapshot<ConversationTimelineItem>;
+      expect(historyItems.length, 100);
+
+      final beforePublications = store.work.messagePublications;
+      final beforePlans = plans.length;
+      final beforePublished = published.length;
+      final beforeSnapshot =
+          store.currentMessages as TimelineSnapshot<CanonicalEvent>;
+      final beforeItems = historyItems;
+
+      await deliver(
+        () => store.apply(
+          _answer(5, status: EventStatus.running, text: 'stream delta'),
+        ),
+      );
+      expect(plans.length, beforePlans + 1);
+      expect(store.work.messagePublications, beforePublications + 1);
+      expect(published.length, beforePublished + 1);
+      final afterSnapshot =
+          store.currentMessages as TimelineSnapshot<CanonicalEvent>;
+      expect(identical(published.last, afterSnapshot), isTrue);
+      expect(identical(messagesCubit.state.messages, afterSnapshot), isTrue);
+      expect(identical(afterSnapshot, beforeSnapshot), isFalse);
+      expect(afterSnapshot.length, beforeSnapshot.length);
+      expect(
+        identical(afterSnapshot.chunksCopy[1], beforeSnapshot.chunksCopy[1]),
+        isTrue,
+      );
+      final plan = plans.last;
+      expect(identical(plan.nextEvents, afterSnapshot), isTrue);
+      expect(plan.work.fastPath, TimelineFastPath.sameIdUpdate);
+      expect(plan.work.previousIdSetRebuilt, isFalse);
+      expect(plan.work.eventIdIndexBuilds, 0);
+      expect(plan.work.itemIndexBuilds, 0);
+      expect(plan.work.snapshotDirectoryCopies, afterSnapshot.directoryCopyEntries);
+      expect(plan.work.snapshotElementCopies, afterSnapshot.elementCopyEntries);
+      expect(plan.work.snapshotDirectoryCopies, greaterThan(0));
+      expect(
+        plan.work.snapshotElementCopies,
+        lessThanOrEqualTo(TimelineSnapshot.chunkSize),
+      );
+      expect(plan.work.snapshotElementCopies, lessThan(afterSnapshot.length));
+      final afterItems =
+          plan.items as TimelineSnapshot<ConversationTimelineItem>;
+      expect(afterItems.length, beforeItems.length);
+      expect(
+        identical(afterItems.chunksCopy[1], beforeItems.chunksCopy[1]),
+        isTrue,
+      );
+      expect(plan.work.itemSnapshotDirectoryCopies, greaterThan(0));
+      expect(
+        plan.work.itemSnapshotElementCopies,
+        lessThanOrEqualTo(TimelineSnapshot.chunkSize),
+      );
+      expect(plan.work.itemSnapshotElementCopies, lessThan(afterItems.length));
     },
   );
 
