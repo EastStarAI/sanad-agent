@@ -1,7 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_row_completion_witness.dart';
 
 /// Immutable handle exposed by [MarkdownRenderScope].
 class MarkdownRenderScopeHandle {
@@ -9,16 +8,11 @@ class MarkdownRenderScopeHandle {
     required this.cache,
     required this.probe,
     required this.scopeKey,
-    required this.completionWitness,
   });
 
   final MarkdownBlockCache cache;
   final MarkdownRenderProbe? probe;
   final String scopeKey;
-
-  /// Pairs mounted live rows with distinct-ID terminal settle rows in this
-  /// scope; replaced with the handle on every scope/cache/probe change.
-  final MarkdownRowCompletionWitness completionWitness;
 }
 
 /// Owns the conversation-scoped Markdown parse handoff.
@@ -67,7 +61,6 @@ class _MarkdownRenderScopeState extends State<MarkdownRenderScope> {
       cache: _cache,
       probe: widget.probe,
       scopeKey: widget.scopeKey,
-      completionWitness: MarkdownRowCompletionWitness(),
     );
   }
 

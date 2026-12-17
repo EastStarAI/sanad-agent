@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,7 +25,6 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_state.dar
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/features/home/presentation/keyboard_dismiss_wiring.dart';
 import 'package:sanad_client/features/home/presentation/screens/home_screen.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -304,15 +302,6 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: ios);
 
-  testWidgets('Home Markdown scope exposes the compile-time measurement probe', (tester) async {
-    await pumpHome(tester);
-    final scope = tester.widget<MarkdownRenderScope>(
-      find.byType(MarkdownRenderScope),
-    );
-    const bool collectionEnabled =
-        !kReleaseMode && bool.fromEnvironment('SANAD_LATENCY_TRACE');
-    expect(scope.probe, collectionEnabled ? isNotNull : isNull);
-  });
 }
 
 class _InertDeviceClient implements DeviceClient {

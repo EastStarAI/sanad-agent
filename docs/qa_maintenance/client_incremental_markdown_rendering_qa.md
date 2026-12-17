@@ -61,11 +61,9 @@ callers do not attach the probe.
   probe. The locked builder consumes the row-owned
   `containsRtl ?? TextUtils.containsRtl(data)` predicate so the BEFORE arm
   performs no uncounted extra direction scan while static callers retain the
-  `TextUtils.containsRtl(data)` fallback. Under the compile-time T1 trace opt-in
-  (`SANAD_LATENCY_TRACE=true`, default off, release-forced-off) the stock Home
-  `MarkdownRenderScope` owns one stable `MarkdownRenderProbe` shared by both
-  arms; each finished assistant `EventTile` row emits one bounded aggregate
-  counters/timing line through the `ConversationLatency` channel.
+  `TextUtils.containsRtl(data)` fallback. There is no Home-side probe define or
+  finished-row trace emission; tests and the standalone profile benchmark attach
+  a `MarkdownRenderProbe` directly to `MarkdownRenderScope`.
 - **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
   exact whole-message direction/RTL predicate in the owning row. Direction/RTL
   is a render invalidation, not a parse invalidation: a late Arabic tail flips
@@ -90,23 +88,10 @@ builder calls, completed-block builds, tail builds, canonical `EventTile`
 text-read materialization reads, direction scans, fallback revisions,
 promotions, cache hits and misses with reasons, and per-occurrence builds are
 counter-only; no production bypass exists for tests and no matched profile
-measurement has been run. Collection is attached only by Home's
-`MarkdownRenderScope` when the established T1 trace opt-in
-`--dart-define=SANAD_LATENCY_TRACE=true` is compiled into a non-release build
-(`markdownRowProbeCollectionEnabled = !kReleaseMode && ...`; compile-time
-default-off, release-forced-off). `MarkdownRowMeasurement` creates a row-local
-probe that forwards every counter to that single scope probe. Row emission is
-witness-qualified by `MarkdownRowCompletionWitness` (bounded scope-local live-row
-registry) and `MarkdownRowSampleTracker`: one `marker=markdown.row` INFO line is
-emitted per finished assistant row only after a mounted live-to-terminal
-transition (same event ID) or a consumed distinct-ID final-answer settle, and
-only from a laid-out terminal post-frame while mounted. Running-row unmounts
-(scroll-out, conversation switch), conversation disposal, and completed-history
-mounts/remounts are dropped and never emit finished samples. The line carries
-only `arm=before|after`, `elapsed_ms`, and the aggregate counter fields (`parse`,
-`parse_u`, `build`, `built_u`, `mat`, `mat_u`, `dir`, `fallback`, `hits`,
-`misses`, `promo`, `completed`, `tail`); streaming revisions and static Markdown
-rows emit nothing.
+measurement has been run. Tests and the standalone G8 profile benchmark attach
+the probe directly to `MarkdownRenderScope`; there is no Home probe define or
+finished-row trace emission after the Re-check 4 removal. Static Markdown
+callers remain unattached.
 
 ## Red-Before Evidence (G1)
 
@@ -156,19 +141,10 @@ Tests were committed and run against the pre-fix base before implementation:
   `containsRtl: true` expected no inline-code chip (`find.text('code')`
   findsNothing), found 1 because the locked builder rescanned
   `TextUtils.containsRtl(data)`.
-- Re-check 2 item 2/measurement collection:
-  `markdown_measurement_probe_test.dart:107` finished assistant row expected one
-  `marker=markdown.row` aggregate line, got none; `:182` streaming row expected
-  one aggregate line after finish/unmount, got none;
-  `home_keyboard_dismiss_wiring_test.dart:314` with
-  `--dart-define=SANAD_LATENCY_TRACE=true` expected a non-null Home
-  `MarkdownRenderScope.probe`, got null.
-- Re-check 3 item 1/completion witness:
-  `markdown_measurement_probe_test.dart:185` completed-history mount/remount
-  expected no marker, got one; `:302` running-row unmount expected no marker,
-  got one; `:350` running row scrolled out of viewport expected no marker, got
-  one; `:393` measured distinct-ID settle expected one marker, got two
-  (running unmount plus final mount).
+- Re-check 4 removal: the in-app finished-row trace instrumentation
+  (`marker=markdown.row`, completion witness, sample tracker, Home probe
+  define/wiring, and their tests) was removed under Owner decision D9; those
+  prior red-before tests are deleted and no red-before line applies to removal.
 
 ## Focused Verification
 
@@ -179,13 +155,8 @@ Tests were committed and run against the pre-fix base before implementation:
 - `test/widget/incremental_markdown_work_test.dart`: 16/16; locked arm check
   with `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
-- `test/widget/markdown_measurement_probe_test.dart`: 9/9 default; 9/9 with
-  `--dart-define=SANAD_MARKDOWN_ARM=locked` and with
-  `--dart-define=SANAD_LATENCY_TRACE=true` (including witness negatives and
-  distinct-ID settle positive).
-- `test/widget/home_keyboard_dismiss_wiring_test.dart`: 8/8 default; Home probe
-  test green with `--dart-define=SANAD_LATENCY_TRACE=true` (and with
-  `SANAD_MARKDOWN_ARM=locked`).
+- `test/widget/home_keyboard_dismiss_wiring_test.dart`: 7/7 (Home probe
+  instrumentation test removed with the in-app finished-row trace removal).
 - `test/widget/markdown_timeline_replay_test.dart`: 6/6.
 - `test/widget/reasoning_event_tile_test.dart`: 6/6.
 - G9 review-fix oracles cover NBSP fence closing, admitted tail/fallback
@@ -208,12 +179,10 @@ Tests were committed and run against the pre-fix base before implementation:
   `home_keyboard_dismiss_wiring_test.dart` 7/7.
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
-- File sizes: `home_screen.dart` 992, `event_tile.dart` 926,
-  `incremental_markdown_body.dart` 696, `markdown_block_cache.dart` 514,
-  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 225,
-  `markdown_render_scope.dart` 125, `markdown_row_measurement.dart` 76,
-  `markdown_row_completion_witness.dart` 105,
-  `markdown_row_sample_tracker.dart` 140;
+- File sizes: `home_screen.dart` 987, `event_tile.dart` 914,
+  `incremental_markdown_body.dart` 692, `markdown_block_cache.dart` 514,
+  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 218,
+  `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 81;
   `brain_activity_view.dart` untouched (1426/1426 allowlisted, never raised).
 
 ## Fallback and Work Accounting
@@ -228,92 +197,16 @@ here: the measurement merge gate below is not yet run.
 
 ## Open Measurement Merge Gate (G8)
 
-Status: **BLOCKED in the writer environment** — no operator-supplied read-only
-DB copy, profile BEFORE/AFTER arms, or Test Home could be run here. This gate
-remains unchecked and blocks merge until an operator supplies evidence. The
-compile-time arm selector, assistant-only probe attribution, Home-scope probe
-collection, witness-qualified aggregate row trace emission, and the isolated
-runbook are implemented; no matched profile arm was run.
-
-Isolation and launch procedure (not run here; run from repo root unless noted;
-each arm uses its own fresh disposable absolute Test Home, never `~/.sanad` or
-Primary):
-
-- Tooling limitation: `sanad-dev run` has no profile-mode selector and no
-  arbitrary Flutter `--dart-define` pass-through; it forwards only
-  `--dart-define-from-file=$configPath` plus fixed launcher defines. The
-  launcher therefore starts/verifies the isolated Agent, and the profile client
-  arm uses the documented direct `fvm flutter run --profile` fallback. A
-  launcher-managed `--config` arm JSON can inject arm defines, but that run is
-  debug mode, not a profile arm.
-- Preflight (read-only):
-  `./scripts/sanad-dev run all --home <abs-test-home-after> --no-cloud --config config/local.json --dry-run -d macos`
-  Confirm `Cloud gateway: disabled`, `Agent gateway:
-  http://127.0.0.1:<agent-port>`, and `Sanad home: <abs-test-home-after>`.
-  Repeat with separate `<abs-test-home-before>`.
-- Per-arm isolated Agent:
-  `./scripts/sanad-dev run agent --home <abs-test-home-after> --no-cloud --background`
-  then `./scripts/sanad-dev status --home <abs-test-home-after>` must show the
-  same Home, `Cloud gateway: disabled`, and matching Agent gateway port. Repeat
-  with `<abs-test-home-before>` and `<agent-port-before>` for BEFORE.
-- Client bound to that local Agent only (from `client/`; replace `-d macos` with
-  the matched device):
-  `fvm flutter run --profile -d macos --dart-define-from-file=config/local.json --dart-define=LOCAL_GATEWAY_URL=http://127.0.0.1:<agent-port> --dart-define=ENABLE_CLOUD_GATEWAY=false --dart-define=SANAD_HOME=<abs-test-home-after> --dart-define=SANAD_SHARED_PREFERENCES_PREFIX=<unique-arm-prefix> --dart-define=SANAD_LATENCY_TRACE=true`
-  - AFTER/incremental arm (default): above, omitting `SANAD_MARKDOWN_ARM`.
-  - BEFORE/locked arm: same with `<abs-test-home-before>`,
-    `<agent-port-before>`, its own unique prefix, and
-    `--dart-define=SANAD_MARKDOWN_ARM=locked`.
-  - `config/local.json` is the repo local-only profile, `LOCAL_GATEWAY_URL`
-    pins the client to the per-arm Agent, `ENABLE_CLOUD_GATEWAY=false`
-    disables client cloud transport, `--no-cloud` disables the Agent cloud
-    gateway (`ENABLE_GATEWAY=false`), and the unique preferences prefix
-    isolates client state. Launch each arm fresh; confirm the `flutter run`
-    terminal shows `--profile`, matching gateway/cloud defines, and exact arm
-    defines before collecting.
-- Tooling gaps (do not invent commands): no OS-level outbound-firewall switch
-  and no recorded chunk script/size/cadence provider control exist.
-  `SANAD_E2E_TEST_MODE=true` provides deterministic `e2e-provider/e2e-model`,
-  but requires separate temporary `SANAD_HOME` and `SANAD_STATE_HOME` roots and
-  direct daemon invocation (`sanad-dev` strips inherited `SANAD_STATE_HOME`),
-  and returns fixed `e2e-success` without configurable chunk cadence. The
-  operator must supply the frozen scripted provider/read-only DB fixture or
-  extend tooling before collecting either arm.
-- Aggregates appear as one INFO line per witness-qualified finished assistant
-  row in the direct `flutter run` console output (and bounded
-  `sanad-dev logs client -n 50` for a launcher-owned debug runtime), filtered
-  by `marker=markdown.row`, containing only `arm=before|after`, `elapsed_ms`,
-  and aggregate counters (`parse`, `parse_u`, `build`, `built_u`, `mat`,
-  `mat_u`, `dir`, `fallback`, `hits`, `misses`, `promo`, `completed`, `tail`);
-  no content, raw ids, or per-revision lines.
-- Never set `SANAD_MARKDOWN_ARM` or the probe opt-in in release builds; release
-  builds force the incremental arm and off Markdown probe collection. Probes
-  exclude static Markdown callers.
-
-Required protocol:
-
-1. Operator-supplied consistent **read-only** real DB copy isolated from
-   Primary (`mode=ro&immutable=1`), immutable, hashed before and after, run in
-   an isolated Test Home or disposable derivative; never `~/.sanad` or Primary;
-   no outbound or paid provider; deterministic scripted provider with recorded
-   chunk script, size, and cadence.
-2. Matched profile-mode BEFORE/AFTER arms on one pinned SHA base (rebased `main`
-   after #566/#570 plus T1 and T3; #528 identical on both sides), identical
-   symmetric probes/markers, build, settings, and window.
-3. Frozen workload: 100–400 retained events with mounted/visible counts
-   reported separately; long safe multi-block workload, single huge tail,
-   cross-document fallback, and short control; cold and warm; at least five
-   paired counterbalanced runs with predeclared warm-up, exclusions, and
-   tolerances.
-4. Attribution witnesses for first/last chunk, final-answer apply/mount, first
-   laid-out/painted frame with an on-screen terminal-row witness, and applied
-   idle post-frame; report idle-only vs terminal-only vs shared frames, UI
-   build+layout, raster, frame span/overrun against refresh budget, peak
-   memory, paired samples/dispersion; declare weak host measured or UNMEASURED.
-5. Gates: correctness/parity green; zero completed-prefix reparses/rebuilds on
-   steady appends with fixed inputs; settle zero additional parses for eligible
-   unchanged completed blocks under budget; fallback frequency and per-revision
-   work reported; caps and pins never breached; material attributed-work
-   reduction and repeatable streaming frame/over-budget improvement on the long
-   safe workload without material short/settle regression; if residual linear
-   layout dominates, report and withhold the performance claim. Publish only
-   aggregate counts, digests, and timings.
+Status: **UNCHECKED** — Owner decision D9 (2026-12-17) replaces the live-runtime
+procedure with a standalone Flutter profile-mode benchmark. It drives the real
+conversation timeline (the actual assistant row widget path in `event_tile.dart`
+inside the real `MarkdownRenderScope`/cache) from a synthetic fixed-cadence chunk
+script; both arms run on one SHA via the compile-time `SANAD_MARKDOWN_ARM`
+define; there is no live Agent, provider, or network. Metrics: UI build and
+raster time per frame, frames over refresh budget, frame span, completed-block
+parse/build counts, settle work, peak memory; ≥5 paired counterbalanced runs with
+predeclared warm-up/exclusions. The in-app finished-row trace instrumentation was
+removed by Re-check 4 item 15. G8 remains open until the coordinator runs the
+full matched measurement with the real fixture; the writer only smoke-proves the
+harness and reports no performance numbers. Exact harness commands and fixture
+format are documented in task G8 (G9 item 16).

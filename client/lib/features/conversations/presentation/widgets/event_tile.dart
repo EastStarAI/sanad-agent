@@ -32,7 +32,6 @@ import 'package:sanad_client/features/conversations/presentation/widgets/app_mar
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_row_sample_tracker.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -109,8 +108,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
   final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
-  final MarkdownRowSampleTracker _markdownRowSampleTracker =
-      MarkdownRowSampleTracker();
   String? _materializedText;
   StreamTextView? _materializedView;
   bool _hasMaterializationRead = false;
@@ -454,15 +451,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   Widget _buildPrimaryMarkdown(BuildContext context) {
     final text = widget.event.text;
     final view = widget.event.textView;
-    final scope = MarkdownRenderScope.maybeOf(context);
-    final scopeProbe = scope?.probe;
-    final rowMeasurement = _markdownRowSampleTracker.sync(
-      scope: scope,
-      event: widget.event,
-      isMounted: () => mounted,
-      renderObject: () => context.findRenderObject(),
-    );
-    final probe = rowMeasurement?.probe ?? scopeProbe;
+    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
     _recordCanonicalMaterialization(text, view, probe);
     _primaryMarkdownBidi.update(
       text,
@@ -484,7 +473,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               textView: view,
               containsRtl: _primaryMarkdownBidi.containsRtl,
               assistantProbe: true,
-              probe: probe,
             ),
           ),
         ),

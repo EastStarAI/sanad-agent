@@ -62,8 +62,7 @@ parity against today's single-document renderer.
   reconciler, `conversation_timeline_projection.dart`,
   `brain_activity_view.dart` (1426-line allowlist at its limit),
   `agent_event_entrance.dart`, `session_messages_cubit.dart`,
-  `device_conversation_store.dart`, `client/test/guards/file_size_ratchet_guard_test.dart`,
-  `client/lib/features/conversations/domain/AGENTS.md`.
+  `device_conversation_store.dart`, `client/test/guards/file_size_ratchet_guard_test.dart`.
 - No renderer dependency swap/version drift. Promote the already-locked
   `markdown: 7.3.1` dependency to a direct dependency with a
   classification-only manifest/lock diff. No `remend`-style synthetic display.
@@ -485,7 +484,8 @@ only smoke-proves the harness and reports no performance numbers.
       probe counters) after the terminal frame or row disposal; static rows and
       per-revision streaming updates emit nothing. Exact G8 profile commands and
       aggregate location are documented above; no measurement was run and G8
-      remains unchecked.
+      remains unchecked. Superseded by re-check 4 removal (item 15): no in-app
+      finished-row trace emission or Home probe define remains.
 - [x] (13, re-check 3 item 1) Qualify finished-row samples with a real
       completion witness, not widget disposal: emit `marker=markdown.row` only
       for an assistant Markdown row that reached its terminal/settled state
@@ -507,7 +507,8 @@ only smoke-proves the harness and reports no performance numbers.
       Measurement 9/9 default and 9/9 locked+trace, Home wiring 8/8, work 16/16,
       parity 11/11, ratchet 3/3, analyzer clean. `event_tile.dart`'s row-sample
       responsibility moved to `markdown_row_sample_tracker.dart` to stay under
-      the size ratchet.
+      the size ratchet. Superseded by re-check 4 removal (item 15): the
+      completion witness, sample tracker, and in-app row trace are deleted.
 - [x] (14, re-check 3 item 2) Make the G8 runbook runnable end-to-end in
       isolation: per-arm disposable Test Home via
       `./scripts/sanad-dev run --home <abs path> …` (launcher + preflight),
@@ -523,7 +524,26 @@ only smoke-proves the harness and reports no performance numbers.
       `config/local.json`, unique preferences prefixes, exact arm defines, and
       the precise existing-tooling gaps (no launcher profile/define pass-through,
       no outbound-firewall switch, and no configurable scripted chunk provider).
-      No measurement was run; G8 remains unchecked.
+      No measurement was run; G8 remains unchecked. Superseded by owner decision
+      D9 and re-check 4 removal (item 15).
+
+- [x] (15, re-check 4 findings 1–2; owner decision D9) Simplify by removing the
+      in-app finished-row instrumentation that the standalone profile benchmark
+      makes unnecessary: delete the completion witness, sample tracker,
+      Home probe define/wiring, `marker=markdown.row` emission, row-local probe
+      overrides, and their tests; keep the compile-time `SANAD_MARKDOWN_ARM`
+      arm selector and the in-process `MarkdownRenderProbe` parse/build
+      counters the benchmark reads. Review-625 Re-check 4 findings 1–2 are
+      resolved by removal; there is no in-app finished-row sample lifecycle to
+      qualify or emit. Evidence: removed `markdown_row_completion_witness.dart`,
+      `markdown_row_sample_tracker.dart`, `markdown_row_measurement.dart`, and
+      `markdown_measurement_probe_test.dart`; Home no longer attaches a probe or
+      define; `ConversationLatencyTrace.recordMarkdownRowFinished` and its
+      docs/contracts are gone; `MarkdownRenderScope`/renderer/EventTile use only
+      the optional scope probe; analyzer clean; work 16/16 (plus locked arm
+      selector and RTL tests 1/1 each), parity 11/11, timeline replay 6/6,
+      Home wiring 7/7, cache 18/18, reuse 1/1, reasoning 6/6, ratchet 3/3, each
+      test file in its own process.
 
 ## Acceptance Criteria
 

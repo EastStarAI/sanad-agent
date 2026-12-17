@@ -24,7 +24,6 @@ class MarkdownBlockBody extends StatefulWidget {
     this.onTapLink,
     this.builders,
     this.containsRtl,
-    this.probe,
     this.config = defaultMarkdownParserConfig,
   });
 
@@ -33,9 +32,6 @@ class MarkdownBlockBody extends StatefulWidget {
   final StreamTextView? textView;
   final MarkdownLinkTap? onTapLink;
   final Map<String, MarkdownElementBuilder>? builders;
-
-  /// Optional row-owned probe override; counters forward to the scope probe.
-  final MarkdownRenderProbe? probe;
 
   /// Exact whole-message RTL predicate, memoized by the owning row.
   final bool? containsRtl;
@@ -180,7 +176,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
 
   MarkdownBlockCache get _cache => _scope?.cache ?? (_localCache ??= MarkdownBlockCache());
 
-  MarkdownRenderProbe? get _probe => widget.probe ?? _scope?.probe;
+  MarkdownRenderProbe? get _probe => _scope?.probe;
 
   @visibleForTesting
   int get debugGeneration => _generation;
