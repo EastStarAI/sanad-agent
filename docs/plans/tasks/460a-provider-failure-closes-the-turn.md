@@ -1,8 +1,8 @@
 ---
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
-status: pending
-current_gate: G0
+status: in_progress
+current_gate: G1
 depends_on: [566]
 ---
 
@@ -18,31 +18,38 @@ Reason: per D8, 460a is the first behavior task and ships as its own PR to `main
 
 ## Baseline and anchors
 
-Anchors below were verified on `main` `65283539`. Plan 566 implementation is in flight against the same files; **G0 must re-pin every anchor on then-current `main` after 566 merges** and record any drift in this plan before editing.
+Anchors below were re-pinned on `main` `b553b972` (2026-12-17) after Plan 566 merged (`d5d07305`) and the 460a branch rebased. Drift from the `65283539` baseline is recorded here:
+
+- `session_run_orchestrator.dart` is **1448** lines (allowlist 1453); the notice-gated block moved to `:833-928`, `_runTurn` to `:1107`, `_handleRecoveryRequired` to `:1131`, `_drainNextQueuedEvent` to `:1173`.
+- `session_turn_executor.dart` is **928** lines; runtime-recovery catch is `:641`, resume failure `:711-760`, generic fresh catch `:711-799`.
+- `session_execution_state_coordinator.dart` is **1093** lines (allowlist 1094, one-line headroom); the new commit owner stays a separate file. `recomputeCommittedInTransaction` and `publishCommittedChange` are public and are the snapshot seam.
+- `agent_runner.dart` allowlist is now **1951**; `oneshot_runner.dart` is **1490/1496**; `session_stop_coordinator.dart` is 657 lines with 566's parameterized interruption.
+- `client/.../brain_activity_view.dart` is **1426/1426** lines (at its cap) and `session_messages_cubit.dart` is **1422/1422**; `event_tile.dart` is **862** lines (PR #625 is not merged on this base). A new helper file must offset any wiring growth in `brain_activity_view.dart`.
+- `session_query_handler.dart` is **975/1000**; `session_history_projector.dart` is **651**; `agent_to_canonical.dart` is **202**; `canonical_events.dart` is **472**; `unified_device_mapper.dart` is **785**; `canonical_event.dart` is **513**; `conversation_timeline_projection.dart` is **549**; `cli_events.dart` is **568**; `show_command.dart` is **387**.
 
 | Area | Current anchor | Behavior |
 |---|---|---|
-| Terminal classification decisions | `agent/lib/core/provider_runtime/runtime_failure_reason.dart:30-200` | `FailureDecision` owns `noticeStatus`, `retryable`, `allowAutoFailover`, `allowManualRetry`, `uiActions`. |
-| Terminal recovery branch | `agent/lib/engine/runtime/runner_recovery_coordinator.dart:686-712` | Terminal failure reports a forced blocked notice and throws `RuntimeRecoveryRequired`. |
+| Terminal classification decisions | `agent/lib/core/provider_runtime/runtime_failure_reason.dart:14-200` | `FailureDecision` owns `noticeStatus`, `retryable`, `allowAutoFailover`, `allowManualRetry`, `uiActions`. |
+| Terminal recovery branch | `agent/lib/engine/runtime/runner_recovery_coordinator.dart:332-412` (local typed failures), `:686-712` (terminal branch) | Local typed and terminal failures report a forced blocked notice and throw `RuntimeRecoveryRequired`. |
 | Recovery copy | `runner_recovery_coordinator.dart:193-247` | `defaultAppMessage` plus raw `Provider response:` suffix (`:202`). |
-| Executor catches | `agent/lib/interfaces/runtime/session_turn_executor.dart:619-638`, `:738-795` | `RuntimeRecoveryRequired` calls `onRecoveryRequired`; generic fresh-turn failures terminalize `cancelled` and emit `final_answer` with `turn_failed`. |
-| Ambiguous resume failure | `session_turn_executor.dart:696-733` | Failed resume checkpoint reports an `unknown` forced blocked notice and stays resumable. |
-| Notice-gated admission block | `agent/lib/interfaces/runtime/session_run_orchestrator.dart:921-1011` | A new `auto` message active behind a notice rewrites routes, aborts the notice, and resumes the suspended run (gate `:927`, resume `:995`). |
-| Active work lookup | `agent/lib/evolution/db/runtime/session_work_item_repository.dart:18-19`, `:165-177` | `findActiveWorkItem` includes `blocked`; transitions allow `running/resuming/waiting/blocked → cancelled` at `:22-58`. |
-| Busy and replay-root checks | `session_run_orchestrator.dart:270-274`, `:694-699`; `agent/lib/interfaces/runtime/session_input_classifier.dart:104-106` | Busy/older-work folds trigger `queue` for a new message. |
-| Waiting notice restore | `agent/lib/core/provider_runtime/runtime_recovery_service.dart:148-162` | Only `waiting` notices survive a restart; a closed turn must not depend on a notice row. |
-| Orphan notice reconciliation | `agent/lib/interfaces/runtime/session_recovery_restorer.dart:67`, `:656-665` | Notices without an active work owner are deleted at startup. |
-| Tool resolution during recovery | `session_recovery_restorer.dart:820-901`; `agent/lib/engine/runtime/runner_resume_coordinator.dart:165` | Existing shell/unknown-outcome tool terminalization to reuse. |
+| Executor catches | `agent/lib/interfaces/runtime/session_turn_executor.dart:641-659` (`RuntimeRecoveryRequired`), `:660-710` (`ThinkingSelectionException`), `:711-799` (generic catch) | `RuntimeRecoveryRequired` calls `onRecoveryRequired`; generic fresh-turn failures terminalize `cancelled` and emit `final_answer` with `turn_failed`. |
+| Ambiguous resume failure | `session_turn_executor.dart:711-760` | Failed resume checkpoint reports an `unknown` forced blocked notice and stays resumable. |
+| Notice-gated admission block | `agent/lib/interfaces/runtime/session_run_orchestrator.dart:833-928` | A new `auto` message active behind a notice rewrites routes, aborts the notice, and resumes the suspended run (gate `:837`, resume `:905`). |
+| Active work lookup | `agent/lib/evolution/db/runtime/session_work_item_repository.dart:16`, `:166-176` | `findActiveWorkItem` includes `blocked`; transitions allow `running/resuming/waiting/blocked → cancelled` at `:24-61`. |
+| Busy and replay-root checks | `session_run_orchestrator.dart:282-287`, `:710-715`; `agent/lib/interfaces/runtime/session_input_classifier.dart:104-107` | Busy/older-work folds trigger `queue` for a new message. |
+| Waiting notice restore | `agent/lib/core/provider_runtime/runtime_recovery_service.dart:148-224` | Only `waiting` notices survive a restart; a closed turn must not depend on a notice row. |
+| Orphan notice reconciliation | `agent/lib/interfaces/runtime/session_recovery_restorer.dart:68`, `:661-673` | Notices without an active work owner are deleted at startup. |
+| Tool resolution during recovery | `session_recovery_restorer.dart:825-906`; `agent/lib/engine/runtime/runner_resume_coordinator.dart:159-192` | Existing shell/unknown-outcome tool terminalization to reuse. |
 | History identity | `agent/lib/evolution/db/message_history_identity.dart:44-108` | Root/steer/replay-eligibility identity; no display-only kind yet. |
-| Terminal assistant classifier | `agent/lib/evolution/db/terminal_assistant_classifier.dart:18-81` | Classifies terminal assistant rows in Dart and SQL; must ignore `failed_turn`. |
-| Provider projection | `agent/lib/engine/runtime/runner_context_projector.dart:214-236` | Builds provider conversation from `ModelProjectionBuilder` or fallback history; must strip display-only rows. |
-| Compaction projection | `agent/lib/evolution/compaction/model_projection_builder.dart:45-96` | Canonical timeline/tail/token accounting; must strip display-only rows. |
-| History projection | `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart:90-135`, `:383-430` | Maps stored rows to history wire rows; needs a `failed_turn` branch before assistant handling. |
-| Live translation | `agent/lib/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart:125-190` | Committed response translation; needs a branch before `isComplete`. |
-| CLI terminal handling | `agent/lib/cli/models/cli_events.dart:247`, `:479`; `agent/lib/cli/oneshot/oneshot_runner.dart:1030-1115`; `agent/lib/cli/runner/commands/session/show_command.dart` | `sanad run` and `session show` only understand current terminal shapes. |
-| Replay path (D7) | `agent/lib/interfaces/runtime/turn_replay_service.dart:69-368`; `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_turn_replay_command_handler.dart:35-110`; `client/lib/features/conversations/data/transport/conversation_commands.dart:349-395` | Latest-root `session.turn_replay` soft rewind already exists. |
-| Client failed row mapping | `client/lib/features/conversations/data/mappers/unified_device_mapper.dart:207-595`, `:721` | Unknown canonical types map to `null` (old Clients ignore). |
-| Client timeline rendering | `client/lib/features/conversations/presentation/widgets/event_tile.dart:197-250`, `:848`; `client/lib/features/conversations/presentation/screens/brain_activity_view.dart:1152-1225`, `:1570-1605` | Event rendering and latest-root Retry wiring. |
+| Terminal assistant classifier | `agent/lib/evolution/db/terminal_assistant_classifier.dart:18-22`, `:61-82` | Classifies terminal assistant rows in Dart and SQL; must ignore `failed_turn`. |
+| Provider projection | `agent/lib/engine/runtime/runner_context_projector.dart:214-248` | Builds provider conversation from `ModelProjectionBuilder` or fallback history; must strip display-only rows. |
+| Compaction projection | `agent/lib/evolution/compaction/model_projection_builder.dart:38-84` | Canonical timeline/tail/token accounting; must strip display-only rows. |
+| History projection | `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart:90-135`, `:324-430` | Maps stored rows to history wire rows; needs a `failed_turn` branch before assistant handling. |
+| Live translation | `agent/lib/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart:125-190` | Committed response translation; needs a branch before `isComplete` (`:135`). |
+| CLI terminal handling | `agent/lib/cli/models/cli_events.dart:222-245`, `:452-480`; `agent/lib/cli/oneshot/oneshot_runner.dart:1006-1115`; `agent/lib/cli/runner/commands/session/show_command.dart:1-387` | `sanad run` and `session show` only understand current terminal shapes. |
+| Replay path (D7) | `agent/lib/interfaces/runtime/turn_replay_service.dart:69-368`; `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_turn_replay_command_handler.dart:35-110`; `client/lib/features/conversations/data/transport/conversation_commands.dart:401-462` | Latest-root `session.turn_replay` soft rewind already exists. |
+| Client failed row mapping | `client/lib/features/conversations/data/mappers/unified_device_mapper.dart:43-168`, `:170-560` | Unknown canonical types map to `null` (old Clients ignore). |
+| Client timeline rendering | `client/lib/features/conversations/presentation/widgets/event_tile.dart:203-250`, `:857-862`; `client/lib/features/conversations/presentation/screens/brain_activity_view.dart:1004-1081`, `:1360-1426` | Event rendering and latest-root Retry wiring; `brain_activity_view.dart` is at its 1426-line cap. |
 | Queue trap UI | `client/lib/features/conversations/presentation/widgets/conversation_input/queued_messages_box.dart:105-118` | Queued box exists; dead Steer fix is 460b. |
 
 ## Locked decisions and closed clarifications
@@ -117,9 +124,9 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 ### G0 — Plan intake and anchor re-pin
 
-- [ ] This docs-only PR merges with only both 460 plan files and the `docs/llms.txt` entries; issue #460 is referenced without a closing keyword.
-- [ ] Confirm Plan 566 is merged on `main`; rebase and re-pin every anchor above on then-current `main`; record drift in this plan before G1.
-- [ ] Confirm the 460a/460b file list still matches `main` and the file-size ratchet allowlists; update this plan if 566 changed ownership boundaries.
+- [x] This docs-only PR merged with only both 460 plan files and the `docs/llms.txt` entries (`be657691`); issue #460 is referenced without a closing keyword.
+- [x] Confirm Plan 566 is merged on `main` (`d5d07305`); branch rebased on `main` `b553b972` and every anchor above re-pinned with drift recorded before G1.
+- [x] Confirm the 460a/460b file list still matches `main` and the file-size ratchet allowlists; 566 changed line counts and `brain_activity_view.dart` now sits at its 1426-line cap, recorded above.
 
 ### G1 — Agent closure, durable row, and provider strip
 
@@ -196,6 +203,11 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 - [ ] Commit author is `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution trailers, absolute paths, secrets, or private infrastructure in tracked files.
 - [ ] On completion, mark plan checkboxes, update `## Current status`, move the plan to `docs/plans/tasks/done/`, and update `docs/llms.txt`.
 
+## Follow-ups
+
+- **460b — classification, provider-primary copy, transient ladder, failover, and Client-owned error actions:** `docs/plans/tasks/460b-provider-error-classification-ladder-failover.md` (blocked on 460a landing; owns D4, D5, D6, D9, D10, the notice descriptor/schema fields, and replacing this task's wire-driven failed-turn tile checks with the shared action plan).
+- **CLI replay for a closed failed turn:** the CLI reports a closed failed turn as terminal and `session show` surfaces it, but retrying it from the CLI is deferred (Clarification 12); clients retry through `session.turn_replay`.
+
 ## Current status
 
-Current gate: **G0** — docs-only plan PR. Implementation gates G1–G4 are not started and depend on Plan 566 merging first.
+Current gate: **G0 closed — G1 in progress.** G0 re-pinned anchors on `main` `b553b972` after Plan 566; implementation gates G1–G4 remain (agent closure, gateway/CLI projection, Client card, docs/QA).
