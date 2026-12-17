@@ -241,6 +241,68 @@ void main() {
       expect(response.message.metadata?[_causeKey], _causeValue);
     });
 
+    test('streamed shell-JSON leak stages arbitrary JSON whitespace after brace', () async {
+      final variants = <List<String>>[
+        ['Creating the script now.\n', '{', ' ', ' ', '"cmd": "echo hi"}'],
+        ['Creating the script now.\n', '{', '\n', '  "cmd": "echo hi"\n}'],
+      ];
+      for (final chunks in variants) {
+        final adapter = _chatAdapter(
+          MockClient((_) async => _utf8Response(_chatSse(chunks))),
+        );
+        final responses = await adapter
+            .generateStream(
+              [Message(role: MessageRole.user, content: 'make a script')],
+              modelOverride: deepseek,
+            )
+            .toList();
+        final emitted = responses
+            .map((response) => response.message.content ?? '')
+            .join();
+
+        expect(emitted.contains('"cmd"'), isFalse, reason: chunks.join('|'));
+        expect(emitted.contains('{'), isFalse, reason: chunks.join('|'));
+        expect(responses.last.finishReason, LLMFinishReason.incomplete);
+        expect(
+          responses.any(
+            (response) =>
+                response.message.metadata?[_causeKey] == _causeValue,
+          ),
+          isTrue,
+        );
+      }
+    });
+
+    test('bare line-start JSON without action lead-in streams unchanged', () async {
+      final chunks = <String>[
+        'Here is JSON:\n',
+        '{',
+        '\n',
+        '  "cmd": "echo hi"\n}',
+      ];
+      final adapter = _chatAdapter(
+        MockClient((_) async => _utf8Response(_chatSse(chunks))),
+      );
+      final responses = await adapter
+          .generateStream(
+            [Message(role: MessageRole.user, content: 'show json')],
+            modelOverride: deepseek,
+          )
+          .toList();
+      final emitted = responses
+          .map((response) => response.message.content ?? '')
+          .join();
+
+      expect(emitted, chunks.join());
+      expect(responses.last.finishReason, LLMFinishReason.stop);
+      expect(
+        responses.any(
+          (response) => response.message.metadata?[_causeKey] == _causeValue,
+        ),
+        isFalse,
+      );
+    });
+
     test('late real wire call retains speculative text and executes wire call', () async {
       final fixture = _fixtureText();
       final chunks = <String>['Note first.\n', ..._hostileChunks(fixture)];

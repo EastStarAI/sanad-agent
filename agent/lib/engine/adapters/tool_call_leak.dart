@@ -23,15 +23,22 @@ class ToolCallLeak {
       'a structured tool call. If a tool call is needed, emit it through the '
       'structured tool-call channel.';
 
+  static const String codexOpener = 'to=functions.';
+  static const String dsmlOpener = '<｜DSML｜';
+
   static final RegExp codexLeakPattern = RegExp(
-    r'(?:^|[\s>|])to=functions\.[A-Za-z_][\w.]*',
+    '(?:^|[\\s>|])$codexOpener[A-Za-z_][\\w.]*',
     caseSensitive: false,
   );
 
+  static const String _shellJsonLead = r'(?:^|\n)\s*\{';
+  static const String _shellJsonTail =
+      r'\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"'
+      r'(?:\s*,\s*"[A-Za-z_][\\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$';
   static final RegExp _shellJsonLeakPattern = RegExp(
-    r'(?:^|\n)\s*\{\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"'
-    r'(?:\s*,\s*"[A-Za-z_][\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$',
+    '$_shellJsonLead$_shellJsonTail',
   );
+  static final RegExp _shellJsonLeadPattern = RegExp(_shellJsonLead);
 
   static final RegExp _actionLeadInPattern = RegExp(
     r"^(?:(?:next|first|then|okay|ok|alright)\b[\s,—–-]*)?(?:sure,\s*)?"
@@ -47,6 +54,37 @@ class ToolCallLeak {
     '(?:name\\s*=|</｜DSML｜\\s*(?:invoke|calls|call|parameter)>)',
     caseSensitive: false,
   );
+
+  /// Earliest index where a streamed candidate may begin, derived from the
+  /// same pattern grammar the terminal classifier accepts.
+  static int? candidateStart(String text) {
+    final lower = text.toLowerCase();
+    int? earliest;
+    void consider(int? index) {
+      if (index == null || index < 0) return;
+      if (earliest == null || index < earliest!) earliest = index;
+    }
+
+    consider(lower.indexOf(codexOpener.toLowerCase()));
+    consider(lower.indexOf(dsmlOpener.toLowerCase()));
+    final shell = _shellJsonLeadPattern.firstMatch(text);
+    if (shell != null) consider(shell.end - 1);
+    return earliest;
+  }
+
+  /// Longest trailing suffix of [text] that can still become a candidate.
+  static int candidatePrefixSuffix(String text) {
+    final lower = text.toLowerCase();
+    final max = lower.length < 24 ? lower.length : 24;
+    for (var length = max; length > 0; length--) {
+      final suffix = lower.substring(lower.length - length);
+      if (codexOpener.toLowerCase().startsWith(suffix) ||
+          dsmlOpener.toLowerCase().startsWith(suffix)) {
+        return length;
+      }
+    }
+    return 0;
+  }
 
   /// True when [text] is a leaked tool-call serialization rather than prose.
   static bool isLeak(String text) {
@@ -191,13 +229,6 @@ bool _overlapsProtected(int start, int end, List<_Span> spans) {
 /// inside fenced code is still held and then released unchanged by the shared
 /// classifier.
 class ToolCallLeakStage {
-  static const _openers = <String>[
-    'to=functions.',
-    '<｜DSML｜',
-    '{"cmd"',
-    '{ "cmd"',
-  ];
-
   final _held = StringBuffer();
   String _pending = '';
   bool _holding = false;
@@ -214,13 +245,13 @@ class ToolCallLeakStage {
     }
     final combined = _pending + chunk;
     _pending = '';
-    final start = _candidateStart(combined);
+    final start = ToolCallLeak.candidateStart(combined);
     if (start != null) {
       _holding = true;
       _held.write(combined.substring(start));
       return combined.substring(0, start);
     }
-    final hold = _longestOpenerPrefixSuffix(combined);
+    final hold = ToolCallLeak.candidatePrefixSuffix(combined);
     if (hold == 0) return combined;
     _pending = combined.substring(combined.length - hold);
     return combined.substring(0, combined.length - hold);
@@ -245,26 +276,4 @@ class ToolCallLeakStage {
     return carried;
   }
 
-  static int? _candidateStart(String text) {
-    final lower = text.toLowerCase();
-    int? earliest;
-    for (final opener in _openers) {
-      final index = lower.indexOf(opener.toLowerCase());
-      if (index == -1) continue;
-      if (earliest == null || index < earliest) earliest = index;
-    }
-    return earliest;
-  }
-
-  static int _longestOpenerPrefixSuffix(String text) {
-    final lower = text.toLowerCase();
-    final max = lower.length < 24 ? lower.length : 24;
-    for (var length = max; length > 0; length--) {
-      final suffix = lower.substring(lower.length - length);
-      if (_openers.any((opener) => opener.toLowerCase().startsWith(suffix))) {
-        return length;
-      }
-    }
-    return 0;
-  }
 }
