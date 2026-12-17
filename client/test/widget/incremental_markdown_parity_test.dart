@@ -874,59 +874,74 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('selection clipboard parity survives distinct-ID settle', (
+  testWidgets('oracle-only: selection clipboard parity survives settle both directions', (
     tester,
   ) async {
-    const fixture = 'مرحبا مع `كود`.\n\nEnglish tail.';
-    final direction = TextUtils.getTextDirection(fixture);
-    final baseline = await _selectAllAndCopyBody(
-      tester,
-      renderer: const AppMarkdownRenderer(data: fixture, isFinal: true),
-      direction: direction,
-    );
-    expect(baseline.plainText, isNotNull);
-    expect(baseline.clipboard, baseline.plainText);
-
-    final probe = MarkdownRenderProbe();
-    final cache = MarkdownBlockCache(probe: probe);
-    final accumulator = StreamTextAccumulator()..append(fixture);
-    await _pumpAssistantEvent(
-      tester,
-      probe: probe,
-      cache: cache,
-      event: _event(view: accumulator.view),
-    );
-    final thinkingSelectionArea = find.ancestor(
-      of: find.byKey(const Key('assistant_message_body:thinking_step-1')),
-      matching: find.byType(SelectionArea),
-    );
-    final thinkingClipboard = await _selectAllAndCopyExisting(
-      tester,
-      selectionArea: thinkingSelectionArea,
-    );
-    expect(thinkingClipboard, baseline.clipboard);
-
-    await _pumpAssistantEvent(
-      tester,
-      probe: probe,
-      cache: cache,
-      event: _event(
-        id: 'answer_step-1',
-        kind: EventKind.finalAnswer,
-        status: EventStatus.done,
-        text: fixture,
+    final fixtures = <({String source, TextDirection direction, String expected})>[
+      (
+        source: 'English intro with `code`.\n\nمرحبا بالعالم.',
+        direction: TextDirection.ltr,
+        expected: 'مرحبا بالعالم.',
       ),
-    );
-    final settledSelectionArea = find.ancestor(
-      of: find.byKey(const Key('assistant_message_body:answer_step-1')),
-      matching: find.byType(SelectionArea),
-    );
-    final settledClipboard = await _selectAllAndCopyExisting(
-      tester,
-      selectionArea: settledSelectionArea,
-    );
-    expect(settledClipboard, baseline.clipboard);
-    expect(settledClipboard, baseline.plainText);
+      (
+        source: 'مرحبا مع `كود`.\n\nEnglish tail.',
+        direction: TextDirection.rtl,
+        expected: 'English tail.',
+      ),
+    ];
+    for (final fixture in fixtures) {
+      final direction = TextUtils.getTextDirection(fixture.source);
+      expect(direction, fixture.direction, reason: fixture.source);
+      final baseline = await _selectAllAndCopyBody(
+        tester,
+        renderer: AppMarkdownRenderer(data: fixture.source, isFinal: true),
+        direction: direction,
+      );
+      expect(baseline.plainText, isNotNull, reason: fixture.source);
+      expect(baseline.clipboard, baseline.plainText, reason: fixture.source);
+      expect(baseline.clipboard, contains(fixture.expected));
+
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(probe: probe);
+      final accumulator = StreamTextAccumulator()..append(fixture.source);
+      await _pumpAssistantEvent(
+        tester,
+        probe: probe,
+        cache: cache,
+        event: _event(view: accumulator.view),
+      );
+      final thinkingSelectionArea = find.ancestor(
+        of: find.byKey(const Key('assistant_message_body:thinking_step-1')),
+        matching: find.byType(SelectionArea),
+      );
+      final thinkingClipboard = await _selectAllAndCopyExisting(
+        tester,
+        selectionArea: thinkingSelectionArea,
+      );
+      expect(thinkingClipboard, baseline.clipboard, reason: fixture.source);
+
+      await _pumpAssistantEvent(
+        tester,
+        probe: probe,
+        cache: cache,
+        event: _event(
+          id: 'answer_step-1',
+          kind: EventKind.finalAnswer,
+          status: EventStatus.done,
+          text: fixture.source,
+        ),
+      );
+      final settledSelectionArea = find.ancestor(
+        of: find.byKey(const Key('assistant_message_body:answer_step-1')),
+        matching: find.byType(SelectionArea),
+      );
+      final settledClipboard = await _selectAllAndCopyExisting(
+        tester,
+        selectionArea: settledSelectionArea,
+      );
+      expect(settledClipboard, baseline.clipboard, reason: fixture.source);
+      expect(settledClipboard, baseline.plainText, reason: fixture.source);
+    }
   });
 
   testWidgets('selection and clipboard oracle across blocks', (tester) async {

@@ -416,9 +416,12 @@ parity against today's single-document renderer.
       outgoing injected cache A entryCount 0 after epoch replacement with B,
       got 2. Evidence: cache 18/18 green after clearing the outgoing
       `_handle.cache` when the scope replaces it.
-- [ ] (9, re-check 6) Parameterize the distinct-ID settle selection/clipboard
+- [x] (9, re-check 6) Parameterize the distinct-ID settle selection/clipboard
       oracle for both LTR-first and RTL-first fixtures; keep it labelled
-      oracle-only.
+      oracle-only. Oracle-only: no production divergence was found (no
+      red-before line); the test is labelled `oracle-only`, asserts both text
+      directions and clipboard parity at thinking/settled states, and parity
+      stays 11/11 green.
 - [ ] (10, re-check 1 measurement enablement) Add ONE compile-time, default-off
       arm selector (for example `--dart-define=SANAD_MARKDOWN_ARM=locked`,
       never set in release builds) so the SAME assistant call site in
