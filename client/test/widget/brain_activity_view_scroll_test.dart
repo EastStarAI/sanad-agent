@@ -1817,7 +1817,7 @@ void main() {
         .map((sliver) => (sliver.delegate as SliverChildBuilderDelegate).childCount)
         .toList();
     expect(sliverCounts, hasLength(2));
-    expect(sliverCounts.first, inInclusiveRange(0, 2));
+    expect(sliverCounts.first, inInclusiveRange(0, 1));
     expect(sliverCounts.last, 2 - sliverCounts.first!);
     expect(find.byKey(const ValueKey('refreshed-user')), findsOneWidget);
   });
