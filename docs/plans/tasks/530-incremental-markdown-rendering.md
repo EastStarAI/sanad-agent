@@ -243,7 +243,7 @@ parity against today's single-document renderer.
       Evidence: `incremental_markdown_parity_test.dart` 6/6.
 
 ### G5 — Timeline/replay/fork/scroll acceptance and existing test updates
-- [ ] Add `client/test/widget/markdown_timeline_replay_test.dart` exercising
+- [x] Add `client/test/widget/markdown_timeline_replay_test.dart` exercising
       the real timeline/#566/#570 behavior: interior terminal insertion under
       its root before a later pre-published root, earlier-turn mid-list finish,
       scoped replay retaining earlier turns without flushing unrelated rows,
@@ -252,9 +252,9 @@ parity against today's single-document renderer.
       history reopen/virtualization exact text/keys, exact manual-away scroll
       offset with growth/settle including mid-list insertion and no renderer
       scroll ownership.
-- [ ] Update `client/test/widget/reasoning_event_tile_test.dart` per G1 and
-      keep driver keys/no hard-coded UI strings.
-- [ ] Run focused regression gates one file per process: markdown/parity/work/
+- [x] Update `client/test/widget/reasoning_event_tile_test.dart` per G1 and
+      keep driver keys/no hard-coded UI strings. Evidence: 6/6 pass.
+- [x] Run focused regression gates one file per process: markdown/parity/work/
       cache/timeline tests, `markdown_code_direction_test.dart`,
       `message_body_inspection_test.dart`, `user_message_tile_test.dart`,
       pending-steer/message-edit/fork tests,
@@ -265,7 +265,17 @@ parity against today's single-document renderer.
       `device_conversation_event_handler_test.dart`,
       `file_size_ratchet_guard_test.dart`, and `fvm flutter analyze` in
       `client/`.
-- [ ] Tick gate and commit/push.
+      Evidence: timeline replay 6/6; markdown_code_direction 10/10;
+      message_body_inspection 3/3; user_message_tile 27/27;
+      pending_steer_event_tile 6/6; message_edit_event_tile 12/12;
+      conversation_fork_event_tile 6/6; composer_tap_outside_focus 24/24;
+      brain_activity_view_scroll 37/37;
+      conversation_state_stream_accumulator 23/23;
+      turn_replay_projection 11/11;
+      device_conversation_event_handler 45/45;
+      file_size_ratchet_guard 3/3;
+      home_keyboard_dismiss_wiring 7/7.
+- [x] Tick gate and commit/push.
 
 ### G6 — Documentation and contracts
 - [ ] Add `docs/qa_maintenance/client_incremental_markdown_rendering_qa.md`:

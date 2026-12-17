@@ -10,7 +10,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 
 TextStyle? _firstSpanStyle(InlineSpan span) {
   if (span is TextSpan) {
-    if (span.style != null) return span.style;
+    if (span.text != null && span.style != null) return span.style;
     for (final child in span.children ?? const <InlineSpan>[]) {
       final style = _firstSpanStyle(child);
       if (style != null) return style;
@@ -48,11 +48,11 @@ _RenderedStyleSnapshot _captureStyles(WidgetTester tester) {
   final paragraph = richTexts.firstWhere(
     (widget) => widget.text.toPlainText().contains('Shared paragraph'),
   );
-  final hasInlineCodeChip = richTexts.any(
-    (widget) =>
-        widget.text.toPlainText().contains('inline') &&
-        _containsWidgetSpan(widget.text),
-  );
+  final hasInlineCodeChip =
+      richTexts.any((widget) => _containsWidgetSpan(widget.text)) &&
+      richTexts.any(
+        (widget) => widget.text.toPlainText().contains('inline'),
+      );
   final decorations = tester
       .widgetList<Container>(find.byType(Container))
       .map((container) => container.decoration)
@@ -106,7 +106,12 @@ void main() {
       expect(running.codeblockDecoration, effective.codeblockDecoration);
       expect(running.blockquoteDecoration, effective.blockquoteDecoration);
       expect(running.hasInlineCodeChip, isTrue);
-      expect(find.byType(CopyButton), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is CopyButton && widget.text == text,
+        ),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const Key('assistant_message_body:event-1')),
         findsOneWidget,
