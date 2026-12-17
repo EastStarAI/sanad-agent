@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_FOLLOW_DEADLINE_MS,
   DEFAULT_FOLLOW_LOST_POLLS,
+  DEFAULT_FOLLOW_MAX_POLL_MS,
   DEFAULT_FOLLOW_POLL_MS,
   DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
   DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
@@ -79,6 +80,7 @@ export function createWorkerContext(options) {
   // its daemon turn is still in flight is followed with exactly these bounds.
   const followPolicyConfig = followPolicy({
     pollMs: integerOption(options, 'follow-poll-ms', DEFAULT_FOLLOW_POLL_MS, '--follow-poll-ms', 1),
+    maxPollMs: integerOption(options, 'follow-poll-max-ms', DEFAULT_FOLLOW_MAX_POLL_MS, '--follow-poll-max-ms', 1),
     deadlineMs: integerOption(options, 'follow-deadline-ms', DEFAULT_FOLLOW_DEADLINE_MS, '--follow-deadline-ms', 1),
     lostAfterPolls: integerOption(options, 'follow-lost-polls', DEFAULT_FOLLOW_LOST_POLLS, '--follow-lost-polls', 1),
     unreadableGraceMs: integerOption(options, 'follow-unreadable-grace-ms', DEFAULT_FOLLOW_UNREADABLE_GRACE_MS, '--follow-unreadable-grace-ms', 1),

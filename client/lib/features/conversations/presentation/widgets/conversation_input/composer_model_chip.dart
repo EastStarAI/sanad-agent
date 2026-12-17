@@ -174,7 +174,9 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
             builder: (context, usageState) {
               final theme = Theme.of(context);
               final deviceId = widget.activeAgent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
-              final providerDisplayNames = usageState.displayNamesFor(deviceId);
+              final logicalDeviceKey =
+                  widget.activeAgent?.canonicalDeviceKey ?? getIt<ProviderUsageCubit>().localDeviceId;
+              final providerDisplayNames = usageState.displayNamesFor(logicalDeviceKey);
               final activeProviderId = widget.providerId?.trim();
               double? progress;
               Color? progressColor;

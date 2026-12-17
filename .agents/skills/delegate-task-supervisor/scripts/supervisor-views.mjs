@@ -268,6 +268,11 @@ function resolveSessionDetails(task, manifest) {
         since: formatIso(task.follow.since, '[unknown time]'),
         deadlineAt: formatIso(task.follow.deadlineAt, '-'),
         lastPollAt: formatIso(task.follow.lastPollAt, 'never'),
+        nextPollAt: formatIso(task.follow.nextPollAt, '-'),
+        nextPollMs: task.follow.nextPollMs ?? task.follow.pollMs ?? null,
+        pollMs: task.follow.pollMs ?? null,
+        maxPollMs: task.follow.maxPollMs ?? null,
+        idlePolls: Number(task.follow.idlePolls) || 0,
         polls: Number(task.follow.polls) || 0,
         resultSource: task.follow.resultSource ?? null,
       }
@@ -293,6 +298,10 @@ function formatSessionFooter(details) {
         + `, deadline ${details.follow.deadlineAt}`
         + `, polls ${details.follow.polls}`
         + `, last poll ${details.follow.lastPollAt}`
+        + `${details.follow.nextPollAt ? `, next poll ${details.follow.nextPollAt}` : ''}`
+        + `${details.follow.nextPollMs != null ? `, interval ${details.follow.nextPollMs}ms` : ''}`
+        + `${details.follow.maxPollMs != null ? ` (max ${details.follow.maxPollMs}ms)` : ''}`
+        + `, idle polls ${details.follow.idlePolls}`
         + `${details.follow.resultSource ? `, result from ${details.follow.resultSource}` : ''}`]
       : []),
     `Current Time:       ${details.currentTime}`,
@@ -434,6 +443,12 @@ function briefTaskLine(manifest, task) {
     parts.push(`followed ${task.follow.active ? 'since' : 'until'} ${task.follow.since ?? '-'}`);
     parts.push(`polls ${Number(task.follow.polls) || 0}`);
     if (task.follow.active && task.follow.deadlineAt) parts.push(`follow-deadline ${task.follow.deadlineAt}`);
+    if (task.follow.active) {
+      if (task.follow.nextPollAt) parts.push(`next-poll ${task.follow.nextPollAt}`);
+      if (task.follow.nextPollMs != null) parts.push(`poll-ms ${task.follow.nextPollMs}`);
+      parts.push(`idle-polls ${Number(task.follow.idlePolls) || 0}`);
+    }
+    if (task.follow.maxPollMs != null) parts.push(`poll-max-ms ${task.follow.maxPollMs}`);
     if (task.follow.resultSource) parts.push(`result-source ${task.follow.resultSource}`);
   }
   if (task.laterResult) parts.push(`later-result ${task.laterResult.status}`);
@@ -504,6 +519,10 @@ function briefView(runDir, manifest) {
             since: task.follow.since ?? null,
             deadlineAt: task.follow.deadlineAt ?? null,
             pollMs: task.follow.pollMs ?? null,
+            maxPollMs: task.follow.maxPollMs ?? null,
+            idlePolls: Number(task.follow.idlePolls) || 0,
+            nextPollAt: task.follow.nextPollAt ?? null,
+            nextPollMs: task.follow.nextPollMs ?? null,
             polls: Number(task.follow.polls) || 0,
             lastPollAt: task.follow.lastPollAt ?? null,
             lastSnapshot: task.follow.lastSnapshot ?? null,
@@ -624,6 +643,10 @@ function printVerboseStatus(manifest, options, runCount = 1) {
         + `\tdeadline ${follow.active ? follow.deadlineAt ?? '-' : '-'}`
         + `\tpolls ${Number(follow.polls) || 0}`
         + `\tlast poll ${follow.lastPollAt ?? 'never'}`
+        + `${follow.active && follow.nextPollAt ? `\tnext poll ${follow.nextPollAt}` : ''}`
+        + `${follow.nextPollMs != null ? `\tinterval ${follow.nextPollMs}ms` : ''}`
+        + `${follow.maxPollMs != null ? `\tmax ${follow.maxPollMs}ms` : ''}`
+        + `${follow.active ? `\tidle polls ${Number(follow.idlePolls) || 0}` : ''}`
         + `${follow.resultSource ? `\tresult from ${follow.resultSource}` : ''}`
         + `${follow.lastSnapshot ? `\tlast seen ${follow.lastSnapshot.kind}` : ''}\n`,
       );

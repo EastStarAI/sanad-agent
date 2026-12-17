@@ -52,6 +52,8 @@ void main() {
 
         expect(result['isError'], isTrue);
         expect(result['output'], contains('Command cancelled by user.'));
+        expect(result['duration_ms'], isA<int>());
+        expect(result['terminal_reason'], 'cancelled_by_user');
         expect(result.containsKey('exit_code'), isFalse);
       },
       skip: Platform.isWindows,

@@ -1,5 +1,6 @@
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_history_anchor.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
@@ -40,7 +41,10 @@ class HistoryPagePlacement {
     final firstPageRowId = _firstPageRowId;
     final lastPageRowId = _lastPageRowId;
     for (final operation in operations) {
-      final tailEndRowId = _resolveCompactionHistoryAnchor(operation);
+      final tailEndRowId = CompactionHistoryAnchor.resolve(
+        operation,
+        _persistedMessages,
+      );
       if (firstPageRowId == null ||
           lastPageRowId == null ||
           tailEndRowId < firstPageRowId ||
@@ -155,25 +159,6 @@ class HistoryPagePlacement {
     return cursor;
   }
 
-  int _resolveCompactionHistoryAnchor(CompactionOperationRecord operation) {
-    final originalRowId = operation.retainedTailRange.end.rowId;
-    if (_persistedMessages.any((entry) => entry.rowId == originalRowId)) {
-      return originalRowId;
-    }
-    final fingerprint = operation.retainedTailEndFingerprint;
-    final occurrence = operation.retainedTailEndOccurrence;
-    if (fingerprint == null || occurrence == null) return originalRowId;
-
-    var seen = 0;
-    for (final entry in _persistedMessages) {
-      if (CompactionMessageAnchor.fingerprint(entry.message) != fingerprint) {
-        continue;
-      }
-      seen++;
-      if (seen == occurrence) return entry.rowId;
-    }
-    return originalRowId;
-  }
 }
 
 Map<String, dynamic> compactionLifecycleHistoryRow(

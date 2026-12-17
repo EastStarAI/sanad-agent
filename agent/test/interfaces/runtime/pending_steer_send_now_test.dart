@@ -649,7 +649,19 @@ void main() {
       expect(cancelledResponse.isToolError, isTrue);
       expect(cancelledResponse.message.metadata?['status'], 'cancelled');
       expect(cancelledResponse.message.metadata?['reason'], 'user_stop');
-      expect(cancelledResponse.message.content, 'Command cancelled by user.');
+      final liveEnvelope =
+          jsonDecode(cancelledResponse.message.content ?? '')
+              as Map<String, dynamic>;
+      expect(liveEnvelope.keys.toSet(), {
+        'isError',
+        'output',
+        'duration_ms',
+        'terminal_reason',
+      });
+      expect(liveEnvelope['isError'], isTrue);
+      expect(liveEnvelope['output'], 'Command cancelled by user.');
+      expect(liveEnvelope['duration_ms'], isA<int>());
+      expect(liveEnvelope['terminal_reason'], 'cancelled_by_user');
 
       // Each promoted root is echoed once by the pre-commit event; the runner
       // must not echo it again.
@@ -709,7 +721,18 @@ void main() {
       final cancelledTool = messages.firstWhere(
         (m) => m.role == MessageRole.tool && m.toolCallId == 'gate-call-1',
       );
-      expect(cancelledTool.content, 'Command cancelled by user.');
+      final persistedEnvelope =
+          jsonDecode(cancelledTool.content ?? '') as Map<String, dynamic>;
+      expect(persistedEnvelope.keys.toSet(), {
+        'isError',
+        'output',
+        'duration_ms',
+        'terminal_reason',
+      });
+      expect(persistedEnvelope['isError'], isTrue);
+      expect(persistedEnvelope['output'], 'Command cancelled by user.');
+      expect(persistedEnvelope['duration_ms'], isA<int>());
+      expect(persistedEnvelope['terminal_reason'], 'cancelled_by_user');
       expect(cancelledTool.metadata?['status'], 'cancelled');
       expect(cancelledTool.metadata?['reason'], 'user_stop');
       final firstRoot = messages.firstWhere(

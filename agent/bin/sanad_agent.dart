@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
+import 'package:sanad_agent/cli/client/local_gateway_cli_client.dart';
 import 'package:sanad_agent/capabilities/skills/bundled_skill_manager.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/hot_restart_manager.dart';
@@ -15,6 +16,7 @@ import 'service.dart' as service_cmd;
 final String version = loadAgentVersion();
 
 void main(List<String> arguments) async {
+  markSessionProbeProcessEntry();
   if (_handleEarlyHelpOrInvalidArguments(arguments)) return;
   // Version and usage queries are pure: they answer before the Sanad Home is
   // prepared, so a Client probe never initializes or writes to a Home.

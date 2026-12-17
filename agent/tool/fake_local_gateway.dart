@@ -117,13 +117,14 @@ class FakeLocalGateway {
       ],
       'session_id': sessionId,
       'workspaces': const <dynamic>[],
-      'messages': [
-        {
-          'type': 'user_message',
-          'text': 'hello',
-          'created_at': '2026-01-01T00:00:00Z',
-        },
-      ],
+      if (command != 'get_session_status')
+        'messages': [
+          {
+            'type': 'user_message',
+            'text': 'hello',
+            'created_at': '2026-01-01T00:00:00Z',
+          },
+        ],
     };
     if (requestId != null) reply['request_id'] = requestId;
     reply.addAll(_commandExtras(command, sessionId));
@@ -168,6 +169,29 @@ class FakeLocalGateway {
           'created_at': fakeSessionCreatedAt,
           'updated_at': fakeSessionCreatedAt,
           'model': 'fake-model',
+        };
+      case 'get_session_status':
+        // The bounded status query mirrors the daemon projection: no messages
+        // array, whole-session counts, and the same unknown-session identity
+        // omission rule as history.
+        return {
+          'in_flight': null,
+          'execution_snapshot': {'state': 'idle'},
+          'history_revision': 1,
+          'title': fakeSessionTitle,
+          'created_at': fakeSessionCreatedAt,
+          'updated_at': fakeSessionCreatedAt,
+          'model': 'fake-model',
+          'message_count': 1,
+          'summary': {
+            'message_count': 1,
+            'user_messages': 1,
+            'final_answers': 0,
+            'tool_calls': 0,
+            'tool_results': 0,
+            'reasoning_rows': 0,
+            'thought_rows': 0,
+          },
         };
       case 'stop_session':
         return {'status': 'stopped'};

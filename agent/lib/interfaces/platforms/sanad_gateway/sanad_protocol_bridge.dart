@@ -57,6 +57,7 @@ import 'handlers/schedule_query_handler.dart';
 import 'handlers/session_fork_command_handler.dart';
 import 'handlers/attachment_admission_command_handler.dart';
 import 'handlers/session_query_handler.dart';
+import 'handlers/session_status/session_status_handler.dart';
 import 'handlers/session_recovery_command_handler.dart';
 import 'handlers/session_compact_command_handler.dart';
 import 'handlers/session_control_command_handler.dart';
@@ -80,6 +81,7 @@ class SanadProtocolBridge {
 
   ProviderCommandHandler? __providerHandler;
   SessionQueryHandler? __sessionQueryHandler;
+  SessionStatusHandler? __sessionStatusHandler;
   WorkspaceCommandHandler? __workspaceHandler;
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
@@ -162,6 +164,34 @@ class SanadProtocolBridge {
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
+      );
+
+  SessionStatusHandler get _sessionStatusHandler =>
+      __sessionStatusHandler ??= SessionStatusHandler(
+        sessionManager: getIt<SessionManager>(),
+        orchestrator: getIt.isRegistered<SessionRunOrchestrator>()
+            ? getIt<SessionRunOrchestrator>()
+            : null,
+        runtimeRecovery: getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>()
+            : null,
+        thinkingSelectionResolver: getIt.isRegistered<ThinkingSelectionResolver>()
+            ? getIt<ThinkingSelectionResolver>()
+            : null,
+        thinkingPreferenceStore:
+            getIt.isRegistered<ThinkingRoutePreferenceStore>()
+            ? getIt<ThinkingRoutePreferenceStore>()
+            : null,
+        compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
+            ? getIt<CompactionBoundaryRepository>()
+            : null,
+        routeTransitions: getIt.isRegistered<SessionRouteTransitionRepository>()
+            ? getIt<SessionRouteTransitionRepository>()
+            : null,
+        bridge: this,
       );
 
   WorkspaceCommandHandler get _workspaceHandler =>
@@ -442,6 +472,9 @@ class SanadProtocolBridge {
         return;
       case CanonicalEventTypes.getSessionHistory:
         await emitEnvelope(_sessionQueryHandler.buildHistoryEnvelope(event));
+        return;
+      case CanonicalEventTypes.getSessionStatus:
+        await emitEnvelope(_sessionStatusHandler.buildStatusEnvelope(event));
         return;
       case CanonicalEventTypes.sessionStreamState:
         await emitEnvelope(

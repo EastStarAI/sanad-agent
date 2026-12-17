@@ -19,6 +19,10 @@ import { retryAfterMs } from './supervisor-retry.mjs';
 // nothing next to a turn that takes minutes, and short enough that a question
 // reaches the operator promptly.
 export const DEFAULT_FOLLOW_POLL_MS = 30_000;
+// Idle follows double their poll interval up to this ceiling. A long turn that
+// publishes no progress should not cost 120 probes an hour; the cap keeps a new
+// question or completion within two minutes even after a long quiet stretch.
+export const DEFAULT_FOLLOW_MAX_POLL_MS = 120_000;
 // Bounded, always: the default deadline applies only when the task declares no
 // `--timeout` of its own, and that timeout is the documented follow window.
 export const DEFAULT_FOLLOW_DEADLINE_MS = 3_600_000;
@@ -249,18 +253,90 @@ export function finalReplyEvidence(evidence, baseline = null) {
  */
 export function followPolicy({
   pollMs = DEFAULT_FOLLOW_POLL_MS,
+  maxPollMs = DEFAULT_FOLLOW_MAX_POLL_MS,
   deadlineMs = DEFAULT_FOLLOW_DEADLINE_MS,
   lostAfterPolls = DEFAULT_FOLLOW_LOST_POLLS,
   unreadableGraceMs = DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
   probeTimeoutMs = DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
 } = {}) {
+  const basePollMs = positiveInteger(pollMs, DEFAULT_FOLLOW_POLL_MS);
+  const capPollMs = positiveInteger(maxPollMs, DEFAULT_FOLLOW_MAX_POLL_MS);
   return {
-    pollMs: positiveInteger(pollMs, DEFAULT_FOLLOW_POLL_MS),
+    pollMs: basePollMs,
+    maxPollMs: Math.max(basePollMs, capPollMs),
     deadlineMs: positiveInteger(deadlineMs, DEFAULT_FOLLOW_DEADLINE_MS),
     lostAfterPolls: positiveInteger(lostAfterPolls, DEFAULT_FOLLOW_LOST_POLLS),
     unreadableGraceMs: positiveInteger(unreadableGraceMs, DEFAULT_FOLLOW_UNREADABLE_GRACE_MS),
     probeTimeoutMs: positiveInteger(probeTimeoutMs, DEFAULT_FOLLOW_PROBE_TIMEOUT_MS),
   };
+}
+
+/**
+ * Poll interval for the next follow probe.
+ *
+ * A readable live snapshot that has not changed for `idlePolls` consecutive
+ * probes doubles the interval from `pollMs` up to `maxPollMs`. Any activity
+ * change, state transition, retry, or an unreadable probe resets the cadence to
+ * the base interval: promptness matters when something is moving or the daemon
+ * may be restarting, while a quiet turn can be polled far less often.
+ */
+export function nextFollowPollMs(options = {}) {
+  const map = options && typeof options === 'object'
+    ? options
+    : { idlePolls: Number(options) || 0 };
+  const pollMs = positiveInteger(
+    map.pollMs ?? map.currentPollMs ?? map.currentMs ?? map.baseMs,
+    DEFAULT_FOLLOW_POLL_MS,
+  );
+  const maxPollMs = Math.max(
+    pollMs,
+    positiveInteger(map.maxPollMs ?? map.maxMs, DEFAULT_FOLLOW_MAX_POLL_MS),
+  );
+  const reset = map.unreadable === true
+    || map.reset === true
+    || map.activity === true
+    || map.activityChanged === true
+    || map.transition === true
+    || map.transitioned === true
+    || map.retry === true
+    || map.wasRetry === true;
+  if (reset) return pollMs;
+  const idleValue = Number(map.idlePolls ?? map.idleCount ?? map.idle ?? 0);
+  const idlePolls = Number.isInteger(idleValue) && idleValue > 0 ? idleValue : 0;
+  if (idlePolls === 0) return pollMs;
+  const interval = pollMs * (2 ** Math.min(idlePolls, 30));
+  return Number.isFinite(interval) ? Math.min(maxPollMs, interval) : maxPollMs;
+}
+
+/**
+ * Stable identity of what a readable snapshot currently says. Equal
+ * fingerprints across polls mean the durable turn is idle, not progressing.
+ */
+export function followActivityFingerprint(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const evidence = snapshot.evidence && typeof snapshot.evidence === 'object'
+    ? {
+      finalAnswers: messageCount(snapshot.evidence.finalAnswers),
+      userMessages: messageCount(snapshot.evidence.userMessages),
+      toolResults: messageCount(snapshot.evidence.toolResults),
+      messageCount: messageCount(snapshot.evidence.messageCount),
+    }
+    : null;
+  return JSON.stringify({
+    kind: snapshot.kind ?? null,
+    state: snapshot.state ?? null,
+    status: snapshot.status ?? null,
+    requestId: snapshot.requestId ?? null,
+    cause: snapshot.cause ?? null,
+    updatedAt: snapshot.updatedAt ?? null,
+    noticeReason: snapshot.noticeReason ?? null,
+    noticeStatus: snapshot.noticeStatus ?? null,
+    retryPending: snapshot.retry?.pending === true,
+    retryAttempt: snapshot.retry?.attempt ?? null,
+    retryBudget: snapshot.retry?.budget ?? null,
+    retryResumeAt: snapshot.retryResumeAt ?? null,
+    evidence,
+  });
 }
 
 /**
