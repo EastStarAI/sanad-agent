@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_me
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchor.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -245,9 +246,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
     }
-    if (!_isRestorableHistoryAnchor(anchorEventId)) {
+    if (!TimelineHistoryAnchor.isRestorable(widget.sessionId, anchorEventId)) {
       _attemptedAnchorEventId = anchorEventId;
-      final replacement = _nearestRestorableHistoryAnchor();
+      final replacement = TimelineHistoryAnchor.nearestRestorable(
+        widget.sessionId,
+        _timelineItems,
+        _openAnchorIndex,
+      );
       if (replacement != null) {
         widget.onViewportAnchorChanged?.call(replacement);
       }
@@ -262,42 +267,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
     _attemptedAnchorEventId = anchorEventId;
     unawaited(widget.onLoadAnchoredHistory!(anchorEventId));
-  }
-
-  bool _isRestorableHistoryAnchor(String eventId) {
-    final sessionId = widget.sessionId;
-    return sessionId != null && eventId.startsWith('history:$sessionId:');
-  }
-
-  String? _restorableHistoryAnchorFor(ConversationTimelineItem item) {
-    for (final event in item.events) {
-      final eventId = event.eventId;
-      if (eventId != null && _isRestorableHistoryAnchor(eventId)) {
-        return eventId;
-      }
-    }
-    return null;
-  }
-
-  int? _nearestRestorableHistoryIndex(int origin) {
-    if (_timelineItems.isEmpty) return null;
-    final boundedOrigin = origin.clamp(0, _timelineItems.length - 1).toInt();
-    for (var distance = 0; distance < _timelineItems.length; distance++) {
-      final before = boundedOrigin - distance;
-      if (before >= 0 && _restorableHistoryAnchorFor(_timelineItems[before]) != null) {
-        return before;
-      }
-      final after = boundedOrigin + distance;
-      if (distance > 0 && after < _timelineItems.length && _restorableHistoryAnchorFor(_timelineItems[after]) != null) {
-        return after;
-      }
-    }
-    return null;
-  }
-
-  String? _nearestRestorableHistoryAnchor() {
-    final index = _nearestRestorableHistoryIndex(_openAnchorIndex);
-    return index == null ? null : _restorableHistoryAnchorFor(_timelineItems[index]);
   }
 
   void _maybeAutoFillHistory() {
@@ -535,6 +504,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _autoFollowEligible = true;
         _isFollowingTail = false;
       }
+      // A refreshed snapshot can be shorter than the previous timeline, so the
+      // anchor is normalized after every replacement, including an empty list.
+      _openAnchorIndex = _timelineItems.isEmpty
+          ? 0
+          : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
     });
     _syncClockTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -608,11 +582,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
-    if (savedAnchorEventId != null && !_isRestorableHistoryAnchor(savedAnchorEventId)) {
+    if (savedAnchorEventId != null && !TimelineHistoryAnchor.isRestorable(widget.sessionId, savedAnchorEventId)) {
       final transientIndex = _timelineItems.indexWhere(
         (item) => item.containsEventId(savedAnchorEventId),
       );
-      final replacementIndex = _nearestRestorableHistoryIndex(
+      final replacementIndex = TimelineHistoryAnchor.nearestRestorableIndex(
+        widget.sessionId,
+        _timelineItems,
         transientIndex < 0 ? _timelineItems.length - 1 : transientIndex,
       );
       if (replacementIndex != null) {
@@ -620,7 +596,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         return;
       }
     }
-    final restoredIndex = savedAnchorEventId == null || !_isRestorableHistoryAnchor(savedAnchorEventId)
+    final restoredIndex = savedAnchorEventId == null || !TimelineHistoryAnchor.isRestorable(widget.sessionId, savedAnchorEventId)
         ? -1
         : _timelineItems.indexWhere(
             (item) => item.containsEventId(savedAnchorEventId),
@@ -797,7 +773,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final eventTop = eventBox.localToGlobal(Offset.zero).dy;
       final eventBottom = eventTop + eventBox.size.height;
       if (eventBottom <= viewportTop || eventTop >= viewportBottom) continue;
-      final anchorEventId = _restorableHistoryAnchorFor(item);
+      final anchorEventId = TimelineHistoryAnchor.restorableFor(widget.sessionId, item);
       if (anchorEventId == null) continue;
       final visibleTop = eventTop < viewportTop ? viewportTop : eventTop;
       if (topEventPosition == null || visibleTop < topEventPosition) {
@@ -1161,6 +1137,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               final anchor = viewportHeight > 0
                                   ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
                                   : 0.0;
+                              final anchorIndex = _timelineItems.isEmpty
+                                  ? 0
+                                  : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
 
                               return SizedBox.expand(
                                 key: _scrollViewportKey,
@@ -1179,9 +1158,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                         SliverPadding(
                                           padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),
                                           sliver: SliverList.builder(
-                                            itemCount: _openAnchorIndex,
+                                            itemCount: anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex - index - 1;
+                                              final itemIndex = anchorIndex - index - 1;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
@@ -1198,9 +1177,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                           key: _conversationAnchorKey,
                                           padding: EdgeInsets.fromLTRB(8, 8, 8, bottomPadding),
                                           sliver: SliverList.builder(
-                                            itemCount: _timelineItems.length - _openAnchorIndex,
+                                            itemCount: _timelineItems.length - anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex + index;
+                                              final itemIndex = anchorIndex + index;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(

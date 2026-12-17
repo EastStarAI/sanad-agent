@@ -1328,6 +1328,8 @@
   "copy": "نسخ",
   "copied": "تم النسخ",
   "copyToClipboard": "نسخ إلى الحافظة",
+  "messageCopiedToClipboard": "تم نسخ الرسالة إلى الحافظة",
+  "copyFailedToClipboard": "تعذّر النسخ إلى الحافظة",
   "authenticating": "جارٍ التحقق…",
   "completeSignInOnPortal": "أكمل تسجيل الدخول في صفحة البوابة التي فُتحت.\nإذا لم ينجح المتصفح في التحقق، فألغِ وحاول مرة أخرى.",
   "cancelLogin": "إلغاء تسجيل الدخول",

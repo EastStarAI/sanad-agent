@@ -5,7 +5,7 @@ epic: 526
 title: Owned immutable timeline snapshot, lineage-aware diff, and incremental projection
 status: in-progress
 current_gate: G5 (coordinator-run measurement pending)
-remaining_percent: 15
+remaining_percent: 10
 ---
 
 ## Goal
@@ -84,7 +84,7 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 - [ ] Existing timeline, stream accumulator, replay (#570 suites), pending-steer/send-now, scroll/fork, #594 marker wiring, and ratchet suites remain green; report before/after counts and duration separately from SDK/bootstrap overhead.
 - [ ] Documentation updated in the same PR: owning AGENTS.md files, new QA page, `docs/llms.txt`, and navigation/tool-group QA pages where durable behavior changed; graphify graph refreshed.
 - [ ] Draft PR carries `type/performance`, `comp/client`, and the matching `size/*` label, links "Part of #526, Closes #528", includes the red-before evidence per behavior, and has no attribution lines.
-- [ ] Final delivery step: `git fetch origin && git merge origin/main`, resolve conflicts preserving both sides' intent, rerun focused tests + client ratchet + analyze, and push (never rebase or force-push).
+- [x] Final delivery step: `git fetch origin && git merge origin/main`, resolve conflicts preserving both sides' intent, rerun focused tests + client ratchet + analyze, and push (never rebase or force-push). Merged main (#632/#627); conflict in `brain_activity_view.dart` resolved by keeping plan anchor remap; history-anchor lookup extracted to `timeline_history_anchor.dart`; ratchet lowered 1409 -> 1387.
 
 ## Follow-ups
 

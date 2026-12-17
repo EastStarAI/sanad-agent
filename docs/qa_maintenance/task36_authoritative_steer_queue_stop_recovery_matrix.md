@@ -118,7 +118,7 @@ duplication.
 | Render pending steer | `Delete pending message` remains available. With `pending_steer_send_now_v1` the waiting label is the pressable localized `sendNow` action (`Send now`), disabled only while that target is in flight; without the capability the non-interactive `Pending` label remains. Cancellation progress disables only the cancellation action, and new tool activity stays above the unresolved projection. |
 | Deliver a steer after later live activity | The delivered identity/revision replaces the temporary row once and moves it directly after its causal tool/message anchor; duplicate lifecycle and reconnect history preserve that order. |
 | A pending steer changes state after the user opens another session | Its session-scoped lifecycle is retained, but neither the lifecycle nor its cancellation outcome inserts a bubble into the currently visible session. |
-| Render a queued row | Steer and Delete are independently focusable and keep the row visible while awaiting daemon confirmation. |
+| Render a queued row | Steer and Delete are independently focusable and keep the row visible while awaiting daemon confirmation. Copy sits beside them and writes that row's exact text to the clipboard with the shared toast and check-mark feedback. |
 
 ## Required regression boundaries
 
