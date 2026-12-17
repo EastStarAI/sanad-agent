@@ -135,15 +135,16 @@ can last ~2 hours.
       assertion red (`null`/60 s); after the fix 21/21 green.
 
 ### G3 — Classification and honest unavailable copy
-- [ ] `runtime_failure_reason.dart`: a recognized `usage_limit_reached` wall
+- [x] `runtime_failure_reason.dart`: a recognized `usage_limit_reached` wall
       with a trusted reset stays `rateLimit`; without one it is non-retryable
       `billing`. Generic 429s and ordinary quota-related throttles unchanged.
       No new enum value.
-- [ ] Honest "reset unavailable" copy for that wall; no fabricated deadline.
-- [ ] Red-first tests in
+- [x] Honest "reset unavailable" copy for that wall; no fabricated deadline.
+- [x] Red-first tests in
       `agent/test/core/provider_runtime/runtime_failure_reason_test.dart` and
       the notice copy assertion in
       `agent/test/engine/runtime/runner_recovery_coordinator_test.dart`.
+      (59 classifier tests and 10 coordinator tests green.)
 
 ### G4 — Durable provider-instance hold enforced at dispatch
 - [ ] The accepted UTC reset is expiring provider-instance state owned by the

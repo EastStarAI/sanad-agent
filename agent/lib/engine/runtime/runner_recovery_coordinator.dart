@@ -195,11 +195,23 @@ class RunnerRecoveryCoordinator {
     String? providerBody,
     String? providerDisplayName,
   ) {
-    final base = defaultAppMessage(reason, providerDisplayName);
     final raw = providerBody?.trim();
+    final base = reason == RuntimeFailureReason.billing &&
+            raw != null &&
+            RuntimeFailureReason.isUsageWindowWall(raw)
+        ? unavailableUsageResetMessage(providerDisplayName)
+        : defaultAppMessage(reason, providerDisplayName);
     if (raw == null || raw.isEmpty) return base;
     final redacted = _secretsRedactor.redact(raw);
     return '$base\n\nProvider response: $redacted';
+  }
+
+  /// Honest copy for a closed usage window whose reset could not be trusted:
+  /// no deadline is promised because none was proven.
+  String unavailableUsageResetMessage(String? providerDisplayName) {
+    final p = providerDisplayName == null ? '' : '$providerDisplayName ';
+    return 'The ${p}usage limit is reached and its reset time is '
+        'unavailable. Switch provider or retry later.';
   }
 
   String defaultAppMessage(
@@ -412,11 +424,20 @@ class RunnerRecoveryCoordinator {
     }
     final httpFailure = asHttpFailure(error);
     final httpRetryAfter = httpFailure?.retryAfter;
+    final usageWindowReset = httpFailure?.usageWindowReset;
     final providerBody = httpFailure?.body ?? error.toString();
+    final usageWindowWall = RuntimeFailureReason.isUsageWindowWall(
+      providerBody,
+    );
+    // A zero or short generic throttle header never makes a closed usage
+    // window temporary: only a validated usage-window reset is trusted there.
+    final hasTrustedReset =
+        httpRetryAfter != null && (!usageWindowWall || usageWindowReset != null);
+    final trustedRetryAfter = hasTrustedReset ? httpRetryAfter : null;
     final reason = RuntimeFailureReason.classify(
       statusCode: httpFailure?.statusCode,
       body: providerBody,
-      hasTrustedTemporaryReset: httpRetryAfter != null,
+      hasTrustedTemporaryReset: hasTrustedReset,
     );
     // Overflow compaction is automatic too: the per-run breaker opened by a
     // failed automatic or overflow compaction blocks it for the rest of the
@@ -505,7 +526,9 @@ class RunnerRecoveryCoordinator {
       }
     }
 
-    final retryAfter = httpRetryAfter ?? fallbackRetryDelay(reason, attempt);
+    final retryAfter =
+        trustedRetryAfter ??
+        (usageWindowWall ? Duration.zero : fallbackRetryDelay(reason, attempt));
     final decision = reason.decision();
     final budget = automaticRetryBudget(reason);
     final exhaustedAutomaticRetries = attempt >= budget;
@@ -686,6 +709,12 @@ class RunnerRecoveryCoordinator {
     final budgetExhaustedWaiting =
         exhaustedAutomaticRetries &&
         reason.decision().noticeStatus == RuntimeNoticeStatus.waiting;
+    // A deadline is published only when it is a trusted provider reset. A
+    // fallback cadence never masquerades as one, and an exhausted waiting
+    // budget keeps the trusted deadline it was given.
+    final Duration? terminalRetryAfter =
+        trustedRetryAfter ??
+        (usageWindowWall || budgetExhaustedWaiting ? null : retryAfter);
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
       attempt: attempt,
@@ -697,7 +726,7 @@ class RunnerRecoveryCoordinator {
       reason: reason,
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
-      retryAfter: budgetExhaustedWaiting ? null : retryAfter,
+      retryAfter: terminalRetryAfter,
       message: '${buildNoticeMessage(reason, providerBody, displayName)}'
           '$retryNote',
       forceBlocked: budgetExhaustedWaiting,

@@ -25,6 +25,18 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_br
 import 'package:test/fake.dart';
 import 'package:test/test.dart';
 
+/// The verbatim ChatGPT/Codex usage-limit envelope from Issue #442.
+const String _usageWindowPayload =
+    '{"error":{"type":"usage_limit_reached","message":"The usage limit has '
+    'been reached","plan_type":"plus","resets_at":1794611691,'
+    '"eligible_promo":null,"limit_window_minutes":300,'
+    '"resets_in_seconds":6593}}';
+
+/// The same envelope with no reset field at all: only the generic header.
+const String _usageWindowPayloadNoReset =
+    '{"error":{"type":"usage_limit_reached","message":"The usage limit has '
+    'been reached"}}';
+
 /// Only the members the projection-rejection branch may read are implemented;
 /// any failover, retry, route or profile hook throws from [Fake], so reaching
 /// one fails the test.
@@ -257,6 +269,61 @@ void main() {
       expect(notice.retryBudget, 1);
       expect(notice.hasRetryBudgetLeft, isFalse);
       expect(notice.message, contains('gave up after 1 attempt'));
+    });
+
+    test('a usage-window wall with no trusted reset is blocked honestly',
+        () async {
+      // A sole instance with auto-failover disabled: the wall is presented,
+      // not routed away.
+      final isolatedState = AgentStateDatabase.inMemory();
+      addTearDown(isolatedState.dispose);
+      final providerRepo = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      final now = DateTime.utc(2026, 10, 21);
+      providerRepo.createInstance(
+        ProviderInstance(
+          id: 'provider-1',
+          templateId: 'openai',
+          displayName: 'provider-1',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final isolatedRecovery = RuntimeRecoveryService(
+        providerRepo,
+        ProviderRateLimiter(),
+        autoFailoverEnabled: false,
+      );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+      await expectLater(
+        coordinator.handleRuntimeFailure(
+          // A zero throttle header alone never makes a closed usage window
+          // temporary, and no fabricated deadline is published.
+          httpFailure(429, _usageWindowPayloadNoReset),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: false,
+          failedProviderInstanceIds: <String>{},
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      final notice = isolatedRecovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.reason, RuntimeFailureReason.billing);
+      expect(notice.resumeAt, isNull, reason: 'no fabricated deadline');
+      expect(notice.message, contains('reset time is unavailable'));
+      expect(notice.isAutomaticRetryPending, isFalse);
     });
 
     test('a non-retryable failure is blocked immediately', () async {

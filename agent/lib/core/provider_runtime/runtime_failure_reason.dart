@@ -337,6 +337,12 @@ enum RuntimeFailureReason {
     if (text.contains('gateway timeout')) {
       return RuntimeFailureReason.timeout;
     }
+    if (isUsageWindowWall(text)) {
+      if (hasTrustedTemporaryReset) {
+        return RuntimeFailureReason.rateLimit;
+      }
+      return RuntimeFailureReason.billing;
+    }
     if (text.contains('usage limit') && text.contains('reset')) {
       return RuntimeFailureReason.rateLimit;
     }
@@ -406,6 +412,14 @@ enum RuntimeFailureReason {
         text.contains('network');
   }
 
+  /// Whether [text] is the recognized usage-window envelope.
+  ///
+  /// The evidenced ChatGPT/Codex envelope carries the machine-readable
+  /// `usage_limit_reached` error type. Only that token qualifies: prose such as
+  /// "usage limit reached" keeps the generic throttle handling.
+  static bool isUsageWindowWall(String text) =>
+      text.toLowerCase().contains('usage_limit_reached');
+
   /// Distinguishes the four flavors of 429 (Plan 30 §7.2).
   static RuntimeFailureReason _classify429(
     String text,
@@ -420,6 +434,11 @@ enum RuntimeFailureReason {
     }
     if (hasTrustedTemporaryReset) {
       return RuntimeFailureReason.rateLimit;
+    }
+    if (isUsageWindowWall(text)) {
+      // The account's usage window is closed. A trusted reset makes it a
+      // scheduled wait; without one it is a wall, never a throttle.
+      return RuntimeFailureReason.billing;
     }
     if (_isPermanentQuotaBody(text)) {
       return RuntimeFailureReason.billing;

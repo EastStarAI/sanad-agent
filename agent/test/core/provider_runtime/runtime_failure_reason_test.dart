@@ -2,6 +2,13 @@ import 'package:test/test.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 
+/// The verbatim ChatGPT/Codex usage-limit envelope from Issue #442.
+const String _usageWindowBody =
+    '{"error":{"type":"usage_limit_reached","message":"The usage limit has '
+    'been reached","plan_type":"plus","resets_at":1794611691,'
+    '"eligible_promo":null,"limit_window_minutes":300,'
+    '"resets_in_seconds":6593}}';
+
 void main() {
   group('RuntimeFailureReason.classify — HTTP status codes', () {
     test('401 → auth', () {
@@ -68,6 +75,36 @@ void main() {
         ),
         equals(RuntimeFailureReason.rateLimit),
       );
+    });
+
+    test('429 usage-window wall with a trusted reset → rateLimit', () {
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 429,
+          body: _usageWindowBody,
+          hasTrustedTemporaryReset: true,
+        ),
+        equals(RuntimeFailureReason.rateLimit),
+      );
+    });
+
+    test('429 usage-window wall without a trusted reset → billing', () {
+      final reason = RuntimeFailureReason.classify(
+        statusCode: 429,
+        body: _usageWindowBody,
+      );
+      expect(reason, equals(RuntimeFailureReason.billing));
+      expect(reason.decision().retryable, isFalse);
+      expect(reason.decision().noticeStatus, equals(RuntimeNoticeStatus.blocked));
+    });
+
+    test('a generic 429 stays a retryable rate limit', () {
+      final reason = RuntimeFailureReason.classify(
+        statusCode: 429,
+        body: 'Too Many Requests',
+      );
+      expect(reason, equals(RuntimeFailureReason.rateLimit));
+      expect(reason.decision().retryable, isTrue);
     });
 
     test('413 → payloadTooLarge', () {
@@ -239,6 +276,20 @@ void main() {
         RuntimeFailureReason.classify(
           body:
               'Usage limit reached. Your limit will reset at 2026-07-11 04:21:28',
+        ),
+        equals(RuntimeFailureReason.rateLimit),
+      );
+    });
+
+    test('structured usage-window wall without a trusted reset → billing', () {
+      expect(
+        RuntimeFailureReason.classify(body: _usageWindowBody),
+        equals(RuntimeFailureReason.billing),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: _usageWindowBody,
+          hasTrustedTemporaryReset: true,
         ),
         equals(RuntimeFailureReason.rateLimit),
       );
