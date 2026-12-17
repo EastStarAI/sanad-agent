@@ -485,8 +485,6 @@ class _CountingCompactionCoordinator extends CompactionCoordinator {
     required super.boundaries,
     required super.activation,
     required super.projectionBuilder,
-    super.projectionRevisions,
-    super.runtime,
     super.onLifecycleEvent,
   });
 
@@ -1927,7 +1925,7 @@ void main() {
       final broadcaster = CompactionLifecycleBroadcaster((response) {
         final type = response.message.metadata?['canonical_event_type'];
         if (type == 'context_compaction.completed') {
-          completedResponses.add(response.eventId ?? '');
+          completedResponses.add(response.eventId);
         }
       });
       final counting = _CountingCompactionCoordinator(

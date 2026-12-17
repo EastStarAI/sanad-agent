@@ -1,8 +1,8 @@
 ---
 id: 616
 title: Emit context_compaction.completed once per transition
-status: in_progress
-gate: G0 — commit task file and open draft PR
+status: pr_ready
+gate: G5 complete — PR #641 ready for review
 created: 2026-12-17
 updated: 2026-12-17
 issue: EastStarAI/sanad-agent#616
@@ -67,10 +67,12 @@ G3 evidence (2026-12-17): new `runner_compaction_orchestrator_cache_test.dart` �
 G4 evidence (2026-12-17): `docs/technical/context_compaction.md` §8.4, `docs/technical/communication_protocols.md`, and `agent/lib/engine/AGENTS.md` compaction invariant updated; `graphify update .` rebuilt the graph.
 
 ### G5 — Verification and delivery
-- [ ] Run `fvm dart analyze` in `agent/` and each focused test file one at a time (one file per process; never a whole directory). Report exact results.
-- [ ] Record red->green evidence and analyzer/test results in this task file.
-- [ ] Merge latest `origin/main` into the branch (never rebase), resolve conflicts fail-closed; rerun the changed test files one at a time, the ratchet test, and `fvm dart analyze`.
-- [ ] Push and mark the PR ready; update task status to done/PR ready and remaining-work estimate.
+- [x] Run `fvm dart analyze` in `agent/` and each focused test file one at a time (one file per process; never a whole directory). Report exact results.
+- [x] Record red->green evidence and analyzer/test results in this task file.
+- [x] Merge latest `origin/main` into the branch (never rebase), resolve conflicts fail-closed; rerun the changed test files one at a time, the ratchet test, and `fvm dart analyze`.
+- [x] Push and mark the PR ready; update task status to done/PR ready and remaining-work estimate.
+
+G5 evidence (2026-12-17): `git fetch origin && git merge origin/main --no-edit` -> Already up to date (origin/main `d6ffe1ac`). Final `fvm dart analyze` -> No issues found. Focused files one per process: `compaction_boundary_repository_test.dart` 40 passed; `compaction_coordinator_test.dart` 18 passed; `compaction_streaming_usage_reconciliation_test.dart` 24 passed; `runner_compaction_orchestrator_cache_test.dart` 4 passed; `file_size_ratchet_guard_test.dart` 4 passed. PR #641 marked ready for review; task status PR ready.
 
 ## Acceptance Criteria
 
@@ -101,5 +103,5 @@ G4 evidence (2026-12-17): `docs/technical/context_compaction.md` §8.4, `docs/te
 
 ## Current Status
 
-- Gate: G0 — commit task file and open Draft PR.
-- Remaining: G0–G5 (implementation not yet started; study complete).
+- Gate: G5 complete — PR #641 ready for review.
+- Remaining: 0% (G0–G5 complete; waiting for review).
