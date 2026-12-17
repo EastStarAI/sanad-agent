@@ -14,6 +14,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -2530,6 +2532,71 @@ void main() {
       'secret_values': {'DEMO_TOKEN': ' dummy value '},
     });
   });
+
+  group('local send projection', () {
+    late ComposerOutbox outbox;
+    late ConversationCommands localCommands;
+
+    setUp(() {
+      store.activateSession('session-1');
+      outbox = ComposerOutbox(persistence: _MemoryOutboxPersistence());
+      localCommands = ConversationCommands(
+        gateway: gateway,
+        conversationStore: store,
+        mapper: UnifiedDeviceMapper(),
+        outbox: outbox,
+        deviceId: 'agent-1',
+      );
+    });
+
+    test('idle connected auto text send writes the row and outbox entry synchronously', () async {
+      await localCommands.sendMessage('hello');
+
+      final payload = socket.capturedCommands.single['payload'] as Map;
+      final requestId = payload['request_id'] as String;
+      final row = store.currentMessages.single;
+      expect(row.kind, EventKind.userMessage);
+      expect(row.requestId, requestId);
+      expect(row.metadata?['local_send_state'], 'sending');
+      expect(OptimisticUserRow.isProjected(row), isTrue);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId), isTrue);
+    });
+
+    test('disconnected and queued sends write nothing', () async {
+      socket.setConnected(false);
+      expect(await localCommands.sendMessage('offline'), isNull);
+      socket.setConnected(true);
+      expect(await localCommands.sendMessage('later', intent: MessageDeliveryIntent.queue), isNotNull);
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+      expect(socket.capturedCommands.single['command'], 'think');
+    });
+
+    test('a send bound to another session never projects into the current timeline', () async {
+      await localCommands.sendMessage('elsewhere', sessionId: 'session-other');
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('an optional outbox keeps existing no-outbox sends unprojected', () async {
+      await commands.sendMessage('plain', sessionId: 'session-1');
+      expect(store.currentMessages, isEmpty);
+    });
+  });
+}
+
+class _MemoryOutboxPersistence implements ComposerOutboxPersistence {
+  List<ComposerOutboxEntry> stored = [];
+
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => stored;
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {
+    stored = List.of(entries);
+  }
 }
 
 Map<String, dynamic> _historyRow(String id, String content) => {

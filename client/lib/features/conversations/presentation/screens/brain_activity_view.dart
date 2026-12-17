@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -1359,7 +1360,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
       selector: (state) => state.pendingSuspendedRequest?.toolName,
       builder: (context, pendingToolName) => EventTile(
-        key: ValueKey(event.id),
+        key: ValueKey(event.metadata?[OptimisticUserRow.slotKey] ?? event.id),
         event: event,
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,

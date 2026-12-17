@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -45,6 +46,7 @@ class ConversationEventHandler {
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
+  final ComposerOutbox? _outbox;
   final ConversationLatencyTrace _latencyTrace;
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
   late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
@@ -56,7 +58,9 @@ class ConversationEventHandler {
     required DeviceEventMapper mapper,
     Future<void> Function(String sessionId)? onReplayTailHydrationRequired,
     ConversationLatencyTrace? latencyTrace,
+    ComposerOutbox? outbox,
   }) : _device = device,
+       _outbox = outbox,
        _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
@@ -137,12 +141,12 @@ class ConversationEventHandler {
 
     if (eventType == 'session.stop_draft_recovery') {
       try {
-        _conversationStore.applyStopRecovery(
-          StopDraftRecovery.fromJson({
-            ...payload,
-            if (eventSessionId != null) 'session_id': eventSessionId,
-          }),
-        );
+        final recovery = StopDraftRecovery.fromJson({
+          ...payload,
+          if (eventSessionId != null) 'session_id': eventSessionId,
+        });
+        _outbox?.settleStopRecovery(recovery);
+        _conversationStore.applyStopRecovery(recovery);
       } on FormatException {
         // Recovery remains durable on the daemon and can be requested again.
       }
@@ -333,6 +337,11 @@ class ConversationEventHandler {
     if (eventType == 'session.runtime_notice') {
       _conversationStore.removeRunningThinkingForSession(eventSessionId);
       if (eventSessionId != null && runtimeStatus != 'cleared') {
+        if (runtimeStatus == 'blocked' &&
+            (_outbox?.settleBlockedNotice(requestId) ?? false) &&
+            requestId != null) {
+          _conversationStore.settleLocalUserMessage(requestId);
+        }
         _conversationStore.setRuntimeNotice(
           RuntimeNotice.fromJson({
             ...payload,
@@ -362,6 +371,9 @@ class ConversationEventHandler {
     final canonical = _mapper.mapLiveEvent(event);
     if (canonical != null) {
       _conversationStore.apply(canonical);
+      if (_outbox?.settleCanonicalEvent(canonical) ?? false) {
+        _conversationStore.settleLocalUserMessage(canonical.requestId ?? '');
+      }
       if (eventType == 'tool_result' || eventType == 'final_answer' || eventType == 'error') {
         if (eventSessionId != null) {
           _conversationStore.clearPendingSuspendedRequestForSession(

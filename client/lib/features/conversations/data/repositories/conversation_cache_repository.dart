@@ -11,6 +11,7 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -30,6 +31,7 @@ class ConversationCacheRepository {
   final ConversationCacheStore _cache;
   final ConversationRepository _transport;
   final Future<void> Function()? _flushPersistence;
+  final ComposerOutbox? _outbox;
   final Duration debounceDuration;
 
   final Map<String, Future<void>> _workspacesRefreshInFlight = {};
@@ -47,10 +49,14 @@ class ConversationCacheRepository {
     required ConversationCacheStore cache,
     required ConversationRepository transport,
     Future<void> Function()? flushPersistence,
+    ComposerOutbox? outbox,
     this.debounceDuration = Duration.zero,
   }) : _cache = cache,
        _transport = transport,
-       _flushPersistence = flushPersistence {
+       _flushPersistence = flushPersistence,
+       _outbox = outbox {
+    _outbox?.onDraftPendingMarker = (deviceId, sessionId, requestId) =>
+        markSessionDraftAwaitingAcceptance(deviceId, sessionId, requestId);
     final source = _transport;
     if (source is ConversationResynchronizationSource) {
       _resynchronizationsSubscription = (source as ConversationResynchronizationSource).resynchronizations.listen(
@@ -742,12 +748,31 @@ class ConversationCacheRepository {
     String? requestId, {
     bool sessionScoped = false,
   }) {
-    return _cache.releasePendingRequest(
+    final released = _cache.releasePendingRequest(
       deviceId,
       sessionId,
       requestId,
       sessionScoped: sessionScoped,
     );
+    if (released) {
+      _outbox?.retireFailedHoldingDraft(
+        deviceId: deviceId,
+        sessionId: sessionId,
+        draftText: _cache.sessionDraft(deviceId, sessionId)?.text ?? '',
+      );
+    }
+    return released;
+  }
+
+  /// Whether a local send for the exact request is still awaiting the daemon.
+  bool hasLocalSend(String deviceId, String sessionId, String requestId) =>
+      _outbox?.hasLocalSend(deviceId: deviceId, sessionId: sessionId, requestId: requestId) ?? false;
+
+  /// Outbox change signal driving the composer's single-visible-surface rule.
+  Stream<ComposerOutboxEntry?> get localSendChanges => _outbox?.changes ?? const Stream<ComposerOutboxEntry?>.empty();
+
+  Future<void> flushComposerOutbox() async {
+    await _outbox?.flush();
   }
 
   // ---------------------------------------------------------------------------
@@ -763,6 +788,7 @@ class ConversationCacheRepository {
   }
 
   void applySessionDeleted(String deviceId, String sessionId) {
+    _outbox?.retireSession(deviceId, sessionId);
     _cache.applySessionDeleted(deviceId, sessionId);
   }
 

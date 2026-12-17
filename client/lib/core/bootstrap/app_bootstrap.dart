@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_cubit.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
@@ -81,6 +82,7 @@ class AppBootstrap {
     await getIt<AppState>().ready;
     await _trace('app-state-ready');
     await getIt<ConversationCachePersistor>().hydrate();
+    await getIt<ComposerOutbox>().hydrate();
     await _trace('cache-ready');
 
     if (AppPlatform.isDesktop) {

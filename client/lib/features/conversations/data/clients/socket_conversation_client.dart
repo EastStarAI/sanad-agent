@@ -31,6 +31,7 @@ import 'package:sanad_client/features/conversations/domain/models/pending_steer_
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
@@ -48,6 +49,7 @@ class SocketConversationClient
   final DeviceEventMapper _mapper;
   final DeviceConversationStore _store;
   final DeviceCapabilitiesStore _capabilitiesStore;
+  final ComposerOutbox? _outbox;
   final _sessionsController = StreamController<List<Session>>.broadcast();
   final _sessionCreatedController = StreamController<Session>.broadcast();
   ConversationCommandGateway? _gateway;
@@ -77,7 +79,9 @@ class SocketConversationClient
     required SanadSocketService socketService,
     required DeviceCapabilitiesStore capabilitiesStore,
     DeviceConversationStoreSnapshot? initialStoreSnapshot,
+    ComposerOutbox? outbox,
   }) : _config = config,
+       _outbox = outbox,
        _mapper = UnifiedDeviceMapper(),
        _capabilitiesStore = capabilitiesStore,
        _store = DeviceConversationStore(
@@ -800,12 +804,15 @@ class SocketConversationClient
       conversationStore: _store,
       mapper: _mapper,
       onSessionHydrated: _resyncCoordinator.markSessionResolved,
+      outbox: _outbox,
+      deviceId: _config.id,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      outbox: _outbox,
       onReplayTailHydrationRequired: (sessionId) async {
         await _commands?.loadSessionHistory(sessionId);
       },

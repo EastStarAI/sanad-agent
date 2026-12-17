@@ -1,0 +1,324 @@
+import 'dart:async';
+
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+
+/// Lifecycle of a locally sent composer turn.
+enum ComposerOutboxState { sending, sent, failed }
+
+/// One persisted local turn awaiting daemon confirmation.
+class ComposerOutboxEntry {
+  const ComposerOutboxEntry({
+    required this.deviceId,
+    required this.sessionId,
+    required this.requestId,
+    required this.text,
+    required this.state,
+    required this.shownAt,
+  });
+
+  final String deviceId;
+  final String sessionId;
+  final String requestId;
+  final String text;
+  final ComposerOutboxState state;
+  final DateTime shownAt;
+
+  ComposerOutboxEntry copyWith({ComposerOutboxState? state}) => ComposerOutboxEntry(
+    deviceId: deviceId,
+    sessionId: sessionId,
+    requestId: requestId,
+    text: text,
+    state: state ?? this.state,
+    shownAt: shownAt,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'device_id': deviceId,
+    'session_id': sessionId,
+    'request_id': requestId,
+    'text': text,
+    'state': state.name,
+    'shown_at': shownAt.toUtc().toIso8601String(),
+  };
+
+  static ComposerOutboxEntry? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final deviceId = raw['device_id']?.toString();
+    final sessionId = raw['session_id']?.toString();
+    final requestId = raw['request_id']?.toString();
+    final text = raw['text']?.toString();
+    final shownAt = DateTime.tryParse(raw['shown_at']?.toString() ?? '');
+    if (deviceId == null ||
+        sessionId == null ||
+        requestId == null ||
+        requestId.isEmpty ||
+        text == null ||
+        shownAt == null) {
+      return null;
+    }
+    final state = ComposerOutboxState.values.firstWhere(
+      (value) => value.name == raw['state']?.toString(),
+      orElse: () => ComposerOutboxState.sending,
+    );
+    return ComposerOutboxEntry(
+      deviceId: deviceId,
+      sessionId: sessionId,
+      requestId: requestId,
+      text: text,
+      state: state,
+      shownAt: shownAt.toUtc(),
+    );
+  }
+}
+
+abstract class ComposerOutboxPersistence {
+  Future<List<ComposerOutboxEntry>> load();
+  Future<void> save(List<ComposerOutboxEntry> entries);
+}
+
+/// Two-layer owner of local sends: a synchronous in-memory journal that paints
+/// immediately and an ordered durable write that survives restart.
+class ComposerOutbox {
+  ComposerOutbox({required this.persistence});
+
+  /// Entries kept across sessions so a long-running app never grows unbounded.
+  static const int globalCap = 200;
+
+  /// Entries kept per session; eviction drops the oldest first.
+  static const int perSessionBound = 20;
+
+  final ComposerOutboxPersistence persistence;
+  final Map<String, ComposerOutboxEntry> _entries = {};
+  final StreamController<ComposerOutboxEntry?> _changes = StreamController<ComposerOutboxEntry?>.broadcast();
+  Future<void> _writeQueue = Future<void>.value();
+
+  /// Invoked synchronously at send time so the draft holds a pending marker.
+  void Function(String deviceId, String sessionId, String requestId)? onDraftPendingMarker;
+
+  Stream<ComposerOutboxEntry?> get changes => _changes.stream;
+
+  List<ComposerOutboxEntry> get entries => List.unmodifiable(_entries.values);
+
+  static String _key(String deviceId, String sessionId, String requestId) => '$deviceId|$sessionId|$requestId';
+
+  /// Loads the persisted journal. Tolerant: corrupt or partial data is ignored
+  /// entry-by-entry, never throwing into startup.
+  Future<void> hydrate() async {
+    try {
+      final loaded = await persistence.load();
+      for (final entry in loaded) {
+        _entries.putIfAbsent(_key(entry.deviceId, entry.sessionId, entry.requestId), () => entry);
+      }
+    } catch (_) {
+      // Discovery evidence only: a broken store never blocks startup.
+    }
+    _notify(null);
+  }
+
+  ComposerOutboxEntry? beginLocalSend({
+    required String deviceId,
+    required String sessionId,
+    required String requestId,
+    required String text,
+    DateTime? now,
+  }) {
+    if (requestId.isEmpty) return null;
+    final entry = ComposerOutboxEntry(
+      deviceId: deviceId,
+      sessionId: sessionId,
+      requestId: requestId,
+      text: text,
+      state: ComposerOutboxState.sending,
+      shownAt: (now ?? DateTime.now()).toUtc(),
+    );
+    _entries[_key(deviceId, sessionId, requestId)] = entry;
+    _enforceBounds();
+    onDraftPendingMarker?.call(deviceId, sessionId, requestId);
+    _notify(entry);
+    return entry;
+  }
+
+  ComposerOutboxEntry? entryFor(String requestId) {
+    for (final entry in _entries.values) {
+      if (entry.requestId == requestId) return entry;
+    }
+    return null;
+  }
+
+  bool hasLocalSend({required String deviceId, required String sessionId, required String requestId}) {
+    final entry = _entries[_key(deviceId, sessionId, requestId)];
+    return entry != null && entry.state == ComposerOutboxState.sending;
+  }
+
+  bool hasLocalSendForSession({required String deviceId, required String sessionId}) {
+    return _entries.values.any(
+      (entry) =>
+          entry.deviceId == deviceId &&
+          entry.sessionId == sessionId &&
+          entry.state == ComposerOutboxState.sending,
+    );
+  }
+
+  List<ComposerOutboxEntry> entriesForSession(String deviceId, String sessionId) => _entries.values
+      .where((entry) => entry.deviceId == deviceId && entry.sessionId == sessionId)
+      .toList(growable: false);
+
+  /// Journals a proven pre-accept refusal: the entry survives as `failed` only
+  /// while the draft holds the text.
+  ComposerOutboxEntry? markFailed(String requestId) {
+    for (final entry in _entries.entries.toList()) {
+      if (entry.value.requestId != requestId) continue;
+      final failed = entry.value.copyWith(state: ComposerOutboxState.failed);
+      _entries[entry.key] = failed;
+      _notify(failed);
+      return failed;
+    }
+    return null;
+  }
+
+  /// Marks the turn confirmed and drops the entry.
+  void retire({required String requestId, ComposerOutboxState finalState = ComposerOutboxState.sent}) {
+    final matches = _entries.entries.where((entry) => entry.value.requestId == requestId).toList();
+    if (matches.isEmpty) return;
+    final last = matches.last.value.copyWith(state: finalState);
+    for (final match in matches) {
+      _entries.remove(match.key);
+    }
+    _notify(last);
+  }
+
+  /// Drops a failed entry once the draft again holds its text.
+  void retireFailedHoldingDraft({required String deviceId, required String sessionId, required String draftText}) {
+    final matches = _entries.entries.where((entry) {
+      final value = entry.value;
+      return value.deviceId == deviceId &&
+          value.sessionId == sessionId &&
+          value.state == ComposerOutboxState.failed &&
+          value.text == draftText;
+    }).toList();
+    if (matches.isEmpty) return;
+    final last = matches.last.value;
+    for (final match in matches) {
+      _entries.remove(match.key);
+    }
+    _notify(last);
+  }
+
+  /// Authoritative session deletion only: a navigation switch or transient
+  /// transport blip never retires an entry.
+  void retireSession(String deviceId, String sessionId) {
+    final matches = _entries.entries
+        .where((entry) => entry.value.deviceId == deviceId && entry.value.sessionId == sessionId)
+        .toList();
+    if (matches.isEmpty) return;
+    for (final match in matches) {
+      _entries.remove(match.key);
+    }
+    _notify(null);
+  }
+
+  /// Settles the outbox against one daemon-owned canonical event.
+  ///
+  /// Returns true when the local row must be withdrawn from the timeline (a
+  /// same-request non-root event or a proven pre-accept refusal). An ordinary
+  /// root echo returns false: it upgrades the projected row in place.
+  bool settleCanonicalEvent(CanonicalEvent event) {
+    if (OptimisticUserRow.isProjected(event)) return false;
+    final requestId = event.requestId;
+    if (requestId == null) return false;
+    final entry = entryFor(requestId);
+    if (entry == null || entry.state != ComposerOutboxState.sending) return false;
+    if (OptimisticUserRow.isOrdinaryRoot(event)) {
+      retire(requestId: requestId);
+      return false;
+    }
+    if (event.kind == EventKind.userMessage) {
+      retire(requestId: requestId);
+      return true;
+    }
+    if (isProvenPreAcceptRefusal(event)) {
+      markFailed(requestId);
+      return true;
+    }
+    return false;
+  }
+
+  /// A refusal is proven pre-accept only when it names the same request id and
+  /// is a terminal error, and the daemon did not classify it as a post-accept
+  /// failure answer. A failure answer (`failure_answer: true` and/or
+  /// `origin_message_id`) means the turn was accepted: the row stays for
+  /// authoritative history to settle. Everything else stays fail-closed.
+  static bool isProvenPreAcceptRefusal(CanonicalEvent event) {
+    final requestId = event.requestId;
+    if (requestId == null) return false;
+    if (event.metadata?['failure_answer'] == true || event.metadata?['origin_message_id'] != null) {
+      return false;
+    }
+    if (event.kind != EventKind.error) return false;
+    final errorCode = event.metadata?['error_code']?.toString();
+    return event.status == EventStatus.error || (errorCode != null && errorCode.isNotEmpty);
+  }
+
+  /// An attributed `blocked` notice proves the named request never started.
+  bool settleBlockedNotice(String? requestId) {
+    if (requestId == null) return false;
+    final entry = entryFor(requestId);
+    if (entry == null || entry.state != ComposerOutboxState.sending) return false;
+    markFailed(requestId);
+    return true;
+  }
+
+  /// Stop recovery retires every entry it names. Returns true when a local row
+  /// must be withdrawn with it.
+  bool settleStopRecovery(StopDraftRecovery recovery) {
+    var withdrew = false;
+    for (final requestId in recovery.inputs.map((input) => input.requestId)) {
+      final entry = entryFor(requestId);
+      if (entry == null) continue;
+      if (entry.state == ComposerOutboxState.sending) {
+        markFailed(requestId);
+        withdrew = true;
+      }
+    }
+    return withdrew;
+  }
+
+  /// Completes every enqueued durable write.
+  Future<void> flush() => _writeQueue;
+
+  Future<void> _persist() {
+    final snapshot = List<ComposerOutboxEntry>.of(_entries.values);
+    _writeQueue = _writeQueue.then((_) => persistence.save(snapshot)).catchError((_) {});
+    return _writeQueue;
+  }
+
+  void _notify(ComposerOutboxEntry? entry) {
+    if (!_changes.isClosed) _changes.add(entry);
+    unawaited(_persist());
+  }
+
+  void _enforceBounds() {
+    final bySession = <String, List<ComposerOutboxEntry>>{};
+    for (final entry in _entries.values) {
+      bySession.putIfAbsent('${entry.deviceId}|${entry.sessionId}', () => []).add(entry);
+    }
+    for (final group in bySession.values) {
+      if (group.length <= perSessionBound) continue;
+      group.sort((a, b) => a.shownAt.compareTo(b.shownAt));
+      for (final entry in group.take(group.length - perSessionBound)) {
+        _entries.remove(_key(entry.deviceId, entry.sessionId, entry.requestId));
+      }
+    }
+    if (_entries.length <= globalCap) return;
+    final ordered = _entries.values.toList()..sort((a, b) => a.shownAt.compareTo(b.shownAt));
+    for (final entry in ordered.take(ordered.length - globalCap)) {
+      _entries.remove(_key(entry.deviceId, entry.sessionId, entry.requestId));
+    }
+  }
+
+  void dispose() {
+    unawaited(_changes.close());
+  }
+}

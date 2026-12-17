@@ -48,6 +48,8 @@ import 'package:sanad_client/features/conversations/data/persistence/conversatio
 import 'package:sanad_client/features/conversations/data/persistence/shared_preferences_conversation_cache_persistence.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_cache_persistence.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/data/persistence/shared_preferences_composer_outbox_persistence.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_media_loader_resolver.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/devices/data/device_preferences_repository_impl.dart';
@@ -268,11 +270,21 @@ Future<void> configureDependencies({
     );
   }
 
+  if (!getIt.isRegistered<ComposerOutbox>()) {
+    getIt.registerLazySingleton<ComposerOutbox>(
+      () => ComposerOutbox(
+        persistence: SharedPreferencesComposerOutboxPersistence(getIt<SharedPreferences>()),
+      ),
+      dispose: (outbox) => outbox.dispose(),
+    );
+  }
+
   if (!getIt.isRegistered<ManagedConversationClientRegistry>()) {
     getIt.registerLazySingleton<ManagedConversationClientRegistry>(
       () => ConversationClientRegistryImpl(
         getIt<DeviceConnectionCoordinator>(),
         getIt<DeviceCapabilitiesStore>(),
+        outbox: getIt<ComposerOutbox>(),
       ),
       dispose: (registry) {
         if (registry is ConversationClientRegistryImpl) {
@@ -323,6 +335,7 @@ Future<void> configureDependencies({
         cache: getIt<ConversationCacheStore>(),
         transport: getIt<ConversationRepository>(),
         flushPersistence: getIt<ConversationCachePersistor>().flush,
+        outbox: getIt<ComposerOutbox>(),
         debounceDuration: const Duration(milliseconds: 500),
       ),
     );
@@ -434,7 +447,10 @@ Future<void> configureDependencies({
   if (!getIt.isRegistered<AutoUpdateService>()) {
     getIt.registerLazySingleton<AutoUpdateService>(
       () => AutoUpdateService(
-        beforeQuitForUpdate: () => getIt<ConversationCachePersistor>().flush(),
+        beforeQuitForUpdate: () async {
+          await getIt<ConversationCachePersistor>().flush();
+          if (getIt.isRegistered<ComposerOutbox>()) await getIt<ComposerOutbox>().flush();
+        },
       ),
       dispose: (service) => service.dispose(),
     );
@@ -504,6 +520,9 @@ Future<void> configureDependencies({
         onFlushCache: () async {
           if (getIt.isRegistered<ConversationCachePersistor>()) {
             await getIt<ConversationCachePersistor>().flush();
+          }
+          if (getIt.isRegistered<ComposerOutbox>()) {
+            await getIt<ComposerOutbox>().flush();
           }
         },
         onDisposeAppState: () {

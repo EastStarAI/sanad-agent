@@ -194,7 +194,7 @@ class DeviceConversationStore {
   );
 
   DeviceConversationStoreSnapshot get snapshot => DeviceConversationStoreSnapshot(
-    messages: List<CanonicalEvent>.unmodifiable(_conversation.events),
+    messages: List<CanonicalEvent>.unmodifiable(_conversation.durableEvents),
     currentSessionId: _currentSessionId,
     isDraftSession: _isDraftSession,
     isDraftProcessing: _isDraftProcessing,
@@ -279,7 +279,7 @@ class DeviceConversationStore {
     }
     _retainedSessionHistories.remove(sessionId);
     _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
-      messages: List<CanonicalEvent>.from(_conversation.events),
+      messages: List<CanonicalEvent>.from(_conversation.durableEvents),
       hasMore: _historyHasMore,
       nextCursor: _historyNextCursor,
       hasNewer: _historyHasNewer,
@@ -448,6 +448,7 @@ class DeviceConversationStore {
         _queuedMessages.add(event);
       }
       _emitQueuedMessages();
+      if (reqId != null && _conversation.removeLocalUserRow(reqId.toString())) _emitMessages();
     } else {
       final reqId = event.metadata?['request_id'];
       if (reqId != null) {
@@ -510,7 +511,23 @@ class DeviceConversationStore {
     required String sessionId,
   }) => _pendingSteerProjection.hydratePendingSteers(records, sessionId: sessionId);
 
+  void projectLocalUserMessage(CanonicalEvent event) {
+    _conversation.insertLocalUserRow(event);
+    _emitMessages();
+  }
+
+  bool settleLocalUserMessage(String requestId) {
+    if (!_conversation.removeLocalUserRow(requestId)) return false;
+    _emitMessages();
+    return true;
+  }
+
   void applyStopRecovery(StopDraftRecovery recovery) {
+    var withdrewLocal = false;
+    for (final input in recovery.inputs) {
+      withdrewLocal = _conversation.removeLocalUserRow(input.requestId) || withdrewLocal;
+    }
+    if (withdrewLocal) _emitMessages();
     _pendingSteerProjection.recoverStoppedInputs(recovery);
     if (recovery.recoveryReason != 'pending_delete') {
       removeQueuedMessagesForSession(recovery.sessionId);
@@ -567,9 +584,11 @@ class DeviceConversationStore {
     String? nextNewerCursor,
     int? displayedHistoryGeneration,
   }) {
+    final localRows = _conversation.localEvents;
     _conversation.setHistory(
       _withRetainedRefusal(events, _currentSessionId),
     );
+    _conversation.restoreLocalRows(localRows);
     _streamGate.adoptBaseline(sessionId: _currentSessionId, events: events);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
     _historyHasMore = hasMore && nextCursor != null;
@@ -587,12 +606,14 @@ class DeviceConversationStore {
     required String requestedCursor,
   }) {
     if (_historyNextCursor != requestedCursor) return false;
+    final localRows = _conversation.localEvents;
     _conversation.setHistory(
       CanonicalTimelineReconciler.fold([
         ...events,
-        ..._conversation.events,
+        ..._conversation.durableEvents,
       ], allowLegacyUserFallback: true),
     );
+    _conversation.restoreLocalRows(localRows);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
     final advanced = nextCursor != null && nextCursor != requestedCursor;
     _historyHasMore = hasMore && advanced;
@@ -609,12 +630,14 @@ class DeviceConversationStore {
   }) {
     if (_historyNextNewerCursor != requestedCursor) return false;
     final newer = List<CanonicalEvent>.from(events);
+    final localRows = _conversation.localEvents;
     _conversation.setHistory(
       CanonicalTimelineReconciler.fold([
-        ..._conversation.events,
+        ..._conversation.durableEvents,
         ...newer,
       ], allowLegacyUserFallback: true),
     );
+    _conversation.restoreLocalRows(localRows);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
     final advanced = nextNewerCursor != null && nextNewerCursor != requestedCursor;
     _historyHasNewer = hasNewer && advanced;

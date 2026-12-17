@@ -37,6 +37,8 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/pending_composer_visibility.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
@@ -89,6 +91,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   /// second press cannot dispatch the same text twice.
   bool _awaitingDictation = false;
   StreamSubscription? _draftCleanupSubscription;
+  StreamSubscription? _localSendSubscription;
   bool _isSettingDraftText = false;
   bool _hasUnsavedDraftChanges = false;
   bool _isRestoringDraftContext = false;
@@ -146,6 +149,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_draftRepository == null) return;
     _loadDraft();
     _subscribeDraftCleanup();
+    _subscribeLocalSendChanges();
   }
 
   @override
@@ -156,6 +160,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     }
     _chatController.removeListener(_handleComposerChanged);
     unawaited(_draftCleanupSubscription?.cancel());
+    unawaited(_localSendSubscription?.cancel());
     _chatFocusNode.dispose();
     _chatController.dispose();
     unawaited(_slashCommandsCubit.close());
@@ -557,11 +562,37 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     _observedPendingRequestId = draft?.pendingRequestId;
     _setPendingAcceptance(draft?.pendingRequestId);
-    _setComposerText((draft != null && !draft.isEmpty) ? draft.text : '');
+    final pendingRequestId = draft?.pendingRequestId;
+    final hasLocalSend =
+        pendingRequestId != null && repo.hasLocalSend(deviceId, sessionId ?? '', pendingRequestId);
+    _setComposerText(
+      PendingComposerVisibility.visibleText(
+        draftText: (draft != null && !draft.isEmpty) ? draft.text : '',
+        pendingRequestId: pendingRequestId,
+        hasLocalSend: hasLocalSend,
+      ),
+    );
     _hasUnsavedDraftChanges = false;
     if ((sessionId == null || sessionId.isEmpty) && draft != null && !draft.isEmpty) {
       unawaited(_restoreNewConversationDraftContext(draft, deviceId));
     }
+  }
+
+  void _subscribeLocalSendChanges() {
+    unawaited(_localSendSubscription?.cancel());
+    _localSendSubscription = _draftRepository?.localSendChanges.listen(_handleLocalSendChange);
+  }
+
+  void _handleLocalSendChange(ComposerOutboxEntry? entry) {
+    if (!mounted || entry == null || entry.state != ComposerOutboxState.sending) return;
+    final repo = _draftRepository;
+    final deviceId = _boundDeviceId;
+    final sessionId = widget.sessionId;
+    if (repo == null || deviceId == null || sessionId == null || sessionId.isEmpty) return;
+    if (!_inputCubit.state.isAwaitingMessageAcceptance) return;
+    if (!repo.hasLocalSend(deviceId, sessionId, entry.requestId)) return;
+    _setComposerText('');
+    _hasUnsavedDraftChanges = false;
   }
 
   void _subscribeDraftCleanup() {

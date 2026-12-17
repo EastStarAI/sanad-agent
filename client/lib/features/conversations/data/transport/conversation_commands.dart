@@ -16,9 +16,11 @@ import 'package:sanad_client/features/conversations/data/transport/command_respo
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
+import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
-import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -34,6 +36,8 @@ class ConversationCommands {
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
   final ConversationLatencyTrace _latencyTrace;
+  final ComposerOutbox? _outbox;
+  final String? _deviceId;
 
   /// Bounded wait for one stream repair answer; a repair is advisory, so it
   /// never inherits the long command window.
@@ -58,7 +62,11 @@ class ConversationCommands {
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
     ConversationLatencyTrace? latencyTrace,
+    ComposerOutbox? outbox,
+    String? deviceId,
   }) : _gateway = gateway,
+       _outbox = outbox,
+       _deviceId = deviceId,
        _conversationStore = conversationStore,
        _mapper = mapper,
        _workspace = WorkspaceCommands(gateway: gateway),
@@ -89,6 +97,14 @@ class ConversationCommands {
     final isDraftRequest = sessionId == null && _conversationStore.currentSessionId == null;
     final targetSessionId = sessionId ?? _conversationStore.currentSessionId ?? const Uuid().v4();
 
+    _projectLocalSend(
+      requestId: requestId,
+      sessionId: targetSessionId,
+      text: message,
+      intent: intent,
+      isDraftRequest: isDraftRequest,
+    );
+
     _conversationStore.beginOutgoingRequest(
       requestId: requestId,
       sessionId: targetSessionId,
@@ -117,6 +133,38 @@ class ConversationCommands {
       },
     );
     return requestId;
+  }
+
+  /// Projects a local user row and outbox journal entry for an idle,
+  /// connected, active-session text-only auto send. Every other send writes
+  /// nothing and keeps the composer text.
+  void _projectLocalSend({
+    required String requestId,
+    required String sessionId,
+    required String text,
+    required MessageDeliveryIntent intent,
+    required bool isDraftRequest,
+  }) {
+    final outbox = _outbox;
+    final deviceId = _deviceId;
+    if (outbox == null || deviceId == null) return;
+    if (intent != MessageDeliveryIntent.auto || isDraftRequest || text.trim().isEmpty) return;
+    if (sessionId != _conversationStore.currentSessionId) return;
+    final attention = _conversationStore.attentionStateFor(sessionId);
+    if (_conversationStore.isSessionProcessing(sessionId) ||
+        attention.executionSnapshot.isExecuting ||
+        attention.pendingSuspendedRequest != null) {
+      return;
+    }
+    outbox.beginLocalSend(deviceId: deviceId, sessionId: sessionId, requestId: requestId, text: text);
+    _conversationStore.projectLocalUserMessage(
+      OptimisticUserRow.build(
+        requestId: requestId,
+        sessionId: sessionId,
+        text: text,
+        timestamp: DateTime.now().toUtc(),
+      ),
+    );
   }
 
   Future<String?> sendMessageWithAttachments(
