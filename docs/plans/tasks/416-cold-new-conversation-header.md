@@ -1,8 +1,8 @@
 ---
 title: "Cold New Conversation shows only the model (Issue 416)"
-status: "in_progress"
+status: "complete"
 current_gate: "G6 — Delivery"
-remaining_estimate: "G6 merge/rerun/push and draft PR update remaining (G1–G5 complete)"
+remaining_estimate: "None — all gates complete; G6 merge/rerun/push complete, PR evidence current, PR remains Draft per owner gate G7 closed"
 ---
 
 ## Goal
@@ -52,35 +52,35 @@ Out of scope: adding display name or thinking selection to `provider.runtime_che
 ### G5 — Contracts, documentation, and graph
 - [x] Update closest contracts where an invariant changes: `client/lib/features/provider_setup/AGENTS.md` (accepted provenance, side-effect-free fresh-hit qualification, incomplete-pair rejection, fallback boundary unchanged), `client/lib/features/conversations/presentation/AGENTS.md` (cold seeded pair resolves provider name + thinking from owner; unmapped UUID hidden; admission memory-only), and `docs/technical/provider_protocol.md` (Client snapshot reuse and cold composer send behavior).
 - [x] Drop mandatory Home and duplicate top-level Client edits unless a durable invariant changes there.
-- [ ] Update Graphify index (`graphify update .`) after code changes.
+- [x] Update Graphify index (`graphify update .`) after code changes.
 
 ### G6 — Delivery
-- [ ] Commit changes in the worktree with repository identity and no attribution lines, then merge latest `origin/main` into the branch (never rebase) and resolve conflicts.
-- [ ] Rerun the changed test files one per process, analyzer on touched files, and ratchets after the merge; confirm green (bounded output).
-- [ ] Push `fix/416-cold-new-conversation`; keep the PR draft only while an owner gate is open; update PR with problem/goal, technical changes, responsibility moves if any, red-before lines, exact verification results, and `Closes #416.`.
-- [ ] Mark task checkboxes/current gate and report remaining estimate; remove the worktree only after merge or owner instruction.
+- [x] Commit changes in the worktree with repository identity and no attribution lines, then merge latest `origin/main` into the branch (never rebase) and resolve conflicts.
+- [x] Rerun the changed test files one per process, analyzer on touched files, and ratchets after the merge; confirm green (bounded output).
+- [x] Push `fix/416-cold-new-conversation`; PR #647 remains Draft by owner decision (G7 closed); updated with problem/goal, technical changes, red-before lines, exact verification results, and `Closes #416.`.
+- [x] Mark task checkboxes/current gate and report remaining estimate; remove the worktree only after merge or owner instruction.
 
 ### G7 — Cold send blocking (closed — not implemented — owner decision)
 - [x] **Not implemented — owner decision 2026-12-17.** The owner decided not to block the first send of a cold New Conversation. While the route is still unresolved, the send omits `thinking_mode` (the provider's own default applies) and the header keeps showing its truthful pending state (`Loading...`/retry), never a tier that was not sent. The focused send tests live in G2.
 
 ## Acceptance Criteria
 
-- [ ] Given a cold Client (empty preferences, empty catalog cache, no session, readiness-seeded provider + model), opening New Conversation shows provider display name, model, and the thinking level the next send will carry after the matching owner snapshot resolves.
-- [ ] Labels never depend on a previously opened conversation.
-- [ ] An unmapped provider UUID is never displayed; existing matching session metadata/legacy labels unchanged.
-- [ ] A route with no selectable thinking control renders its explicit state (`No control`, `Loading…`, `Not reported`, retry on failure), never an empty or misleading level.
-- [ ] Widget coverage mounts the composer in the cold state and asserts all three labels plus pre-resolution explicit state and no preference writes.
-- [ ] Cold timeline proves C1 (or reports trace and stops): A cannot be reused for B across different wire bindings; late A result/token cannot win over B; catalog-first and thinking reuse covered.
-- [ ] Matching unchanged callers/remounts add zero model/list commands and no connect/presence work; repeated failed lookups add no requests, do not erase accepted binding or treat A as B; a valid transition admits one B snapshot shared by catalog/thinking intents.
-- [ ] Incomplete thinking pairs are rejected before slot mutation/dispatch; catalog still loads without a route.
-- [ ] Rendering of existing conversations and route-change behavior are unchanged; Task 122 in-memory admission rules hold.
-- [ ] No protocol/readiness DTO change; no new timers/polling/parallel catalog state; File Size Ratchet respected.
+- [x] Given a cold Client (empty preferences, empty catalog cache, no session, readiness-seeded provider + model), opening New Conversation shows provider display name, model, and the thinking level the next send will carry after the matching owner snapshot resolves.
+- [x] Labels never depend on a previously opened conversation.
+- [x] An unmapped provider UUID is never displayed; existing matching session metadata/legacy labels unchanged.
+- [x] A route with no selectable thinking control renders its explicit state (`No control`, `Loading…`, `Not reported`, retry on failure), never an empty or misleading level.
+- [x] Widget coverage mounts the composer in the cold state and asserts all three labels plus pre-resolution explicit state and no preference writes.
+- [x] Cold timeline proves C1 (or reports trace and stops): A cannot be reused for B across different wire bindings; late A result/token cannot win over B; catalog-first and thinking reuse covered.
+- [x] Matching unchanged callers/remounts add zero model/list commands and no connect/presence work; repeated failed lookups add no requests, do not erase accepted binding or treat A as B; a valid transition admits one B snapshot shared by catalog/thinking intents.
+- [x] Incomplete thinking pairs are rejected before slot mutation/dispatch; catalog still loads without a route.
+- [x] Rendering of existing conversations and route-change behavior are unchanged; Task 122 in-memory admission rules hold.
+- [x] No protocol/readiness DTO change; no new timers/polling/parallel catalog state; File Size Ratchet respected.
 
 ## Definition of Done
 
-- [ ] Focused tests and analyzer on touched files pass with bounded verification output.
-- [ ] File-size ratchet, locale, and no-hardcoded-strings guards pass in `client/`.
-- [ ] Contracts/docs listed in G5 updated in the same change.
-- [ ] Graphify updated.
-- [ ] Branch merged with latest `origin/main` (never rebase), changed tests rerun one per process after merge, pushed; PR updated with `Closes #416.` and evidence; PR left Draft only while an owner gate remains open (G7 was closed by owner decision on 2026-12-17).
-- [ ] No out-of-scope changes included; C2 speculative retry absent unless evidence warrants a one-line follow-up.
+- [x] Focused tests and analyzer on touched files pass with bounded verification output.
+- [x] File-size ratchet, locale, and no-hardcoded-strings guards pass in `client/`.
+- [x] Contracts/docs listed in G5 updated in the same change.
+- [x] Graphify updated.
+- [x] Branch merged with latest `origin/main` (never rebase), changed tests rerun one per process after merge, pushed; PR updated with `Closes #416.` and evidence; PR left Draft only while an owner gate remains open (G7 was closed by owner decision on 2026-12-17).
+- [x] No out-of-scope changes included; C2 speculative retry absent unless evidence warrants a one-line follow-up.
