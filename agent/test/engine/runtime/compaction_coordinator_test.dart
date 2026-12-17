@@ -1190,4 +1190,194 @@ void main() {
     expect(confirmedRecord?.diagnostics?.postBoundary.status, 'confirmed');
     expect(confirmedRecord?.metrics?.providerConfirmedRequestTokensAfter, 15_000);
   });
+
+  test('post-boundary repeat confirmations emit no additional completed event and share one enrichment identity', () async {
+    final now = DateTime.utc(2026, 8, 29);
+    sessions.saveSession(
+      SessionState(
+        sessionId: 'session-single-emission',
+        model: 'gpt-4o',
+        createdAt: now,
+        updatedAt: now,
+        lastUserMessageAt: now,
+      ),
+    );
+    sessions.replaceMessages(
+      'session-single-emission',
+      _heavyTimeline().map((entry) => entry.message).toList(),
+    );
+    final canonical = ModelProjectionBuilder(
+      sessions: sessions,
+      boundaries: boundaries,
+    ).loadCanonicalTimeline('session-single-emission');
+    final outcome = await coordinator.runCompaction(
+      request: requestFor(
+        sessionId: 'session-single-emission',
+        compactionId: 'cmp-single-emission',
+        timeline: [
+          for (final entry in canonical.messages)
+            IndexedConversationMessage(
+              rowId: entry.rowId,
+              message: entry.message,
+            ),
+        ],
+        trigger: CompactionTrigger.manual,
+        contextWindowTokens: 100_000,
+        providerProjection: [for (final entry in canonical.messages) entry.message],
+      ),
+      force: true,
+    );
+    expect(outcome?.status, CompactionStatus.completed);
+
+    final initialCompleted = lifecycle
+        .where((event) => event.status == CompactionStatus.completed)
+        .toList();
+    expect(initialCompleted, hasLength(1));
+    final completionId = initialCompleted.single.eventId;
+
+    final reserved = coordinator.reservePostBoundaryDispatch(
+      compactionId: outcome!.compactionId,
+      requestId: 'turn-1:step-1',
+      routeSignature: _route(),
+      dispatchedAt: now,
+    );
+    expect(reserved, isTrue);
+
+    final firstConfirmed = coordinator.reconcilePostBoundaryUsage(
+      compactionId: outcome.compactionId,
+      requestId: 'turn-1:step-1',
+      observedAt: now,
+      inputTokens: 12_500,
+      cachedTokens: 300,
+      routeSignature: _route(),
+    );
+    expect(firstConfirmed, isTrue);
+    final afterFirst = lifecycle
+        .where((event) => event.status == CompactionStatus.completed)
+        .toList();
+    expect(afterFirst, hasLength(2));
+    expect(afterFirst.last.eventId, completionId);
+    expect(afterFirst.last.metrics?.providerConfirmedRequestTokensAfter, 12_500);
+
+    for (var i = 0; i < 100; i++) {
+      final repeat = coordinator.reconcilePostBoundaryUsage(
+        compactionId: outcome.compactionId,
+        requestId: 'turn-1:step-1',
+        observedAt: now,
+        inputTokens: 12_500,
+        cachedTokens: 300,
+        routeSignature: _route(),
+      );
+      expect(repeat, isTrue);
+    }
+    expect(
+      lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
+      hasLength(2),
+    );
+
+    // The shared confirmed field limits enrichment across both methods.
+    final legacyRepeat = coordinator.reconcileProviderUsage(
+      compactionId: outcome.compactionId,
+      inputTokens: 12_500,
+    );
+    expect(legacyRepeat, isTrue);
+    expect(
+      lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
+      hasLength(2),
+    );
+
+    final rejected = coordinator.reconcilePostBoundaryUsage(
+      compactionId: outcome.compactionId,
+      requestId: 'turn-1:step-2',
+      observedAt: now,
+      inputTokens: 40_000,
+      routeSignature: _route(),
+    );
+    expect(rejected, isFalse);
+    expect(
+      lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
+      hasLength(2),
+    );
+    expect(
+      boundaries.findById(outcome.compactionId)?.metrics?.providerConfirmedRequestTokensAfter,
+      12_500,
+    );
+  });
+
+  test('provider-usage reconciliation emits on fresh confirmation and stays silent on repeat and rejection', () async {
+    final now = DateTime.utc(2026, 8, 29);
+    sessions.saveSession(
+      SessionState(
+        sessionId: 'session-legacy-single-emission',
+        model: 'gpt-4o',
+        createdAt: now,
+        updatedAt: now,
+        lastUserMessageAt: now,
+      ),
+    );
+    sessions.replaceMessages(
+      'session-legacy-single-emission',
+      _heavyTimeline().map((entry) => entry.message).toList(),
+    );
+    final canonical = ModelProjectionBuilder(
+      sessions: sessions,
+      boundaries: boundaries,
+    ).loadCanonicalTimeline('session-legacy-single-emission');
+    final outcome = await coordinator.runCompaction(
+      request: requestFor(
+        sessionId: 'session-legacy-single-emission',
+        compactionId: 'cmp-legacy-single-emission',
+        timeline: [
+          for (final entry in canonical.messages)
+            IndexedConversationMessage(
+              rowId: entry.rowId,
+              message: entry.message,
+            ),
+        ],
+        trigger: CompactionTrigger.manual,
+        contextWindowTokens: 100_000,
+        providerProjection: [for (final entry in canonical.messages) entry.message],
+      ),
+      force: true,
+    );
+    expect(outcome?.status, CompactionStatus.completed);
+
+    final initialCompleted = lifecycle
+        .where((event) => event.status == CompactionStatus.completed)
+        .toList();
+    expect(initialCompleted, hasLength(1));
+    final completionId = initialCompleted.single.eventId;
+
+    final fresh = coordinator.reconcileProviderUsage(
+      compactionId: outcome!.compactionId,
+      inputTokens: 9_000,
+    );
+    expect(fresh, isTrue);
+    final afterFresh = lifecycle
+        .where((event) => event.status == CompactionStatus.completed)
+        .toList();
+    expect(afterFresh, hasLength(2));
+    expect(afterFresh.last.eventId, completionId);
+    expect(afterFresh.last.metrics?.providerConfirmedRequestTokensAfter, 9_000);
+
+    final repeat = coordinator.reconcileProviderUsage(
+      compactionId: outcome.compactionId,
+      inputTokens: 9_000,
+    );
+    expect(repeat, isTrue);
+    expect(
+      lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
+      hasLength(2),
+    );
+
+    final rejected = coordinator.reconcileProviderUsage(
+      compactionId: outcome.compactionId,
+      inputTokens: 11_000,
+    );
+    expect(rejected, isFalse);
+    expect(
+      lifecycle.where((event) => event.status == CompactionStatus.completed).toList(),
+      hasLength(2),
+    );
+  });
 }

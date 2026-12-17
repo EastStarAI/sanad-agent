@@ -78,7 +78,9 @@ class MarkdownBlock {
   ///
   /// A trailing line terminator produces no extra line in `LineSplitter`, so
   /// an unchanged tail that promotes to a committed block keeps an identical
-  /// parse source and does not reparse or rebuild.
+  /// parse source and does not reparse or rebuild. List sources retain a
+  /// trailing blank line's terminator so `LineSplitter` preserves that blank
+  /// line for tight/loose list parsing.
   final String parseSource;
 
   /// Verbatim blank-line separator text consumed after the block.
@@ -147,6 +149,11 @@ class MarkdownBlockSplitter {
   bool _fallback = false;
   String? _fallbackReason;
 
+  /// A paragraph containing a list-ambiguous `-` setext underline committed
+  /// on a blank separator; a following list marker must take sticky fallback
+  /// instead of splitting the locked parser's list.
+  bool _ambiguousSetextBoundaryPending = false;
+
   int _scanOffset = 0;
   int _lineStartOffset = 0;
   int _lineCounter = 0;
@@ -165,6 +172,7 @@ class MarkdownBlockSplitter {
     _blocks.clear();
     _fallback = false;
     _fallbackReason = null;
+    _ambiguousSetextBoundaryPending = false;
     _scanOffset = 0;
     _lineStartOffset = 0;
     _lineCounter = 0;
@@ -205,6 +213,9 @@ class MarkdownBlockSplitter {
     // trailing `]` or an unclosed `](` stays pending until the line finalizes.
     if (_lineBuffer.isNotEmpty && _pendingKind != _PendingKind.fenced) {
       final pendingLine = _lineBuffer.toString();
+      if (_resolveAmbiguousSetextBoundary(pendingLine)) {
+        return _fallbackResult(source);
+      }
       final continuesPendingList =
           _pendingListBlanks.isEmpty ||
           _isIndentedListContinuation(pendingLine) ||
@@ -227,7 +238,10 @@ class MarkdownBlockSplitter {
       blocks: _blocks,
       tailStartLine: tailStartLine,
       tailSource: tailSource,
-      tailParseSource: _stripTrailingTerminator(tailSource),
+      tailParseSource: _parseSourceFor(
+        tailSource,
+        isList: _pendingKind == _PendingKind.list,
+      ),
       fallback: false,
       fallbackReason: null,
       visitedLines: _lastVisitedLines,
@@ -309,6 +323,7 @@ class MarkdownBlockSplitter {
 
   void _handleLine(_Line line) {
     if (_fallback) return;
+    if (_resolveAmbiguousSetextBoundary(line.content)) return;
 
     if (_pendingKind == _PendingKind.fenced) {
       if (MarkdownLineSafety.isFenceClose(line.content, _fence!)) {
@@ -387,6 +402,10 @@ class MarkdownBlockSplitter {
             MarkdownLineSafety.isAtxHeading(line.content) ||
             MarkdownLineSafety.isThematicBreakLine(line.content) ||
             _listMarkerInterruptsParagraph(line.content)) {
+          if (_pendingParagraphContainsListSetextUnderline()) {
+            _triggerFallback('setext_list_boundary');
+            return;
+          }
           _commitPendingBlock();
           _handleLine(line);
           return;
@@ -458,18 +477,27 @@ class MarkdownBlockSplitter {
       raw.write(line.raw);
     }
     final source = raw.toString();
+    final ambiguousSetextParagraph =
+        _pendingKind == _PendingKind.paragraph &&
+        _pendingParagraphContainsListSetextUnderline();
     _blocks.add(
       MarkdownBlock(
         startLine: first.lineIndex,
         startOffset: first.startOffset,
         endOffset: last.endOffset,
         source: source,
-        parseSource: _stripTrailingTerminator(source),
+        parseSource: _parseSourceFor(
+          source,
+          isList: _pendingKind == _PendingKind.list,
+        ),
       ),
     );
     _pending.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
+    if (ambiguousSetextParagraph) {
+      _ambiguousSetextBoundaryPending = true;
+    }
   }
 
   void _consumeBlankSeparator(_Line line) {
@@ -483,12 +511,46 @@ class MarkdownBlockSplitter {
   void _triggerFallback(String reason) {
     _fallback = true;
     _fallbackReason = reason;
+    _ambiguousSetextBoundaryPending = false;
     _blocks.clear();
     _pending.clear();
     _pendingListBlanks.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
     _lineBuffer.clear();
+  }
+
+  bool _resolveAmbiguousSetextBoundary(String content) {
+    if (!_ambiguousSetextBoundaryPending) return false;
+    if (MarkdownLineSafety.isBlank(content)) return false;
+    if (_isListMarkerLine(content)) {
+      _triggerFallback('setext_list_boundary');
+      return true;
+    }
+    _ambiguousSetextBoundaryPending = false;
+    return false;
+  }
+
+  bool _pendingParagraphContainsListSetextUnderline() {
+    for (final line in _pending) {
+      if (MarkdownLineSafety.isSetextUnderline(line.content) &&
+          _isListMarkerLine(line.content)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _parseSourceFor(String source, {required bool isList}) {
+    final stripped = _stripTrailingTerminator(source);
+    if (isList &&
+        stripped.length < source.length &&
+        (stripped.endsWith('\n') || stripped.endsWith('\r'))) {
+      // Stripping would collapse a trailing blank line because LineSplitter
+      // ignores one final terminator; keep it so list tightness matches.
+      return source;
+    }
+    return stripped;
   }
 
   static String _stripTrailingTerminator(String source) {

@@ -227,12 +227,14 @@ Safe streaming fixtures parse/build each completed block once; re-pumps,
 in-budget remounts, unchanged tail promotion, and exact settle add no eligible
 completed-block parse/build work. Safe top-level paragraphs (including setext
 underlines in paragraph context), ATX headings, thematic breaks, lists
-(tight/loose/nested/indented continuations), closed fenced blocks (content
+(tight/loose/nested/indented continuations, whose parse sources retain
+trailing blank-line semantics), closed fenced blocks (content
 skips unsafe rules), inline HTML/autolinks inside one block, and contiguous
 pipe table runs bounded by blank lines stay incremental; cross-document
 references/footnotes and unproven structural constructs (blockquotes,
-multi-block HTML openers, indented code, list/container fence transitions)
-keep sticky whole-document fallback. Every fallback revision records a bounded
+multi-block HTML openers, indented code, list/container fence transitions,
+and paragraph/setext/list boundaries where a `-` setext underline can
+participate in list parsing) keep sticky whole-document fallback. Every fallback revision records a bounded
 per-rule reason in `MarkdownRenderProbe.fallbackReasons`, emitted as
 `fallback_reasons` in the benchmark probe/settle_work summaries. The synthetic
 Arabic structure regression (red-first) moved from `{list_marker: 9}` before
@@ -258,7 +260,17 @@ fixtures). The local-only parity mode in `markdown_parity_oracle.dart` compares
 incremental-vs-locked AST signatures for every workload chunk prefix, emits
 only counts and first-mismatch workload/chunk index/reason (no text) in a
 `mode: "parity"` summary, and fails the run on nonzero mismatches. Local
-real-fixture parity run: 1308 prefixes, 0 mismatches. Unsafe lineages report a
+real-fixture parity run: 1308 prefixes, 0 mismatches. Re-check 9 added
+both every-prefix oracle fixtures: `Title\n-\n- a\n\n` takes sticky
+`setext_list_boundary` fallback when its ambiguous `-` underline would split
+from an interrupting list boundary, and `- item\nTitle\n-\n\n` keeps its
+loose-list trailing blank line in the list parse source; both match baseline
+at every prefix. Re-check 10 extended the guard across blank separators:
+`Title\n-\n\n- a\n\n` and `Title\n-\n\n-` keep the blank-committed
+paragraph safe until a following list marker would split the locked parser's
+list, then take sticky `setext_list_boundary` fallback; non-list boundaries
+clear the pending ambiguity, preserving existing safe setext commits.
+Unsafe lineages report a
 sticky fallback revision and reparse the whole document on each changing
 revision; changed, truncated, oversized, and evicted final text miss and render
 exact parity without stale text. No performance percentage or timing

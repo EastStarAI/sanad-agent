@@ -1580,7 +1580,7 @@ void main() {
       expect(replayHydrationRequests, isEmpty);
     });
 
-    test('promotion removes the transient row and preserves durable root metadata', () async {
+    test('promotion keeps transient row until durable root arrives and preserves metadata', () async {
       socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
       await Future<void>.delayed(Duration.zero);
       expect(store.currentMessages.single.id, 'user_steer-1');
@@ -1593,10 +1593,16 @@ void main() {
         pendingChanged(state: 'delivered', revision: 2, deliveryMode: 'user_row'),
       );
       await Future<void>.delayed(Duration.zero);
-      expect(store.currentMessages, isEmpty);
+      expect(store.currentMessages, hasLength(1));
+      expect(store.currentMessages.single.id, 'user_steer-1');
+      expect(store.currentMessages.single.metadata?['pending_steer_state'], 'delivered');
 
       socket.eventRouter.routeEvent(rootUserRow());
       await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages, hasLength(1));
+      expect(store.currentMessages.single.inputKind, 'root_turn');
+      expect(store.currentMessages.single.id, 'user_steer-1');
+
       socket.eventRouter.routeEvent(resultEvent(outcome: 'promoted'));
       await Future<void>.delayed(Duration.zero);
 
@@ -1640,11 +1646,15 @@ void main() {
           ),
         );
         await Future<void>.delayed(Duration.zero);
-        expect(store.currentMessages, isEmpty);
+        expect(store.currentMessages, hasLength(1));
+        expect(store.currentMessages.single.id, 'user_steer-1');
+        expect(store.currentMessages.single.metadata?['pending_steer_state'], 'delivered');
 
         socket.eventRouter.routeEvent(rootUserRow(historyRevision: 7));
         await Future<void>.delayed(Duration.zero);
         expect(store.currentMessages, hasLength(1));
+        expect(store.currentMessages.single.inputKind, 'root_turn');
+        expect(store.currentMessages.single.id, 'user_steer-1');
         final row = store.currentMessages.single;
         expect(row.kind, EventKind.userMessage);
         expect(row.text, 'move now');

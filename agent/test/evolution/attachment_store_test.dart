@@ -615,6 +615,124 @@ void main() {
   );
 
   test(
+    'claimAdmissionRows claims staged rows inside the caller transaction and rolls back mismatches',
+    () async {
+      final upload = await store.create(fileName: 'steer-claim.png');
+      await store.write(upload, [
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+      ]);
+      final committed = await store.commit(
+        upload,
+        sessionId: 'session-a',
+        admissionId: 'req-claim',
+      );
+      state.db.execute(
+        'INSERT INTO messages (session_id, message_id, data) VALUES (?, ?, ?)',
+        ['session-a', 'msg-claimed', '{"role":"user","content":"test"}'],
+      );
+      final claimed = state.transaction(
+        (transaction) => store.claimAdmissionRows(
+          transaction,
+          sessionId: 'session-a',
+          admissionId: 'req-claim',
+          attachmentIds: [committed.id],
+          messageId: 'msg-claimed',
+        ),
+      );
+      expect(claimed, 1);
+      final row = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [committed.id],
+      ).single;
+      expect(row['status'], 'attached');
+      expect(row['message_id'], 'msg-claimed');
+
+      final retried = state.transaction(
+        (transaction) => store.claimAdmissionRows(
+          transaction,
+          sessionId: 'session-a',
+          admissionId: 'req-claim',
+          attachmentIds: [committed.id],
+          messageId: 'msg-claimed',
+        ),
+      );
+      expect(retried, 1);
+
+      expect(
+        () => state.transaction(
+          (transaction) => store.claimAdmissionRows(
+            transaction,
+            sessionId: 'session-a',
+            admissionId: 'req-other',
+            attachmentIds: [committed.id],
+            messageId: 'msg-other',
+          ),
+        ),
+        throwsA(
+          isA<AttachmentStoreException>().having(
+            (e) => e.code,
+            'code',
+            AttachmentStoreErrorCode.ownershipMismatch,
+          ),
+        ),
+      );
+      final unchanged = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [committed.id],
+      ).single;
+      expect(unchanged['status'], 'attached');
+      expect(unchanged['message_id'], 'msg-claimed');
+
+      final rollbackUpload = await store.create(fileName: 'rollback.png');
+      await store.write(rollbackUpload, [
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+      ]);
+      final rollbackAttachment = await store.commit(
+        rollbackUpload,
+        sessionId: 'session-a',
+        admissionId: 'req-rollback',
+      );
+      state.db.execute(
+        'INSERT INTO messages (session_id, message_id, data) VALUES (?, ?, ?)',
+        ['session-a', 'msg-rollback', '{"role":"user","content":"test"}'],
+      );
+      expect(
+        () => state.transaction((transaction) {
+          store.claimAdmissionRows(
+            transaction,
+            sessionId: 'session-a',
+            admissionId: 'req-rollback',
+            attachmentIds: [rollbackAttachment.id],
+            messageId: 'msg-rollback',
+          );
+          throw StateError('rollback requested');
+        }),
+        throwsStateError,
+      );
+      final rolledBack = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [rollbackAttachment.id],
+      ).single;
+      expect(rolledBack['status'], 'staged');
+      expect(rolledBack['message_id'], isNull);
+    },
+  );
+
+  test(
     'safe-name logic is separator-neutral for Windows, macOS, and Linux',
     () {
       expect(

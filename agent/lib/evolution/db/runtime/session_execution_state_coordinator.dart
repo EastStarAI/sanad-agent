@@ -6,17 +6,20 @@ import 'package:sqlite3/sqlite3.dart';
 import '../../../core/models/message.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../../models/suspended_checkpoint.dart';
-import '../../models/pending_steer_record.dart';
 import '../../models/stop_recovery_outcome.dart';
 import '../session_history_revision_repository.dart';
 import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
 import 'pending_input_repository.dart';
+import 'queue_steer_promotion.dart';
 import 'session_execution_snapshot_repository.dart';
 import 'session_work_item_repository.dart';
 import 'stop_draft_recovery_capture.dart';
 import 'tool_terminal_commit_coordinator.dart';
+
+export 'queue_steer_promotion.dart'
+    show QueueMutationOutcome, QueueMutationResult;
 
 /// Atomic owner of the durable session execution aggregate.
 ///
@@ -67,69 +70,21 @@ class SessionExecutionStateCoordinator {
     required int generation,
     required String text,
     required DateTime receivedAt,
-  }) {
-    final pendingInputs = _pendingInputs;
-    if (pendingInputs == null) {
-      return const QueueMutationResult(QueueMutationOutcome.notFound);
-    }
-    final result = _state.transaction((tx) {
-      final target = _workItems.findByRequestId(
-        sessionId,
-        requestId,
-        transaction: tx,
-      );
-      if (target == null) {
-        return const QueueMutationResult(QueueMutationOutcome.notFound);
-      }
-      if (target.state == SessionWorkState.cancelled) {
-        final existing = pendingInputs.find(
-          sessionId,
-          requestId,
-          transaction: tx,
-        );
-        return QueueMutationResult(
-          existing == null
-              ? QueueMutationOutcome.alreadyRemoved
-              : QueueMutationOutcome.promoted,
-          pendingSteer: existing,
-        );
-      }
-      if (target.state != SessionWorkState.queued) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyProcessed);
-      }
-      final active = _workItems.findActiveWorkItem(sessionId);
-      if (active == null ||
-          active.continuationMetadata['owner_run_id'] != runId ||
-          active.continuationMetadata['owner_generation'] != generation) {
-        return const QueueMutationResult(QueueMutationOutcome.staleOwner);
-      }
-      if (!_workItems.cancelQueuedWorkItem(
-        sessionId,
-        requestId,
-        transaction: tx,
-      )) {
-        return const QueueMutationResult(QueueMutationOutcome.alreadyProcessed);
-      }
-      final pending = pendingInputs.insertPending(
-        sessionId: sessionId,
-        requestId: requestId,
-        runId: runId,
-        generation: generation,
-        text: text,
-        receivedAt: receivedAt,
-        transaction: tx,
-      );
-      final execution = _recomputeInTransaction(sessionId, tx);
-      return QueueMutationResult(
-        QueueMutationOutcome.promoted,
-        pendingSteer: pending,
-        execution: execution,
-      );
-    });
-    final execution = result.execution;
-    if (execution != null) _publish(execution);
-    return result;
-  }
+    List<String> attachmentIds = const [],
+  }) => promoteQueuedWorkItemToPendingSteer(
+    state: _state,
+    workItems: _workItems,
+    pendingInputs: _pendingInputs,
+    recomputeExecution: _recomputeInTransaction,
+    publishExecution: _publish,
+    sessionId: sessionId,
+    requestId: requestId,
+    runId: runId,
+    generation: generation,
+    text: text,
+    receivedAt: receivedAt,
+    attachmentIds: attachmentIds,
+  );
 
   QueueMutationResult deleteQueuedMessage({
     required String sessionId,
@@ -1073,21 +1028,4 @@ enum TerminalCommitOutcome {
   staleOwner,
   recoveryOwnsState,
   persistenceFailed,
-}
-
-enum QueueMutationOutcome {
-  promoted,
-  deleted,
-  alreadyProcessed,
-  alreadyRemoved,
-  staleOwner,
-  notFound,
-}
-
-class QueueMutationResult {
-  final QueueMutationOutcome outcome;
-  final PendingSteerRecord? pendingSteer;
-  final SessionExecutionSnapshotChange? execution;
-
-  const QueueMutationResult(this.outcome, {this.pendingSteer, this.execution});
 }

@@ -1,6 +1,6 @@
 # 638 — Smooth Streamed Text Reveal and Continuous Follow-Tail
 
-Status: G1–G8 complete; G9 in progress; parent base `perf/530-incremental-markdown` at `8a859397ca27fed4819848fc414421c63c89325b`. The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
+Status: G1–G8 complete; G9 in progress; parent base `perf/530-incremental-markdown` at `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`. The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
 
 ## Goal
 
@@ -28,7 +28,7 @@ Streaming assistant text reaches the screen at a steady, backlog-adaptive pace i
 ## Gates
 
 ### G0 — Confirm base, contracts, and decisions
-- [x] Confirm `perf/530-incremental-markdown` base and record the parent head in this file (currently `8a859397ca27fed4819848fc414421c63c89325b`); refresh the pin only if the parent advances and reverify the #638 delta.
+- [x] Confirm `perf/530-incremental-markdown` base and record the parent head in this file (currently `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`); refresh the pin only if the parent advances and reverify the #638 delta.
 - [x] Read root `AGENTS.md`, `client/AGENTS.md`, `P/AGENTS.md`, `D/AGENTS.md`, `docs/technical/reasoning_thoughts_separation.md` and the #625 shared owners before editing.
 - [x] D1–D5 confirmed as locked above (no remaining proposed-decision text).
 

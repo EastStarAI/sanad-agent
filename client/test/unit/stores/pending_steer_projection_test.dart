@@ -128,6 +128,38 @@ void main() {
     expect(store.snapshot.pendingSteers['session-y']?['steer-y']?.state, PendingSteerState.pending);
     expect(store.currentMessages.single.id, 'user_steer-1');
   });
+
+  test('lifecycle-first delivered user_row keeps transient row until canonical root replaces it', () {
+    store.applyPendingSteer(_steer(state: PendingSteerState.pending, revision: 1));
+    expect(store.currentMessages.single.id, 'user_steer-1');
+
+    store.applyPendingSteer(
+      _steer(
+        state: PendingSteerState.delivered,
+        revision: 2,
+        messageId: 'steer-message-1',
+        deliveryMode: 'user_row',
+      ),
+    );
+    expect(
+      store.currentMessages.where((event) => event.requestId == 'steer-1').map((event) => event.id),
+      ['user_steer-1'],
+    );
+    expect(store.currentMessages.single.metadata?['pending_steer_state'], 'delivered');
+
+    final durable = _durableUserRow(
+      id: 'history:session-x:10:user_message:1',
+      requestId: 'steer-1',
+      rootTurn: true,
+    );
+    store.apply(durable);
+    expect(
+      store.currentMessages.where((event) => event.requestId == 'steer-1').map((event) => event.id),
+      [durable.id],
+    );
+    expect(store.currentMessages.single.inputKind, 'root_turn');
+    expect(store.currentMessages.single.isReplayableRootTurn, isTrue);
+  });
 }
 
 PendingSteerRecord _steer({
@@ -137,6 +169,7 @@ PendingSteerRecord _steer({
   int revision = 1,
   String text = 'change direction',
   String? messageId,
+  String? deliveryMode,
 }) => PendingSteerRecord(
   sessionId: sessionId,
   requestId: requestId,
@@ -149,12 +182,14 @@ PendingSteerRecord _steer({
   updatedAt: DateTime.utc(2026, 12, 17, 10),
   messageId: messageId,
   turnId: state == PendingSteerState.delivered ? 'turn-1' : null,
+  deliveryMode: deliveryMode,
 );
 
 CanonicalEvent _durableUserRow({
   required String id,
   String? requestId,
   String text = 'change direction',
+  bool rootTurn = false,
 }) => CanonicalEvent(
   id: id,
   kind: EventKind.userMessage,
@@ -163,7 +198,10 @@ CanonicalEvent _durableUserRow({
   sessionId: 'session-x',
   runId: 'run-1',
   metadata: {
-    'input_kind': 'steer',
+    'input_kind': rootTurn ? 'root_turn' : 'steer',
+    if (rootTurn) 'replay_eligible': true,
+    if (rootTurn) 'message_id': 'message-1',
+    if (rootTurn) 'turn_id': 'turn-1',
     if (requestId != null) 'request_id': requestId,
   },
 );
