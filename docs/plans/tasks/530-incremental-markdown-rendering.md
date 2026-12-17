@@ -314,21 +314,69 @@ parity against today's single-document renderer.
 - [x] Leave G8 unchecked and report it as the open merge gate.
 
 ### G8 — Measurement merge gate (blocked in writer environment)
-Arm commands and collection (selector + probe collection implemented in G9
-items 10/12; **not run** here and G8 stays open):
-- AFTER/incremental arm (default): from `client/` run
-  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true -d macos`.
-- BEFORE/locked arm: from `client/` run
-  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true --dart-define=SANAD_MARKDOWN_ARM=locked -d macos`.
-- `-d macos` selects the desktop target; use the matched workstation device
-  for another platform. `SANAD_LATENCY_TRACE=true` reuses the established T1
-  trace opt-in (compile-time, default off, release builds force Markdown probe
-  collection off) so the Home `MarkdownRenderScope` attaches the same stable
-  `MarkdownRenderProbe` in both arms, and emits only aggregate counters/timings
-  per finished assistant row through the `ConversationLatency` logger.
-- Aggregates appear as one INFO line per finished assistant row in the
-  `flutter run` console client output (and bounded client log view for a
-  launcher-owned runtime), filtered by `marker=markdown.row`:
+Arm selector, witness-qualified probe collection, and aggregate row trace
+emission are implemented in G9 items 10/12/13; **not run** here and G8 stays
+open.
+
+Isolation and launch procedure (run from repository root unless noted; each
+arm uses its own fresh disposable absolute Test Home, never `~/.sanad` or
+Primary):
+- Tooling limitation: `sanad-dev run` supports `--home <abs>`, `--no-cloud`,
+  `--config <path>`, `-d/--device <id>`, `--dry-run`, and `--background`, but
+  has no profile-mode selector and no arbitrary Flutter `--dart-define`
+  pass-through (it forwards only `--dart-define-from-file=$configPath` plus
+  its fixed launcher defines). The procedure therefore uses the launcher for
+  the isolated Agent/preflight and the documented direct
+  `fvm flutter run --profile` fallback for the client arm with explicit
+  local-only defines. `sanad-dev run all --home <abs> --no-cloud --config
+  <arm-config>` can validate a launcher-managed debug pair, but it launches
+  debug Flutter, not a profile arm.
+- Preflight (read-only): from repo root run
+  `./scripts/sanad-dev run all --home <abs-test-home-after> --no-cloud --config config/local.json --dry-run -d macos`.
+  Confirm `Cloud gateway: disabled`, `Agent gateway:
+  http://127.0.0.1:<agent-port>`, and `Sanad home:
+  <abs-test-home-after>`. Repeat with a separate `<abs-test-home-before>` for
+  the BEFORE arm.
+- Per-arm isolated Agent: from repo root run
+  `./scripts/sanad-dev run agent --home <abs-test-home-after> --no-cloud --background`
+  and verify with `./scripts/sanad-dev status --home <abs-test-home-after>`
+  that `Sanad home: <abs-test-home-after>`, `Cloud gateway: disabled`, and
+  `Agent gateway: http://127.0.0.1:<agent-port>` match. For BEFORE, use
+  `<abs-test-home-before>` and its own `<agent-port-before>`.
+- Client bound to that local Agent only (run from `client/`; replace
+  `-d macos` with the matched target device):
+  `fvm flutter run --profile -d macos --dart-define-from-file=config/local.json --dart-define=LOCAL_GATEWAY_URL=http://127.0.0.1:<agent-port> --dart-define=ENABLE_CLOUD_GATEWAY=false --dart-define=SANAD_HOME=<abs-test-home-after> --dart-define=SANAD_SHARED_PREFERENCES_PREFIX=<unique-arm-prefix> --dart-define=SANAD_LATENCY_TRACE=true`
+  - AFTER/incremental arm (default): the command above; omit
+    `SANAD_MARKDOWN_ARM`.
+  - BEFORE/locked arm: same command with `<abs-test-home-before>`,
+    `<agent-port-before>`, its own `<unique-arm-prefix>`, and add
+    `--dart-define=SANAD_MARKDOWN_ARM=locked`.
+  - Bindings: `config/local.json` is the repository's local-only client
+    profile; `LOCAL_GATEWAY_URL` pins the client to that per-arm Agent port;
+    `ENABLE_CLOUD_GATEWAY=false` disables cloud transport; `--no-cloud`
+    disables the Agent cloud gateway (`ENABLE_GATEWAY=false`); the unique
+    `SANAD_SHARED_PREFERENCES_PREFIX` isolates client preferences. These are
+    compile-time defines, so launch each arm fresh rather than reloading.
+    Before collecting, confirm the `flutter run` terminal shows `--profile`,
+    the matching `LOCAL_GATEWAY_URL`, `ENABLE_CLOUD_GATEWAY=false`,
+    `config/local.json`, and the exact arm defines. If injecting defines via
+    the launcher is required instead, an arm config JSON containing
+    `ENVIRONMENT: local`, `SANAD_LATENCY_TRACE: "true"`, and (BEFORE only)
+    `SANAD_MARKDOWN_ARM: "locked"` can be passed via `--config` to
+    `sanad-dev run`, but that run remains debug mode.
+- Tooling gaps (state precisely; do not invent commands): existing tooling has
+  no OS-level outbound-firewall switch and no recorded chunk
+  script/size/cadence provider control. `SANAD_E2E_TEST_MODE=true` provides a
+  deterministic `e2e-provider/e2e-model`, but it requires separate temporary
+  `SANAD_HOME` and `SANAD_STATE_HOME` roots plus direct daemon invocation
+  (`sanad-dev` strips inherited `SANAD_STATE_HOME`), and it returns fixed
+  `e2e-success` without configurable chunk cadence. The operator must supply
+  the frozen scripted-provider/read-only DB fixture or extend the tooling
+  before collecting either arm; otherwise G8 stays open.
+- Aggregate location: one INFO line per witness-qualified finished assistant
+  row appears in the direct `flutter run` console client output (and, for a
+  launcher-owned debug runtime, bounded `sanad-dev logs client -n 50`),
+  filtered by `marker=markdown.row`:
   `marker=markdown.row arm=before|after elapsed_ms=... parse=... parse_u=...
   build=... built_u=... mat=... mat_u=... dir=... fallback=... hits=...
   misses=... promo=... completed=... tail=...`. No content, raw ids, or
@@ -518,7 +566,7 @@ items 10/12; **not run** here and G8 stays open):
       parity 11/11, ratchet 3/3, analyzer clean. `event_tile.dart`'s row-sample
       responsibility moved to `markdown_row_sample_tracker.dart` to stay under
       the size ratchet.
-- [ ] (14, re-check 3 item 2) Make the G8 runbook runnable end-to-end in
+- [x] (14, re-check 3 item 2) Make the G8 runbook runnable end-to-end in
       isolation: per-arm disposable Test Home via
       `./scripts/sanad-dev run --home <abs path> …` (launcher + preflight),
       client bound to that local Agent only, cloud/outbound disabled (or
@@ -526,6 +574,14 @@ items 10/12; **not run** here and G8 stays open):
       flags. Verify those bindings before collecting either arm. If a step
       cannot be expressed with existing tooling, state that precisely in G8
       instead of inventing commands. Do not run the measurement; G8 stays open.
+      Evidence: G8 now documents the per-arm read-only `sanad-dev run all
+      --dry-run` preflight, isolated `run agent --background` launch and
+      `status` verification, direct profile client command bound to
+      `LOCAL_GATEWAY_URL` with `ENABLE_CLOUD_GATEWAY=false` and the repository's
+      `config/local.json`, unique preferences prefixes, exact arm defines, and
+      the precise existing-tooling gaps (no launcher profile/define pass-through,
+      no outbound-firewall switch, and no configurable scripted chunk provider).
+      No measurement was run; G8 remains unchecked.
 
 ## Acceptance Criteria
 

@@ -232,24 +232,59 @@ Status: **BLOCKED in the writer environment** — no operator-supplied read-only
 DB copy, profile BEFORE/AFTER arms, or Test Home could be run here. This gate
 remains unchecked and blocks merge until an operator supplies evidence. The
 compile-time arm selector, assistant-only probe attribution, Home-scope probe
-collection, and aggregate row trace emission are implemented; no matched
-profile arm was run.
+collection, witness-qualified aggregate row trace emission, and the isolated
+runbook are implemented; no matched profile arm was run.
 
-Arm commands (not run here; run from `client/`; replace `-d macos` with the
-matched target device when needed):
+Isolation and launch procedure (not run here; run from repo root unless noted;
+each arm uses its own fresh disposable absolute Test Home, never `~/.sanad` or
+Primary):
 
-- AFTER/incremental arm (default):
-  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true -d macos`
-- BEFORE/locked arm:
-  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true --dart-define=SANAD_MARKDOWN_ARM=locked -d macos`
-- `SANAD_LATENCY_TRACE=true` is the established T1 trace opt-in (compile-time,
-  default off, release-forced-off for Markdown collection) that makes the Home
-  `MarkdownRenderScope` attach the same `MarkdownRenderProbe` in both arms.
-- Aggregates appear as one INFO line per finished assistant row in the client
-  output (filter `marker=markdown.row`), containing only
-  `arm=before|after`, `elapsed_ms`, and aggregate counters (`parse`, `parse_u`,
-  `build`, `built_u`, `mat`, `mat_u`, `dir`, `fallback`, `hits`, `misses`,
-  `promo`, `completed`, `tail`); no content, raw ids, or per-revision lines.
+- Tooling limitation: `sanad-dev run` has no profile-mode selector and no
+  arbitrary Flutter `--dart-define` pass-through; it forwards only
+  `--dart-define-from-file=$configPath` plus fixed launcher defines. The
+  launcher therefore starts/verifies the isolated Agent, and the profile client
+  arm uses the documented direct `fvm flutter run --profile` fallback. A
+  launcher-managed `--config` arm JSON can inject arm defines, but that run is
+  debug mode, not a profile arm.
+- Preflight (read-only):
+  `./scripts/sanad-dev run all --home <abs-test-home-after> --no-cloud --config config/local.json --dry-run -d macos`
+  Confirm `Cloud gateway: disabled`, `Agent gateway:
+  http://127.0.0.1:<agent-port>`, and `Sanad home: <abs-test-home-after>`.
+  Repeat with separate `<abs-test-home-before>`.
+- Per-arm isolated Agent:
+  `./scripts/sanad-dev run agent --home <abs-test-home-after> --no-cloud --background`
+  then `./scripts/sanad-dev status --home <abs-test-home-after>` must show the
+  same Home, `Cloud gateway: disabled`, and matching Agent gateway port. Repeat
+  with `<abs-test-home-before>` and `<agent-port-before>` for BEFORE.
+- Client bound to that local Agent only (from `client/`; replace `-d macos` with
+  the matched device):
+  `fvm flutter run --profile -d macos --dart-define-from-file=config/local.json --dart-define=LOCAL_GATEWAY_URL=http://127.0.0.1:<agent-port> --dart-define=ENABLE_CLOUD_GATEWAY=false --dart-define=SANAD_HOME=<abs-test-home-after> --dart-define=SANAD_SHARED_PREFERENCES_PREFIX=<unique-arm-prefix> --dart-define=SANAD_LATENCY_TRACE=true`
+  - AFTER/incremental arm (default): above, omitting `SANAD_MARKDOWN_ARM`.
+  - BEFORE/locked arm: same with `<abs-test-home-before>`,
+    `<agent-port-before>`, its own unique prefix, and
+    `--dart-define=SANAD_MARKDOWN_ARM=locked`.
+  - `config/local.json` is the repo local-only profile, `LOCAL_GATEWAY_URL`
+    pins the client to the per-arm Agent, `ENABLE_CLOUD_GATEWAY=false`
+    disables client cloud transport, `--no-cloud` disables the Agent cloud
+    gateway (`ENABLE_GATEWAY=false`), and the unique preferences prefix
+    isolates client state. Launch each arm fresh; confirm the `flutter run`
+    terminal shows `--profile`, matching gateway/cloud defines, and exact arm
+    defines before collecting.
+- Tooling gaps (do not invent commands): no OS-level outbound-firewall switch
+  and no recorded chunk script/size/cadence provider control exist.
+  `SANAD_E2E_TEST_MODE=true` provides deterministic `e2e-provider/e2e-model`,
+  but requires separate temporary `SANAD_HOME` and `SANAD_STATE_HOME` roots and
+  direct daemon invocation (`sanad-dev` strips inherited `SANAD_STATE_HOME`),
+  and returns fixed `e2e-success` without configurable chunk cadence. The
+  operator must supply the frozen scripted provider/read-only DB fixture or
+  extend tooling before collecting either arm.
+- Aggregates appear as one INFO line per witness-qualified finished assistant
+  row in the direct `flutter run` console output (and bounded
+  `sanad-dev logs client -n 50` for a launcher-owned debug runtime), filtered
+  by `marker=markdown.row`, containing only `arm=before|after`, `elapsed_ms`,
+  and aggregate counters (`parse`, `parse_u`, `build`, `built_u`, `mat`,
+  `mat_u`, `dir`, `fallback`, `hits`, `misses`, `promo`, `completed`, `tail`);
+  no content, raw ids, or per-revision lines.
 - Never set `SANAD_MARKDOWN_ARM` or the probe opt-in in release builds; release
   builds force the incremental arm and off Markdown probe collection. Probes
   exclude static Markdown callers.
