@@ -19,6 +19,7 @@ import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
 import '../evolution/session_manager.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
+import '../evolution/db/root_acceptance_evidence.dart';
 import '../evolution/models/pending_steer_record.dart';
 import '../evolution/memory/file_memory_store.dart';
 import '../plugins/plugin_manager.dart';
@@ -666,7 +667,12 @@ class AgentRunner
               .map((attachment) => attachment.id)
               .toList(),
           persist: (transaction, admitted) {
-            history[index] = history[index].copyWith(attachments: admitted);
+            history[index] = RootAcceptanceEvidence.ensureAttached(
+              transaction.db,
+              sessionId,
+              history[index].copyWith(attachments: admitted),
+              source: RootAcceptanceSource.attachment,
+            );
             return sessionManager.saveSessionHistoryInTransaction(
               sessionId,
               history,

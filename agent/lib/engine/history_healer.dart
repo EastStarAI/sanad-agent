@@ -30,6 +30,23 @@ class HistoryHealReport {
   });
 }
 
+/// Pure heal result: the healed list plus the synthetic results it adds.
+class HistoryHealPlan {
+  final List<Message> messages;
+  final int insertedToolResults;
+  final Set<String> healedToolCallIds;
+  final HistoryHealReport? report;
+
+  const HistoryHealPlan({
+    required this.messages,
+    required this.insertedToolResults,
+    required this.healedToolCallIds,
+    this.report,
+  });
+
+  bool get changed => insertedToolResults > 0;
+}
+
 class HistoryHealer {
   static final Logger _logger = Logger('HistoryHealer');
 
@@ -61,9 +78,12 @@ class HistoryHealer {
     return protectedIds;
   }
 
-  /// Loads the active heal state for [sessionId], heals [history], and returns
-  /// bounded counts for construction attribution only while a trace is active.
-  static HistoryHealReport? healForSession({
+  /// Loads the active heal state for [sessionId] and returns a read-only plan.
+  ///
+  /// Neither the supplied [history] nor durable state is mutated. A caller
+  /// that owns the current execution guard persists the plan through
+  /// `HistoryHealRepairCoordinator`.
+  static HistoryHealPlan planForSession({
     required List<Message> history,
     required SessionManager sessionManager,
     required String sessionId,
@@ -80,12 +100,12 @@ class HistoryHealer {
     Set<String> activeToolCallIds = const <String>{};
     var workItemQueries = 0;
     if (persistedState != null) {
+      final workItems = persistedState.findAllWorkItems(sessionId);
       deferredToolCallIds = HistoryHealer.deferredToolCallIds(
-        workItems: persistedState.findAllWorkItems(sessionId),
+        workItems: workItems,
         sessionId: sessionId,
       );
-      activeToolCallIds = persistedState
-          .findAllWorkItems(sessionId)
+      activeToolCallIds = workItems
           .where(
             (item) =>
                 item.state != SessionWorkState.completed &&
@@ -99,55 +119,76 @@ class HistoryHealer {
           )
           .toSet();
       if (trace != null) {
-        workItemQueries = 2;
+        workItemQueries = 1;
       }
     }
-    final rowsBefore = history.length;
-    healHistory(
+    final healed = computeHealedMessages(
       history: history,
-      sessionManager: sessionManager,
       sessionId: sessionId,
       suspendedToolCallIds: suspendedToolCallIds,
       deferredToolCallIds: deferredToolCallIds,
       activeToolCallIds: activeToolCallIds,
     );
-    if (trace == null || watch == null) return null;
-    final inserted = history.length - rowsBefore;
-    return HistoryHealReport(
-      historyRows: rowsBefore,
-      workItemQueries: workItemQueries,
-      suspendedCheckpoints: suspendedToolCallIds.length,
-      deferredToolCallIds: deferredToolCallIds.length,
-      activeToolCallIds: activeToolCallIds.length,
-      insertedToolResults: inserted,
-      rewroteHistory: inserted > 0,
-      duration: watch.finish(),
-    );
+    HistoryHealReport? report;
+    if (trace != null && watch != null) {
+      report = HistoryHealReport(
+        historyRows: history.length,
+        workItemQueries: workItemQueries,
+        suspendedCheckpoints: suspendedToolCallIds.length,
+        deferredToolCallIds: deferredToolCallIds.length,
+        activeToolCallIds: activeToolCallIds.length,
+        insertedToolResults: healed.insertedToolResults,
+        rewroteHistory: healed.changed,
+        duration: watch.finish(),
+      );
+    }
+    return healed.withReport(report);
   }
 
-  /// Scans loaded history for unanswered `toolCalls` in assistant messages and
-  /// automatically appends dummy cancellation tool results.
-  static void healHistory({
+  /// Backwards-compatible read-only inspection used by construction traces.
+  static HistoryHealReport? healForSession({
     required List<Message> history,
     required SessionManager sessionManager,
+    required String sessionId,
+    PersistedRuntimeStateRepository? persistedState,
+  }) {
+    return planForSession(
+      history: history,
+      sessionManager: sessionManager,
+      sessionId: sessionId,
+      persistedState: persistedState,
+    ).report;
+  }
+
+  /// Pure computation over a copy of [history]: never writes through any
+  /// `SessionManager`.
+  static HistoryHealPlan computeHealedMessages({
+    required List<Message> history,
     required String sessionId,
     Set<String> suspendedToolCallIds = const {},
     Set<String> deferredToolCallIds = const {},
     Set<String> activeToolCallIds = const {},
   }) {
-    if (history.isEmpty) return;
-    bool modified = false;
+    final healed = List<Message>.of(history);
+    final healedToolCallIds = <String>{};
+    if (healed.isEmpty) {
+      return HistoryHealPlan(
+        messages: healed,
+        insertedToolResults: 0,
+        healedToolCallIds: healedToolCallIds,
+      );
+    }
 
-    for (int i = 0; i < history.length; i++) {
-      final msg = history[i];
+    for (int i = 0; i < healed.length; i++) {
+      final msg = healed[i];
       if (msg.role == MessageRole.assistant &&
           msg.toolCalls != null &&
           msg.toolCalls!.isNotEmpty) {
         final pendingToolCallIds = msg.toolCalls!.map((tc) => tc.id).toSet();
 
         // Search for matching tool result messages that follow this assistant message
-        for (int j = i + 1; j < history.length; j++) {
-          final nextMsg = history[j];
+        for (int j = i + 1; j < healed.length; j++) {
+          final nextMsg = healed[j];
           if (nextMsg.role == MessageRole.tool && nextMsg.toolCallId != null) {
             pendingToolCallIds.remove(nextMsg.toolCallId);
           }
@@ -169,12 +210,12 @@ class HistoryHealer {
         // previous daemon lifetime. Only an explicit Stop is user-cancelled.
         if (pendingToolCallIds.isNotEmpty) {
           _logger.warning(
-            'Healing session history: found unanswered tool calls $pendingToolCallIds in session $sessionId.',
+            'History heal plan: unanswered tool calls $pendingToolCallIds in session $sessionId.',
           );
 
           int insertIndex = i + 1;
-          while (insertIndex < history.length &&
-              history[insertIndex].role == MessageRole.tool) {
+          while (insertIndex < healed.length &&
+              healed[insertIndex].role == MessageRole.tool) {
             insertIndex++;
           }
 
@@ -194,15 +235,48 @@ class HistoryHealer {
               )
               .toList();
 
-          history.insertAll(insertIndex, healMessages);
+          healed.insertAll(insertIndex, healMessages);
+          healedToolCallIds.addAll(pendingToolCallIds);
           i += healMessages.length;
-          modified = true;
         }
       }
     }
 
-    if (modified) {
-      sessionManager.saveSessionHistory(sessionId, history);
-    }
+    return HistoryHealPlan(
+      messages: healed,
+      insertedToolResults: healedToolCallIds.length,
+      healedToolCallIds: healedToolCallIds,
+    );
   }
+
+  /// In-memory heal for direct callers. Pure: no result is persisted here.
+  static HistoryHealPlan healHistory({
+    required List<Message> history,
+    SessionManager? sessionManager,
+    required String sessionId,
+    Set<String> suspendedToolCallIds = const {},
+    Set<String> deferredToolCallIds = const {},
+    Set<String> activeToolCallIds = const {},
+  }) {
+    final plan = computeHealedMessages(
+      history: history,
+      sessionId: sessionId,
+      suspendedToolCallIds: suspendedToolCallIds,
+      deferredToolCallIds: deferredToolCallIds,
+      activeToolCallIds: activeToolCallIds,
+    );
+    history
+      ..clear()
+      ..addAll(plan.messages);
+    return plan;
+  }
+}
+
+extension _HistoryHealPlanReport on HistoryHealPlan {
+  HistoryHealPlan withReport(HistoryHealReport? report) => HistoryHealPlan(
+    messages: messages,
+    insertedToolResults: insertedToolResults,
+    healedToolCallIds: healedToolCallIds,
+    report: report,
+  );
 }

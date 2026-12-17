@@ -4,6 +4,7 @@ import '../../core/models/llm_finish_reason.dart';
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import 'message_history_identity.dart';
+import 'root_acceptance_evidence.dart';
 
 /// Rewrites a copied active prefix so the child session owns new identities
 /// while preserving content, pairing, and `origin_message_id`.
@@ -134,6 +135,7 @@ class SessionForkCopy {
     final metadata = Map<String, dynamic>.from(source ?? const {});
     metadata['message_id'] = messageId;
     metadata['turn_id'] = turnId;
+    metadata.remove(RootAcceptanceEvidence.metadataKey);
     if (originMessageId != null) {
       metadata['origin_message_id'] = originMessageId;
     }

@@ -8,6 +8,7 @@ import '../../models/pending_steer_send_now.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../agent_state_database.dart';
 import '../message_history_identity.dart';
+import '../root_acceptance_evidence.dart';
 import '../session_history_revision_repository.dart';
 import 'pending_input_repository.dart';
 import 'session_execution_state_coordinator.dart';
@@ -502,6 +503,8 @@ class PendingSteerSendNowCoordinator {
     final nowIso = now.toIso8601String();
     final revisions = SessionHistoryRevisionRepository(_state);
     final promotionTurnId = _uuid.v4();
+    final anchorWorkItemId =
+        'work_${DateTime.now().microsecondsSinceEpoch}_${_uuid.v4()}';
     final entries = <PromotedSteerEntry>[];
     final promotedRecords = <PendingSteerRecord>[];
     final publicationRows = <PromotedSteerPublication>[];
@@ -528,10 +531,19 @@ class PendingSteerSendNowCoordinator {
           'root_precommitted': true,
         },
       );
-      final persistedRoot = MessageHistoryIdentity.persist(
+      final acceptedRoot = RootAcceptanceEvidence.ensureAttached(
         tx.db,
         sessionId,
         root,
+        source: RootAcceptanceSource.promotedBatch,
+        workItemIdOverride: anchorWorkItemId,
+        attemptOverride: 0,
+        batchTurnId: promotionTurnId,
+      );
+      final persistedRoot = MessageHistoryIdentity.persist(
+        tx.db,
+        sessionId,
+        acceptedRoot,
       );
       SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
       tx.db.execute(
@@ -594,8 +606,7 @@ class PendingSteerSendNowCoordinator {
         },
       };
       final workItem = _workItems.upsertPromotedQueuedWorkItem(
-        workItemId:
-            'work_${DateTime.now().microsecondsSinceEpoch}_${_uuid.v4()}',
+        workItemId: anchorWorkItemId,
         sessionId: sessionId,
         requestId: row.requestId,
         sequence: 0,

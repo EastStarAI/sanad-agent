@@ -14,6 +14,7 @@ class TerminalAssistantClassifier {
 
   static const String workItemIdKey = 'terminal_work_item_id';
   static const String generationKey = 'terminal_generation';
+  static const String failureAnswerKey = 'failure_answer';
 
   static bool isCandidate(Message message) =>
       message.role == MessageRole.assistant &&
@@ -23,10 +24,18 @@ class TerminalAssistantClassifier {
   static bool hasStamp(Message message) =>
       message.metadata?[workItemIdKey] != null;
 
+  /// A durable presentation-only failure answer owns its own message identity
+  /// and is terminal without requiring a terminal work-item stamp.
+  static bool isFailureAnswer(Message message) =>
+      message.role == MessageRole.assistant &&
+      message.metadata?[failureAnswerKey] == true &&
+      (message.metadata?['error_code']?.toString().isNotEmpty ?? false);
+
   /// [next] is the next active row of the same session, or null when
   /// [message] is the newest active row.
   static bool isTerminal(Message message, {required Message? next}) {
     if (!isCandidate(message)) return false;
+    if (isFailureAnswer(message)) return true;
     if (hasStamp(message)) return true;
     return next == null || MessageHistoryIdentity.isRootUser(next);
   }
@@ -65,6 +74,10 @@ class TerminalAssistantClassifier {
  AND COALESCE(json_extract($alias.data, '\$.metadata.superseded_by_steer'), 0) != 1
  AND (
    json_extract($alias.data, '\$.metadata.$workItemIdKey') IS NOT NULL
+   OR (
+     json_extract($alias.data, '\$.metadata.$failureAnswerKey') = 1
+     AND COALESCE(json_extract($alias.data, '\$.metadata.error_code'), '') != ''
+   )
    OR COALESCE((
      SELECT CASE
        WHEN json_extract(nx.data, '\$.role') = 'user'

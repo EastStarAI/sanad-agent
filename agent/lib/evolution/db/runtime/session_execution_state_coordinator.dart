@@ -16,7 +16,9 @@ import 'pending_input_repository.dart';
 import 'session_execution_snapshot_repository.dart';
 import 'session_work_item_repository.dart';
 import 'stop_draft_recovery_capture.dart';
+import 'terminal_assistant_persistence.dart';
 import 'tool_terminal_commit_coordinator.dart';
+import 'turn_failure_answer_committer.dart';
 
 /// Atomic owner of the durable session execution aggregate.
 ///
@@ -31,6 +33,7 @@ class SessionExecutionStateCoordinator {
   final PendingInputRepository? _pendingInputs;
   final ToolTerminalCommitCoordinator _toolTerminals;
   late final StopDraftRecoveryCapture _stopDraftRecovery;
+  late final TurnFailureAnswerCommitter _turnFailureAnswers;
   final StreamController<SessionExecutionSnapshot> _changes =
       StreamController<SessionExecutionSnapshot>.broadcast(sync: true);
 
@@ -54,6 +57,16 @@ class SessionExecutionStateCoordinator {
       workItems: workItems,
       pendingInputs: pendingInputs,
       recomputeExecution: _recomputeInTransaction,
+    );
+    _turnFailureAnswers = TurnFailureAnswerCommitter(
+      state: state,
+      workItems: workItems,
+      recomputeInTransaction: _recomputeInTransaction,
+      publish: (change) {
+        try {
+          _publish(change);
+        } catch (_) {}
+      },
     );
   }
 
@@ -722,57 +735,31 @@ class SessionExecutionStateCoordinator {
     required String runId,
     required int generation,
     required Message assistantResult,
-  }) {
-    final rows = transaction.db.select(
-      '''
-      SELECT id, data, message_id, turn_id, history_status, input_kind,
-             request_id, run_id, superseded_by_turn_id
-      FROM messages
-      WHERE session_id = ?
-        AND (history_status = 'active' OR history_status IS NULL)
-      ORDER BY id DESC
-      ''',
-      [sessionId],
-    );
-    int? matchingMessageId;
-    Message? matchingMessage;
-    for (final row in rows) {
-      final message = MessageHistoryIdentity.fromRow(row);
-      if (message.role != MessageRole.assistant) continue;
-      final metadata = message.metadata;
-      if (metadata?['terminal_work_item_id'] == workItemId ||
-          metadata?['run_id'] == runId) {
-        matchingMessageId = row['id'] as int;
-        matchingMessage = message;
-        break;
-      }
-    }
+  }) => persistTerminalAssistantResult(
+    transaction,
+    sessionId: sessionId,
+    workItemId: workItemId,
+    runId: runId,
+    generation: generation,
+    assistantResult: assistantResult,
+  );
 
-    final durableResult = (matchingMessage ?? assistantResult).copyWith(
-      content: assistantResult.content,
-      metadata: {
-        ...?matchingMessage?.metadata,
-        ...?assistantResult.metadata,
-        'run_id': runId,
-        'terminal_work_item_id': workItemId,
-        'terminal_generation': generation,
-      },
-    );
-    if (matchingMessageId == null) {
-      MessageHistoryIdentity.persist(transaction.db, sessionId, durableResult);
-      SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-    } else {
-      MessageHistoryIdentity.persist(
-        transaction.db,
-        sessionId,
-        durableResult,
-        sqliteId: matchingMessageId,
-      );
-      // The in-place stamp changes durable history: revision-keyed history
-      // caches must not keep serving the unstamped copy.
-      SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-    }
-  }
+  /// Persists one durable typed failure answer in the same owner-CAS
+  /// transaction as cancellation of the exact owned work item and execution
+  /// snapshot recomputation. Publication happens only after commit returns.
+  TurnFailureCommitResult commitTurnFailureAnswer({
+    required String sessionId,
+    required String workItemId,
+    required String runId,
+    required int generation,
+    required TurnFailureAnswer answer,
+  }) => _turnFailureAnswers.commit(
+    sessionId: sessionId,
+    workItemId: workItemId,
+    runId: runId,
+    generation: generation,
+    answer: answer,
+  );
 
   SessionExecutionMutation<SessionWorkItem?> claimNext(
     String sessionId, {
