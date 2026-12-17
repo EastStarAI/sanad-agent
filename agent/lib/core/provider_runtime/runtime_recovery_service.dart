@@ -270,11 +270,16 @@ class RuntimeRecoveryService {
 
   /// Begins (or replaces) a cancellation token for [sessionId]. The previous
   /// one, if any, is left untouched — only the latest is tracked.
+  ///
+  /// Once a waiter observes an aborted token, the retired completer must not
+  /// satisfy a later retry wait for the same run; replacing completed tokens
+  /// gives the next failure wait its own live cancellation signal.
   void _ensureCancelToken(String sessionId, {String? runId}) {
-    _cancelTokens.putIfAbsent(
-      _runKey(sessionId, runId),
-      () => Completer<void>(),
-    );
+    final key = _runKey(sessionId, runId);
+    final existing = _cancelTokens[key];
+    if (existing == null || existing.isCompleted) {
+      _cancelTokens[key] = Completer<void>();
+    }
   }
 
   /// Called by [RateLimitedLLMAdapter] right before blocking on a rate-limit

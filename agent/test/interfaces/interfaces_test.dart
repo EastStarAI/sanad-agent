@@ -2060,20 +2060,22 @@ Use the review skill.''',
           receivedAt: anyNamed('receivedAt'),
         ),
       ).called(1);
+      bool isPendingSteerChanged(GatewayResponse response) =>
+          response.message.metadata?['canonical_event_type'] ==
+              'session.pending_steer_changed' &&
+          response
+                  .message
+                  .metadata?['canonical_payload']?['request_id'] ==
+              'steer-active-1' &&
+          response.message.metadata?['canonical_payload']?['state'] ==
+              'pending';
+      await _awaitUntil(
+        () => responses.any(isPendingSteerChanged),
+      );
       expect(
         responses,
         contains(
-          predicate<GatewayResponse>(
-            (response) =>
-                response.message.metadata?['canonical_event_type'] ==
-                    'session.pending_steer_changed' &&
-                response
-                        .message
-                        .metadata?['canonical_payload']?['request_id'] ==
-                    'steer-active-1' &&
-                response.message.metadata?['canonical_payload']?['state'] ==
-                    'pending',
-          ),
+          predicate<GatewayResponse>(isPendingSteerChanged),
         ),
       );
 
@@ -2197,16 +2199,14 @@ Use the review skill.''',
         orchestrator.getQueuedEvents('session-busy-test').first.message.content,
         'Hi 2',
       );
+      bool isQueuedEcho(GatewayResponse response) =>
+          response.message.content == 'Hi 2' &&
+          response.message.metadata?['queued'] == true &&
+          response.message.metadata?['request_id'] == 'queued-request-2';
+      await _awaitUntil(() => responses.any(isQueuedEcho));
       expect(
         responses,
-        contains(
-          predicate<GatewayResponse>(
-            (response) =>
-                response.message.content == 'Hi 2' &&
-                response.message.metadata?['queued'] == true &&
-                response.message.metadata?['request_id'] == 'queued-request-2',
-          ),
-        ),
+        contains(predicate<GatewayResponse>(isQueuedEcho)),
       );
 
       // Complete the first event
@@ -2314,6 +2314,13 @@ Use the review skill.''',
       expect(
         orchestrator.getQueuedEvents('session-suspended-test'),
         hasLength(1),
+      );
+      await _awaitUntil(
+        () => responses.any(
+          (response) =>
+              response.message.content == 'Hi queued later' &&
+              response.message.metadata?['queued'] == true,
+        ),
       );
       expect(
         responses.where(
@@ -5090,6 +5097,11 @@ Use the review skill.''',
           'work-durable-busy',
         );
         expect(repo.findQueuedWorkItems('session-durable-busy'), hasLength(1));
+        await _awaitUntil(
+          () => responses.any(
+            (response) => response.message.content == 'queue me',
+          ),
+        );
         expect(
           responses
               .singleWhere((response) => response.message.content == 'queue me')
