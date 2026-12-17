@@ -34,6 +34,10 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/turn_replay_error_message.dart';
@@ -144,10 +148,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
   bool _hasMeasuredComposer = false;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
-  ScrollMetrics? _lastScrollMetrics;
+  final TimelineScrollMetricsTracker _scrollMetrics = TimelineScrollMetricsTracker();
   bool _awaitingLocalUserMessage = false;
-  int _nextManualScrollTokenId = 0;
-  ({int id, String? sessionId, int generation})? _manualScrollToken;
+  final ManualScrollAnchorTracker _manualAnchorTracker = ManualScrollAnchorTracker();
   bool _isOpeningSession = true;
   List<CanonicalEvent> _messages = [];
   List<ConversationTimelineItem> _timelineItems = [];
@@ -296,9 +299,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
     }
-    if (!_isRestorableHistoryAnchor(anchorEventId)) {
+    if (!TimelineHistoryAnchors.isRestorable(widget.sessionId, anchorEventId)) {
       _attemptedAnchorEventId = anchorEventId;
-      final replacement = _nearestRestorableHistoryAnchor();
+      final replacement = TimelineHistoryAnchors.nearestRestorable(
+        widget.sessionId,
+        _timelineItems,
+        _openAnchorIndex,
+      );
       if (replacement != null) {
         widget.onViewportAnchorChanged?.call(replacement);
       }
@@ -313,42 +320,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
     _attemptedAnchorEventId = anchorEventId;
     unawaited(widget.onLoadAnchoredHistory!(anchorEventId));
-  }
-
-  bool _isRestorableHistoryAnchor(String eventId) {
-    final sessionId = widget.sessionId;
-    return sessionId != null && eventId.startsWith('history:$sessionId:');
-  }
-
-  String? _restorableHistoryAnchorFor(ConversationTimelineItem item) {
-    for (final event in item.events) {
-      final eventId = event.eventId;
-      if (eventId != null && _isRestorableHistoryAnchor(eventId)) {
-        return eventId;
-      }
-    }
-    return null;
-  }
-
-  int? _nearestRestorableHistoryIndex(int origin) {
-    if (_timelineItems.isEmpty) return null;
-    final boundedOrigin = origin.clamp(0, _timelineItems.length - 1).toInt();
-    for (var distance = 0; distance < _timelineItems.length; distance++) {
-      final before = boundedOrigin - distance;
-      if (before >= 0 && _restorableHistoryAnchorFor(_timelineItems[before]) != null) {
-        return before;
-      }
-      final after = boundedOrigin + distance;
-      if (distance > 0 && after < _timelineItems.length && _restorableHistoryAnchorFor(_timelineItems[after]) != null) {
-        return after;
-      }
-    }
-    return null;
-  }
-
-  String? _nearestRestorableHistoryAnchor() {
-    final index = _nearestRestorableHistoryIndex(_openAnchorIndex);
-    return index == null ? null : _restorableHistoryAnchorFor(_timelineItems[index]);
   }
 
   void _maybeAutoFillHistory() {
@@ -409,7 +380,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final sessionChanged =
         oldWidget.sessionId != widget.sessionId || oldWidget.composerSessionId != widget.composerSessionId;
     if (sessionChanged) {
-      _manualScrollToken = null;
+      _manualAnchorTracker.clear();
       _scrollGeneration++;
       _inlineEditor.cancel(notify: false);
       _attemptedAnchorEventId = null;
@@ -709,11 +680,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
-    if (savedAnchorEventId != null && !_isRestorableHistoryAnchor(savedAnchorEventId)) {
+    if (savedAnchorEventId != null && !TimelineHistoryAnchors.isRestorable(widget.sessionId, savedAnchorEventId)) {
       final transientIndex = _timelineItems.indexWhere(
         (item) => item.containsEventId(savedAnchorEventId),
       );
-      final replacementIndex = _nearestRestorableHistoryIndex(
+      final replacementIndex = TimelineHistoryAnchors.nearestRestorableIndex(
+        widget.sessionId,
+        _timelineItems,
         transientIndex < 0 ? _timelineItems.length - 1 : transientIndex,
       );
       if (replacementIndex != null) {
@@ -721,7 +694,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
         return;
       }
     }
-    final restoredIndex = savedAnchorEventId == null || !_isRestorableHistoryAnchor(savedAnchorEventId)
+    final restoredIndex = savedAnchorEventId == null || !TimelineHistoryAnchors.isRestorable(widget.sessionId, savedAnchorEventId)
         ? -1
         : _timelineItems.indexWhere(
             (item) => item.containsEventId(savedAnchorEventId),
@@ -822,36 +795,25 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
   }
 
-  bool _recordScrollMetrics(ScrollMetrics metrics) {
-    final previous = _lastScrollMetrics;
-    _lastScrollMetrics = metrics;
-    return previous != null &&
-        metrics.viewportDimension < previous.viewportDimension &&
-        previous.maxScrollExtent - previous.pixels <= ConversationTailFollow.bottomFollowThreshold;
-  }
-
   bool _handleScrollNotification(Notification notification) {
     if (notification is ScrollMetricsNotification) {
       if (!AppPlatform.isMobile) return false;
-      final shouldPin = notification.depth == 0 && _recordScrollMetrics(notification.metrics);
+      final shouldPin = notification.depth == 0 && _scrollMetrics.record(notification.metrics);
       if (shouldPin) _reveal.scrollToBottom();
       return false;
     }
     if (notification is! ScrollNotification) return false;
-    if (notification.depth == 0) _recordScrollMetrics(notification.metrics);
+    if (notification.depth == 0) _scrollMetrics.record(notification.metrics);
     if (notification is ScrollStartNotification &&
         notification.depth == 0 &&
         notification.dragDetails == null) {
-      // A programmatic or other non-drag writer started; any pending manual
-      // end no longer belongs to this scroll gesture.
-      _manualScrollToken = null;
+      _manualAnchorTracker.clearOnProgrammaticStart();
     }
     if (notification is UserScrollNotification &&
         notification.depth == 0 &&
         notification.direction != ScrollDirection.idle) {
       _scrollGeneration++;
-      _manualScrollToken = (
-        id: ++_nextManualScrollTokenId,
+      _manualAnchorTracker.beginUserScroll(
         sessionId: widget.sessionId,
         generation: _scrollGeneration,
       );
@@ -875,31 +837,22 @@ class _BrainActivityViewState extends State<BrainActivityView>
         _requestNewerHistory();
       }
     }
-    if (notification is ScrollEndNotification &&
-        notification.depth == 0 &&
-        _manualScrollToken != null) {
-      final token = _manualScrollToken!;
-      _manualScrollToken = null;
-      if (token.sessionId != widget.sessionId ||
-          token.generation != _scrollGeneration) {
-        return false;
-      }
+    if (notification is ScrollEndNotification && notification.depth == 0) {
+      final token = _manualAnchorTracker.consumeEnd(
+        sessionId: widget.sessionId,
+        generation: _scrollGeneration,
+      );
+      if (token == null) return false;
       final returnedToTail = _tailFollow.isWithinManualReturnTolerance();
       _autoFollowEligible = returnedToTail;
       _isFollowingTail = false;
       if (returnedToTail) {
         _reveal.activateTailFollowAtBoundary();
       }
-      final sessionId = token.sessionId;
-      final generation = token.generation;
       final callback = widget.onViewportAnchorChanged;
-      if (sessionId != null && callback != null) {
+      if (token.sessionId != null && callback != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          _persistTopVisibleEvent(
-            sessionId: sessionId,
-            generation: generation,
-            callback: callback,
-          );
+          _persistTopVisibleEvent(token: token, callback: callback);
         });
       }
     }
@@ -907,41 +860,30 @@ class _BrainActivityViewState extends State<BrainActivityView>
   }
 
   void _persistTopVisibleEvent({
-    required String sessionId,
-    required int generation,
+    required ManualScrollAnchorToken token,
     required ValueChanged<String> callback,
   }) {
-    if (!mounted ||
-        widget.sessionId != sessionId ||
-        _scrollGeneration != generation ||
-        _manualScrollToken != null) {
+    if (!_manualAnchorTracker.canPersist(
+      mounted: mounted,
+      token: token,
+      presentedSessionId: widget.sessionId,
+      presentedGeneration: _scrollGeneration,
+      presentedCallback: callback,
+      currentCallback: widget.onViewportAnchorChanged,
+    )) {
       return;
     }
-    if (widget.onViewportAnchorChanged != callback) return;
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (viewport == null || !viewport.attached) return;
 
-    final viewportOrigin = viewport.localToGlobal(Offset.zero).dy;
-    final viewportTop = viewportOrigin + _visibleContentTopInset;
-    final viewportBottom = viewportOrigin + viewport.size.height - _visibleContentBottomInset;
-    String? topEventId;
-    double? topEventPosition;
-
-    for (final item in _timelineItems) {
-      final eventBox = _eventViewportKeys[item.id]?.currentContext?.findRenderObject() as RenderBox?;
-      if (eventBox == null || !eventBox.attached) continue;
-      final eventTop = eventBox.localToGlobal(Offset.zero).dy;
-      final eventBottom = eventTop + eventBox.size.height;
-      if (eventBottom <= viewportTop || eventTop >= viewportBottom) continue;
-      final anchorEventId = _restorableHistoryAnchorFor(item);
-      if (anchorEventId == null) continue;
-      final visibleTop = eventTop < viewportTop ? viewportTop : eventTop;
-      if (topEventPosition == null || visibleTop < topEventPosition) {
-        topEventPosition = visibleTop;
-        topEventId = anchorEventId;
-      }
-    }
-
+    final topEventId = topVisibleTimelineAnchorEventId(
+      viewport: viewport,
+      topInset: _visibleContentTopInset,
+      bottomInset: _visibleContentBottomInset,
+      items: _timelineItems,
+      eventViewportKeys: _eventViewportKeys,
+      resolveAnchorEventId: (item) => TimelineHistoryAnchors.restorableFor(widget.sessionId, item),
+    );
     _eventViewportKeys.removeWhere((_, key) => key.currentContext == null);
     if (topEventId != null) callback(topEventId);
   }
