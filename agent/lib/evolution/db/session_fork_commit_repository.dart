@@ -152,10 +152,11 @@ class SessionForkCommitRepository {
         }
       }
 
+      final identified = MessageHistoryIdentity.assignIdentities([message]).single;
       final accepted = RootAcceptanceEvidence.ensureAttached(
         db,
         sessionId,
-        message,
+        identified,
         source: RootAcceptanceSource.ordinary,
       );
       final committed = MessageHistoryIdentity.persist(db, sessionId, accepted);

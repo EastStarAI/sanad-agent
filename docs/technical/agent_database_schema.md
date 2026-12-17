@@ -1074,3 +1074,9 @@ What the snapshots enforce:
 - A legacy upgrade may differ from a fresh create only where a snapshot already records the difference — for example the retained legacy `run_at NOT NULL`, or a column that a legacy database receives through `ALTER TABLE` instead of the base `CREATE TABLE`.
 
 The snapshots characterize current behavior; they are not a target. A difference they surface is either a deliberate schema change or a separate follow-up, and it is never relaxed by editing an expectation silently.
+
+### Root acceptance evidence (G1)
+
+Accepted root user rows persist immutable `root_acceptance` JSON metadata in the message metadata: `version`, `session_id`, `message_id`, `turn_id`, `request_id`, canonical `payload_digest` (role/content/attachment IDs/workspace/execution root), `acceptance_id`, `source` (`ordinary`, `attachment`, `promoted_batch`) and original attempt binding (`work_item_id`, `attempt`, optional `batch_turn_id`). Ordinary and attachment writers stamp it in the same append/claim transaction; `PendingSteerSendNowCoordinator` stamps it on each promoted root sharing the batch `turn_id` and anchor work item. Evidence survives terminal-work pruning and semantic rewrites; fork/replay copies strip it and authorized replay/fork replacements write fresh evidence. No schema migration or index is added; classification and recovery verification query the existing session-bounded `messages` and `session_work_items` tables.
+
+Durable failure answers are assistant rows with their own stable `message_id`, `error_code`, `request_id`, `failure_answer` metadata and separate `origin_message_id` referencing the originating root; they are committed atomically with owner-CAS work-item cancellation and are excluded from provider/model/compaction context and terminal assistant stamping.

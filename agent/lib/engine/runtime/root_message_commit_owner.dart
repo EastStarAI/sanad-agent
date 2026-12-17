@@ -249,7 +249,9 @@ class RootMessageCommitOwner {
   int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
     final existingIndex = _persistedUserMessageIndex(requestId);
     if (existingIndex != -1) return existingIndex;
-    _runner.history.add(userMessage);
+    _runner.history.add(
+      MessageHistoryIdentity.assignIdentities([userMessage]).single,
+    );
     return _runner.history.length - 1;
   }
 

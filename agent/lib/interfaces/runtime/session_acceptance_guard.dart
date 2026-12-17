@@ -16,7 +16,7 @@ class SessionAcceptanceGuard {
     PersistedRuntimeStateRepository? persistedState,
     SessionCommandOutcomePublisher outcomePublisher,
   ) {
-    if (event.type != 'think' ||
+    if ((event.type != 'message' && event.type != 'think') ||
         turnRequest.metadata['root_precommitted'] == true) {
       return false;
     }

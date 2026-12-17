@@ -182,3 +182,7 @@ The isolated run used Agent port `58117`, Client VM Service port `51250`, and lo
 - If an external mutation is not observed, compare the persisted revision with the cached revision before inspecting LRU behavior.
 - If latency remains near baseline after history regressions pass, continue in `docs/plans/tasks/97f-agent-responsiveness.md`; do not add workspace instruction, skill, or MCP caches without new measurements.
 - If a trace contains `trace_truncated` or repeated lines for stream chunks/tool events, inspect the emitting path: markers are bounded per stage or per save, never per event or per delta.
+
+## T6 early-acceptance instrumentation (G1)
+
+`TurnAcceptanceStage`/`TurnAcceptanceCoordinator` run capability/workspace/attachment validation and synchronous owner-checked root acceptance before discovery; the root commit and one producer echo precede tool/context discovery and provider work. `HistoryHealer` construction/reload paths compute plans read-only (report row/query/inserted/rewrite counts remain trace-local); only guarded `HistoryHealRepairCoordinator` repairs mutate history under owner+revision CAS. Duplicate/conflict/expired sends return before enqueue/root/provider work, so their latency contains no full history write or discovery. G3 measurement remains coordinator-run on isolated read-only copies; no measurement was executed by implementation.

@@ -63,3 +63,6 @@ This contract applies to `agent/lib/evolution/`.
 - Decision acceptance is a conditional single-winner transition and survives daemon/client restart.
 - A matching unresolved suspension remains the active waiting owner across restart until a decision claims it or Stop clears it.
 - Store enough tool, identity, origin, and continuation context to redisplay and resume through normal runtime paths.
+
+- Accepted root messages carry immutable `root_acceptance` evidence written by their root transaction and surviving terminal-work pruning and semantic rewrites; fork/replay copies strip it and authorized replacements write fresh evidence.
+- Failure answers are durable terminal assistant rows committed atomically with work-item cancellation under owner CAS, excluded from model, provider and compaction projections while remaining visible to history projection and terminal classification.
