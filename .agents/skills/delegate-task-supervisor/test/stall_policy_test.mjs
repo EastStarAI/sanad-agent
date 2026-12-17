@@ -193,6 +193,75 @@ test('a free slot the task was not launched into is a stall once it is overdue',
   assert.match(verdict.reasonText, /slot is free but the task is not launched yet/);
 });
 
+test('a future launchRetryAt is scheduled backoff, not an actionable launch_pending stall', async () => {
+  const eligibleAt = new Date(NOW + 30_000).toISOString();
+  const waiter = queuedState({ queuedAt: iso(600_000), launchRetryAt: eligibleAt });
+  const manifest = manifestOf({ waiter }, { active: 0, maxConcurrency: 2, queuedStallMs: 120_000 });
+  const verdict = queueStallVerdict({
+    manifest,
+    state: waiter,
+    snapshot: { active: 0, maxConcurrency: 2, queued: [{ id: 'waiter', state: waiter, position: 1 }] },
+    now: NOW,
+    isAlive: alive,
+  });
+  assert.equal(verdict.reason, 'launch_backoff');
+  assert.equal(verdict.stalled, false);
+  assert.equal(verdict.launchRetryAt, eligibleAt);
+  assert.match(verdict.reasonText, /scheduled launch backoff/);
+
+  // `status` reads the same verdict through describeQueuedTask.
+  const { describeQueuedTask } = await import(new URL('../scripts/supervisor-views.mjs', import.meta.url));
+  const description = describeQueuedTask(manifest, 'waiter', NOW);
+  assert.equal(description.reason, 'launch_backoff');
+  assert.equal(description.stalled, false);
+  assert.equal(description.launchRetryAt, eligibleAt);
+});
+
+test('once launch backoff is due the queue threshold counts from later of entry and eligibility', () => {
+  const dueMs = NOW + 30_000;
+  const waiter = queuedState({
+    queuedAt: iso(600_000),
+    launchRetryAt: new Date(dueMs).toISOString(),
+  });
+  const manifest = manifestOf({ waiter }, { active: 0, maxConcurrency: 2, queuedStallMs: 120_000 });
+  const beforeDue = queueStallVerdict({
+    manifest,
+    state: waiter,
+    snapshot: { active: 0, maxConcurrency: 2, queued: [] },
+    now: dueMs + 119_999,
+    isAlive: alive,
+  });
+  assert.equal(beforeDue.reason, 'launch_pending');
+  assert.equal(beforeDue.stalled, false);
+  assert.equal(beforeDue.queuedForMs, 119_999);
+
+  const overdue = queueStallVerdict({
+    manifest,
+    state: waiter,
+    snapshot: { active: 0, maxConcurrency: 2, queued: [] },
+    now: dueMs + 120_000,
+    isAlive: alive,
+  });
+  assert.equal(overdue.reason, 'launch_pending');
+  assert.equal(overdue.stalled, true);
+  assert.equal(overdue.queuedForMs, 120_000);
+
+  const laterEntry = queuedState({
+    queuedAt: iso(5_000),
+    launchRetryAt: iso(60_000),
+  });
+  const laterVerdict = queueStallVerdict({
+    manifest: manifestOf({ waiter: laterEntry }, { active: 0, maxConcurrency: 2, queuedStallMs: 120_000 }),
+    state: laterEntry,
+    snapshot: { active: 0, maxConcurrency: 2, queued: [] },
+    now: NOW,
+    isAlive: alive,
+  });
+  assert.equal(laterVerdict.reason, 'launch_pending');
+  assert.equal(laterVerdict.stalled, false);
+  assert.equal(laterVerdict.queuedForMs, 5_000);
+});
+
 test('a just-queued task is not late yet', () => {
   const waiter = queuedState({ queuedAt: iso(5_000) });
   const manifest = manifestOf({ waiter }, { active: 0, maxConcurrency: 2 });

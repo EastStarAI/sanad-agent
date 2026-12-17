@@ -333,7 +333,7 @@ self-removal. That wait is deadline-based and generous for slow runners (up to
 60 seconds) while still exiting as soon as both observations hold, so the gate
 never depends on how fast a hosted runner starts PowerShell.
 
-Hosted validation begins with a `validation_only` full-matrix run from protected `main`. It requires no tag and must leave zero Drafts and Releases while retaining private Agent/Client artifacts, the signed IPA, manifest, checksums, SBOM, Appcast, and attestations. That retained `stable-release-candidate` or `rc-release-candidate` artifact is exactly what a later tag run may promote, and it stays promotable for the artifact retention window: 14 days. A tag cut later than that falls back to a full rebuild. Promotion itself is controlled by the repository variable `RELEASE_CANDIDATE_PROMOTION` (`enabled`, `shadow`, or unset); the tag run's `candidate` job summarises its verdict and reason, and in `shadow` it must report `would-promote` while the run still publishes only its own build. Later lifecycle validation additionally exercises interrupted downloads, wrong architecture, corrupted size and checksum, replacement failure, service restart, retained Sanad Home, repeated update requests, and rollback to the prior signed version.
+Hosted validation begins with a `validation_only` full-matrix run from protected `main`. It requires no tag and must leave zero Drafts and Releases while retaining private Agent/Client artifacts, the signed IPA, manifest, checksums, SBOM, Appcast, and attestations. That retained `stable-release-candidate` or `rc-release-candidate` artifact is exactly what a later tag run may promote, and it stays promotable for the artifact retention window: 14 days. A tag cut later than that falls back to a full rebuild. Promotion itself is controlled by the repository variable `RELEASE_CANDIDATE_PROMOTION` (`enabled`, `shadow`, or unset); the tag run's `candidate` job summarises its verdict and reason, and in `shadow` it must report `would-promote` while the run still publishes only its own build. When the tag run promotes that candidate, the automatic store dispatch names the candidate run as `release_run_id`, because the named store artifacts live on the artifact-producing run. Later lifecycle validation additionally exercises interrupted downloads, wrong architecture, corrupted size and checksum, replacement failure, service restart, retained Sanad Home, repeated update requests, and rollback to the prior signed version.
 
 Flutter Web acceptance is runtime evidence, not compilation or HTTP evidence.
 The release build must start in a clean browser, create a non-empty Flutter
@@ -525,9 +525,11 @@ app-signing certificates.
 
 For a Stable release the Approved production upload is automatic: `release.yml`
 dispatches `.github/workflows/release-stores.yml` at the released tag in the same
-instant it starts the Production Web deploy, the Play job publishes the release's
-own bundle to `production` at 100%, and the App Store job uploads the release's
-own IPA and submits the version.
+instant it starts the Production Web deploy, passing the verified candidate run id
+as `release_run_id` when the tag run promoted its candidate and the current release
+run id otherwise; the Play job publishes the release's own bundle to `production`
+at 100%, and the App Store job uploads the release's own IPA and submits the
+version. The dispatch job summary names the artifact run id it used.
 Verify a release on both stores with:
 
 1. `gh run list --workflow release-stores.yml --limit 1` and read the run's summary
@@ -539,8 +541,12 @@ Verify a release on both stores with:
    `WAITING_FOR_REVIEW` or later.
 4. Re-run safety: dispatching `release-stores.yml` again for the same tag reports
    the already published Play release and the already uploaded build as success
-   instead of consuming either identity twice. A store failure reddens only that
-   store's run; the release run and its announcement are unaffected.
+   instead of consuming either identity twice. Use the verified candidate run id
+   for a promoted release and the current release run id otherwise; see
+   [Store publication recovery](../../operations/release_and_signing.md#store-publication-recovery)
+   for the canonical recovery command and artifact-retention fallback. A store
+   failure reddens only that store's run; the release run and its announcement
+   are unaffected.
 
 The Windows workflow and installer produce the approved unsigned `1.0.0`
 artifacts without a PFX requirement, retain WinSparkle DSA for client updates,

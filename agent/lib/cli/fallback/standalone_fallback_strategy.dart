@@ -34,23 +34,47 @@ class StandaloneFallbackStrategy {
     int? portOverride,
     String? tokenOverride,
     Duration? probeTimeout,
+    GatewayDiscoveryIntent intent = GatewayDiscoveryIntent.singleProbe,
   }) async {
     if (forceStandalone) {
       _logger.info('Standalone mode forced by user flag (--standalone).');
       return CliRuntimeMode.standalone;
     }
 
+    final result = await resolveDiscovery(
+      urlOverride: urlOverride,
+      portOverride: portOverride,
+      tokenOverride: tokenOverride,
+      probeTimeout: probeTimeout,
+      intent: intent,
+    );
+    return result != null ? CliRuntimeMode.gateway : CliRuntimeMode.standalone;
+  }
+
+  /// Discovers the active daemon and returns the verified result, or null when
+  /// no healthy daemon was confirmed.
+  ///
+  /// Returning the result lets callers carry the verified endpoint and token
+  /// into attach instead of probing the daemon again.
+  Future<GatewayDiscoveryResult?> resolveDiscovery({
+    String? urlOverride,
+    int? portOverride,
+    String? tokenOverride,
+    Duration? probeTimeout,
+    GatewayDiscoveryIntent intent = GatewayDiscoveryIntent.singleProbe,
+  }) async {
     try {
       final result = await discovery.discover(
         urlOverride: urlOverride,
         portOverride: portOverride,
         tokenOverride: tokenOverride,
         probeTimeout: probeTimeout,
+        intent: intent,
       );
 
       if (result.isDaemonRunning) {
         _logger.info('Discovered active Sanad daemon on port ${result.port}.');
-        return CliRuntimeMode.gateway;
+        return result;
       }
     } catch (e) {
       _logger.info(
@@ -59,9 +83,9 @@ class StandaloneFallbackStrategy {
     }
 
     _logger.info(
-      'No running Sanad daemon detected; using standalone in-process fallback.',
+      'No healthy Sanad daemon was confirmed; checking standalone ownership.',
     );
-    return CliRuntimeMode.standalone;
+    return null;
   }
 
   /// Verifies whether the local environment is capable of running standalone mode

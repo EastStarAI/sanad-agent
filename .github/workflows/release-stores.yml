@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       release_run_id:
-        description: Release workflow run holding the private Client iOS artifact (empty skips the App Store upload)
+        description: Release or promoted candidate workflow run holding the client-android and client-ios-private artifacts (empty rebuilds Play and skips the App Store upload)
         required: false
         default: ''
         type: string
@@ -82,7 +82,7 @@ jobs:
             echo "$state" >&2
             exit 1
           fi
-          # The private iOS artifact is only accepted from a run of this exact
+          # The store artifacts are only accepted from a run of this exact
           # commit, so a mistyped run id cannot ship another release's binary.
           if [[ -n "$RELEASE_RUN_ID" ]]; then
             run_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" --jq '.head_sha')"
