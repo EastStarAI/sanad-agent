@@ -10,6 +10,18 @@ import 'package:sanad_client/shared/widgets/copy_button.dart';
 /// Centralized helper for generating consistent Markdown style sheets and
 /// element builders across conversation widgets (e.g. UserMessageTile, EventTile).
 class MarkdownStyleHelper {
+  /// Effective style sheet matching `MarkdownBody` defaults: the material
+  /// fallback style (fromTheme + ambient textScaler) merged with the app style.
+  static MarkdownStyleSheet effectiveStyleSheet(
+    BuildContext context, {
+    bool isFinal = true,
+  }) {
+    final base = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    return base.merge(getStyleSheet(context, isFinal: isFinal));
+  }
+
   /// Builds a [MarkdownStyleSheet] configured with the app's standard typography and colors.
   static MarkdownStyleSheet getStyleSheet(
     BuildContext context, {
@@ -169,9 +181,7 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
 
   Widget _buildBidiSafeSpan(String text, TextStyle codeStyle, Color backgroundColor) {
     final codeIsRtl = TextUtils.getTextDirection(text) == TextDirection.rtl;
-    final codeText = codeIsRtl
-        ? '\u00A0$text\u00A0'
-        : '\u2066\u00A0$text\u00A0\u2069';
+    final codeText = codeIsRtl ? '\u00A0$text\u00A0' : '\u2066\u00A0$text\u00A0\u2069';
     return Text.rich(
       TextSpan(
         text: codeText,
@@ -231,8 +241,7 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     // is isolated with LRI/PDI so leading punctuation stays on the left, and
     // NBSP preserves horizontal padding. LTR-only messages keep the rounded
     // WidgetSpan chip unchanged.
-    final useBidiSafeSpan =
-        hasRtlText ?? (Directionality.maybeOf(context) == TextDirection.rtl);
+    final useBidiSafeSpan = hasRtlText ?? (Directionality.maybeOf(context) == TextDirection.rtl);
     if (useBidiSafeSpan) {
       return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
     }
@@ -246,9 +255,7 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     final estimatedChipWidth = _measureTextWidth(text, codeStyle) + chipInset;
     final availableWidth = maxWidth;
     final fitsOnOneLine =
-        availableWidth == null ||
-        !availableWidth.isFinite ||
-        estimatedChipWidth <= availableWidth - 4;
+        availableWidth == null || !availableWidth.isFinite || estimatedChipWidth <= availableWidth - 4;
     if (!fitsOnOneLine) {
       return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
     }

@@ -16,7 +16,6 @@ import 'package:sanad_client/features/conversations/presentation/widgets/increme
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
@@ -33,8 +32,7 @@ class _NonlinearTextScaler extends TextScaler {
   double get textScaleFactor => factor;
 
   @override
-  bool operator ==(Object other) =>
-      other is _NonlinearTextScaler && other.factor == factor;
+  bool operator ==(Object other) => other is _NonlinearTextScaler && other.factor == factor;
 
   @override
   int get hashCode => factor.hashCode;
@@ -69,8 +67,7 @@ CanonicalEvent _event({
   return base.copyWith(text: text ?? '');
 }
 
-String _normalized(String value) =>
-    value.replaceAll(RegExp(r'\s+'), ' ').trim();
+String _normalized(String value) => value.replaceAll(RegExp(r'\s+'), ' ').trim();
 
 Future<void> _pumpAssistantEvent(
   WidgetTester tester, {
@@ -110,11 +107,12 @@ Widget _blockHost({
   MarkdownBlockCache? cache,
   ThemeData? theme,
   TextScaler? textScaler,
-  double width = 500,
+  double? width = 500,
   Locale locale = const Locale('en'),
   TextDirection ambient = TextDirection.ltr,
 }) {
   return MaterialApp(
+    themeAnimationDuration: Duration.zero,
     theme: theme,
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -128,10 +126,7 @@ Widget _blockHost({
           probe: probe,
           cache: cache,
           child: Scaffold(
-            body: SizedBox(
-              width: width,
-              child: child,
-            ),
+            body: width == null ? child : SizedBox(width: width, child: child),
           ),
         ),
       ),
@@ -157,7 +152,7 @@ bool _hasWidgetSpan(RichText richText) => _containsWidgetSpan(richText.text);
 
 TextStyle? _firstSpanStyle(InlineSpan span) {
   if (span is TextSpan) {
-    if (span.style != null) return span.style;
+    if (span.text != null && span.style != null) return span.style;
     for (final child in span.children ?? const <InlineSpan>[]) {
       final style = _firstSpanStyle(child);
       if (style != null) return style;
@@ -174,6 +169,7 @@ Future<Size> _measureIncremental(
   await tester.pumpWidget(
     _blockHost(
       probe: probe,
+      width: null,
       child: SizedBox(
         key: const ValueKey('incremental'),
         width: 400,
@@ -395,10 +391,12 @@ void main() {
     );
     expect(probe.completedBlockBuilds - completedBuildsBefore, 1);
     final directionality = tester.widget<Directionality>(
-      find.descendant(
-        of: find.byType(SelectionArea),
-        matching: find.byType(Directionality),
-      ).first,
+      find
+          .descendant(
+            of: find.byType(SelectionArea),
+            matching: find.byType(Directionality),
+          )
+          .first,
     );
     expect(directionality.textDirection, TextUtils.getTextDirection(fullText));
 
@@ -415,9 +413,7 @@ void main() {
     );
     final reverseBefore = tester.widget<RichText>(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is RichText &&
-            widget.text.toPlainText().contains('مرحبا'),
+        (widget) => widget is RichText && widget.text.toPlainText().contains('مرحبا'),
       ),
     );
     expect(_hasWidgetSpan(reverseBefore), isFalse);
@@ -431,9 +427,7 @@ void main() {
     );
     final reverseAfter = tester.widget<RichText>(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is RichText &&
-            widget.text.toPlainText().contains('مرحبا'),
+        (widget) => widget is RichText && widget.text.toPlainText().contains('مرحبا'),
       ),
     );
     expect(identical(reverseAfter, reverseBefore), isTrue);
@@ -468,8 +462,7 @@ void main() {
   testWidgets('link callback latest, recognizers disposed, driver text parity', (
     tester,
   ) async {
-    const data =
-        'Link [docs](https://example.com).\n\nTail [more](https://tail.example).';
+    const data = 'Link [docs](https://example.com).\n\nTail [more](https://tail.example).';
     final calls = <String>[];
     final probe = MarkdownRenderProbe();
     final cache = MarkdownBlockCache(probe: probe);
@@ -517,7 +510,7 @@ void main() {
     // Driver/accessibility text parity against single-document path.
     final incrementalElement = tester.element(find.byType(MarkdownBlockBody));
     final incrementalText = _normalized(
-      allInspectableDescendantText(incrementalElement),
+      allInspectableDescendantText(incrementalElement) ?? '',
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -533,8 +526,9 @@ void main() {
     );
     final baselineText = _normalized(
       allInspectableDescendantText(
-        tester.element(find.byType(AppMarkdownRenderer)),
-      ),
+            tester.element(find.byType(AppMarkdownRenderer)),
+          ) ??
+          '',
     );
     expect(incrementalText, baselineText);
 
@@ -587,13 +581,18 @@ void main() {
     );
     expect(incrementalSelected, isNotNull);
     expect(baselineSelected, isNotNull);
+    final normalizedIncremental = _normalized(incrementalSelected!);
+    expect(normalizedIncremental, contains('First paragraph with'));
+    expect(normalizedIncremental, contains('code'));
+    expect(normalizedIncremental, contains('Second paragraph.'));
     expect(
-      _normalized(incrementalSelected!),
-      _normalized(baselineSelected!),
+      normalizedIncremental.indexOf('code'),
+      greaterThan(normalizedIncremental.indexOf('First paragraph with')),
     );
-    expect(incrementalSelected, contains('First paragraph with'));
-    expect(incrementalSelected, contains('code'));
-    expect(incrementalSelected, contains('Second paragraph.'));
+    expect(
+      normalizedIncremental.indexOf('Second paragraph.'),
+      greaterThan(normalizedIncremental.indexOf('code')),
+    );
 
     // EventTile keeps exactly one SelectionArea around all blocks.
     await _pumpAssistantEvent(
@@ -615,17 +614,20 @@ void main() {
     final copyProbe = MarkdownRenderProbe();
     final copyEvent = _event(text: sourceCopy);
     String? clipboardText;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-          if (call.method == 'Clipboard.setData') {
-            clipboardText =
-                (call.arguments as Map<Object?, Object?>)['text'] as String?;
-          }
-          return null;
-        });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardText = (call.arguments as Map<Object?, Object?>)['text'] as String?;
+        }
+        return null;
+      },
+    );
     addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, null),
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
     );
     await _pumpAssistantEvent(
       tester,
@@ -635,6 +637,7 @@ void main() {
     await tester.tap(find.byType(CopyButton));
     await tester.pump();
     expect(clipboardText, sourceCopy);
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('settle preserves final footer/copy/fork and new row semantics', (

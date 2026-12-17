@@ -28,6 +28,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/v
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -103,6 +104,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   bool _isExpanded = true;
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
+  final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -409,17 +411,28 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildPrimaryMarkdown(BuildContext context) {
+    final text = widget.event.text;
+    final view = widget.event.textView;
+    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
+    _primaryMarkdownBidi.update(
+      text,
+      viewIdentity: view,
+      onScan: probe?.recordDirectionScan,
+    );
     return SelectionArea(
       child: Directionality(
-        textDirection: TextUtils.getTextDirection(widget.event.text),
+        textDirection: _primaryMarkdownBidi.direction,
         child: KeyedSubtree(
           key: Key('assistant_message_body:${widget.event.id}'),
           child: SizedBox(
             width: double.infinity,
             child: AppMarkdownRenderer(
-              data: widget.event.text,
+              data: text,
               isFinal: true,
               onTapLink: _onTapLink,
+              blockMode: true,
+              textView: view,
+              containsRtl: _primaryMarkdownBidi.containsRtl,
             ),
           ),
         ),
@@ -462,9 +475,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             ),
           for (int i = 0; i < metaParts.length; i++)
             Text(
-              (i == 0 && timestampText.isEmpty)
-                  ? metaParts[i]
-                  : bulletLabel(metaParts[i]),
+              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
               style: subTextStyle,
             ),
           Row(

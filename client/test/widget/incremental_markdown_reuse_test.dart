@@ -46,12 +46,10 @@ void main() {
     await pumpCurrent();
 
     Finder blockOne() => find.byWidgetPredicate(
-      (widget) =>
-          widget is RichText && widget.text.toPlainText() == 'First block.',
+      (widget) => widget is RichText && widget.text.toPlainText() == 'First block.',
     );
     Finder blockTwo() => find.byWidgetPredicate(
-      (widget) =>
-          widget is RichText && widget.text.toPlainText() == 'Second block.',
+      (widget) => widget is RichText && widget.text.toPlainText() == 'Second block.',
     );
 
     expect(blockOne(), findsOneWidget);
@@ -76,9 +74,7 @@ void main() {
     );
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is RichText &&
-            widget.text.toPlainText().contains('Tail one'),
+        (widget) => widget is RichText && widget.text.toPlainText().contains('Tail one'),
       ),
       findsOneWidget,
     );

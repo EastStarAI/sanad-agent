@@ -191,7 +191,7 @@ parity against today's single-document renderer.
       `home_keyboard_dismiss_wiring_test.dart` 7/7; ratchet guard 3/3.
 
 ### G4 — Incremental block renderer and renderer boundary
-- [ ] Implement
+- [x] Implement
       `client/lib/features/conversations/presentation/widgets/incremental_markdown_body.dart`:
       `MarkdownBlockBody` using public `MarkdownBuilder`/delegate, whole-message
       RTL/direction, effective style merge
@@ -208,20 +208,21 @@ parity against today's single-document renderer.
       fallback single-document build for unsafe documents, live tail block,
       T3 append proof (identical non-null buffer + non-decreasing fixed end;
       plain/null/different buffer/lower end/replacement bumps generation).
-- [ ] Add `MarkdownStyleHelper.effectiveStyleSheet` (or equivalent owner
+- [x] Add `MarkdownStyleHelper.effectiveStyleSheet` (or equivalent owner
       helper) in
       `client/lib/features/conversations/presentation/widgets/markdown_style_helper.dart`.
-- [ ] Extend `AppMarkdownRenderer` with assistant block mode (default remains
+- [x] Extend `AppMarkdownRenderer` with assistant block mode (default remains
       single-document for static callers) and thread `textView`/`containsRtl`
       memoized by exact whole-message predicate; keep `AppInlineCodeBuilder`
       `hasRtlText` as the whole-message predicate.
-- [ ] Update `EventTile._buildPrimaryMarkdown` to use assistant block mode
+- [x] Update `EventTile._buildPrimaryMarkdown` to use assistant block mode
       with memoized exact direction/RTL; copy actions keep canonical
       `widget.event.text` verbatim; retain `assistant_message_body:<eventId>`
       and outer `SelectionArea`/`Directionality`.
-- [ ] Promote `markdown: ^7.3.1` to a direct dependency in `client/pubspec.yaml`
+- [x] Promote `markdown: ^7.3.1` to a direct dependency in `client/pubspec.yaml`
       and update `client/pubspec.lock` with a classification-only diff.
-- [ ] Work/parity tests green: safe streaming fixture processes each completed
+      Evidence: lock diff only `dependency: transitive -> "direct main"`.
+- [x] Work/parity tests green: safe streaming fixture processes each completed
       block source once; unrelated publication, same-revision re-pump,
       in-budget remount, tail promotion, and exact settle do zero additional
       eligible parses/builds; changed/truncated finals, eviction, oversize,
@@ -229,8 +230,9 @@ parity against today's single-document renderer.
       (coalesced/skipped revisions with later end in same buffer are append;
       older-view,/different-buffer/equal-length/plain/snapshot/auto/reset are
       non-append); duplicate equal blocks distinct widget identity; tail stays
-      live Markdown.
-- [ ] Render/invalidation/parity oracles green: theme, nonlinear `TextScaler`,
+      live Markdown. Evidence: `incremental_markdown_reuse_test.dart` 1/1;
+      `incremental_markdown_work_test.dart` 8/8.
+- [x] Render/invalidation/parity oracles green: theme, nonlinear `TextScaler`,
       narrow/wide width, locale, resolved/ambient `Directionality`, builders
       change children without AST reparses; late Arabic tail flips earlier
       LTR inline code without reparse; geometry/spacing vs single
@@ -238,6 +240,7 @@ parity against today's single-document renderer.
       driver/assistive text and keys; single `SelectionArea`, selection/
       clipboard order/separators across blocks including bidi/inline code;
       source copy canonical verbatim; distinct-ID settle interaction semantics.
+      Evidence: `incremental_markdown_parity_test.dart` 6/6.
 
 ### G5 — Timeline/replay/fork/scroll acceptance and existing test updates
 - [ ] Add `client/test/widget/markdown_timeline_replay_test.dart` exercising
