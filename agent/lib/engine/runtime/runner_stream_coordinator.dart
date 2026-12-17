@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 
 import '../../capabilities/registry/tools_registry.dart';
+import '../../capabilities/image/image_worker.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
@@ -175,7 +176,8 @@ class RunnerStreamCoordinator {
   static bool _isCancellationUnwindError(Object error) =>
       error is RuntimeRecoveryCancelled ||
       error is RateLimitCancelled ||
-      error is ProviderRequestCancelledException;
+      error is ProviderRequestCancelledException ||
+      error is ImageProcessingCancelled;
 
   void _reportDetachedTurnStreamUnwindError(Object error, StackTrace stack) {
     // Cancellation signals are the expected end of a stopped run.

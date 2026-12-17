@@ -114,6 +114,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
     final body = _codec(options).buildRequest(
       history: history,
@@ -168,6 +169,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
     final provider = providerForModel(resolvedModel);
     final codec = _codec(options);
@@ -303,6 +305,7 @@ class CodexResponsesAdapter extends BaseOpenAIAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
     final provider = providerForModel(resolvedModel);
     final codec = _codec(options);

@@ -46,6 +46,7 @@ import {
   queuedStallThreshold,
   queueStallVerdict,
 } from './supervisor-stalls.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 // Queue ages and stall thresholds are often sub-second during a live
 // investigation; printing `0s` for a configured 600ms limit hides the setting.
@@ -61,7 +62,7 @@ export function formatShortDuration(ms) {
  * a silent turn), and the same rule drives the worker's stall notices, so the
  * journal and the read-only surface cannot disagree.
  */
-function describeProgress(manifest, task, now = Date.now()) {
+function describeProgress(manifest, task, now = clockNowMs()) {
   return {
     ...evaluateProgress({ state: task, manifest, now }),
     noticed: task.progressStall ?? null,
@@ -94,7 +95,7 @@ export function queueSnapshot(manifest) {
 // that are already gone — is a real defect worth waking a coordinator for. The
 // verdict itself is `queueStallVerdict`, so the worker journals exactly what a
 // `status` read recomputes.
-export function describeQueuedTask(manifest, id, now = Date.now()) {
+export function describeQueuedTask(manifest, id, now = clockNowMs()) {
   const snapshot = queueSnapshot(manifest);
   const entry = snapshot.queued.find((item) => item.id === id);
   if (!entry) return null;
@@ -105,6 +106,7 @@ export function describeQueuedTask(manifest, id, now = Date.now()) {
     active: snapshot.active,
     maxConcurrency: snapshot.maxConcurrency,
     queuedAt: entry.state.queuedAt ?? null,
+    launchRetryAt: verdict.launchRetryAt,
     queuedForMs: verdict.queuedForMs,
     stallThresholdMs: verdict.thresholdMs,
     stalled: entry.state.queueStall != null || verdict.stalled,

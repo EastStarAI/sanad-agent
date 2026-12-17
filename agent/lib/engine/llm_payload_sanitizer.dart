@@ -247,8 +247,15 @@ class LLMPayloadSanitizer {
   }
 
   static ({String mimeType, String payload})? _parseDataUri(String value) {
-    if (!value.toLowerCase().startsWith('data:')) return null;
-    final separator = value.toLowerCase().indexOf(';base64,');
+    if (!_startsWithDataScheme(value)) return null;
+    const headerWindow = 512;
+    final limit = value.length < headerWindow ? value.length : headerWindow;
+    final separator = _indexOfAsciiCaseInsensitive(
+      value,
+      ';base64,',
+      5,
+      limit,
+    );
     if (separator <= 5) return null;
     final mimeType = value.substring(5, separator);
     if (mimeType.contains(',') || mimeType.contains(';')) return null;
@@ -258,18 +265,103 @@ class LLMPayloadSanitizer {
     );
   }
 
-  static int? _decodedBase64Bytes(String value) {
-    if (value.isEmpty ||
-        value.length % 4 != 0 ||
-        !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(value)) {
-      return null;
+  static bool _startsWithDataScheme(String value) {
+    if (value.length < 5) return false;
+    const scheme = 'data:';
+    for (var i = 0; i < 5; i++) {
+      final unit = value.codeUnitAt(i);
+      final lower = (unit >= 0x41 && unit <= 0x5a) ? unit + 0x20 : unit;
+      if (lower != scheme.codeUnitAt(i)) return false;
     }
-    final padding = value.endsWith('==')
-        ? 2
-        : value.endsWith('=')
-        ? 1
-        : 0;
+    return true;
+  }
+
+  static int _indexOfAsciiCaseInsensitive(
+    String value,
+    String needle,
+    int start,
+    int limit,
+  ) {
+    final lastStart = limit - needle.length;
+    for (var i = start; i <= lastStart; i++) {
+      var matched = true;
+      for (var j = 0; j < needle.length; j++) {
+        final a = value.codeUnitAt(i + j);
+        final b = needle.codeUnitAt(j);
+        final lowerA = (a >= 0x41 && a <= 0x5a) ? a + 0x20 : a;
+        final lowerB = (b >= 0x41 && b <= 0x5a) ? b + 0x20 : b;
+        if (lowerA != lowerB) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return i;
+    }
+    return -1;
+  }
+
+  static bool _isBase64Alphabet(int unit) =>
+      (unit >= 0x41 && unit <= 0x5a) ||
+      (unit >= 0x61 && unit <= 0x7a) ||
+      (unit >= 0x30 && unit <= 0x39) ||
+      unit == 0x2b ||
+      unit == 0x2f;
+
+  static bool _isWhitespaceUnit(int unit) =>
+      (unit >= 0x09 && unit <= 0x0d) ||
+      unit == 0x20 ||
+      unit == 0x85 ||
+      unit == 0xa0 ||
+      unit == 0x1680 ||
+      (unit >= 0x2000 && unit <= 0x200a) ||
+      unit == 0x2028 ||
+      unit == 0x2029 ||
+      unit == 0x202f ||
+      unit == 0x205f ||
+      unit == 0x3000 ||
+      unit == 0xfeff;
+
+  static int? _decodedBase64Bytes(String value) {
+    if (value.isEmpty || value.length % 4 != 0) return null;
+    var padding = 0;
+    for (var i = value.length - 1; i >= 0; i--) {
+      if (value.codeUnitAt(i) == 0x3d) {
+        padding++;
+        if (padding > 2) return null;
+      } else {
+        break;
+      }
+    }
+    final dataEnd = value.length - padding;
+    if (dataEnd == 0) return null;
+    for (var i = 0; i < dataEnd; i++) {
+      if (!_isBase64Alphabet(value.codeUnitAt(i))) return null;
+    }
     return (value.length * 3 ~/ 4) - padding;
+  }
+
+  static bool _isBase64CharsOnly(String value) {
+    var padding = 0;
+    for (var i = value.length - 1; i >= 0; i--) {
+      if (value.codeUnitAt(i) == 0x3d) {
+        padding++;
+        if (padding > 2) return false;
+      } else {
+        break;
+      }
+    }
+    final dataEnd = value.length - padding;
+    for (var i = 0; i < dataEnd; i++) {
+      if (!_isBase64Alphabet(value.codeUnitAt(i))) return false;
+    }
+    return true;
+  }
+
+  static bool _containsWhitespace(String value) {
+    for (var i = 0; i < value.length; i++) {
+      if (_isWhitespaceUnit(value.codeUnitAt(i))) return true;
+    }
+    return false;
   }
 
   /// Sanitizes one string without retaining any sample of binary payloads.
@@ -279,11 +371,14 @@ class LLMPayloadSanitizer {
       final bytes = _decodedBase64Bytes(dataUri.payload);
       return '[image payload redacted: mime=${dataUri.mimeType}, bytes=${bytes ?? 'unknown'}]';
     }
+    if (_startsWithDataScheme(val)) {
+      return '[image payload redacted: mime=unknown, bytes=unknown]';
+    }
 
     val = _redactor.redact(val);
     if (val.length > 1000 &&
-        !val.contains(RegExp(r'\s')) &&
-        RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(val)) {
+        !_containsWhitespace(val) &&
+        _isBase64CharsOnly(val)) {
       return '[binary payload redacted: mime=unknown, bytes=${_decodedBase64Bytes(val) ?? 'unknown'}]';
     }
     if (val.startsWith('sk-') && val.length > 20) {

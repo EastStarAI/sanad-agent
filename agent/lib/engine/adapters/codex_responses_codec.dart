@@ -3,7 +3,10 @@ import 'dart:collection';
 
 import 'package:crypto/crypto.dart';
 
+import '../../capabilities/image/image_policy.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
+import '../../core/media/canonical_base64.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
@@ -126,7 +129,7 @@ class CodexResponsesCodec {
     required LLMRequestOptions options,
     List<ToolSchema>? tools,
     bool stream = false,
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
   }) {
     if (model.trim().isEmpty) {
       throw const FormatException(
@@ -191,6 +194,22 @@ class CodexResponsesCodec {
     );
     if (promptCacheKey != null) body['prompt_cache_key'] = promptCacheKey;
     return _preflight(body, allowStream: stream);
+  }
+
+  static const List<String> _imageDataUriPrefixes = [
+    'data:image/png;base64,',
+    'data:image/jpeg;base64,',
+    'data:image/webp;base64,',
+  ];
+
+  static bool _isValidImageDataUri(String value) {
+    for (final prefix in _imageDataUriPrefixes) {
+      if (!value.startsWith(prefix)) continue;
+      final bodyStart = prefix.length;
+      if (value.length - bodyStart > ImagePolicy.maxBase64Chars) return false;
+      return CanonicalBase64.isCanonicalRange(value, bodyStart, value.length);
+    }
+    return false;
   }
 
   static bool hasEncryptedReasoningReplay(Map<String, dynamic> body) {
@@ -438,7 +457,7 @@ class CodexResponsesCodec {
 
   List<Map<String, dynamic>> _historyToInput(
     List<Message> history, {
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     final input = <Map<String, dynamic>>[];
@@ -473,16 +492,16 @@ class CodexResponsesCodec {
           {'type': 'input_text', 'text': effectiveText},
         ];
         for (final att in partition.safeImages) {
-          final b64 =
+          final prepared =
               preloadedAttachments?[att.id] ??
-              ToolResultWireCodec.userAttachmentBase64(
+              ToolResultWireCodec.userAttachmentPrepared(
                 att,
-                preloadedBase64: preloadedAttachments,
+                preloaded: preloadedAttachments,
               );
-          if (b64 != null) {
+          if (prepared != null) {
             content.add({
               'type': 'input_image',
-              'image_url': 'data:${att.mimeType};base64,$b64',
+              'image_url': prepared.dataUri,
             });
           }
         }
@@ -817,9 +836,7 @@ class CodexResponsesCodec {
           final imageUrl = part['image_url'];
           final detail = part['detail'];
           if (imageUrl is! String ||
-              !RegExp(
-                r'^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$',
-              ).hasMatch(imageUrl) ||
+              !_isValidImageDataUri(imageUrl) ||
               !const {'low', 'auto', 'high'}.contains(detail)) {
             throw FormatException(
               'Function output[$index][$partIndex] has invalid image data.',
