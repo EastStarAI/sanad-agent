@@ -1,5 +1,6 @@
 export 'client/cli_turn_client.dart';
 export 'client/local_gateway_cli_client.dart' hide CliConnectionState;
+export 'client/local_gateway_client_connector.dart';
 export 'client/standalone_cli_turn_client.dart';
 export 'discovery/local_gateway_discovery.dart';
 export 'fallback/standalone_fallback_strategy.dart';

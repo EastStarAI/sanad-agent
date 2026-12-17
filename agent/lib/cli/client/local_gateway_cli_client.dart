@@ -11,7 +11,6 @@ import 'package:uuid/uuid.dart';
 import '../../core/config.dart' show ModelAwareCompactionPolicy;
 import '../../interfaces/models/agent_turn_request.dart';
 import 'cli_turn_client.dart';
-import '../discovery/local_gateway_discovery.dart';
 import '../models/cli_events.dart';
 
 part 'local_gateway_session_queries.dart';
@@ -130,41 +129,6 @@ class LocalGatewayCliClient
   Stream<CliTurnCompleteEvent> get turnCompleteStream => eventStream
       .where((e) => e is CliTurnCompleteEvent)
       .cast<CliTurnCompleteEvent>();
-
-  /// Factory that auto-discovers active port and token from SANAD_HOME.
-  static Future<LocalGatewayCliClient> discoverAndConnect({
-    String? urlOverride,
-    int? portOverride,
-    String? tokenOverride,
-    String? sanadHomeOverride,
-    String deviceId = 'cli_client',
-    Duration connectTimeout = const Duration(seconds: 5),
-    Duration requestTimeout = const Duration(seconds: 15),
-    bool autoReconnect = true,
-    WebSocketConnector? connector,
-  }) async {
-    final discovery = LocalGatewayDiscovery(
-      sanadHomeOverride: sanadHomeOverride,
-    );
-    final result = await discovery.discover(
-      urlOverride: urlOverride,
-      portOverride: portOverride,
-      tokenOverride: tokenOverride,
-    );
-
-    final client = LocalGatewayCliClient(
-      gatewayUri: result.gatewayWsUri,
-      token: result.token,
-      deviceId: deviceId,
-      connectTimeout: connectTimeout,
-      requestTimeout: requestTimeout,
-      autoReconnect: autoReconnect,
-      connector: connector,
-    );
-
-    await client.connect();
-    return client;
-  }
 
   /// Establishes the WebSocket connection with canonical authentication headers.
   Future<void> connect() async {
@@ -1005,7 +969,8 @@ class LocalGatewayCliClient
               (eventField is Map ? eventField['type'] : null);
     if (type == 'error') {
       final payload =
-          result['payload'] ?? (eventField is Map ? eventField['payload'] : null);
+          result['payload'] ??
+          (eventField is Map ? eventField['payload'] : null);
       final message = payload is Map ? payload['message']?.toString() : null;
       throw CliClientException(
         message ?? 'Gateway request failed with error.',
