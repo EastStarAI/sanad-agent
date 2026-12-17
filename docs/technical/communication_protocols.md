@@ -1435,7 +1435,8 @@ display metadata, not the merge key, because ordinary history rows may carry
 synthetic timestamps. A terminal `completed` or `failed` transition is
 immutable for its logical `compaction_id`. A completed transition may be
 republished with the same deterministic `event_id` exactly once when
-`provider_confirmed_request_tokens_after` becomes available; status, causal
-position, ranges, estimate fields, and summary do not change. Payloads expose
-`before_measurement_kind` and keep the confirmed after-value distinct from
-`estimated_request_tokens_after`.
+`provider_confirmed_request_tokens_after` first becomes available; repeated
+identical confirmations are daemon no-ops that emit nothing and write nothing.
+Status, causal position, ranges, estimate fields, and summary do not change.
+Payloads expose `before_measurement_kind` and keep the confirmed after-value
+distinct from `estimated_request_tokens_after`.
