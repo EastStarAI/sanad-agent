@@ -83,15 +83,26 @@ void main() {
           statusCode: 429,
           body: _usageWindowBody,
           hasTrustedTemporaryReset: true,
+          usageWindowEnvelope: true,
         ),
         equals(RuntimeFailureReason.rateLimit),
       );
+    });
+
+    test('429 prose mentioning the token is a generic throttle', () {
+      final reason = RuntimeFailureReason.classify(
+        statusCode: 429,
+        body: 'Request rejected: provider echoed usage_limit_reached text',
+      );
+      expect(reason, equals(RuntimeFailureReason.rateLimit));
+      expect(reason.decision().retryable, isTrue);
     });
 
     test('429 usage-window wall without a trusted reset → billing', () {
       final reason = RuntimeFailureReason.classify(
         statusCode: 429,
         body: _usageWindowBody,
+        usageWindowEnvelope: true,
       );
       expect(reason, equals(RuntimeFailureReason.billing));
       expect(reason.decision().retryable, isFalse);
@@ -281,17 +292,11 @@ void main() {
       );
     });
 
-    test('structured usage-window wall without a trusted reset → billing', () {
+    test('a structured usage-window wall without a status stays generic', () {
       expect(
         RuntimeFailureReason.classify(body: _usageWindowBody),
-        equals(RuntimeFailureReason.billing),
-      );
-      expect(
-        RuntimeFailureReason.classify(
-          body: _usageWindowBody,
-          hasTrustedTemporaryReset: true,
-        ),
         equals(RuntimeFailureReason.rateLimit),
+        reason: 'the envelope decision is status-scoped to 429',
       );
     });
 

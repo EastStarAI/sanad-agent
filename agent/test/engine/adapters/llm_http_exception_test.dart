@@ -293,6 +293,54 @@ void main() {
       }
     });
 
+    test('rejects a finite overflow and a sub-resolution value without throwing', () {
+      final overflowRelative =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_in_seconds":1e308}}';
+      expect(resolve(overflowRelative), isNull);
+
+      final overflowAbsolute =
+          '{"error":{"type":"usage_limit_reached","resets_at":1e308}}';
+      expect(resolve(overflowAbsolute), isNull);
+
+      // A positive value that rounds to zero is not a valid deadline.
+      final subResolution =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_in_seconds":1e-9}}';
+      expect(resolve(subResolution), isNull);
+    });
+
+    test('compares every independently valid header constraint for the envelope', () {
+      // A zero retry-after-ms must not hide a later, separately valid
+      // Retry-After that is longer than the usage-window reset.
+      expect(
+        resolve(
+          payload,
+          headers: const {'retry-after-ms': '0', 'Retry-After': '9000'},
+        ),
+        equals(const Duration(seconds: 9000)),
+      );
+      // A shorter later header never shortens the window itself.
+      expect(
+        resolve(
+          payload,
+          headers: const {'retry-after-ms': '0', 'Retry-After': '12'},
+        ),
+        equals(const Duration(seconds: 6593)),
+      );
+      // A provider reset header is an independent valid constraint too.
+      expect(
+        resolve(
+          payload,
+          headers: const {
+            'x-ratelimit-remaining-requests': '0',
+            'x-ratelimit-reset-requests': '7000s',
+          },
+        ),
+        equals(const Duration(seconds: 7000)),
+      );
+    });
+
     test('translates a provider-clock reset through the response Date', () {
       final providerNow = now.add(const Duration(hours: 1));
       final resetsAt = providerNow.add(const Duration(seconds: 6593));

@@ -205,6 +205,7 @@ enum RuntimeFailureReason {
     String? errorCode,
     String? providerTemplateId,
     bool hasTrustedTemporaryReset = false,
+    bool usageWindowEnvelope = false,
   }) {
     final text = '${body ?? ''} ${errorCode ?? ''}'.toLowerCase();
     // Model-not-found patterns are checked early so a 400/404 carrying a
@@ -247,6 +248,7 @@ enum RuntimeFailureReason {
           text,
           providerTemplateId,
           hasTrustedTemporaryReset: hasTrustedTemporaryReset,
+          usageWindowEnvelope: usageWindowEnvelope,
         );
       case 504:
         return RuntimeFailureReason.timeout;
@@ -337,11 +339,10 @@ enum RuntimeFailureReason {
     if (text.contains('gateway timeout')) {
       return RuntimeFailureReason.timeout;
     }
-    if (isUsageWindowWall(text)) {
-      if (hasTrustedTemporaryReset) {
-        return RuntimeFailureReason.rateLimit;
-      }
-      return RuntimeFailureReason.billing;
+    if (usageWindowEnvelope) {
+      // The closed-window classification is scoped to HTTP 429; without a
+      // status the body stays the generic retryable throttle it always was.
+      return RuntimeFailureReason.rateLimit;
     }
     if (text.contains('usage limit') && text.contains('reset')) {
       return RuntimeFailureReason.rateLimit;
@@ -412,19 +413,16 @@ enum RuntimeFailureReason {
         text.contains('network');
   }
 
-  /// Whether [text] is the recognized usage-window envelope.
-  ///
-  /// The evidenced ChatGPT/Codex envelope carries the machine-readable
-  /// `usage_limit_reached` error type. Only that token qualifies: prose such as
-  /// "usage limit reached" keeps the generic throttle handling.
-  static bool isUsageWindowWall(String text) =>
-      text.toLowerCase().contains('usage_limit_reached');
-
   /// Distinguishes the four flavors of 429 (Plan 30 §7.2).
+  ///
+  /// [usageWindowEnvelope] is supplied by the caller from one structured
+  /// decision (HTTP exception envelope), never inferred from loose body text:
+  /// prose that merely mentions the token stays a generic throttle.
   static RuntimeFailureReason _classify429(
     String text,
     String? providerTemplateId, {
     required bool hasTrustedTemporaryReset,
+    required bool usageWindowEnvelope,
   }) {
     if (text.contains('upstream') || text.contains('aggregator')) {
       return RuntimeFailureReason.upstreamRateLimit;
@@ -435,7 +433,7 @@ enum RuntimeFailureReason {
     if (hasTrustedTemporaryReset) {
       return RuntimeFailureReason.rateLimit;
     }
-    if (isUsageWindowWall(text)) {
+    if (usageWindowEnvelope) {
       // The account's usage window is closed. A trusted reset makes it a
       // scheduled wait; without one it is a wall, never a throttle.
       return RuntimeFailureReason.billing;

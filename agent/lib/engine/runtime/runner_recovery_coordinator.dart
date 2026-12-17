@@ -193,12 +193,12 @@ class RunnerRecoveryCoordinator {
   String buildNoticeMessage(
     RuntimeFailureReason reason,
     String? providerBody,
-    String? providerDisplayName,
-  ) {
+    String? providerDisplayName, {
+    bool usageWindowEnvelope = false,
+  }) {
     final raw = providerBody?.trim();
     final base = reason == RuntimeFailureReason.billing &&
-            raw != null &&
-            RuntimeFailureReason.isUsageWindowWall(raw)
+            usageWindowEnvelope
         ? unavailableUsageResetMessage(providerDisplayName)
         : defaultAppMessage(reason, providerDisplayName);
     if (raw == null || raw.isEmpty) return base;
@@ -426,18 +426,19 @@ class RunnerRecoveryCoordinator {
     final httpRetryAfter = httpFailure?.retryAfter;
     final usageWindowReset = httpFailure?.usageWindowReset;
     final providerBody = httpFailure?.body ?? error.toString();
-    final usageWindowWall = RuntimeFailureReason.isUsageWindowWall(
-      providerBody,
-    );
+    // One structured envelope decision, owned by the HTTP exception.
+    final usageWindowEnvelope = httpFailure?.isUsageWindowEnvelope ?? false;
     // A zero or short generic throttle header never makes a closed usage
     // window temporary: only a validated usage-window reset is trusted there.
     final hasTrustedReset =
-        httpRetryAfter != null && (!usageWindowWall || usageWindowReset != null);
+        httpRetryAfter != null &&
+        (!usageWindowEnvelope || usageWindowReset != null);
     final trustedRetryAfter = hasTrustedReset ? httpRetryAfter : null;
     final reason = RuntimeFailureReason.classify(
       statusCode: httpFailure?.statusCode,
       body: providerBody,
       hasTrustedTemporaryReset: hasTrustedReset,
+      usageWindowEnvelope: usageWindowEnvelope,
     );
     // Overflow compaction is automatic too: the per-run breaker opened by a
     // failed automatic or overflow compaction blocks it for the rest of the
@@ -528,7 +529,7 @@ class RunnerRecoveryCoordinator {
 
     final retryAfter =
         trustedRetryAfter ??
-        (usageWindowWall ? Duration.zero : fallbackRetryDelay(reason, attempt));
+        (usageWindowEnvelope ? Duration.zero : fallbackRetryDelay(reason, attempt));
     // One canonical UTC due time for a trusted provider reset: the notice, the
     // provider-instance hold, and the scheduled retry all name this instant.
     final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
@@ -655,7 +656,7 @@ class RunnerRecoveryCoordinator {
         retryAttempt: attempt + 1,
         retryBudget: budget,
         message:
-            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId))}'
+            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId), usageWindowEnvelope: usageWindowEnvelope)}'
             '$scheduleNote',
       );
       // A provider reset deadline is waited for exactly: no jitter shifts it.
@@ -734,7 +735,7 @@ class RunnerRecoveryCoordinator {
     // budget keeps the trusted deadline it was given.
     final Duration? terminalRetryAfter =
         trustedRetryAfter ??
-        (usageWindowWall || budgetExhaustedWaiting ? null : retryAfter);
+        (usageWindowEnvelope || budgetExhaustedWaiting ? null : retryAfter);
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
       attempt: attempt,
@@ -749,7 +750,8 @@ class RunnerRecoveryCoordinator {
       retryAfter: terminalRetryAfter,
       resumeAt: dueAt,
       waitKind: waitKind,
-      message: '${buildNoticeMessage(reason, providerBody, displayName)}'
+      message:
+          '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
           '$retryNote',
       forceBlocked: budgetExhaustedWaiting,
       runId: host.authoritativeRunId,

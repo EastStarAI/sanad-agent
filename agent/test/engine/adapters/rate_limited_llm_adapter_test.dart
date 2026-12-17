@@ -74,9 +74,9 @@ void main() {
       () async {
         final limiterA = buildLimiter();
         // Session A on the instance learns the provider reset.
-        limiterA.recordProviderCooldown(
+        limiterA.recordUsageHoldUntil(
           'inst-a',
-          const Duration(seconds: 6593),
+          now.add(const Duration(seconds: 6593)),
         );
         // Stopping A and rebuilding the runtime never drops the hold.
         limiterA.reset('session-a');
@@ -146,9 +146,9 @@ void main() {
     );
 
     test('a streaming dispatch is held by the same durable hold', () async {
-      buildLimiter().recordProviderCooldown(
+      buildLimiter().recordUsageHoldUntil(
         'inst-a',
-        const Duration(seconds: 600),
+        now.add(const Duration(seconds: 600)),
       );
       final limiter = buildLimiter();
       final adapter = _CountingAdapter();
