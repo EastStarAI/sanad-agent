@@ -256,3 +256,4 @@ These files are mandatory execution contracts governing subdirectories. Always r
 ## Historical & Legacy Reference (Optional)
 
 - [Archived Documentation](docs/archive/): Obsolete plans, drafts, and legacy specifications archived chronologically.
+- `scripts/qa/g3_budget_probe.dart` — T6 coordinator-run G3 budget probe (pure JSON evaluator; not executed during implementation).
