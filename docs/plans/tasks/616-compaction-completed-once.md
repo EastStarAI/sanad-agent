@@ -58,11 +58,13 @@ G2 evidence (2026-12-17): repository source measured 1136 lines (allowlist 1136)
 G3 evidence (2026-12-17): new `runner_compaction_orchestrator_cache_test.dart` — 4 passed; streaming file — 24 passed; coordinator file — 18 passed.
 
 ### G4 — Documentation and graph
-- [ ] Update `docs/technical/context_compaction.md` §8.4 (:525–532): one initial completion on successful activation plus at most one same-ID enrichment when the confirmed field first becomes available; no subsequent repeat emission or write; repeat confirmation is a no-op.
-- [ ] Update `docs/technical/communication_protocols.md` (:1435–1441) to state the same daemon-side guarantee for repeated identical confirmations.
-- [ ] Add one concise invariant to the nearest owning compaction section in `agent/lib/engine/AGENTS.md` (:66–85) for transition-only completed emission and no repeat emission/write; leave `agent/AGENTS.md` and evolution's existing write-once law alone.
-- [ ] Use the streaming test's broadcaster sink as the delivery assertion (no new client/device test). Keep the event/coordinator call count comparison as before/after performance evidence; no timing benchmark.
-- [ ] Run `graphify update .` and commit docs + graph updates.
+- [x] Update `docs/technical/context_compaction.md` §8.4 (:525–532): one initial completion on successful activation plus at most one same-ID enrichment when the confirmed field first becomes available; no subsequent repeat emission or write; repeat confirmation is a no-op.
+- [x] Update `docs/technical/communication_protocols.md` (:1435–1441) to state the same daemon-side guarantee for repeated identical confirmations.
+- [x] Add one concise invariant to the nearest owning compaction section in `agent/lib/engine/AGENTS.md` (:66–85) for transition-only completed emission and no repeat emission/write; leave `agent/AGENTS.md` and evolution's existing write-once law alone.
+- [x] Use the streaming test's broadcaster sink as the delivery assertion (no new client/device test). Keep the event/coordinator call count comparison as before/after performance evidence; no timing benchmark.
+- [x] Run `graphify update .` and commit docs + graph updates.
+
+G4 evidence (2026-12-17): `docs/technical/context_compaction.md` §8.4, `docs/technical/communication_protocols.md`, and `agent/lib/engine/AGENTS.md` compaction invariant updated; `graphify update .` rebuilt the graph.
 
 ### G5 — Verification and delivery
 - [ ] Run `fvm dart analyze` in `agent/` and each focused test file one at a time (one file per process; never a whole directory). Report exact results.
