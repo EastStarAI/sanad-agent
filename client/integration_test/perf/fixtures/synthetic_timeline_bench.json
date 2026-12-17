@@ -1,0 +1,16 @@
+{
+  "name": "synthetic-timeline-bench-400",
+  "repeat": 40,
+  "events": [
+    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic benchmark prompt placeholder for timeline layout and projection measurement." },
+    { "op": "append", "kind": "thinking", "status": "done", "text": "Synthetic reasoning placeholder covering a short planning paragraph for the benchmark fixture." },
+    { "op": "append", "kind": "toolCall", "status": "done", "text": "Synthetic tool call result placeholder." },
+    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Synthetic final answer placeholder with several lines of neutral text used only for aggregate profile timings." },
+    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic follow-up prompt placeholder." },
+    { "op": "append", "kind": "thinking", "status": "done", "text": "Short synthetic reasoning placeholder." },
+    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Short synthetic answer placeholder." },
+    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic benchmark prompt placeholder." },
+    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Synthetic final answer placeholder." },
+    { "op": "append", "kind": "toolCall", "status": "done", "text": "Synthetic tool call placeholder." }
+  ]
+}

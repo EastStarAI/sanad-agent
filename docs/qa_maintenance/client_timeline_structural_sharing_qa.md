@@ -39,8 +39,10 @@ Measurement is **coordinator-run** and is not executed by the feature writer. Th
 
 ### Procedure
 
-1. Build/run the driver under `client/integration_test/perf/` with `flutter drive --profile` on the same machine, with fixed engine flags and no other Flutter workload running.
-2. Supply a fixture via `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>`. Only a synthetic fixture is committed under the repository; do not point at real user data.
+1. From `client/`, run the driver on the same machine with fixed engine flags and no other Flutter workload:
+   `fvm flutter drive --profile --driver=test_driver/perf_driver.dart --target=integration_test/perf/timeline_structural_benchmark_test.dart -d macos --dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path> --dart-define=SANAD_TIMELINE_BENCH_OUT=<absolute path>`.
+   Harness files: `integration_test/perf/timeline_bench_fixture.dart`, `integration_test/perf/timeline_bench_metrics.dart`, `integration_test/perf/timeline_structural_benchmark_test.dart`; committed seed fixture `integration_test/perf/fixtures/synthetic_timeline_bench.json` (template `repeat: 40` -> 400 events; copy outside the repository and change `repeat` for 100/>400 windows).
+2. Supply the fixture via `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>`. Only a synthetic fixture is committed under the repository; do not point at real user data. The driver runs the real `ConversationState` + real `BrainActivityView`; it emits `TIMELINE_BENCH_JSON:` aggregates and writes the same JSON to `SANAD_TIMELINE_BENCH_OUT` when supplied. If the define is missing, it emits a `blocked-*` JSON status instead of timing anything.
 3. Run both arms with the same harness and fixture:
    - AFTER: base + #528.
    - BEFORE: the pinned base commit (without #528) measured with the same harness, or a compile-time arm define where available. The arm define is default-off, forced-off in release builds, and should be paired with a pinned-base run when an exact legacy compare is needed.

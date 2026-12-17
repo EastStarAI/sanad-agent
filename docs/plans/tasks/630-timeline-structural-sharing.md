@@ -4,8 +4,8 @@ issue: 528
 epic: 526
 title: Owned immutable timeline snapshot, lineage-aware diff, and incremental projection
 status: in-progress
-current_gate: G5
-remaining_percent: 25
+current_gate: G5 (coordinator-run measurement pending)
+remaining_percent: 15
 ---
 
 ## Goal
@@ -59,8 +59,8 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 - [x] Keep changes to any parallel-writer file (`event_tile.dart`, `home_screen.dart`, `canonical_event.dart` surface, three shared tests) minimal and conflict-free.
 
 ### G5 — Standalone profile benchmark harness (coordinator-run; last gate, not run by writer)
-- [ ] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: synthetic fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, compile-time default-off/release-forced-off arm define, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.
-- [ ] Document the benchmark procedure, controls, windows, scenarios, and output schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
+- [x] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: synthetic fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, compile-time default-off/release-forced-off arm define, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.
+- [x] Document the benchmark procedure, controls, windows, scenarios, and output schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
 - [ ] **Coordinator-run:** execute matched BEFORE (pinned base commit with the same harness, or arm define off) and AFTER (base + #528 only) runs; attach JSON aggregates and analysis; report blocked/UNMEASURED where applicable.
 
 ## Acceptance Criteria
