@@ -60,7 +60,7 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 
 ### G5 — Standalone profile benchmark harness (coordinator-run; last gate, not run by writer)
 - [x] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: committed synthetic seed fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`, including local real-data fixtures outside the repo), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, portable pinned-base BEFORE probe plus current AFTER probe, labelled non-release projection-fallback probe flag, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.
-- [x] Document the benchmark procedure, controls, windows, scenarios, and output schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
+- [x] Document the benchmark procedure, controls, windows, scenarios, output schema, exact AFTER and pinned-base BEFORE commands, and the full local absolute-path fixture JSON schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
 - [ ] **Coordinator-run:** execute matched BEFORE (profile run from a checkout pinned at the recorded base SHA carrying the same harness/driver/fixture and the pinned-base probe template, `SANAD_TIMELINE_BENCH_ARM=before`, fail-closed) and AFTER (`SANAD_TIMELINE_BENCH_ARM=after`) runs; attach JSON aggregates and analysis; report blocked/UNMEASURED where applicable.
 
 ### Review fixes (review-631)
@@ -90,7 +90,7 @@ Independent re-check at `a3eb96d8` confirmed F1–F5 fixed and = REQUEST-CHANGES
 Independent re-check 2 at `f765baea` = APPROVE-WITH-CHANGES for composite lookup chain traversal/accounting and trailing diff whitespace, plus the G5 coordinator handoff. Fix each with evidence, then commit + push.
 
 - [x] R5 Composite lookup chains: Flatten `_SnapshotEventIndex`/`_ItemIndexView` revisions periodically at a bounded depth; count flattening as real index/directory work (builds/scans/entries/allocation) and test the bound plus lookup correctness across flattening so G5 owner-work counters stay exact. Red-first: after repeated appends `eventFlattenSteps` was `[]` (`Expected: non-empty Actual: []`). Verified: chains flatten at `timelineLookupChainMaxDepth = 8`, flattening records event/item index build/scan/entry/allocation work, old ids still resolve for duplicate detection and same-id updates after flattening; parity 21 green, analyze green.
-- [ ] R6 Diff hygiene + G5 coordinator handoff: Remove the trailing blank line at `client/lib/features/conversations/presentation/utils/timeline_snapshot_lookup.dart:309` so `git diff --check` is clean. In G5 state exact commands for both arms (pinned-base BEFORE checkout + AFTER) and the full fixture JSON schema expected from a local absolute-path real-data fixture.
+- [x] R6 Diff hygiene + G5 coordinator handoff: Remove the trailing blank line at `client/lib/features/conversations/presentation/utils/timeline_snapshot_lookup.dart:309` so `git diff --check` is clean. In G5 state exact commands for both arms (pinned-base BEFORE checkout + AFTER) and the full fixture JSON schema expected from a local absolute-path real-data fixture. Verified: trailing `new blank line at EOF` removed and `git diff --check` clean; G5 now includes copy-paste commands for AFTER and pinned-base BEFORE plus the complete fixture JSON schema and placeholders/expectation rules.
 
 ## Acceptance Criteria
 
