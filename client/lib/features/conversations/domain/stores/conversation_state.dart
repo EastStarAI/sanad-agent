@@ -55,12 +55,12 @@ class ConversationState {
   bool get isEmpty => _snapshot.isEmpty;
 
   void clear() {
-    if (_snapshot.isEmpty) return;
     _supersededTurnIds.clear();
     _supersededRunIds.clear();
     _supersededMessageIds.clear();
     _retainedReplayRowKeys.clear();
     _legacyReplayBarrierSessionIds.clear();
+    if (_snapshot.isEmpty) return;
     final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
     editor.clear();
     _snapshot = editor.commit();

@@ -196,6 +196,43 @@ void main() {
     expect(state.events.map((event) => event.id), ['root-a', 'answer-a']);
   });
 
+  test('clearing an empty replayed timeline clears replay side-state', () {
+    final state = ConversationState();
+    final root = _root(
+      'root-replay',
+      turnId: 'turn-replay',
+      requestId: 'req-replay',
+      messageId: 'msg-replay',
+    );
+    state.setHistory([
+      root,
+      _answer('answer-replay', 'replayed', turnId: 'turn-replay'),
+    ]);
+    state.hideSupersededTail(
+      sessionId: 'session-1',
+      targetRequestId: 'req-replay',
+      turnId: 'turn-replay',
+      messageId: 'msg-replay',
+    );
+    expect(state.events, isEmpty);
+
+    state.clear();
+    state.apply(
+      CanonicalEvent(
+        id: 'after-clear-legacy',
+        kind: EventKind.finalAnswer,
+        text: 'accepted after reset',
+        timestamp: DateTime.utc(2026, 12, 17),
+        sessionId: 'session-1',
+      ),
+    );
+    state.apply(_answer('after-clear-turn', 'accepted turn', turnId: 'turn-replay'));
+    expect(
+      state.events.map((event) => event.id),
+      ['after-clear-legacy', 'after-clear-turn'],
+    );
+  });
+
   test('no-op and rejected applies return the identical snapshot', () {
     final state = ConversationState();
     state.apply(_root('root-a', turnId: 'turn-a', requestId: 'req-a', messageId: 'msg-a'));
