@@ -2,7 +2,7 @@
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
 status: in_progress
-current_gate: G2
+current_gate: G3
 depends_on: [566]
 ---
 
@@ -150,13 +150,13 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 **File caps:** `agent/lib/cli/oneshot/oneshot_runner.dart` is allowlisted at **1496** (currently 1490); keep it ≤1496 by extracting helpers into a new file if needed. `session_history_projector.dart` (**≤1000**), `agent_to_canonical.dart` (**≤1000**), and `session_query_handler.dart` (**975/1000**) must not exceed 1000 lines.
 
-- [ ] Add `failedTurn = 'failed_turn'` in `agent/lib/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart` (additive; sequential after 566 G1).
-- [ ] Update `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart:90-135`, `:383-430` with a `failed_turn` branch that emits top-level descriptor fields plus `metadata`, identity, and `created_at`; never route it through assistant final-answer or terminal classification logic.
-- [ ] Update `agent/lib/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart:125-190` to special-case a committed `failed_turn` row before the `isComplete` branch and emit canonical `failed_turn` with committed identity, descriptor, and `request_id`.
-- [ ] Update `agent/lib/cli/models/cli_events.dart:247`, `:479`, `agent/lib/cli/oneshot/oneshot_runner.dart:1030-1115`, and `agent/lib/cli/runner/commands/session/show_command.dart` so `failed_turn` is a terminal outcome: `sanad run` reports one bounded reason line and exits 1 without waiting for a timeout; `session show` surfaces the latest failed-turn descriptor. Keep `session retry` limited to waiting/ambiguous blocked.
-- [ ] Tests: gateway history projection test for stored `failed_turn` row (including provider-strip assertion from G1), live translation test with committed identity, CLI `failed_turn` run/show cases, old-Client unknown-type fixture demonstrating it is ignored.
-- [ ] Update `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` for the additive row and translation.
-- [ ] Run `fvm dart analyze` and focused Agent suites; verify no Agent allowlist increase.
+- [x] Add `failedTurn = 'failed_turn'` in `agent/lib/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart` (additive; sequential after 566 G1).
+- [x] Update `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart:90-135`, `:383-430` with a `failed_turn` branch that emits top-level descriptor fields plus `metadata`, identity, and `created_at`; never route it through assistant final-answer or terminal classification logic.
+- [x] Update `agent/lib/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart:125-190` to special-case a committed `failed_turn` row before the `isComplete` branch and emit canonical `failed_turn` with committed identity, descriptor, and `request_id`.
+- [x] Update `agent/lib/cli/models/cli_events.dart:247`, `:479`, `agent/lib/cli/oneshot/oneshot_runner.dart:1030-1115`, and `agent/lib/cli/runner/commands/session/show_command.dart` so `failed_turn` is a terminal outcome: `sanad run` reports one bounded reason line and exits 1 without waiting for a timeout; `session show` surfaces the latest failed-turn descriptor. Keep `session retry` limited to waiting/ambiguous blocked.
+- [x] Tests: gateway history projection test for stored `failed_turn` row (including provider-strip assertion from G1), live translation test with committed identity, CLI `failed_turn` run/show cases, old-Client unknown-type fixture demonstrating it is ignored.
+- [x] Update `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` for the additive row and translation.
+- [x] Run `fvm dart analyze` and focused Agent suites; verify no Agent allowlist increase.
 
 ### G3 — Client failed-turn card and replay Retry
 
@@ -210,4 +210,4 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 ## Current status
 
-Current gate: **G1 closed — G2 in progress.** G1 added the terminal failed-turn closure (sanitized `TerminalFailureRecord` / `RuntimeTurnFailed`), atomic `FailedTurnCommitRepository`, `FailedTurnCloser`, shared `InterruptedToolResolver`, display-only predicate strips across projections/classifier/fork/search, removed the notice-gated admission block, and covered provider, deterministic local, FIFO, restart, resume, duplicate-request, and interrupted-tool cases. G2–G4 remain.
+Current gate: **G1 and G2 closed — G3 in progress.** G1 added the terminal failed-turn closure (sanitized `TerminalFailureRecord` / `RuntimeTurnFailed`), atomic `FailedTurnCommitRepository`, `FailedTurnCloser`, shared `InterruptedToolResolver`, display-only predicate strips across projections/classifier/fork/search, removed the notice-gated admission block, and covered provider, deterministic local, FIFO, restart, resume, duplicate-request, and interrupted-tool cases. G2 added the additive `failed_turn` canonical type, shared gateway history/live payload projection with committed identity and UTC instants, CLI terminal `failed_turn` parsing with bounded provider-primary reason lines, `session show` descriptor output, and old-Client unknown-type coverage. G3–G4 remain.
