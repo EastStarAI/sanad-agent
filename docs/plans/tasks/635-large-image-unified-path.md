@@ -2,7 +2,7 @@
 id: 635
 title: Large image unified preparation path and bounded payload classification
 status: in_progress
-gate: G1
+gate: G2
 remaining: ~90%
 created: 2026-12-17
 issue: 635
@@ -39,8 +39,8 @@ A large user image attachment (reported 4,890,839 bytes, ~4.9 MB (~4.66 MiB), 13
 ## Gates
 
 ### G1 — Commit task plan and open draft PR
-- [ ] Commit this task file as `docs/plans/tasks/635-large-image-unified-path.md` on `fix/635-large-image-unified-path`.
-- [ ] Push the branch and open a Draft PR with `Closes #635`, mandatory `type/*` and `comp/*` labels, and no attribution lines.
+- [x] Commit this task file as `docs/plans/tasks/635-large-image-unified-path.md` on `fix/635-large-image-unified-path`.
+- [x] Push the branch and open a Draft PR with `Closes #635`, mandatory `type/*` and `comp/*` labels, and no attribution lines.
 
 ### G2 — Failing-first behavioral regressions
 - [ ] Estimator: exact-result tests via `estimateWirePayload`, `estimateMessage`, and `estimateMediaTokens` for a ~6.5M-char data URI, ~6.5M-char homogeneous filler, and marker-bearing blob, plus case, whitespace, padding, the 500-character boundary, and malformed/overlong `data:` prefix. Preserve existing legacy substring/case behavior or explicitly pin the accepted difference (old URI matching was unanchored and accepted a valid prefix before trailing non-base64 text; `compaction_token_estimator.dart:45–49,237–245`). Red on base with `StackOverflowError`.
