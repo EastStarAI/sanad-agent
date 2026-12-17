@@ -15,6 +15,7 @@ import 'displayed_history_generation.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
 import 'session_history_summary.dart';
+import 'session_history_write_result.dart';
 import 'sqlite_transaction.dart';
 import 'terminal_assistant_classifier.dart';
 
@@ -40,15 +41,33 @@ class SessionMessageRepository {
   Database get _db => _state.db;
 
   void replaceMessages(String sessionId, List<Message> messages) {
-    SqliteTransaction.runVoid(_db, () {
-      _replaceMessagesInDatabase(_db, sessionId, messages);
-    });
+    writeMessages(sessionId, messages);
+  }
+
+  SessionHistoryWriteResult writeMessages(
+    String sessionId,
+    List<Message> messages,
+  ) {
+    return SqliteTransaction.run<SessionHistoryWriteResult>(
+      _db,
+      () => _replaceMessagesInDatabase(_db, sessionId, messages),
+    );
   }
 
   /// Persists history inside an aggregate transaction owned by the caller.
   /// This is used when history and another session-owned lifecycle row must
   /// become authoritative at the same commit boundary.
   List<Message> replaceMessagesInTransaction(
+    String sessionId,
+    List<Message> messages,
+    AgentStateTransaction transaction,
+  ) => writeMessagesInTransaction(
+    sessionId,
+    messages,
+    transaction,
+  ).committedMessages;
+
+  SessionHistoryWriteResult writeMessagesInTransaction(
     String sessionId,
     List<Message> messages,
     AgentStateTransaction transaction,
@@ -69,11 +88,20 @@ class SessionMessageRepository {
   /// [TerminalAssistantClassifier.carryForwardStamp]); only the terminal
   /// commit writes it, and a rewrite from an older copy must not erase it.
   /// Duplicate `message_id`s fail with [StateError] before any write.
-  List<Message> _replaceMessagesInDatabase(
+  SessionHistoryWriteResult _replaceMessagesInDatabase(
     Database db,
     String sessionId,
     List<Message> messages,
   ) {
+    final revisionRows = db.select(
+      'SELECT history_revision FROM sessions WHERE session_id = ? LIMIT 1',
+      [sessionId],
+    );
+    final baseRevision =
+        revisionRows.isEmpty
+            ? 0
+            : (revisionRows.first['history_revision'] as num?)?.toInt() ?? 0;
+    final generationBefore = DisplayedHistoryGeneration.read(db, sessionId);
     final existing = getPersistedMessages(sessionId);
     final existingIdentities = existing
         .map((entry) => MessageHistoryIdentity.read(entry.message))
@@ -100,6 +128,9 @@ class SessionMessageRepository {
     MessageHistoryIdentity.requireUniqueMessageIds(assigned);
     var alignedLength = 0;
     var rewritesDisplayedRows = false;
+    var changed = false;
+    final changedMessageIds = <String>{};
+    final committed = <Message>[];
     final comparableLength = existing.length < assigned.length
         ? existing.length
         : assigned.length;
@@ -110,9 +141,7 @@ class SessionMessageRepository {
       final aligned = existingId.isEmpty
           // A legacy row without durable identity aligns only by position
           // with a message that carried no explicit identity of its own.
-          ? MessageHistoryIdentity.read(
-              messages[alignedLength],
-            ).messageId.isEmpty
+          ? MessageHistoryIdentity.read(messages[alignedLength]).messageId.isEmpty
           : existingId == replacementIdentity.messageId;
       if (!aligned) break;
       if (existingIdentities[alignedLength].historyStatus !=
@@ -125,27 +154,28 @@ class SessionMessageRepository {
       final current = existing[alignedLength];
       if (jsonEncode(current.message.toJson()) !=
           jsonEncode(replacement.toJson())) {
-        MessageHistoryIdentity.persist(
+        final persisted = MessageHistoryIdentity.persist(
           db,
           sessionId,
           replacement,
           sqliteId: current.rowId,
         );
+        changed = true;
+        if (replacementIdentity.messageId.isNotEmpty) {
+          changedMessageIds.add(replacementIdentity.messageId);
+        }
+        committed.add(persisted);
         // Updating the newest displayed row is how a turn stamps its terminal
         // result; rewriting any earlier row changes history already shown.
         if (alignedLength != existing.length - 1) rewritesDisplayedRows = true;
+      } else {
+        committed.add(current.message);
       }
       alignedLength++;
     }
     if (alignedLength < existing.length) {
-      // Every active row from the divergence onward is deleted and re-inserted
-      // with a new `messages.id`, even when the same `message_id`s survive (a
-      // healed tool result inserted mid-history keeps every surviving identity).
-      // That id is the ordering, pagination, and cursor-boundary key, so the
-      // displayed history was rewritten whether or not an identity disappeared.
       rewritesDisplayedRows = true;
-      // Exactly the active rows being replaced: `existing` is the ordered
-      // active set, so every active row from the divergence onward.
+      changed = true;
       final boundaryRowId = existing[alignedLength].rowId;
       db.execute(
         '''
@@ -156,9 +186,10 @@ class SessionMessageRepository {
         ''',
         [sessionId, boundaryRowId],
       );
-      // The surviving row before the boundary is now the session's tail, so its
-      // terminality may have changed; the projection re-derives it here rather
-      // than waiting for a read to notice.
+      for (final entry in existing.skip(alignedLength)) {
+        final id = MessageHistoryIdentity.read(entry.message).messageId;
+        if (id.isNotEmpty) changedMessageIds.add(id);
+      }
       SearchProjectionWriter.repairPredecessor(
         db,
         sessionId: sessionId,
@@ -166,15 +197,29 @@ class SessionMessageRepository {
       );
     }
     for (final message in assigned.skip(alignedLength)) {
-      MessageHistoryIdentity.persist(db, sessionId, message);
+      final persisted = MessageHistoryIdentity.persist(db, sessionId, message);
+      changed = true;
+      final id = MessageHistoryIdentity.read(persisted).messageId;
+      if (id.isNotEmpty) changedMessageIds.add(id);
+      committed.add(persisted);
     }
     if (rewritesDisplayedRows) {
       DisplayedHistoryGeneration.bump(db, sessionId);
     }
-    SessionHistoryRevisionRepository.bumpDatabase(db, sessionId);
-    return getPersistedMessages(
-      sessionId,
-    ).map((entry) => entry.message).toList(growable: false);
+    if (changed) {
+      SessionHistoryRevisionRepository.bumpDatabase(db, sessionId);
+    }
+    return SessionHistoryWriteResult(
+      baseRevision: baseRevision,
+      committedRevision: changed ? baseRevision + 1 : baseRevision,
+      changed: changed,
+      rewritesDisplayedRows: rewritesDisplayedRows,
+      displayedGeneration: rewritesDisplayedRows
+          ? (generationBefore == null ? null : generationBefore + 1)
+          : generationBefore,
+      changedMessageIds: changedMessageIds,
+      committedMessages: List<Message>.unmodifiable(committed),
+    );
   }
 
   void upsertMessageList(String sessionId, List<Message> messages) {

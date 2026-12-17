@@ -6,6 +6,7 @@
 import 'dart:async' as _i26;
 
 import 'package:mockito/mockito.dart' as _i1;
+import 'package:sanad_agent/evolution/db/session_history_write_result.dart' as _i99;
 import 'package:mockito/src/dummies.dart' as _i25;
 import 'package:sanad_agent/capabilities/models/tool_schema.dart' as _i33;
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart' as _i3;
@@ -1570,7 +1571,7 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
   );
 
   @override
-  void saveSessionHistory(String? sessionId, List<_i16.Message>? messages) =>
+  _i99.SessionHistoryWriteResult? saveSessionHistory(String? sessionId, List<_i16.Message>? messages) =>
       super.noSuchMethod(
         Invocation.method(#saveSessionHistory, [sessionId, messages]),
         returnValueForMissingStub: null,

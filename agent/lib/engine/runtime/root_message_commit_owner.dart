@@ -114,7 +114,10 @@ class RootMessageCommitOwner {
     final message = _pendingAcceptedRootNotify;
     if (message == null) return;
     _pendingAcceptedRootNotify = null;
+    final trace = TurnStageTrace.current;
+    final notifyWatch = trace?.begin();
     await _runner.pluginManager.notifyMessage(message);
+    recordNotifyMessageTrace(trace, notifyWatch);
   }
 
   void preparePrecommittedRootForAcceptance(String? requestId) {

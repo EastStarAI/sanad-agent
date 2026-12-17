@@ -10,6 +10,8 @@ import 'media/tool_result_media_store.dart';
 import 'cron_scheduler.dart';
 import 'db/agent_state_database.dart';
 import 'db/session_db.dart';
+import 'db/message_history_identity.dart';
+import 'db/session_history_write_result.dart';
 import 'db/session_history_summary.dart';
 import 'models/compaction_operation_record.dart';
 import 'models/session_query.dart';
@@ -398,35 +400,84 @@ class SessionManager {
     _historySnapshots.remove(sessionId);
   }
 
-  void saveSessionHistory(String sessionId, List<Message> messages) {
+  SessionHistoryWriteResult? saveSessionHistory(
+    String sessionId,
+    List<Message> messages,
+  ) {
     final session = _db.getSessionRecord(sessionId);
-    if (session != null) {
-      final updatedSession = SessionState(
-        sessionId: session.sessionId,
-        model: session.model,
-        providerId: session.providerId,
-        thinkingMode: session.thinkingMode,
-        title: session.title,
-        titleStatus: session.titleStatus,
-        workspaceId: session.workspaceId,
-        createdAt: session.createdAt,
-        updatedAt: DateTime.now(),
-        lastUserMessageAt: session.lastUserMessageAt,
-        routeRevision: session.routeRevision,
-        routeUpdatedAt: session.routeUpdatedAt,
-        historyRevision: session.historyRevision,
-        messages: messages,
+    if (session == null) return null;
+    final updatedSession = SessionState(
+      sessionId: session.sessionId,
+      model: session.model,
+      providerId: session.providerId,
+      thinkingMode: session.thinkingMode,
+      title: session.title,
+      titleStatus: session.titleStatus,
+      workspaceId: session.workspaceId,
+      createdAt: session.createdAt,
+      updatedAt: DateTime.now(),
+      lastUserMessageAt: session.lastUserMessageAt,
+      routeRevision: session.routeRevision,
+      routeUpdatedAt: session.routeUpdatedAt,
+      historyRevision: session.historyRevision,
+      messages: messages,
+    );
+    _db.saveSession(updatedSession);
+    final result = _db.writeMessages(sessionId, messages);
+    _historySnapshots.remove(sessionId);
+    _cacheHistory(
+      sessionId,
+      result.committedRevision,
+      result.committedMessages,
+    );
+    return result;
+  }
+
+  /// Applies an exact-base committed terminal assistant delta to the cached
+  /// history snapshot before synchronous idle publication.
+  ///
+  /// The cache is only updated when its revision matches [expectedBaseRevision]
+  /// and the committed revision is exactly one step ahead. A missing cache,
+  /// base mismatch, malformed committed identity or missing stamp target
+  /// invalidates the snapshot instead of installing a partial delta.
+  bool applyCommittedHistoryDelta({
+    required String sessionId,
+    required int expectedBaseRevision,
+    required int committedRevision,
+    required Message committedAssistant,
+    String? stampTargetMessageId,
+  }) {
+    final cached = _historySnapshots.remove(sessionId);
+    if (cached == null ||
+        cached.historyRevision != expectedBaseRevision ||
+        committedRevision != expectedBaseRevision + 1) {
+      return false;
+    }
+    final committedIdentity = MessageHistoryIdentity.read(committedAssistant);
+    if (committedIdentity.messageId.isEmpty) return false;
+    final messages = cached.messages.toList(growable: true);
+    if (stampTargetMessageId != null && stampTargetMessageId.isNotEmpty) {
+      final index = messages.indexWhere(
+        (message) =>
+            MessageHistoryIdentity.read(message).messageId ==
+            stampTargetMessageId,
       );
-      _db.saveSession(updatedSession);
-      _db.replaceMessages(sessionId, messages);
-      final persisted = _db.getMessages(sessionId);
-      final revision = _db.getSessionRecord(sessionId)?.historyRevision;
-      if (revision == null) {
-        _historySnapshots.remove(sessionId);
+      if (index < 0) return false;
+      messages[index] = committedAssistant;
+    } else {
+      final duplicateIndex = messages.indexWhere(
+        (message) =>
+            MessageHistoryIdentity.read(message).messageId ==
+            committedIdentity.messageId,
+      );
+      if (duplicateIndex >= 0) {
+        messages[duplicateIndex] = committedAssistant;
       } else {
-        _cacheHistory(sessionId, revision, persisted);
+        messages.add(committedAssistant);
       }
     }
+    _cacheHistory(sessionId, committedRevision, messages);
+    return true;
   }
 
   RootUserMessageCommit appendRootUserMessage(

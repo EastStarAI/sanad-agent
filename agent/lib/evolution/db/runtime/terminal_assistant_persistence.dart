@@ -12,7 +12,23 @@ const _uuid = Uuid();
 ///
 /// Used by the terminal commit transaction; identical row lookup and revision
 /// bump rules are preserved from the coordinator owner.
-void persistTerminalAssistantResult(
+class TerminalAssistantWrite {
+  final Message message;
+  final bool inserted;
+  final int baseRevision;
+  final int committedRevision;
+  final String? targetMessageId;
+
+  const TerminalAssistantWrite({
+    required this.message,
+    required this.inserted,
+    required this.baseRevision,
+    required this.committedRevision,
+    required this.targetMessageId,
+  });
+}
+
+TerminalAssistantWrite persistTerminalAssistantResult(
   AgentStateTransaction transaction, {
   required String sessionId,
   required String workItemId,
@@ -20,6 +36,13 @@ void persistTerminalAssistantResult(
   required int generation,
   required Message assistantResult,
 }) {
+  final revisionRows = transaction.db.select(
+    'SELECT history_revision FROM sessions WHERE session_id = ? LIMIT 1',
+    [sessionId],
+  );
+  final baseRevision = revisionRows.isEmpty
+      ? 0
+      : (revisionRows.first['history_revision'] as num?)?.toInt() ?? 0;
   final rows = transaction.db.select(
     '''
     SELECT id, data, message_id, turn_id, history_status, input_kind,
@@ -36,6 +59,9 @@ void persistTerminalAssistantResult(
   for (final row in rows) {
     final message = MessageHistoryIdentity.fromRow(row);
     if (message.role != MessageRole.assistant) continue;
+    // A tool-carrying assistant row is never overwritten or stamped as a
+    // terminal answer; the terminal result inserts its own final row.
+    if (message.toolCalls?.isNotEmpty == true) continue;
     final metadata = message.metadata;
     if (metadata?['terminal_work_item_id'] == workItemId ||
         metadata?['run_id'] == runId) {
@@ -55,20 +81,22 @@ void persistTerminalAssistantResult(
       'terminal_generation': generation,
     },
   );
-  if (matchingMessageId == null) {
-    MessageHistoryIdentity.persist(transaction.db, sessionId, durableResult);
-    SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-  } else {
-    MessageHistoryIdentity.persist(
-      transaction.db,
-      sessionId,
-      durableResult,
-      sqliteId: matchingMessageId,
-    );
-    // The in-place stamp changes durable history: revision-keyed history
-    // caches must not keep serving the unstamped copy.
-    SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-  }
+  final persisted = MessageHistoryIdentity.persist(
+    transaction.db,
+    sessionId,
+    durableResult,
+    sqliteId: matchingMessageId,
+  );
+  SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
+  return TerminalAssistantWrite(
+    message: persisted,
+    inserted: matchingMessageId == null,
+    baseRevision: baseRevision,
+    committedRevision: baseRevision + 1,
+    targetMessageId: matchingMessageId == null
+        ? null
+        : MessageHistoryIdentity.read(persisted).messageId,
+  );
 }
 
 /// Persists one durable presentation-only failure answer row.

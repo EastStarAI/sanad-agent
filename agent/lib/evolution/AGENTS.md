@@ -66,3 +66,6 @@ This contract applies to `agent/lib/evolution/`.
 
 - Accepted root messages carry immutable `root_acceptance` evidence written by their root transaction and surviving terminal-work pruning and semantic rewrites; fork/replay copies strip it and authorized replacements write fresh evidence.
 - Failure answers are durable terminal assistant rows committed atomically with work-item cancellation under owner CAS, excluded from model, provider and compaction projections while remaining visible to history projection and terminal classification.
+
+- History writes return `SessionHistoryWriteResult` and never bump revisions on no-op writes; committed messages come from the write result instead of a second full-history read.
+- `SessionMessageLookup` owns session-bounded targeted durable message, latest-turn and terminal-assistant lookups with column-first identity and guarded legacy JSON fallback; `SessionManager.applyCommittedHistoryDelta` applies only exact-base terminal deltas and invalidates on base/shape mismatch.

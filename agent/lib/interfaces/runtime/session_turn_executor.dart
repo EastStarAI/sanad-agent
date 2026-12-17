@@ -16,7 +16,6 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
@@ -25,6 +24,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_acceptance_stage.dart';
+import 'package:sanad_agent/interfaces/runtime/terminal_turn_publication_stage.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_failure_delivery.dart';
@@ -560,8 +560,6 @@ class SessionTurnExecutor {
         'context_usage': ?contextUsage,
       };
 
-      agentRunner.attachMetadataToLastAssistantMessage(turnMetadata);
-
       final terminalMessage = Message(
         role: MessageRole.assistant,
         content: fullContent.toString(),
@@ -573,78 +571,22 @@ class SessionTurnExecutor {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
-      final terminalWatch = trace?.begin();
-      final repo = getPersistedState();
-      final terminalOutcome = repo != null && activeRun.workItemId != null
-          ? repo.commitTerminal(
-              sessionId: event.sessionId,
-              workItemId: activeRun.workItemId!,
-              runId: activeRun.runId,
-              generation: activeRun.generation,
-              assistantResult: terminalMessage,
-            )
-          : TerminalCommitOutcome.committed;
-      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome);
-      if (terminalOutcome == TerminalCommitOutcome.persistenceFailed) {
-        emitResponse(
-          GatewayResponse(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            message: Message(
-              role: MessageRole.assistant,
-              content:
-                  'Error: The final response could not be saved safely. The request remains recoverable.',
-            ),
-            isComplete: true,
-            runId: activeRun.runId,
-            turnId: activeRun.turnId,
-          ),
-        );
-        return;
-      }
-      if (terminalOutcome != TerminalCommitOutcome.committed) {
-        _logger.warning(
-          'Terminal commit rejected for session ${event.sessionId}, '
-          'work item ${activeRun.workItemId}, run ${activeRun.runId}: '
-          '$terminalOutcome',
-        );
-        return;
-      }
-
-      agentRunner.markProviderResponseTerminalCommitted();
-      sessionManager.clearInFlightSnapshot(event.sessionId);
-      final durableTerminal = findDurableMessage(
+      final published = await const TerminalTurnPublicationStage().commitAndPublish(
         sessionId: event.sessionId,
-        role: MessageRole.assistant,
+        platformId: event.platformId,
         runId: activeRun.runId,
-        stage: 'post_commit_lookup',
+        generation: activeRun.generation,
+        workItemId: activeRun.workItemId,
+        turnId: activeRun.turnId,
+        terminalMessage: terminalMessage,
+        contextUsage: contextUsage,
+        contextTokens: contextTokens,
+        repo: getPersistedState(),
+        sessionManager: sessionManager,
+        agentRunner: agentRunner,
+        emitResponse: emitResponse,
       );
-      final terminalEmitWatch = trace?.begin();
-      emitResponse(
-        GatewayResponse(
-          sessionId: event.sessionId,
-          platformId: event.platformId,
-          message: durableTerminal ?? terminalMessage,
-          isComplete: true,
-          runId: activeRun.runId,
-          turnId: activeRun.turnId,
-          modelStepId: agentRunner.currentModelStepId,
-          usage: agentRunner.lastUsage,
-          contextUsage: contextUsage,
-          runtimeMs: agentRunner.runtimeMs,
-          model: agentRunner.activeModel,
-          modelDisplay: agentRunner.activeModelDisplay,
-          provider: agentRunner.activeProvider,
-          contextTokens: contextTokens,
-        ),
-      );
-      recordTerminalEmitTrace(
-        trace,
-        terminalEmitWatch,
-        durable: durableTerminal != null,
-        emitted: durableTerminal ?? terminalMessage,
-      );
-
+      if (!published) return;
       if (!ownsRun(activeRun)) return;
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
         getIt<RuntimeRecoveryService>().clearResumingOnProgress(

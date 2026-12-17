@@ -19,7 +19,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
@@ -34,7 +33,6 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
-import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:test/test.dart';
 
 class _RecordingAdapter implements LLMAdapter {
@@ -84,7 +82,6 @@ void main() {
   const modelId = 'g2-model';
 
   late Directory tempDir;
-  late String missingExecutionRoot;
   late AgentStateDatabase state;
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
@@ -97,9 +94,6 @@ void main() {
   setUp(() async {
     tempDir = Directory.systemTemp.createTempSync('g2_pre_start_');
     Directory('${tempDir.path}/memories').createSync(recursive: true);
-    final gone = Directory('${tempDir.path}/deleted-root')..createSync();
-    missingExecutionRoot = gone.path;
-    gone.deleteSync();
     setSanadHomeOverride(tempDir.path);
     await getIt.reset();
     SessionManager.resetForTesting();
@@ -233,22 +227,6 @@ void main() {
     }
     fail('no terminal response for $runId');
   }
-
-  List<String> classifications(String requestId) => responses
-      .where(
-        (r) =>
-            r.message.metadata?['canonical_event_type'] ==
-                'session.message_classified' &&
-            (r.message.metadata?['canonical_payload'] as Map?)?['request_id'] ==
-                requestId,
-      )
-      .map(
-        (r) =>
-            (r.message.metadata!['canonical_payload'] as Map)['classification']
-                as String,
-      )
-      .toList();
-
 
   test('accepted ordinary send persists root evidence and echoes once', () async {
     const sessionId = 's-accept-fresh';
