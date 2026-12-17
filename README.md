@@ -210,8 +210,11 @@ Start an interactive reasoning session right in your terminal:
 ```bash
 sanad
 # or
-sanad chat --model claude-3-7-sonnet --thinking
+sanad chat --thinking
 ```
+
+To override the configured model, run `sanad models` and pass an available
+model ID to `sanad chat --model`.
 
 Inside the REPL, manage sessions and inspect tools with interactive slash commands:
 - `/ws` or `/workspace`: View active workspace, list (`/ws list`), or switch (`/ws switch <target>`).
