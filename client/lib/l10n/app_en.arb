@@ -2377,6 +2377,8 @@
   "copy": "Copy",
   "copied": "Copied",
   "copyToClipboard": "Copy to clipboard",
+  "messageCopiedToClipboard": "Message copied to clipboard",
+  "copyFailedToClipboard": "Failed to copy to clipboard",
   "authenticating": "Authenticating…",
   "completeSignInOnPortal": "Complete sign in on the portal page that opened.\nIf the browser failed to authenticate, cancel and try again.",
   "cancelLogin": "Cancel login",

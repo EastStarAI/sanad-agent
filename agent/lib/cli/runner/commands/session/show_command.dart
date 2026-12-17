@@ -39,7 +39,10 @@ class SessionShowCommand extends SessionSubcommandBase {
 
     try {
       return await withClient((client) async {
-        final rawResult = await client.getSessionHistory(sessionId: id);
+        final includeFullHistory = getFlag('include-messages');
+        final rawResult = includeFullHistory
+            ? await client.getSessionHistory(sessionId: id)
+            : await client.getSessionStatus(sessionId: id);
         final payload = unwrapSessionPayload(rawResult);
 
         // The daemon always projects a session's own identity when it knows the
@@ -130,10 +133,38 @@ class SessionShowCommand extends SessionSubcommandBase {
         // pending intervention, the effective route, timestamps, and message /
         // tool summary counts WITHOUT embedding the complete conversation.
         // Full history is exposed only through the explicit --include-messages
-        // opt-in flag.
-        final summary = _summarizeMessages(messages);
-        final compaction = _latestCompaction(messages);
-        final latestFailedTurn = _latestFailedTurn(messages);
+        // opt-in flag. The status response carries the whole-session summary
+        // and latest compaction already; history responses fall back to the
+        // same local counting rules so both shapes render identically.
+        final rawSummary = payload['summary'];
+        final summary = rawSummary is Map
+            ? Map<String, dynamic>.from(rawSummary)
+            : _summarizeMessages(messages);
+        if (!summary.containsKey('failed_turns')) {
+          final failedTurnCount = payload['failed_turns'];
+          if (failedTurnCount is num) {
+            summary['failed_turns'] = failedTurnCount.toInt();
+          }
+        }
+        final summaryMessageCount = summary['message_count'];
+        final messageCount = summaryMessageCount is num
+            ? summaryMessageCount.toInt()
+            : messages.length;
+        final rawCompaction = payload['compaction'];
+        final Map<String, dynamic>? compaction;
+        if (rawCompaction is Map) {
+          compaction = <String, dynamic>{
+            'compaction_id': rawCompaction['compaction_id'],
+            'status': rawCompaction['status'],
+            'trigger': rawCompaction['trigger'],
+          };
+        } else {
+          compaction = _latestCompaction(messages);
+        }
+        final rawLatestFailedTurn = payload['latest_failed_turn'];
+        final latestFailedTurn = rawLatestFailedTurn is Map
+            ? Map<String, dynamic>.from(rawLatestFailedTurn)
+            : _latestFailedTurn(messages);
         final identities = <String, dynamic>{
           'session_id': id,
           if (hasRunningExecution && inFlight['run_id'] != null)
@@ -149,8 +180,6 @@ class SessionShowCommand extends SessionSubcommandBase {
           if (payload['route_revision'] != null)
             'route_revision': payload['route_revision'],
         };
-
-        final includeFullHistory = getFlag('include-messages');
 
         // The recovery facts an observer needs to classify the turn without
         // guessing: whether the daemon is retrying, the notice that says so, the
@@ -204,7 +233,7 @@ class SessionShowCommand extends SessionSubcommandBase {
             'updated_at': payload['updated_at'],
           if (payload['last_user_message_at'] != null)
             'last_user_message_at': payload['last_user_message_at'],
-          'message_count': messages.length,
+          'message_count': messageCount,
           'summary': summary,
           'compaction': ?compaction,
           if (includeFullHistory) 'messages': messages,
@@ -275,7 +304,7 @@ class SessionShowCommand extends SessionSubcommandBase {
         }
 
         stdoutSink.writeln(
-          'Messages: ${messages.length} (${_describeSummary(summary)})',
+          'Messages: $messageCount (${_describeSummary(summary)})',
         );
         if (compaction != null) {
           stdoutSink.writeln(
@@ -283,7 +312,7 @@ class SessionShowCommand extends SessionSubcommandBase {
             '(${compaction['status']}, ${compaction['trigger']})',
           );
         }
-        if (messages.isNotEmpty && !includeFullHistory) {
+        if (messageCount > 0 && !includeFullHistory) {
           stdoutSink.writeln(
             '  Full history is not shown by default. Add --include-messages to embed the complete messages payload.',
           );
@@ -455,7 +484,7 @@ class SessionShowCommand extends SessionSubcommandBase {
       '${summary['user_messages']} user',
       '${summary['final_answers']} replies',
     ];
-    if (summary['failed_turns'] != 0) {
+    if ((summary['failed_turns'] ?? 0) != 0) {
       parts.add('${summary['failed_turns']} failed');
     }
     if (summary['tool_calls'] != 0 || summary['tool_results'] != 0) {

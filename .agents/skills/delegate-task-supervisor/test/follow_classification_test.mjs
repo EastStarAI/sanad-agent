@@ -14,9 +14,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DEFAULT_FOLLOW_MAX_POLL_MS,
+  DEFAULT_FOLLOW_POLL_MS,
   autoRetryFacts,
   followOutcome,
+  followPolicy,
   interpretSessionSnapshot,
+  nextFollowPollMs,
 } from '../scripts/supervisor-follow.mjs';
 
 const timeoutNotice = (overrides = {}) => ({
@@ -297,4 +301,25 @@ test('a blocked turn from a transient provider failure never upgrades on a final
   assert.equal(outcome.status, 'failed');
   assert.equal(outcome.cause, 'overloaded');
   assert.equal(outcome.warning, undefined);
+});
+
+test('follow policy reports the capped poll cadence and doubles idle intervals', () => {
+  const policy = followPolicy();
+  assert.equal(policy.pollMs, DEFAULT_FOLLOW_POLL_MS);
+  assert.equal(policy.pollMs, 30_000);
+  assert.equal(policy.maxPollMs, DEFAULT_FOLLOW_MAX_POLL_MS);
+  assert.equal(policy.maxPollMs, 120_000);
+
+  assert.equal(nextFollowPollMs({ idlePolls: 0, pollMs: 30_000, maxPollMs: 120_000 }), 30_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 1, pollMs: 30_000, maxPollMs: 120_000 }), 60_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 2, pollMs: 30_000, maxPollMs: 120_000 }), 120_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 9, pollMs: 30_000, maxPollMs: 120_000 }), 120_000);
+});
+
+test('nextFollowPollMs resets on activity/transition/retry and stays at base while unreadable', () => {
+  const base = { idlePolls: 5, pollMs: 30_000, maxPollMs: 120_000 };
+  assert.equal(nextFollowPollMs({ ...base, unreadable: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, activityChanged: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, transition: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, retry: true }), 30_000);
 });

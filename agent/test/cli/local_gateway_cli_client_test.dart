@@ -1053,6 +1053,326 @@ void main() {
         await client.dispose();
       });
     });
+
+    group('session status fallback', () {
+      setUp(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+      tearDown(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+
+      Future<Map<String, dynamic>?> waitForCommand(
+        String name, {
+        required Duration timeout,
+      }) async {
+        final deadline = DateTime.now().add(timeout);
+        while (DateTime.now().isBefore(deadline)) {
+          for (final command in sentCommands().reversed) {
+            if (command['command'] == name) return command;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        return null;
+      }
+
+      test(
+        'budgets startup, silent status detection, and a near-allowance history reply into one probe',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate the pre-query startup/connection portion of the probe.
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+
+          final probeClock = Stopwatch()..start();
+          final future = client.getSessionStatus(sessionId: 'sess-silent-old');
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final historyRequest = await waitForCommand(
+              'get_session_history',
+              timeout: const Duration(milliseconds: 500),
+            );
+            expect(
+              historyRequest,
+              isNotNull,
+              reason:
+                  'silent status detection must leave room to begin history inside one supervisor probe budget',
+            );
+            if (historyRequest == null) return;
+
+            final historyReply = Timer(const Duration(milliseconds: 900), () {
+              mockSocket.emitFromServer(
+                jsonEncode({
+                  'type': 'device_event',
+                  'request_id': historyRequest['request_id'],
+                  'payload': {
+                    'session_id': 'sess-silent-old',
+                    'title': 'Silent old daemon history',
+                    'created_at': '2026-09-22T00:00:00.000Z',
+                    'messages': [],
+                  },
+                }),
+              );
+            });
+            addTearDown(historyReply.cancel);
+            final result = await future.timeout(
+              const Duration(milliseconds: 1400),
+            );
+            probeClock.stop();
+            expect(
+              (result['payload'] as Map)['title'],
+              'Silent old daemon history',
+            );
+            expect(probeClock.elapsedMilliseconds, lessThan(1400));
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'queries status with zero history on a responsive current daemon after slow startup',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate pre-query process startup consuming the detection
+          // allowance before the client clock starts.
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 800),
+          );
+
+          final future = client.getSessionStatus(
+            sessionId: 'sess-slow-current',
+          );
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final statusRequest = await waitForCommand(
+              'get_session_status',
+              timeout: const Duration(milliseconds: 200),
+            );
+            expect(
+              statusRequest,
+              isNotNull,
+              reason:
+                  'slow startup must still let a responsive current daemon answer status',
+            );
+            if (statusRequest == null) return;
+            mockSocket.emitFromServer(
+              jsonEncode({
+                'type': 'device_event',
+                'request_id': statusRequest['request_id'],
+                'payload': {
+                  'session_id': 'sess-slow-current',
+                  'title': 'Slow current daemon status',
+                  'created_at': '2026-09-22T00:00:00.000Z',
+                  'message_count': 0,
+                },
+              }),
+            );
+            final result = await future.timeout(
+              const Duration(milliseconds: 500),
+            );
+            expect(
+              (result['payload'] as Map)['title'],
+              'Slow current daemon status',
+            );
+            expect(sentCommands().map((c) => c['command']).toList(), [
+              'get_session_status',
+            ]);
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'returns a timeout instead of forcing history when the probe budget is spent',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 1500),
+          );
+
+          await expectLater(
+            client.getSessionStatus(sessionId: 'sess-budget-spent'),
+            throwsA(
+              isA<CliClientException>().having(
+                (e) => e.code,
+                'code',
+                'query_timeout',
+              ),
+            ),
+          );
+          await settle();
+          expect(sentCommands(), isEmpty);
+          await client.dispose();
+        },
+      );
+
+      test(
+        'falls back to history once per process on an unsupported response',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final first = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+          ]);
+          final statusRequest = sentCommands().single;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'error',
+              'request_id': statusRequest['request_id'],
+              'payload': {
+                'code': 'unsupported_command',
+                'message': 'Unknown command: get_session_status',
+              },
+            }),
+          );
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          final historyRequest = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': historyRequest['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final result = await first;
+          expect((result['payload'] as Map)['title'], 'Status fallback');
+
+          final second = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(
+            sentCommands().map((c) => c['command']).toList(),
+            ['get_session_status', 'get_session_history', 'get_session_history'],
+            reason:
+                'the unsupported status result is remembered for the process',
+          );
+          final secondHistory = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': secondHistory['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback 2',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final secondResult = await second;
+          expect(
+            (secondResult['payload'] as Map)['title'],
+            'Status fallback 2',
+          );
+          await client.dispose();
+        },
+      );
+
+      test(
+        'falls back on no-response timeout and leaves transport failures visible',
+        () async {
+          final client = createClient(
+            requestTimeout: const Duration(milliseconds: 300),
+          );
+          await client.connect();
+
+          final answered = <String>{};
+          final answerTimer = Timer.periodic(
+            const Duration(milliseconds: 1),
+            (_) {
+              for (final command in sentCommands()) {
+                if (command['command'] != 'get_session_history') continue;
+                final requestId = command['request_id']?.toString();
+                if (requestId == null || !answered.add(requestId)) continue;
+                mockSocket.emitFromServer(
+                  jsonEncode({
+                    'type': 'device_event',
+                    'request_id': requestId,
+                    'payload': {
+                      'session_id': (command['payload'] as Map)['session_id'],
+                      'title': 'Timeout fallback',
+                      'created_at': '2026-09-22T00:00:00.000Z',
+                      'messages': [],
+                    },
+                  }),
+                );
+              }
+            },
+          );
+          addTearDown(answerTimer.cancel);
+
+          final result = await client.getSessionStatus(
+            sessionId: 'sess-timeout',
+            timeout: const Duration(milliseconds: 20),
+          );
+          answerTimer.cancel();
+          expect((result['payload'] as Map)['title'], 'Timeout fallback');
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          await client.dispose();
+        },
+      );
+
+      test('does not mask a real transport failure with history fallback', () async {
+        final client = createClient();
+        await client.connect();
+
+        final future = client.getSessionStatus(sessionId: 'sess-down');
+        await settle();
+        final statusRequest = sentCommands().single;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'error',
+            'request_id': statusRequest['request_id'],
+            'payload': {
+              'code': 'connection_failed',
+              'message': 'transport unavailable',
+            },
+          }),
+        );
+
+        await expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>()
+                .having((e) => e.code, 'code', 'connection_failed')
+                .having((e) => e.message, 'message', contains('transport')),
+          ),
+        );
+        expect(sentCommands().map((c) => c['command']).toList(), [
+          'get_session_status',
+        ]);
+        await client.dispose();
+      });
+    });
   });
 
   group('LocalGatewayDiscovery', () {

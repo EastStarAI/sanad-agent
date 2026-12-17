@@ -508,15 +508,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     setState(() {
       _messages = List.from(messages);
       _timelineItems = nextTimelineItems;
-      if (!isOpeningSession && newUserIndex < 0 && _timelineItems.isNotEmpty) {
+      if (!isOpeningSession && _timelineItems.isNotEmpty) {
         final projectedAnchor = _timelineItems.indexWhere(
           (item) => item.events.any(
             (event) => previousAnchorEventIds.contains(event.id),
           ),
         );
-        _openAnchorIndex = projectedAnchor >= 0
-            ? projectedAnchor
-            : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
+        if (projectedAnchor >= 0) _openAnchorIndex = projectedAnchor;
       }
       if (!isOpeningSession) {
         _pendingEntranceEventIds.addAll(
@@ -541,6 +539,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _autoFollowEligible = true;
         _isFollowingTail = false;
       }
+      // A refreshed snapshot can be shorter than the previous timeline, so the
+      // anchor is normalized after every replacement, including an empty list.
+      _openAnchorIndex = _timelineItems.isEmpty
+          ? 0
+          : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
     });
     _syncClockTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1033,29 +1036,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (_replayPendingEventId != null || event.requestId == null) return;
     if (!changeRoute && event.repliesToMessageId == null) return;
     final messagesCubit = context.read<SessionMessagesCubit>();
-    final expectedHistoryRevision = messagesCubit.sessionCubit.state.selectedSession?.historyRevision;
-    void onPending(bool pending) => _setReplayPending(event, pending);
-    if (changeRoute) {
-      await TurnReplayActions.runFailedTurnChangeRouteAndReplay(
-        context: context,
-        messagesCubit: messagesCubit,
-        event: event,
-        expectedHistoryRevision: expectedHistoryRevision,
-        onPendingChanged: onPending,
-        isMounted: () => mounted,
-        onError: _reportReplayError,
-      );
-      return;
-    }
-    await TurnReplayActions.run(
+    await TurnReplayActions.runFailedTurnAction(
       context: context,
       messagesCubit: messagesCubit,
       event: event,
-      request: TurnReplayRequest.forFailedTurn(
-        event,
-        expectedHistoryRevision: expectedHistoryRevision,
-      ),
-      onPendingChanged: onPending,
+      expectedHistoryRevision: messagesCubit.sessionCubit.state.selectedSession?.historyRevision,
+      changeRoute: changeRoute,
+      onPendingChanged: (pending) => _setReplayPending(event, pending),
       isMounted: () => mounted,
       onError: _reportReplayError,
     );
@@ -1162,6 +1149,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               final anchor = viewportHeight > 0
                                   ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
                                   : 0.0;
+                              final anchorIndex = _timelineItems.isEmpty
+                                  ? 0
+                                  : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
 
                               return SizedBox.expand(
                                 key: _scrollViewportKey,
@@ -1180,9 +1170,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                         SliverPadding(
                                           padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),
                                           sliver: SliverList.builder(
-                                            itemCount: _openAnchorIndex,
+                                            itemCount: anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex - index - 1;
+                                              final itemIndex = anchorIndex - index - 1;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
@@ -1199,9 +1189,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                           key: _conversationAnchorKey,
                                           padding: EdgeInsets.fromLTRB(8, 8, 8, bottomPadding),
                                           sliver: SliverList.builder(
-                                            itemCount: _timelineItems.length - _openAnchorIndex,
+                                            itemCount: _timelineItems.length - anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex + index;
+                                              final itemIndex = anchorIndex + index;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
@@ -1342,7 +1332,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
 
   Widget _buildEventTile(CanonicalEvent event) {
-    final latestRootIndex = latestReplayableRootIndex(_messages);
     final failedLatestRoot =
         event.isFailedTurn &&
         failedTurnRootIsLatest(
@@ -1350,7 +1339,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
           event,
           hasNewerHistory: widget.hasNewerHistory,
         );
-    final canReplay = !widget.hasNewerHistory && latestRootIndex >= 0 && _messages[latestRootIndex].id == event.id;
+    final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
       selector: (state) => state.pendingSuspendedRequest?.toolName,

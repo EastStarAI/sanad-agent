@@ -593,6 +593,78 @@ void main() {
     );
   });
 
+  test('fork excludes compaction operations superseded by soft rewind', () {
+    final parentId = seedThreeTurns();
+    final db = SessionDB.fromState(state);
+    final rows = db.getPersistedMessages(parentId);
+    int rowId(String messageId) => rows
+        .singleWhere(
+          (entry) =>
+              MessageHistoryIdentity.read(entry.message).messageId == messageId,
+        )
+        .rowId;
+    _insertCompaction(
+      state,
+      id: 'compact-active',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: rowId('m-u1'),
+      sourceEnd: rowId('m-a1'),
+      tailStart: rowId('m-u2'),
+      tailEnd: rowId('m-tool-res'),
+      startedAt: '2026-08-30T00:01:00Z',
+      completedAt: '2026-08-30T00:01:01Z',
+      summaryGoal: 'active compaction',
+    );
+    _insertCompaction(
+      state,
+      id: 'compact-superseded',
+      sessionId: parentId,
+      status: 'completed',
+      sourceStart: rowId('m-u1'),
+      sourceEnd: rowId('m-a1'),
+      tailStart: rowId('m-u2'),
+      tailEnd: rowId('m-tool-res'),
+      startedAt: '2026-08-30T00:02:00Z',
+      completedAt: '2026-08-30T00:02:01Z',
+      summaryGoal: 'superseded compaction',
+    );
+    state.db.execute(
+      'UPDATE session_compaction_operations SET superseded_by_turn_id = ? '
+      'WHERE compaction_id = ?',
+      ['turn-replacement', 'compact-superseded'],
+    );
+
+    final result = fork.fork(
+      sourceSessionId: parentId,
+      requestId: 'fork-superseded-compaction',
+      targetMessageId: 'm-a2',
+      targetTurnId: 'turn-2',
+    );
+
+    expect(result.outcome, SessionForkOutcome.accepted);
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    final childLifecycle = boundaries.listLifecycleForSession(
+      result.child!.sessionId,
+    );
+    expect(childLifecycle, hasLength(1));
+    expect(
+      childLifecycle.single.internalSummary?.currentGoal,
+      'active compaction',
+    );
+    expect(
+      boundaries.findById('compact-superseded')?.status,
+      CompactionStatus.completed,
+    );
+    expect(
+      boundaries.findById('compact-superseded')?.supersededByTurnId,
+      'turn-replacement',
+    );
+  });
+
   test('rolls back the child when copied compaction history cannot commit', () {
     final parentId = seedThreeTurns();
     final db = SessionDB.fromState(state);

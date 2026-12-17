@@ -202,9 +202,9 @@ Normal reads use `history_status = 'active'` ordered by `id`. Audit or recovery 
 
 ### 3.2.1. `session_compaction_operations` Table (Plan 53b — implemented Gate B1)
 
-Durable compaction lifecycle rows. Internal summaries are stored here, never as extra `messages` rows.
+Durable compaction lifecycle rows. Internal summaries are stored here, never as extra `messages` rows. A soft-rewind marks affected terminal rows superseded through `superseded_by_turn_id` while keeping `status` (`completed`/`failed`), summary, and diagnostics stored for lookup; marked rows are excluded from active projection boundaries, lifecycle hydration, and fork cloning.
 
-A materialized session fork clones every terminal operation ordered inside its selected message prefix. Each clone owns a new `compaction_id`; its source/tail endpoints are remapped to newly inserted child `messages.id` values and its tail anchor is recomputed in the same transaction. `started` operations and operations whose marker follows the selected final answer are not copied. The latest eligible copied completed row drives the child model projection, while all copied terminal rows remain available for timeline hydration.
+A materialized session fork clones every non-superseded terminal operation ordered inside its selected message prefix. Each clone owns a new `compaction_id`; its source/tail endpoints are remapped to newly inserted child `messages.id` values and its tail anchor is recomputed in the same transaction. `started` operations and operations whose marker follows the selected final answer are not copied. The latest eligible copied completed row drives the child model projection, while all copied terminal rows remain available for timeline hydration.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
@@ -244,6 +244,7 @@ A materialized session fork clones every terminal operation ordered inside its s
 | `failure_detail_json` | `TEXT` | Nullable | Redacted diagnostics; optional |
 | `started_at` | `TEXT` | NOT NULL | ISO8601 UTC |
 | `completed_at` | `TEXT` | Nullable | ISO8601 UTC; set once at terminal transition |
+| `superseded_by_turn_id` | `TEXT` | Nullable | Replacement turn id set by soft rewind; marks the terminal operation superseded while retaining the row for diagnostics |
 
 Indexes (B1):
 

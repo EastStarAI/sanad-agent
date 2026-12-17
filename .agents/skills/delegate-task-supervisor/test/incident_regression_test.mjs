@@ -295,7 +295,7 @@ function outageTask(root, id, command) {
 function startRun(runDir, specPath, env, extraArgs = []) {
   return JSON.parse(runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-probe-timeout-ms', '5000',
+    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-poll-max-ms', '400', '--follow-probe-timeout-ms', '5000',
     ...extraArgs,
   ], env));
 }

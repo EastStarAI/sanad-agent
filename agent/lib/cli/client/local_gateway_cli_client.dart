@@ -14,6 +14,8 @@ import 'cli_turn_client.dart';
 import '../discovery/local_gateway_discovery.dart';
 import '../models/cli_events.dart';
 
+part 'local_gateway_session_queries.dart';
+
 class CliClientException implements Exception {
   final String message;
   final String code;
@@ -42,9 +44,16 @@ typedef WebSocketConnector =
 ///
 /// Implements Zero-Agent Core Mutation by acting as a clean consumer of
 /// [SanadProtocolBridge] and [LocalDaemonServerPlatform].
-class LocalGatewayCliClient implements CliTurnClient {
+class LocalGatewayCliClient
+    with LocalGatewaySessionQueries
+    implements CliTurnClient {
   /// Interval between authoritative state re-reads while a stop is unconfirmed.
   static const defaultStopPollInterval = Duration(milliseconds: 250);
+
+  /// Clears the process-wide version-skew memory between isolated tests.
+  static void resetSessionStatusFallbackForTesting() {
+    _sessionStatusUnsupportedForProcess = false;
+  }
 
   LocalGatewayCliClient({
     required this.gatewayUri,
@@ -62,6 +71,7 @@ class LocalGatewayCliClient implements CliTurnClient {
   final String token;
   final String deviceId;
   final Duration connectTimeout;
+  @override
   final Duration requestTimeout;
   final bool autoReconnect;
   final int maxReconnectAttempts;
@@ -704,6 +714,7 @@ class LocalGatewayCliClient implements CliTurnClient {
   }
 
   /// Sends a request-response query to the gateway and awaits the matching response.
+  @override
   Future<Map<String, dynamic>> query({
     required String command,
     Map<String, dynamic>? payload,
@@ -770,42 +781,6 @@ class LocalGatewayCliClient implements CliTurnClient {
         );
       },
     );
-  }
-
-  /// Queries all registered sessions from the gateway.
-  Future<List<Map<String, dynamic>>> getSessions({Duration? timeout}) async {
-    final result = await query(
-      command: 'get_sessions',
-      payload: const {},
-      timeout: timeout,
-    );
-    final sessions = result['sessions'] ?? result['payload']?['sessions'];
-    if (sessions is List) {
-      return sessions
-          .whereType<Map>()
-          .map((s) => Map<String, dynamic>.from(s))
-          .toList();
-    }
-    return const [];
-  }
-
-  /// Queries message history for a specific session.
-  ///
-  /// A typed `error` envelope is thrown as [CliClientException] carrying the
-  /// gateway's own code: an unreadable session projection is never returned as
-  /// if it were session state.
-  @override
-  Future<Map<String, dynamic>> getSessionHistory({
-    required String sessionId,
-    Duration? timeout,
-  }) async {
-    final result = await query(
-      command: 'get_session_history',
-      payload: {'session_id': sessionId},
-      timeout: timeout,
-    );
-    _throwIfError(result);
-    return result;
   }
 
   /// Queries registered workspaces.

@@ -5,13 +5,16 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
+import '../compaction/compaction_history_anchor.dart';
 import '../compaction/model_context_projection.dart';
+import '../models/compaction_operation_record.dart';
 import '../models/session_history_page.dart';
 import '../search/session_search_projection.dart';
 import 'agent_state_database.dart';
 import 'displayed_history_generation.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
+import 'session_history_summary.dart';
 import 'sqlite_transaction.dart';
 import 'terminal_assistant_classifier.dart';
 
@@ -251,6 +254,211 @@ class SessionMessageRepository {
       includeSuperseded: includeSuperseded,
     ).map((entry) => entry.message).toList(growable: false);
   }
+
+  /// Whole-session projected history counts without reading a history page,
+  /// projecting rows, decoding message objects, or retaining row content.
+  SessionHistorySummary summarizeProjectedHistory(String sessionId) =>
+      SqliteTransaction.readSnapshot(
+        _db,
+        () => _summarizeProjectedHistory(sessionId),
+      );
+
+  /// Whole-session status projection: summary plus visible compaction count
+  /// and latest visible compaction operation from one active snapshot.
+  SessionHistoryStatusProjection projectStatusHistory(
+    String sessionId,
+    Iterable<CompactionOperationRecord> compactionOperations,
+  ) {
+    return SqliteTransaction.readSnapshot(_db, () {
+      final summary = _summarizeProjectedHistory(sessionId);
+      final failedTurns = _failedTurnStatus(sessionId);
+      final visibility = _compactionVisibility(
+        sessionId,
+        compactionOperations.toList(growable: false),
+      );
+      return SessionHistoryStatusProjection(
+        summary: summary,
+        latestCompaction: visibility.latest,
+        visibleCompactionCount: visibility.visibleCount,
+        failedTurnCount: failedTurns.count,
+        latestFailedTurn: failedTurns.latest,
+      );
+    });
+  }
+
+  ({int count, Message? latest}) _failedTurnStatus(String sessionId) {
+    const failedTurnFilter = '''
+      session_id = ?
+      AND (history_status = 'active' OR history_status IS NULL)
+      AND json_extract(data, '\$.metadata.display_kind') = 'failed_turn'
+    ''';
+    final countRows = _db.select(
+      'SELECT COUNT(*) AS failed_turn_count FROM messages WHERE $failedTurnFilter',
+      [sessionId],
+    );
+    final count = (countRows.first['failed_turn_count'] as int?) ?? 0;
+    if (count == 0) return (count: 0, latest: null);
+    final latestRows = _db.select(
+      'SELECT * FROM messages WHERE $failedTurnFilter ORDER BY id DESC LIMIT 1',
+      [sessionId],
+    );
+    return (
+      count: count,
+      latest: latestRows.isEmpty
+          ? null
+          : persistedMessageFromRow(latestRows.first).message,
+    );
+  }
+
+  SessionHistorySummary _summarizeProjectedHistory(String sessionId) {
+    final builder = SessionHistorySummaryBuilder();
+    final statement = _db.prepare('''
+      SELECT
+        role,
+        CASE
+          WHEN role = 'assistant'
+            AND COALESCE(
+              json_extract(data, '\$.metadata.superseded_by_steer'),
+              0
+            ) = 1
+          THEN 1 ELSE 0
+        END AS superseded_by_steer,
+        CASE
+          WHEN role = 'assistant'
+            AND substr(json_extract(data, '\$.toolCalls'), 1, 1) = '['
+          THEN json_array_length(json_extract(data, '\$.toolCalls'))
+          ELSE 0
+        END AS tool_calls_count,
+        CASE
+          WHEN role NOT IN ('user', 'tool')
+          THEN json_extract(data, '\$.reasoning')
+        END AS reasoning,
+        CASE
+          WHEN role NOT IN ('user', 'tool')
+          THEN json_extract(data, '\$.thought')
+        END AS thought,
+        CASE
+          WHEN role NOT IN ('user', 'tool')
+          THEN json_extract(data, '\$.content')
+        END AS content,
+        CASE
+          WHEN role = 'tool'
+            AND substr(
+              json_extract(data, '\$.metadata.steer_messages'),
+              1,
+              1
+            ) = '['
+          THEN json_extract(data, '\$.metadata.steer_messages')
+        END AS steer_messages,
+        CASE
+          WHEN role = 'assistant'
+            AND json_extract(data, '\$.metadata.terminal_work_item_id')
+              IS NOT NULL
+          THEN 1 ELSE 0
+        END AS has_terminal_stamp,
+        CASE
+          WHEN role = 'user'
+            AND COALESCE(
+              NULLIF(input_kind, ''),
+              json_extract(data, '\$.metadata.input_kind'),
+              ''
+            ) != 'steer'
+            AND COALESCE(json_extract(data, '\$.metadata.steer'), 0) != 1
+          THEN 1 ELSE 0
+        END AS is_root_user
+      FROM (
+        SELECT
+          id,
+          input_kind,
+          data,
+          json_extract(data, '\$.role') AS role
+        FROM messages
+        WHERE session_id = ?
+          AND (history_status = 'active' OR history_status IS NULL)
+        ORDER BY id ASC
+      )
+      ORDER BY id ASC
+    ''');
+    try {
+      final cursor = statement.selectCursor([sessionId]);
+      while (cursor.moveNext()) {
+        final row = cursor.current;
+        final steerMessagesJson = row['steer_messages'];
+        var embeddedUserMessages = 0;
+        if (steerMessagesJson is String && steerMessagesJson.isNotEmpty) {
+          try {
+            embeddedUserMessages = SessionHistorySummaryRow.embeddedSteerCount(
+              jsonDecode(steerMessagesJson),
+            );
+          } on FormatException {
+            embeddedUserMessages = 0;
+          }
+        }
+        builder.addRow(
+          SessionHistorySummaryRow(
+            role: row['role']?.toString(),
+            supersededBySteer: _sqliteFlag(row['superseded_by_steer']),
+            toolCallCount: (row['tool_calls_count'] as int?) ?? 0,
+            reasoning: row['reasoning']?.toString(),
+            thought: row['thought']?.toString(),
+            content: row['content']?.toString(),
+            embeddedUserMessages: embeddedUserMessages,
+            isRootUser: _sqliteFlag(row['is_root_user']),
+            hasTerminalStamp: _sqliteFlag(row['has_terminal_stamp']),
+          ),
+        );
+      }
+    } finally {
+      statement.dispose();
+    }
+    return builder.build();
+  }
+
+  CompactionHistoryVisibility _compactionVisibility(
+    String sessionId,
+    List<CompactionOperationRecord> operations,
+  ) {
+    if (operations.isEmpty) return CompactionHistoryVisibility.empty;
+    final bounds = _db.select(
+      '''
+      SELECT MIN(id) AS first_id, MAX(id) AS last_id
+      FROM messages
+      WHERE session_id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+      ''',
+      [sessionId],
+    );
+    if (bounds.isEmpty) return CompactionHistoryVisibility.empty;
+    final firstRowId = bounds.first['first_id'] as int?;
+    final lastRowId = bounds.first['last_id'] as int?;
+    if (firstRowId == null || lastRowId == null) {
+      return CompactionHistoryVisibility.empty;
+    }
+    return CompactionHistoryAnchor.visibility(
+      operations: operations,
+      lookup: _SqliteCompactionAnchorLookup(_db, sessionId),
+      firstRowId: firstRowId,
+      lastRowId: lastRowId,
+      insertionRank: (anchorRowId) =>
+          _activeInsertionRank(sessionId, anchorRowId),
+    );
+  }
+
+  int _activeInsertionRank(String sessionId, int anchorRowId) {
+    final rows = _db.select(
+      '''
+      SELECT COUNT(*) AS row_count
+      FROM messages
+      WHERE session_id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+        AND id <= ?
+      ''',
+      [sessionId, anchorRowId],
+    );
+    return (rows.first['row_count'] as int?) ?? 0;
+  }
+
+  static bool _sqliteFlag(Object? value) => value == 1 || value == true;
 
   List<PersistedMessage> getPersistedMessages(
     String sessionId, {
@@ -676,6 +884,74 @@ class SessionMessageRepository {
       );
     } catch (_) {
       return null;
+    }
+  }
+}
+
+/// Narrow active-row anchor lookup for status compaction visibility.
+///
+/// Existing anchors resolve with a single-row existence check. A relocated
+/// anchor (rare) streams candidate rows one at a time until the fingerprint
+/// occurrence matches, never retaining the row list.
+final class _SqliteCompactionAnchorLookup implements CompactionAnchorLookup {
+  final Database _db;
+  final String _sessionId;
+
+  const _SqliteCompactionAnchorLookup(this._db, this._sessionId);
+
+  @override
+  bool containsRowId(int rowId) {
+    final rows = _db.select(
+      '''
+      SELECT 1 AS present
+      FROM messages
+      WHERE session_id = ?
+        AND id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+      LIMIT 1
+      ''',
+      [_sessionId, rowId],
+    );
+    return rows.isNotEmpty;
+  }
+
+  @override
+  int? rowIdByFingerprintOccurrence({
+    required String fingerprint,
+    required int occurrence,
+  }) {
+    final statement = _db.prepare('''
+      SELECT
+        id,
+        data,
+        message_id,
+        turn_id,
+        history_status,
+        input_kind,
+        request_id,
+        run_id,
+        superseded_by_turn_id,
+        origin_message_id
+      FROM messages
+      WHERE session_id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+      ORDER BY id ASC
+    ''');
+    try {
+      final cursor = statement.selectCursor([_sessionId]);
+      var seen = 0;
+      while (cursor.moveNext()) {
+        final row = cursor.current;
+        final message = MessageHistoryIdentity.fromRow(row);
+        if (CompactionMessageAnchor.fingerprint(message) != fingerprint) {
+          continue;
+        }
+        seen++;
+        if (seen == occurrence) return row['id'] as int;
+      }
+      return null;
+    } finally {
+      statement.dispose();
     }
   }
 }

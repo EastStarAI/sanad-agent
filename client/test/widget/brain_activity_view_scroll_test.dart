@@ -1286,9 +1286,11 @@ void main() {
     expect(find.byKey(const Key('retry_message_button')), findsNothing);
   });
 
-  testWidgets('completed compaction hides replay actions for earlier messages', (
+  testWidgets('completed compaction leaves replay actions on every eligible root', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     CanonicalEvent replayableUser(String id, DateTime timestamp) => CanonicalEvent(
       id: id,
       kind: EventKind.userMessage,
@@ -1349,8 +1351,8 @@ void main() {
     ]);
     await tester.pump();
     await tester.pump();
-    expect(find.byTooltip('Edit message'), findsNothing);
-    expect(find.byTooltip('Retry message'), findsNothing);
+    expect(find.byTooltip('Edit message'), findsOneWidget);
+    expect(find.byTooltip('Retry message'), findsOneWidget);
 
     messagesController.add([
       replayableUser('before-compaction', DateTime.utc(2026, 7, 18)),
@@ -1361,8 +1363,8 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byTooltip('Edit message'), findsOneWidget);
-    expect(find.byTooltip('Retry message'), findsOneWidget);
+    expect(find.byTooltip('Edit message'), findsNWidgets(2));
+    expect(find.byTooltip('Retry message'), findsNWidgets(2));
   });
 
   testWidgets('followed thinking and final answer growth minimally clears the composer', (tester) async {
@@ -1775,6 +1777,85 @@ void main() {
       reason: 'a request that never reports loading must still release its latch',
     );
     notifier.dispose();
+  });
+
+  testWidgets('shorter refreshed timeline with a new user message keeps the anchor in range', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    // A history refresh can replace the timeline with a shorter one whose user
+    // row carries an id absent from the live list (misclassified as a new send).
+    messagesController.add([
+      _event('refreshed-user', EventKind.userMessage, 'refreshed prompt'),
+      _event('refreshed-answer', EventKind.finalAnswer, 'refreshed answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final sliverCounts = tester
+        .widgetList<SliverList>(
+          find.descendant(
+            of: find.byKey(const Key('conversation_timeline_scroll')),
+            matching: find.byType(SliverList),
+          ),
+        )
+        .map((sliver) => (sliver.delegate as SliverChildBuilderDelegate).childCount)
+        .toList();
+    expect(sliverCounts, hasLength(2));
+    expect(sliverCounts.first, inInclusiveRange(0, 1));
+    expect(sliverCounts.last, 2 - sliverCounts.first!);
+    expect(find.byKey(const ValueKey('refreshed-user')), findsOneWidget);
+  });
+
+  testWidgets('empty refreshed timeline resets the anchor without a range error', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    messagesController.add(const <CanonicalEvent>[]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('chat_messages_list')), findsNothing);
+
+    messagesController.add([
+      _event('after-empty-user', EventKind.userMessage, 'after empty prompt'),
+      _event('after-empty-answer', EventKind.finalAnswer, 'after empty answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
   });
 }
 

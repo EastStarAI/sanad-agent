@@ -562,6 +562,59 @@ bind session id, row boundary, history revision, and a redacted boundary
 fingerprint. A cross-session, deleted, or rewritten boundary fails closed.
 Local and cloud transports dispatch this same handler and envelope.
 
+### Session status projection (`get_session_status`)
+
+`get_session_status` (`payload: { session_id }`) is the bounded polling query
+owned by `SessionStatusHandler`; its request-correlated response is
+`session_status`. For a known session the payload contains the canonical session
+identity/route/timestamps (`title`, `created_at`, `updated_at`, route fields),
+`execution_snapshot`, `in_flight`, optional `runtime_notice`,
+`pending_permission_request`, whole-session `summary`/`message_count`,
+`failed_turns` (active display-only failed-turn row count), optional
+`latest_failed_turn` (the same bounded descriptor projected into history), and
+the latest visible `compaction` (`compaction_id`, `status`, `trigger`) when one is
+rendered. It never reads a history page, projects history rows, or returns
+`messages`; an unknown session omits `title`/`created_at`, and a missing
+`session_id` returns `error` with code `invalid_request`.
+
+`summary` mirrors the `_summarizeMessages` counts over the whole active session
+history: `message_count`, `user_messages` (including embedded steered rows),
+`final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and
+`thought_rows`. `message_count` also includes the visible synthetic history rows
+(compaction lifecycle, fork marker, and automatic-failover notices) using the
+same inclusion rules as history, while manual route transitions remain excluded.
+Counts come from a narrow streaming SQL classification scan that retains only
+the fields and lookahead needed for classification, never bulk-decodes or
+retains active message rows. Latest compaction selection and visible compaction
+count match full-history lifecycle placement, using narrow active-row anchor
+lookups (with a streaming fingerprint fallback only for relocated anchors),
+including anchor relocation and multiple operations.
+
+The CLI default `session show` and `session retry` pre-check query
+`get_session_status`; `--include-messages` remains the explicit
+`get_session_history` path. When an older daemon rejects the status command as
+unknown/unsupported or leaves a live socket unanswered until the bounded status
+probe timeout, the client falls back once per process to `get_session_history`.
+Real transport failures are not masked by that fallback. One CLI probe shares a
+single budget from process entry (`min(connectTimeout + requestTimeout, 19s)`):
+status detection consumes only what remains after reserving the legacy history
+request allowance, and while the outer budget is live an unknown daemon always
+gets a small positive status window so a responsive current daemon stays on the
+status path after slow startup. Fallback to history happens only on the existing
+unsupported/no-response signals using the remaining budget; if the outer budget
+is already spent the CLI returns a timeout instead of forcing history. A silent
+old daemon therefore cannot consume the history read's allowance or the
+supervisor's 20s probe cap.
+
+Local gateway probe logging is quiet: an anonymous ephemeral socket logs socket
+accept, `register_success`, disconnect, the read-only probe commands
+(`get_session_status`, `get_session_history`, `session.stream_state`,
+`get_sessions`), and `session_status`/`session_history` responses at FINE, so an
+anonymous status probe emits zero INFO lifecycle, command, or response records.
+A socket identified by a valid `client.hello` keeps one concise INFO connect and
+one INFO disconnect line using its privacy-safe Client tag. Mutating commands
+remain INFO, including `tool_permission_response`.
+
 ### In-flight stream projection (Task 175, additive)
 
 `session_history` also returns `in_flight` when a turn is still streaming: one

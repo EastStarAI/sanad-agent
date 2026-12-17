@@ -169,6 +169,47 @@ class TurnReplayActions {
     }
   }
 
+  /// Runs Retry or Change model/provider for a failed-turn card using the
+  /// shared confirmation/history-revision loop.
+  static Future<void> runFailedTurnAction({
+    required BuildContext context,
+    required SessionMessagesCubit messagesCubit,
+    required CanonicalEvent event,
+    int? expectedHistoryRevision,
+    required bool changeRoute,
+    required ValueChanged<bool> onPendingChanged,
+    required bool Function() isMounted,
+    VoidCallback? onAccepted,
+    required ValueChanged<String> onError,
+  }) async {
+    if (changeRoute) {
+      await runFailedTurnChangeRouteAndReplay(
+        context: context,
+        messagesCubit: messagesCubit,
+        event: event,
+        expectedHistoryRevision: expectedHistoryRevision,
+        onPendingChanged: onPendingChanged,
+        isMounted: isMounted,
+        onAccepted: onAccepted,
+        onError: onError,
+      );
+      return;
+    }
+    await run(
+      context: context,
+      messagesCubit: messagesCubit,
+      event: event,
+      request: TurnReplayRequest.forFailedTurn(
+        event,
+        expectedHistoryRevision: expectedHistoryRevision,
+      ),
+      onPendingChanged: onPendingChanged,
+      isMounted: isMounted,
+      onAccepted: onAccepted,
+      onError: onError,
+    );
+  }
+
   /// Change model/provider updates the session route, then replays the latest
   /// root as a new turn with the selected provider instance and model.
   static Future<void> runFailedTurnChangeRouteAndReplay({
