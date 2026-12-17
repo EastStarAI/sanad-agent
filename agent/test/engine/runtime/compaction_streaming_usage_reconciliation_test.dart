@@ -1823,8 +1823,8 @@ void main() {
   );
 
   // Task 110 port guard (Task 116): a provider-history projection rejection
-  // is a blocked local invalid request; it never fails over to a ready
-  // candidate and never retries on either the stream or non-stream path.
+  // closes the turn as a local invalid failed turn; it never fails over to a
+  // ready candidate and never retries on either the stream or non-stream path.
   for (final streaming in [true, false]) {
     test(
       'history projection rejection neither fails over nor retries '
@@ -1842,11 +1842,17 @@ void main() {
         );
 
         final matcher = throwsA(
-          isA<RuntimeRecoveryRequired>().having(
-            (error) => error.reason,
-            'reason',
-            RuntimeFailureReason.invalidRequest,
-          ),
+          isA<RuntimeTurnFailed>()
+              .having(
+                (error) => error.record.reason,
+                'reason',
+                RuntimeFailureReason.invalidRequest,
+              )
+              .having(
+                (error) => error.record.title,
+                'title',
+                'Conversation history not supported by this model',
+              ),
         );
         if (streaming) {
           await expectLater(
@@ -1875,11 +1881,11 @@ void main() {
         expect(primary.callCount, 1, reason: 'no retry');
         expect(candidate.callCount, 0, reason: 'no failover');
         expect(runner.activeProvider, 'provider-1');
-        final notice = getIt<RuntimeRecoveryService>().activeNotice(
-          'session-stream',
+        expect(
+          getIt<RuntimeRecoveryService>().activeNotice('session-stream'),
+          isNull,
+          reason: 'a closed turn leaves no recovery notice behind',
         );
-        expect(notice, isNotNull);
-        expect(notice!.title, 'Conversation history not supported by this model');
       },
     );
   }
