@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in-progress
-current_gate: "G6a (639a)"
-remaining: "639a: G6a, G7a; 639b: G5, G6b"
+current_gate: "G7a (639a)"
+remaining: "639a: G7a; 639b: G5, G6b"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -65,8 +65,8 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 - [x] Run that test file (one process) plus the incident regression; update checkboxes; commit and push.
 
 ### G6a — Docs and contracts (639a)
-- [ ] Update `docs/agent_engine/sanad_delegate_relay.md` (probe policy table/exit-78 wording, launch retry defaults and per-continue reset, queue-stall scheduled-backoff rule, #585 test note) and `docs/technical/sanad_cli_architecture.md` (discovery bounded timeout-only retry, startup-attach intent, busy diagnostic/exhaustion wording, explicit `probeTimeout` override, forced-standalone single-probe policy).
-- [ ] Update the tracked task checkboxes/status; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
+- [x] Update `docs/agent_engine/sanad_delegate_relay.md` (probe policy table/exit-78 wording, launch retry defaults and per-continue reset, queue-stall scheduled-backoff rule, #585 test note) and `docs/technical/sanad_cli_architecture.md` (discovery bounded timeout-only retry, startup-attach intent, busy diagnostic/exhaustion wording, explicit `probeTimeout` override, forced-standalone single-probe policy).
+- [x] Update the tracked task checkboxes/status; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
 
 ### G7a — Final verification and delivery for 639a
 - [ ] Merge latest `origin/main` into `fix/639-busy-daemon-launch` (never rebase) and resolve conflicts.
