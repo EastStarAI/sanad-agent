@@ -1,8 +1,8 @@
 ---
 title: "Cold New Conversation shows only the model (Issue 416)"
 status: "complete"
-current_gate: "G6 — Delivery"
-remaining_estimate: "None — all gates complete; G6 merge/rerun/push complete, PR evidence current, PR remains Draft per owner gate G7 closed"
+current_gate: "Complete"
+remaining_estimate: "None — all gates complete; PR evidence current; G7 closed by owner decision"
 ---
 
 ## Goal

@@ -205,6 +205,7 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
@@ -237,6 +238,7 @@ class ProviderModelSnapshotCache {
     }
     final state = slot.snapshotState;
     if (state.hasCatalogState) {
+      slot.acceptedTransportKey = null;
       slot.snapshotState = const ProviderModelSnapshotState();
       _emit(slot);
     }
@@ -295,6 +297,7 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
@@ -422,6 +425,14 @@ class ProviderModelSnapshotCache {
     );
     if (next == current) return;
     slot.snapshotState = next;
+    _emit(slot);
+  }
+
+  void clearLoading(ProviderModelSnapshotSlot slot) {
+    if (closed) return;
+    final current = slot.snapshotState;
+    if (!current.isLoading) return;
+    slot.snapshotState = current.copyWith(isLoading: false);
     _emit(slot);
   }
 

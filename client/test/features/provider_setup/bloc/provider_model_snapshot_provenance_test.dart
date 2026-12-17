@@ -13,6 +13,7 @@ class _ProvenanceClient implements ProviderSetupClient {
   String? currentBindingKey = 'binding-a';
   bool failBindingLookup = false;
   bool failCurrentLookup = false;
+  Future<void> Function()? bindingGate;
   int bindingLookupCalls = 0;
   int currentLookupCalls = 0;
   int readSnapshotCalls = 0;
@@ -35,6 +36,8 @@ class _ProvenanceClient implements ProviderSetupClient {
   @override
   Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async {
     bindingLookupCalls += 1;
+    final gate = bindingGate;
+    if (gate != null) await gate();
     if (failBindingLookup) throw StateError('binding lookup failed');
     return bindingKey;
   }
@@ -82,20 +85,19 @@ class _ProvenanceClient implements ProviderSetupClient {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
-ModelCacheSnapshotDto _snapshot(String modelId, {String displayName = 'Provider A'}) =>
-    ModelCacheSnapshotDto(
-      instances: [
-        ModelCacheInstanceDto(
-          id: 'provider',
-          displayName: displayName,
-          status: 'ready',
-          isDefault: true,
-          cacheStatus: 'fetched',
-          models: [ModelCacheModelDto(id: modelId)],
-        ),
-      ],
-      recent: const [],
-    );
+ModelCacheSnapshotDto _snapshot(String modelId, {String displayName = 'Provider A'}) => ModelCacheSnapshotDto(
+  instances: [
+    ModelCacheInstanceDto(
+      id: 'provider',
+      displayName: displayName,
+      status: 'ready',
+      isDefault: true,
+      cacheStatus: 'fetched',
+      models: [ModelCacheModelDto(id: modelId)],
+    ),
+  ],
+  recent: const [],
+);
 
 ProviderModelSnapshotOwner _owner(
   _ProvenanceClient client, {
@@ -256,7 +258,7 @@ void main() {
     expect(client.listInstancesCalls, 0);
   });
 
-  test('repeated failed binding lookups add no requests and never erase accepted binding', () async {
+  test('failed current binding lookup fails closed and never reuses last dispatched binding', () async {
     final client = _ProvenanceClient()
       ..snapshotResult = _snapshot('model-a')
       ..currentBindingKey = 'binding-a'
@@ -273,20 +275,22 @@ void main() {
     expect(client.readSnapshotCalls, 1);
     expect(client.bindingLookupCalls, 1);
 
-    // Failed side-effect-free lookups keep same-caller fresh authority cached.
+    // A failed side-effect-free lookup is not accepted evidence: the slot's
+    // last dispatched binding equals the accepted key, but that must not serve
+    // cached authority without a fresh read.
     client.failCurrentLookup = true;
-    await owner.ensureModelSnapshot(
+    final afterFailedLookup = await owner.ensureModelSnapshot(
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
     );
-    await owner.ensureModelSnapshot(
-      agent: _device('device-1'),
-      providerId: 'provider',
-      modelId: 'model-a',
+    expect(
+      client.readSnapshotCalls,
+      2,
+      reason: 'failed current lookup must not reuse cached A based on the last dispatched binding',
     );
-    expect(client.readSnapshotCalls, 1, reason: 'failed lookups never issue per-call requests');
-    expect(client.bindingLookupCalls, 1, reason: 'fresh hits never dispatch binding lookups');
+    expect(client.bindingLookupCalls, 2, reason: 'the current binding resolves and refetches once');
+    expect(afterFailedLookup?.instances.single.models.single.id, 'model-a');
     expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-a');
 
     // A real transition with a failed dispatch lookup adds no request and does
@@ -300,8 +304,8 @@ void main() {
       providerId: 'provider',
       modelId: 'model-a',
     );
-    expect(client.readSnapshotCalls, 1);
-    expect(client.bindingLookupCalls, 2, reason: 'one attempt for the established transition');
+    expect(client.readSnapshotCalls, 2);
+    expect(client.bindingLookupCalls, 3, reason: 'one attempt for the established transition');
     expect(
       entries['device-1']?.snapshot?.instances.single.models.single.id,
       isNot('model-a'),
@@ -318,18 +322,98 @@ void main() {
       providerId: 'provider',
       modelId: 'model-a',
     );
-    expect(client.readSnapshotCalls, 2);
+    expect(client.readSnapshotCalls, 3);
     expect(b?.instances.single.models.single.id, 'model-b');
+  });
+
+  test('pending binding lookup projects loading on cold and post-retire catalog state', () async {
+    final client = _ProvenanceClient()
+      ..snapshotResult = _snapshot('model-a')
+      ..currentBindingKey = 'binding-a'
+      ..bindingKey = 'binding-a';
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+
+    final coldGate = Completer<void>();
+    client.bindingGate = () => coldGate.future;
+    final coldCatalog = owner.ensureDisplayNames(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(
+      entries['device-1']?.isLoading,
+      isTrue,
+      reason: 'cold pending binding lookup must project loading so Not reported cannot render',
+    );
+    coldGate.complete();
+    await coldCatalog;
+    client.bindingGate = null;
+    expect(entries['device-1']?.isLoading, isFalse);
+    expect(entries['device-1']?.snapshot, isNotNull);
+
+    final switchGate = Completer<void>();
+    client
+      ..bindingGate = (() => switchGate.future)
+      ..bindingKey = 'binding-b'
+      ..currentBindingKey = 'binding-b'
+      ..snapshotResult = _snapshot('model-b', displayName: 'Provider B');
+    final switched = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    await pumpEventQueue();
+    expect(
+      entries['device-1']?.isLoading,
+      isTrue,
+      reason: 'retired authority plus pending binding lookup must project loading',
+    );
+    switchGate.complete();
+    final result = await switched;
+    expect(result?.instances.single.models.single.id, 'model-b');
+    expect(entries['device-1']?.isLoading, isFalse);
+  });
+
+  test('one side-effect-free binding lookup per catalog ensure on mismatch', () async {
+    final client = _ProvenanceClient()
+      ..snapshotResult = _snapshot('model-a')
+      ..currentBindingKey = 'binding-a';
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(client.readSnapshotCalls, 1);
+    expect(client.currentLookupCalls, 0, reason: 'legacy/no accepted key needs no current lookup');
+
+    client
+      ..bindingKey = 'binding-b'
+      ..currentBindingKey = 'binding-b'
+      ..snapshotResult = _snapshot('model-b', displayName: 'Provider B');
+    final before = client.currentLookupCalls;
+    await owner.ensureDisplayNames(agent: _device('device-1'));
+    expect(
+      client.currentLookupCalls - before,
+      1,
+      reason: 'a mismatched catalog ensure performs exactly one side-effect-free lookup',
+    );
+    expect(client.readSnapshotCalls, 2);
+    expect(
+      entries['device-1']?.snapshot?.instances.single.models.single.id,
+      'model-b',
+    );
   });
 
   test('incomplete thinking pair is rejected before slot mutation or dispatch; catalog still loads', () async {
     final client = _ProvenanceClient()..snapshotResult = _snapshot('model-a');
     final entries = <String, ProviderModelSnapshotState?>{};
     final emitted = <String>[];
-    final owner = _owner(client, onEntry: (key, entry) {
-      entries[key] = entry;
-      emitted.add(key);
-    });
+    final owner = _owner(
+      client,
+      onEntry: (key, entry) {
+        entries[key] = entry;
+        emitted.add(key);
+      },
+    );
     addTearDown(owner.dispose);
 
     expect(
@@ -359,48 +443,51 @@ void main() {
     expect(entries['device-1']?.snapshot, isNotNull);
   });
 
-  test('correct-binding missing descriptor: failed list suppressed, permitted retry adds names but not thinking', () async {
-    final client = _ProvenanceClient()
-      ..snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: [])
-      ..currentBindingKey = 'binding-a'
-      ..bindingKey = 'binding-a';
-    final entries = <String, ProviderModelSnapshotState?>{};
-    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
-    addTearDown(owner.dispose);
+  test(
+    'correct-binding missing descriptor: failed list suppressed, permitted retry adds names but not thinking',
+    () async {
+      final client = _ProvenanceClient()
+        ..snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: [])
+        ..currentBindingKey = 'binding-a'
+        ..bindingKey = 'binding-a';
+      final entries = <String, ProviderModelSnapshotState?>{};
+      final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+      addTearDown(owner.dispose);
 
-    await owner.ensureModelSnapshot(
-      agent: _device('device-1'),
-      providerId: 'provider',
-      modelId: 'model-a',
-    );
-    expect(client.readSnapshotCalls, 1);
-    // Empty list fallback returns nothing and is suppressed for this authority.
-    await owner.ensureDisplayNames(agent: _device('device-1'));
-    expect(client.listInstancesCalls, 1);
-    await owner.ensureDisplayNames(agent: _device('device-1'));
-    expect(client.listInstancesCalls, 1, reason: 'failed fallback stays suppressed');
+      await owner.ensureModelSnapshot(
+        agent: _device('device-1'),
+        providerId: 'provider',
+        modelId: 'model-a',
+      );
+      expect(client.readSnapshotCalls, 1);
+      // Empty list fallback returns nothing and is suppressed for this authority.
+      await owner.ensureDisplayNames(agent: _device('device-1'));
+      expect(client.listInstancesCalls, 1);
+      await owner.ensureDisplayNames(agent: _device('device-1'));
+      expect(client.listInstancesCalls, 1, reason: 'failed fallback stays suppressed');
 
-    // Permitted Online retry succeeds with names only.
-    const instance = ProviderInstanceDto(
-      id: 'provider',
-      templateId: 't',
-      displayName: 'Provider Named',
-      protocol: 'http',
-      authMethod: 'api_key',
-      status: 'ready',
-      isDefault: true,
-      configRevision: 1,
-      credentialRevision: 1,
-    );
-    client.listInstancesResult = const [instance];
-    owner.noteDeviceCameOnline(agent: _device('device-1'));
-    await pumpEventQueue();
-    expect(client.listInstancesCalls, 2);
-    expect(entries['device-1']?.displayNames, {'provider': 'Provider Named'});
-    expect(
-      entries['device-1']?.snapshot?.instances,
-      isEmpty,
-      reason: 'name fallback never supplies a thinking descriptor',
-    );
-  });
+      // Permitted Online retry succeeds with names only.
+      const instance = ProviderInstanceDto(
+        id: 'provider',
+        templateId: 't',
+        displayName: 'Provider Named',
+        protocol: 'http',
+        authMethod: 'api_key',
+        status: 'ready',
+        isDefault: true,
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+      client.listInstancesResult = const [instance];
+      owner.noteDeviceCameOnline(agent: _device('device-1'));
+      await pumpEventQueue();
+      expect(client.listInstancesCalls, 2);
+      expect(entries['device-1']?.displayNames, {'provider': 'Provider Named'});
+      expect(
+        entries['device-1']?.snapshot?.instances,
+        isEmpty,
+        reason: 'name fallback never supplies a thinking descriptor',
+      );
+    },
+  );
 }
