@@ -210,6 +210,40 @@ void main() {
         expect(result.fallback, isTrue, reason: 'fixture: $fixture');
       }
     });
+
+    test('single-hyphen underline stays in paragraph context instead of splitting a list marker', () {
+      final splitter = MarkdownBlockSplitter();
+      final streaming = splitter.consume('Title\n-\n', append: false);
+      expect(streaming.fallback, isFalse);
+      expect(streaming.blocks, isEmpty);
+      expect(streaming.tailSource, 'Title\n-\n');
+
+      final committed = splitter.consume('Title\n-\n\n', append: true);
+      expect(committed.fallback, isFalse);
+      expect(committed.blocks, hasLength(1));
+      expect(committed.blocks.single.parseSource, 'Title\n-');
+    });
+
+    test('pipe table run commits as one blank-bounded block', () {
+      final splitter = MarkdownBlockSplitter();
+      final result = splitter.consume(
+        '| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNext.',
+        append: false,
+      );
+      expect(result.fallback, isFalse);
+      expect(result.blocks, hasLength(1));
+      expect(result.blocks.single.parseSource, '| A | B |\n| --- | --- |\n| 1 | 2 |');
+      expect(result.blocks.single.separatorAfter, '\n');
+      expect(result.tailSource, 'Next.');
+    });
+
+    test('list-to-fenced transition with unproven ownership takes sticky fallback', () {
+      final splitter = MarkdownBlockSplitter();
+      final result = splitter.consume('- item\n```\n\nliteral\n```\n', append: false);
+      expect(result.fallback, isTrue);
+      expect(result.fallbackReason, 'list_container_transition');
+      expect(result.blocks, isEmpty);
+    });
   });
 
   group('differential oracle against locked parser baseline', () {
@@ -231,14 +265,21 @@ void main() {
       '- item\n\n```\ncode\n```\n\nAfter',
       '```\na\n```\u00a0\n```\nb\n\nc',
       '~~~\na\n~~~\u2028\nb\n\nc',
+      'Title\n-\n',
+      '---',
+      'Heading\n===',
+      'a | b\n--- | ---\n1 | 2',
+      '| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter table.',
+      'Paragraph one\n\n---\n\n***\n\n___\n\nHeading\n===\n\nTitle\n-\n\nNext.',
+      'Inline <br> tag and <https://example.com> link.\n\n- item <br> <mailto:a@b.com>\n\nAfter.',
+      '```dart\nfinal values = <String>[]; // a | b\n---\n<https://example.com>\nTitle\n-\n```\n\nAfter.',
     ];
 
     const unsafeFixtures = <String>[
       '> quoted\n> lines',
       '<div>html</div>',
-      '---',
-      'Heading\n===',
-      'a | b\n--- | ---\n1 | 2',
+      'Paragraph\n\n<div>\nhtml\n</div>',
+      '- item\n```\n\nliteral\n```\n',
       'Use [label][id] here.',
       'Use [label][] here.',
       'Use [label] here.',
@@ -375,12 +416,18 @@ void main() {
         MarkdownSplitResult result = splitter.consume('', append: false);
         var fallbackSeen = false;
         for (var i = 1; i <= fixture.length; i++) {
-          result = splitter.consume(fixture.substring(0, i), append: true);
+          final prefix = fixture.substring(0, i);
+          result = splitter.consume(prefix, append: true);
           if (result.fallback) {
             fallbackSeen = true;
           } else if (fallbackSeen) {
             fail('fallback must stay sticky for "$fixture"');
           }
+          expect(
+            _incrementalSignature(result, prefix),
+            _astSignature(_baselineNodes(prefix)),
+            reason: 'prefix "$prefix" of "$fixture"',
+          );
         }
         expect(fallbackSeen, isTrue, reason: 'fixture "$fixture"');
         expect(result.fallback, isTrue);

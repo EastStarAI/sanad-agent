@@ -4,6 +4,8 @@ import 'dart:convert';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 
+import 'markdown_line_safety.dart';
+
 /// Parser configuration that participates in parse identity.
 ///
 /// The locked package defaults match `MarkdownBody` used by
@@ -136,14 +138,18 @@ class MarkdownSplitResult {
 
 /// Conservative finalized-line splitter for assistant Markdown.
 ///
-/// Fast subset: top-level paragraphs, ATX headings, top-level lists (including
-/// loose lists and nested/indented continuation lines), and closed fenced code
-/// blocks. Each block commits only at a boundary proven safe against the locked
-/// parser baseline; a pending list stays live tail until the next separated
-/// block. Any unsupported or cross-document construct (tables, HTML, indented
-/// code, blockquotes, reference links/definitions, footnotes, autolinks, etc.)
-/// switches the row lineage permanently to whole-document fallback (never plain
-/// text).
+/// Fast subset: top-level paragraphs (including setext underlines kept in
+/// paragraph context), ATX headings, thematic breaks, top-level lists
+/// (including loose lists and nested/indented continuation lines), closed
+/// fenced code blocks, inline HTML/autolinks inside one block, and pipe table
+/// runs bounded by blank lines. Each block commits only at a boundary proven
+/// safe against the locked parser baseline; a pending list stays live tail
+/// until the next separated block. Fenced code content never triggers unsafe
+/// checks. Any unsupported or cross-document construct (multi-block HTML
+/// openers, indented code, blockquotes, reference links/definitions,
+/// footnotes, list/container fence transitions whose ownership is unproven,
+/// etc.) switches the row lineage permanently to whole-document fallback
+/// (never plain text).
 class MarkdownBlockSplitter {
   final List<MarkdownBlock> _blocks = <MarkdownBlock>[];
   bool _fallback = false;
@@ -205,13 +211,13 @@ class MarkdownBlockSplitter {
     // promoted, but unsafe constructs it already proves switch to fallback on
     // this revision. Complete inline links may still be closing, so a
     // trailing `]` or an unclosed `](` stays pending until the line finalizes.
-    if (_lineBuffer.isNotEmpty) {
+    if (_lineBuffer.isNotEmpty && _pendingKind != _PendingKind.fenced) {
       final pendingLine = _lineBuffer.toString();
       final continuesPendingList =
           _pendingListBlanks.isEmpty ||
           _isIndentedListContinuation(pendingLine) ||
           _isListMarkerLine(pendingLine);
-      final reason = _unsafeReason(
+      final reason = MarkdownLineSafety.unsafeReason(
         pendingLine,
         allowTrailingOpenLink: true,
         insideList: _pendingKind == _PendingKind.list && continuesPendingList,
@@ -327,7 +333,7 @@ class MarkdownBlockSplitter {
       return;
     }
 
-    if (_isBlank(line.content)) {
+    if (MarkdownLineSafety.isBlank(line.content)) {
       if (_pendingKind == _PendingKind.paragraph || _pendingKind == _PendingKind.heading) {
         _commitPendingBlock();
       }
@@ -337,12 +343,18 @@ class MarkdownBlockSplitter {
 
     switch (_pendingKind) {
       case _PendingKind.none:
-        final reason = _unsafeReason(
+        final reason = MarkdownLineSafety.unsafeReason(
           line.content,
           allowTrailingOpenLink: false,
         );
         if (reason != null) {
           _triggerFallback(reason);
+          return;
+        }
+        if (MarkdownLineSafety.isThematicBreakLine(line.content)) {
+          _pendingKind = _PendingKind.paragraph;
+          _pending.add(line);
+          _commitPendingBlock();
           return;
         }
         if (_isListMarkerLine(line.content)) {
@@ -367,7 +379,7 @@ class MarkdownBlockSplitter {
         _pending.add(line);
         return;
       case _PendingKind.paragraph:
-        final reason = _unsafeReason(
+        final reason = MarkdownLineSafety.unsafeReason(
           line.content,
           allowTrailingOpenLink: false,
         );
@@ -375,8 +387,13 @@ class MarkdownBlockSplitter {
           _triggerFallback(reason);
           return;
         }
+        if (MarkdownLineSafety.isSetextUnderline(line.content)) {
+          _pending.add(line);
+          return;
+        }
         if (_fenceOpen(line.content) != null ||
             _isAtxHeading(line.content) ||
+            MarkdownLineSafety.isThematicBreakLine(line.content) ||
             _listMarkerInterruptsParagraph(line.content)) {
           _commitPendingBlock();
           _handleLine(line);
@@ -395,17 +412,8 @@ class MarkdownBlockSplitter {
   }
 
   void _handleListLine(_Line line) {
-    if (_isBlank(line.content)) {
+    if (MarkdownLineSafety.isBlank(line.content)) {
       _pendingListBlanks.add(line);
-      return;
-    }
-    final reason = _unsafeReason(
-      line.content,
-      allowTrailingOpenLink: false,
-      insideList: true,
-    );
-    if (reason != null) {
-      _triggerFallback(reason);
       return;
     }
     if (_pendingListBlanks.isNotEmpty) {
@@ -424,6 +432,21 @@ class MarkdownBlockSplitter {
         _handleLine(line);
         return;
       }
+    }
+    if (MarkdownLineSafety.hasFenceMarker(line.content)) {
+      _triggerFallback('list_container_transition');
+      return;
+    }
+    final reason = MarkdownLineSafety.unsafeReason(
+      line.content,
+      allowTrailingOpenLink: false,
+      insideList: true,
+    );
+    if (reason != null) {
+      _triggerFallback(reason);
+      return;
+    }
+    if (_pendingListBlanks.isNotEmpty) {
       _pending.addAll(_pendingListBlanks);
       _pendingListBlanks.clear();
     }
@@ -484,68 +507,6 @@ class MarkdownBlockSplitter {
       return source.substring(0, source.length - 1);
     }
     return source;
-  }
-
-  static bool _isBlank(String content) {
-    for (final code in content.codeUnits) {
-      if (code != 0x20 && code != 0x09) return false;
-    }
-    return true;
-  }
-
-  String? _unsafeReason(
-    String content, {
-    required bool allowTrailingOpenLink,
-    bool insideList = false,
-  }) {
-    if (_isBlank(content)) return null;
-    String body;
-    if (insideList) {
-      // Indentation, nested list markers, blockquotes, and thematic lines
-      // inside a list block remain part of that block; splitting never occurs
-      // inside the list. Cross-document inline forms are still rejected below.
-      body = content.trimLeft();
-      if (body.isEmpty) return null;
-    } else {
-      // Leading indentation: the locked parser counts 4 columns (spaces or a
-      // tab after up to 3 spaces) as an indented code block.
-      var leading = 0;
-      while (leading < content.length) {
-        final code = content.codeUnitAt(leading);
-        if (code == 0x20) {
-          leading += 1;
-          continue;
-        }
-        if (code == 0x09) {
-          return 'tab_indent';
-        }
-        break;
-      }
-      if (leading >= 4) {
-        return 'indented_code';
-      }
-      final start = leading.clamp(0, content.length);
-      body = content.substring(start);
-
-      if (body.startsWith('>')) {
-        return 'blockquote';
-      }
-      if (_isThematicOrSetext(body)) {
-        return 'thematic_or_setext';
-      }
-    }
-
-    final masked = _maskInlineCode(body);
-    if (masked.contains('|')) {
-      return 'table_or_pipe';
-    }
-    if (masked.contains('<')) {
-      return 'html_or_autolink';
-    }
-    return _bracketUnsafe(
-      masked,
-      allowTrailingOpenLink: allowTrailingOpenLink,
-    );
   }
 
   static String? _listMarkerBody(String content) {
@@ -616,163 +577,6 @@ class MarkdownBlockSplitter {
     if (index + 1 == body.length) return true;
     final next = body.codeUnitAt(index + 1);
     return next == 0x20 || next == 0x09;
-  }
-
-  static bool _isThematicOrSetext(String body) {
-    final compact = body.replaceAll(RegExp(r'[ \t]'), '');
-    if (compact.isEmpty) return false;
-    bool only(int code) {
-      for (final unit in compact.codeUnits) {
-        if (unit != code) return false;
-      }
-      return true;
-    }
-
-    if (only(0x3D)) return true; // '=' setext underline
-    if (only(0x2D) && compact.length >= 3) return true; // '-' thematic break
-    if ((only(0x2A) || only(0x5F)) && compact.length >= 3) return true;
-    return false;
-  }
-
-  static String _maskInlineCode(String text) {
-    final buffer = StringBuffer();
-    var index = 0;
-    final length = text.length;
-    while (index < length) {
-      if (text.codeUnitAt(index) == 0x60) {
-        var runEnd = index;
-        while (runEnd < length && text.codeUnitAt(runEnd) == 0x60) {
-          runEnd += 1;
-        }
-        final runLength = runEnd - index;
-        var cursor = runEnd;
-        var closeStart = -1;
-        while (cursor < length) {
-          if (text.codeUnitAt(cursor) == 0x60) {
-            var closeEnd = cursor;
-            while (closeEnd < length && text.codeUnitAt(closeEnd) == 0x60) {
-              closeEnd += 1;
-            }
-            if (closeEnd - cursor == runLength) {
-              closeStart = cursor;
-              break;
-            }
-            cursor = closeEnd;
-          } else {
-            cursor += 1;
-          }
-        }
-        if (closeStart >= 0) {
-          final span = closeStart + runLength - index;
-          buffer.write(' ' * span);
-          index = closeStart + runLength;
-          continue;
-        }
-      }
-      buffer.writeCharCode(text.codeUnitAt(index));
-      index += 1;
-    }
-    return buffer.toString();
-  }
-
-  static bool _isEscaped(String text, int index) {
-    var backslashes = 0;
-    var cursor = index - 1;
-    while (cursor >= 0 && text.codeUnitAt(cursor) == 0x5C) {
-      backslashes += 1;
-      cursor -= 1;
-    }
-    return backslashes.isOdd;
-  }
-
-  static String? _bracketUnsafe(
-    String text, {
-    required bool allowTrailingOpenLink,
-  }) {
-    final length = text.length;
-    var index = 0;
-    while (index < length) {
-      if (text.codeUnitAt(index) != 0x5B) {
-        index += 1;
-        continue;
-      }
-      if (_isEscaped(text, index)) {
-        index += 1;
-        continue;
-      }
-      if (index + 1 < length && text.codeUnitAt(index + 1) == 0x5E) {
-        return 'footnote';
-      }
-      // Find the matching closing bracket without nesting.
-      var close = index + 1;
-      var nested = false;
-      while (close < length) {
-        final unit = text.codeUnitAt(close);
-        if (unit == 0x5C) {
-          close += 2;
-          continue;
-        }
-        if (unit == 0x5B) {
-          nested = true;
-          break;
-        }
-        if (unit == 0x5D) {
-          break;
-        }
-        close += 1;
-      }
-      if (nested) {
-        return 'nested_bracket';
-      }
-      if (close >= length) {
-        if (allowTrailingOpenLink) {
-          return null;
-        }
-        return 'unclosed_bracket';
-      }
-      if (close + 1 >= length) {
-        if (allowTrailingOpenLink) {
-          return null;
-        }
-        return 'reference_or_shortcut';
-      }
-      final next = text.codeUnitAt(close + 1);
-      if (next == 0x3A) return 'reference_definition'; // ':'
-      if (next == 0x5B) return 'reference_link'; // '['
-      if (next == 0x28) {
-        // Inline link destination: require the closing ')' on this line.
-        var depth = 1;
-        var cursor = close + 2;
-        var closed = -1;
-        while (cursor < length) {
-          final unit = text.codeUnitAt(cursor);
-          if (unit == 0x5C) {
-            cursor += 2;
-            continue;
-          }
-          if (unit == 0x28) {
-            depth += 1;
-          } else if (unit == 0x29) {
-            depth -= 1;
-            if (depth == 0) {
-              closed = cursor;
-              break;
-            }
-          }
-          cursor += 1;
-        }
-        if (closed < 0) {
-          if (allowTrailingOpenLink) {
-            return null;
-          }
-          return 'unclosed_inline_link';
-        }
-        index = closed + 1;
-        continue;
-      }
-      return 'reference_or_shortcut';
-    }
-    return null;
   }
 
   static _FenceOpen? _fenceOpen(String content) {

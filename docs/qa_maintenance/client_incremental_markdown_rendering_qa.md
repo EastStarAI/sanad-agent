@@ -19,12 +19,18 @@ the same `EventTile` assistant call site to the locked renderer for the BEFORE
 measurement arm. Probe attribution covers assistant rows only; static Markdown
 callers do not attach the probe.
 
-- **Splitter (`markdown_block_splitter.dart`)**: finalized-line LF/CRLF/bare-CR
-  scanner with verbatim slices. The conservative fast subset promotes only
-  blank-closed top-level paragraphs, blank-terminated ATX headings, and closed
-  fenced code blocks with finalized closing fences. Any unsafe or unproven
-  construct (lists, quotes, indented code, HTML, thematic/setext/table syntax,
-  reference/footnote forms) switches the row lineage to sticky whole-document
+- **Splitter (`markdown_block_splitter.dart`, `markdown_line_safety.dart`)**:
+  finalized-line LF/CRLF/bare-CR scanner with verbatim slices; the line-safety
+  owner classifies unsafe lines and block boundaries. The conservative fast
+  subset promotes blank-closed top-level paragraphs (including setext
+  underlines kept in paragraph context), blank-terminated ATX headings,
+  thematic breaks, lists, closed fenced code blocks with finalized closing
+  fences (fence content and partial trailing fence lines never trigger unsafe
+  rules), inline HTML/autolinks inside one block unless a multi-block HTML
+  opener starts the line, and contiguous pipe table runs bounded by blank
+  lines as one block. Reference/footnote forms, blockquotes, indented code,
+  multi-block HTML openers, and list/container fence transitions whose
+  ownership is unproven switch the row lineage to sticky whole-document
   fallback. Inline code is masked during inline safety checks; complete
   same-line inline links/images are allowed. Parse source strips one trailing
   line terminator so tail promotion keeps a stable parse key.
@@ -152,15 +158,19 @@ Tests were committed and run against the pre-fix base before implementation:
 - `test/unit/widgets/markdown_block_cache_test.dart`: 18/18.
 - `test/unit/bloc/auth_cubit_flow_test.dart`: 6/6.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
-- `test/widget/incremental_markdown_work_test.dart`: 17/17 (includes the
+- `test/widget/incremental_markdown_work_test.dart`: 19/19 (includes the
   red-first synthetic Arabic paragraphs/headings/lists/fenced-block stream at
-  40-char chunks staying incremental with empty fallback histogram and baseline
-  parity); locked arm check with `--dart-define=SANAD_MARKDOWN_ARM=locked`
-  (filtered test) 1/1.
-- `test/unit/utils/markdown_block_splitter_test.dart`: 16/16 (safe list/heading/
-  fence/paragraph fixtures match baseline at every prefix and bounded partition;
-  unsafe cross-document and structural fixtures stay sticky fallback; synthetic
-  Arabic stream test included).
+  40-char chunks and the four-case fenced-content/thematic-setext/inline-HTML/
+  pipe-table stream staying incremental with empty fallback histogram and
+  baseline parity, plus the Re-check 8 list-container fence fixture reporting
+  `list_container_transition` with baseline parity); locked arm check with
+  `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
+- `test/unit/utils/markdown_block_splitter_test.dart`: 19/19 (safe list/heading/
+  fence/paragraph/thematic/setext/inline-HTML/pipe-table/fenced-content
+  fixtures match baseline at every prefix and bounded partition; unsafe
+  cross-document, multi-block HTML, and list-container fence fixtures stay
+  sticky fallback with every-prefix baseline parity; synthetic Arabic stream
+  test included).
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
 - `test/widget/home_keyboard_dismiss_wiring_test.dart`: 7/7 (Home probe
@@ -197,8 +207,9 @@ Tests were committed and run against the pre-fix base before implementation:
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
 - File sizes: `home_screen.dart` 987, `event_tile.dart` 914,
-  `incremental_markdown_body.dart` 694, `markdown_block_cache.dart` 514,
-  `markdown_block_splitter.dart` 835, `app_markdown_renderer.dart` 218,
+  `incremental_markdown_body.dart` 694,   `markdown_block_cache.dart` 514,
+  `markdown_block_splitter.dart` 639, `markdown_line_safety.dart` 386,
+  `app_markdown_renderer.dart` 218,
   `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 84,
   `conversation_tail_follow.dart` 144, `conversation_timeline_geometry.dart`
   37; `brain_activity_view.dart` 1424 lines after D10's cohesive follow/geometry
@@ -208,19 +219,27 @@ Tests were committed and run against the pre-fix base before implementation:
 
 Safe streaming fixtures parse/build each completed block once; re-pumps,
 in-budget remounts, unchanged tail promotion, and exact settle add no eligible
-completed-block parse/build work. Safe top-level paragraphs, ATX headings,
-lists (tight/loose/nested/indented continuations), and closed fenced blocks
-stay incremental; cross-document references/footnotes and unsupported
-structural constructs (blockquotes, tables, HTML, indented code, thematic/
-setext) keep sticky whole-document fallback. Every fallback revision records a
-bounded per-rule reason in `MarkdownRenderProbe.fallbackReasons`, emitted as
+completed-block parse/build work. Safe top-level paragraphs (including setext
+underlines in paragraph context), ATX headings, thematic breaks, lists
+(tight/loose/nested/indented continuations), closed fenced blocks (content
+skips unsafe rules), inline HTML/autolinks inside one block, and contiguous
+pipe table runs bounded by blank lines stay incremental; cross-document
+references/footnotes and unproven structural constructs (blockquotes,
+multi-block HTML openers, indented code, list/container fence transitions)
+keep sticky whole-document fallback. Every fallback revision records a bounded
+per-rule reason in `MarkdownRenderProbe.fallbackReasons`, emitted as
 `fallback_reasons` in the benchmark probe/settle_work summaries. The synthetic
 Arabic structure regression (red-first) moved from `{list_marker: 9}` before
-the fix to `{}` after. Unsafe lineages report a sticky fallback revision and
-reparse the whole document on each changing revision; changed, truncated,
-oversized, and evicted final text miss and render exact parity without stale
-text. No performance percentage or timing improvement is claimed here: the
-measurement merge gate below is not yet run.
+the fix to `{}` after. The real-fixture rules regression moved its four-case
+40-char synthetic stream from `{html_or_autolink: 6, thematic_or_setext: 2,
+table_or_pipe: 2}` (10 fallback revisions) to `{}` (0); the unproven
+list-container fence fixture intentionally moves from `{}` (0) to
+`{list_container_transition: 2}` with sticky baseline parity. Unsafe lineages
+report a sticky fallback revision and reparse the whole document on each
+changing revision; changed, truncated, oversized, and evicted final text miss
+and render exact parity without stale text. No performance percentage or
+timing improvement is claimed here: the measurement merge gate below is not
+yet run.
 
 ## Open Measurement Merge Gate (G8)
 
@@ -246,7 +265,11 @@ and the per-reason `fallback_reasons` histogram in `probe`/`settle_work`
 (item 22). The G8 blocking fallback gate reproduced the real-content
 Arabic/headings/lists/fenced fallback with a red-first synthetic 40-char stream
 (`{list_marker: 9}` before the splitter fix, `{}` after; finalized blocks stay
-incremental; cross-document fallback preserved).
+incremental; cross-document fallback preserved). Item 23 refined the remaining
+real-fixture constructs: fenced-content/thematic-setext/inline-HTML/pipe-table
+synthetic cases moved from `{html_or_autolink: 6, thematic_or_setext: 2,
+table_or_pipe: 2}` to `{}`, while the Re-check 8 list-container fence fixture
+falls back as `{list_container_transition: 2}` and keeps baseline parity.
 A short synthetic smoke ran once per arm on macOS after D10 in default
 follow-tail mode (valid v3 summaries under the ignored build output; no
 performance numbers inspected or quoted), and no full paired measurement has

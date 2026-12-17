@@ -515,7 +515,12 @@ been run. The item 21 smoke summaries predate item 22's additive
       probe histogram before fix `{list_marker: 9}` (9 fallback revisions over
       12 chunks; splitter failed at chunk 3) -> after fix `{}` (0 fallback
       revisions; completed blocks stay incremental and parity holds); G9 item
-      22. G8 overall remains open/unchecked.
+      22. Item 23 extends the gate's synthetic fallback histogram to the
+      real-fixture rules (fenced content, thematic/setext, inline HTML, pipe
+      tables) and Re-check 8 parity: before `{html_or_autolink: 6,
+      thematic_or_setext: 2, table_or_pipe: 2}` -> after `{}`; the intentional
+      unproven list-container fence fallback produces
+      `{list_container_transition: 2}`. G8 overall remains open/unchecked.
 - [ ] Standalone profile benchmark drives the real conversation timeline
       (actual assistant row widget path in `event_tile.dart` inside the real
       scope/cache) from a committed synthetic fixed-cadence chunk-script
@@ -846,10 +851,38 @@ been run. The item 21 smoke summaries predate item 22's additive
       chunks; splitter failed at chunk 3); after splitter list/heading/
       interrupt support the probe histogram is `{}` with `fallbackRevisions 0`,
       completed blocks stay incremental, and final output matches baseline.
-      Cross-document references/footnotes plus blockquotes/tables/HTML/indented
-      code/thematic/setext still force sticky fallback with baseline parity.
+      Cross-document references/footnotes plus blockquotes, multi-block HTML
+      openers, indented code, and list/container fence transitions still force
+      sticky fallback with baseline parity (item 23 refines table/thematic/
+      setext/inline HTML and fenced-content handling).
       Splitter unit 16/16, incremental work 17/17, parity 11/11, reuse 1/1,
       analyzer clean, ratchet 3/3 (one file per process); no paired measurement
+      run; G8 remains unchecked/open.
+
+- [x] (23, G8 real-fixture fallback rules + Re-check 8 parity) Fix Re-check 8
+      first red-first: keep `Title\n-\n` in paragraph/setext context instead
+      of committing a paragraph and treating `-` as a list marker, and fall
+      back on list/container fence transitions whose ownership is unproven
+      (`list_container_transition`) so `- item\n```\n\nliteral\n```\n` keeps
+      `literal` in the fenced block; the safe blank-separated list+fence fixture
+      remains incremental. Apply the synthetic real-fixture fallback rules
+      red-first: fenced code content (including partial trailing lines) never
+      runs unsafe checks; thematic breaks are safe boundaries and setext
+      underlines stay with their paragraph; inline HTML/autolinks stay in one
+      block unless a multi-block HTML opener starts the line; contiguous pipe
+      table runs are one blank-bounded block; cross-document references/
+      footnotes, blockquotes, multi-block HTML, indented code, and unproven
+      list/container fence transitions still fall back. Every new safe/unsafe
+      fixture passes the every-prefix parity oracle against the locked parser
+      arm. Histogram before (40-char synthetic stream across four cases: fenced
+      content, thematic/setext, inline HTML, pipe table): `{html_or_autolink: 6,
+      thematic_or_setext: 2, table_or_pipe: 2}` over 10 fallback revisions;
+      after: `{}` over 0 fallback revisions. Re-check 8 list fence case before:
+      `{}` (0 fallback revisions; parity failed when `literal` left the fence);
+      after: `{list_container_transition: 2}` over 3 chunks with sticky
+      baseline parity. `MarkdownLineSafety` now owns line-level safety
+      classification; splitter unit 19/19, incremental work 19/19, analyzer
+      clean, ratchet 3/3 (one test file per process); no paired measurement
       run; G8 remains unchecked/open.
 
 ## Acceptance Criteria

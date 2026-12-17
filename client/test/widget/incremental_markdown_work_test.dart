@@ -205,6 +205,81 @@ void main() {
     },
   );
 
+  testWidgets(
+    'synthetic fenced content, thematic/setext, inline HTML and tables stay incremental with baseline parity',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const fixtures = <String>[
+        '```dart\nfinal values = <String>[]; // a | b\n---\n<https://example.com>\nTitle\n-\n```\n\nAfter.',
+        'Intro paragraph.\n\n---\n\n***\n\n___\n\nHeading\n===\n\nTitle\n-\n\nNext.',
+        'Inline <br> tag and <https://example.com> link.\n\n- item <br> <mailto:a@b.com>\n\nAfter.',
+        '| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter table.',
+      ];
+      for (var fixtureIndex = 0; fixtureIndex < fixtures.length; fixtureIndex++) {
+        final fixture = fixtures[fixtureIndex];
+        final probe = MarkdownRenderProbe();
+        final accumulator = StreamTextAccumulator();
+        final eventId = 'synthetic_fallback_case-$fixtureIndex';
+        for (var start = 0; start < fixture.length; start += 40) {
+          final end = (start + 40).clamp(0, fixture.length);
+          accumulator.append(fixture.substring(start, end));
+          await _pumpAssistant(
+            tester,
+            probe: probe,
+            event: _event(id: eventId, view: accumulator.view),
+          );
+        }
+        expect(
+          probe.fallbackRevisions,
+          0,
+          reason: 'case $fixtureIndex histogram: ${probe.fallbackReasons}',
+        );
+        expect(probe.fallbackReasons, isEmpty, reason: 'case $fixtureIndex');
+        final finalText = accumulator.materialize();
+        expect(
+          _assistantText(tester, eventId),
+          _normalized(await _pumpBaselineText(tester, finalText)),
+          reason: 'case $fixtureIndex baseline parity',
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'list-to-fenced transition with unproven ownership falls back with baseline parity',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const source = '- item\n```\n\nliteral\n```\n';
+      final probe = MarkdownRenderProbe();
+      final accumulator = StreamTextAccumulator();
+      for (var start = 0; start < source.length; start += 8) {
+        final end = (start + 8).clamp(0, source.length);
+        accumulator.append(source.substring(start, end));
+        await _pumpAssistant(
+          tester,
+          probe: probe,
+          event: _event(view: accumulator.view),
+        );
+      }
+      expect(probe.fallbackRevisions, greaterThan(0));
+      expect(
+        probe.fallbackReasons['list_container_transition'],
+        greaterThan(0),
+        reason: 'fallback histogram: ${probe.fallbackReasons}',
+      );
+      expect(
+        _assistantText(tester, 'thinking_step-1'),
+        _normalized(await _pumpBaselineText(tester, source)),
+      );
+    },
+  );
+
   testWidgets('fixed-input pins do zero eligible rework', (tester) async {
     final probe = MarkdownRenderProbe();
     final cache = MarkdownBlockCache(probe: probe);
