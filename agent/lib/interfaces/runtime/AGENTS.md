@@ -126,11 +126,14 @@ This contract applies to `agent/lib/interfaces/runtime/`.
   attachments atomically update `user_attachments` to the new message
   ownership, retaining superseded attachments on superseded rows.
 - Compaction is a non-destructive model projection over active rows. In the
-  same transaction, rewind deletes terminal `session_compaction_operations`
-  rows whose retained-tail end is at or after the target row, so a target
-  before or inside a compaction drops it and restores earlier active rows to
-  projection; boundaries whose retained-tail end precedes the target stay
-  intact. In-flight `started` operations are not deleted.
+  same transaction, rewind marks terminal `session_compaction_operations` rows
+  whose retained-tail end is at or after the target row superseded via the
+  separate `superseded_by_turn_id` marker (status stays completed/failed), so a
+  target before or inside a compaction drops it from active boundary reads,
+  lifecycle hydration, and fork cloning while the record and diagnostics stay
+  stored; earlier active rows resume projection, boundaries whose
+  retained-tail end precedes the target stay intact, and in-flight `started`
+  operations are left to their lifecycle.
 - Legacy `steer` rows are not replay boundaries, including pending, delivered,
   and embedded legacy steers. New promoted/steered rows are `root_turn` and
   replayable targets. Earlier batch siblings sharing the target's `turn_id`

@@ -197,13 +197,13 @@ void main() {
       sessions.getMessages(sessionId).map((message) => message.content),
       ['compact this'],
     );
-    expect(
-      state.db.select(
-        'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
-        [sessionId],
-      ),
-      isEmpty,
+    final retained = state.db.select(
+      'SELECT status, superseded_by_turn_id FROM session_compaction_operations WHERE session_id = ?',
+      [sessionId],
     );
+    expect(retained, hasLength(1));
+    expect(retained.single['status'], 'completed');
+    expect(retained.single['superseded_by_turn_id'], isNotNull);
     expect(sessions.getSession(sessionId)!.historyRevision, 2);
   });
 

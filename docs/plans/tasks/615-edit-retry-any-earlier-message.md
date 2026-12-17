@@ -1,9 +1,9 @@
 ---
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
-status: "in-progress"
-current_gate: "Review fixes (review-626)"
-review_remaining: "10%"
+status: "complete"
+current_gate: "Closed"
+review_remaining: "0%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -45,9 +45,12 @@ Owner decisions from Issue #615 are binding:
      read-only.
 2. **Controls on every user message, including messages older than a context
    compaction.** Editing or retrying such a message drops everything after it,
-   the compaction included. Both the completed compaction projection boundary
-   and its history lifecycle row disappear; older compactions that precede the
-   chosen message remain intact.
+   the compaction included. The completed compaction projection boundary and
+   its history lifecycle row leave active history, while the durable operation
+   record stays stored with a separate `superseded_by_turn_id` marker that
+   keeps completed/failed status, summary, and diagnostics retrievable; marked
+   rows are excluded from active boundary reads, lifecycle hydration, and fork
+   cloning. Older compactions that precede the chosen message remain intact.
 3. **No special cases by origin.** Typed, queue, steer, Send now, and batch
    rows are ordinary replay targets once they carry durable root identity.
    Legacy embedded steer rows and pending steers remain non-replayable.
@@ -71,17 +74,19 @@ mutation:
   superseded), so the rewind can restore them without inventing storage.
 - Soft rewind supersedes every active row from the target through the tail and
   inserts the replacement as active. Rows before the target stay active. To
-  drop the compaction itself, the same rewind transaction deletes terminal
+  drop the compaction itself, the same rewind transaction marks terminal
   (`completed`/`failed`) `session_compaction_operations` rows whose
-  `tail_end_message_id` is at or after the target row id: the boundary no
-  longer drives model projection and its lifecycle tile no longer appears in
-  history. Older boundaries whose retained-tail end precedes the target stay.
+  `tail_end_message_id` is at or after the target row id with
+  `superseded_by_turn_id`: marked rows no longer drive model projection,
+  lifecycle hydration, or fork cloning, while their operation id, status,
+  summary, and diagnostics remain stored and retrievable through diagnostics
+  lookup. Older boundaries whose retained-tail end precedes the target stay.
 - Edge covered by this rule: a target inside the retained tail
   (`tail_start < target <= tail_end`) previously left `tail_start` present
   and only `tail_end` superseded, which the existing
   "rewritten retained-tail end projects the replacement suffix" validity path
-  would keep applying. Deleting the dropped operation row closes that gap
-  without changing the structural-rewrite projection behavior.
+  would keep applying. Marking the dropped operation row superseded closes that
+  gap without changing the structural-rewrite projection behavior.
 
 Limits kept from existing contracts:
 
@@ -137,8 +142,10 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   `SessionForkCommitRepository.commitSoftRewindAdmission` revalidate the exact
   active replayable target row under the history-revision CAS and supersede
   from that row through the tail.
-- [x] `CompactionBoundaryRepository` deletes terminal compaction operations at
-  or after the target row inside the soft-rewind transaction.
+- [x] `CompactionBoundaryRepository` marks terminal compaction operations at
+  or after the target row superseded inside the soft-rewind transaction
+  (retaining the record for diagnostics; review-626 replaced the initial
+  deletion).
 - [x] `SessionTurnReplayCommandHandler` outcome mapping matches the reduced
   failure set.
 - [x] Focused agent tests pass (`turn_replay_service_test.dart` 24,
@@ -186,22 +193,29 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   push.
 
 ### Review fixes (review-626)
-- [ ] Finding 1: instead of deleting affected terminal
+- [x] Finding 1: instead of deleting affected terminal
   `session_compaction_operations` rows, mark them superseded in the same CAS
   transaction with a separate marker while keeping completed/failed meaning;
   exclude marked rows from active boundary, lifecycle hydration, and fork
   cloning; diagnostics lookup still finds them; same cutoff; additive schema
-  column and regenerated snapshots only if needed.
-- [ ] Red-first test proves the compaction record stays stored while neither
+  column and regenerated snapshots only if needed. Added
+  `superseded_by_turn_id` and regenerated all four schema snapshots.
+- [x] Red-first test proves the compaction record stays stored while neither
   projection nor hydration uses it (and fork cloning/diagnostics lookup
-  behave accordingly).
-- [ ] Finding 2 (document, do not implement): record the actual live
+  behave accordingly): replay service tests 2 failing and handler test 1
+  failing before the fix; repository and fork tests now cover retention,
+  completed/failed preservation, diagnostics lookup, active-read/hydration
+  hiding, and fork exclusion.
+- [x] Finding 2 (document, do not implement): record the actual live
   limitation (a second client may miss a genuinely new compaction tile until
   hydration after replay) in the replay protocol doc and Follow-ups; correct
   wording that says these events are unconditionally live-reconciled.
-- [ ] Update protocol/UX/QA/contracts and schema snapshots as needed; focused
+- [x] Update protocol/UX/QA/contracts and schema snapshots as needed; focused
   Agent tests and analyzer, Client tests and analyzer, ratchet guards, and
-  `graphify update .` green; commit and push.
+  `graphify update .` green; commit and push. Final runs: Agent analyze clean
+  (schema 11, repository 40, restart 2, projection 23, replay 24, fork 18,
+  handler 26, attachment 5, ratchet 3); Client analyze clean (inline 23,
+  scroll 37, projection 12, ratchet 3).
 
 ## Acceptance Criteria
 
@@ -210,10 +224,11 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   row from that exact row through the tail becomes superseded, and the
   replacement row is active.
 - [x] Given a replay target at or before a completed context compaction, when
-  admitted, then the dropped terminal compaction operation is removed, its
-  summary is not projected, its lifecycle row is absent from history, and the
-  original pre-compaction message rows before the target remain active and
-  projected.
+  admitted, then the dropped terminal compaction operation is marked
+  superseded and retained, its summary is not projected, its lifecycle row is
+  absent from hydrated history, fork cloning excludes it, diagnostics lookup
+  still finds it with completed/failed status intact, and the original
+  pre-compaction message rows before the target remain active and projected.
 - [x] Given a completed compaction that precedes the replay target, when an
   older pre-compaction row after it is replayed, then that compaction operation
   and its projection boundary remain.
@@ -234,8 +249,10 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 - [x] Agent and Client focused tests green; analyzers pass for changed code.
 - [x] Protocol, product UX, QA matrix, and owning `AGENTS.md` contracts updated
   in the same change.
-- [x] No schema migration added; no markdown/event-tile rendering files
-  touched; no runtime processes or Test Homes started or stopped.
+- [x] Additive `superseded_by_turn_id` compaction column with regenerated
+  schema snapshots and no destructive migration; no markdown/event-tile
+  rendering files touched; no runtime processes or Test Homes started or
+  stopped.
 - [x] Graphify updated (`graphify update .`) after code changes.
 - [x] Task checkboxes/status reflect the completed gates.
 - [x] Draft PR carries `Closes #615`, required labels, and no attribution
@@ -247,12 +264,19 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   pre-compaction target, on a disposable Test Home.
 - Historical task plans (`460a`, `460b`) still mention latest-only failed-turn
   retry semantics; consolidate when the failed-turn card work is reconciled.
-- Live events for a compaction dropped by replay are not tombstoned by the
-  Client; authoritative history hydration removes the tile on the next
-  hydration pass.
+- Known live limitation (review-626 Finding 2, not implemented): compaction
+  lifecycle events carry a stable `compaction_id` but no turn/run identity, so
+  the existing Client session replay barrier blocks all identity-less late
+  events after accepted replay. A second client may correctly hide the old
+  tail yet miss a genuinely new compaction tile until authoritative history
+  hydration after the replay, and it does not distinguish retired compaction
+  ids. Filtering compaction lifecycle events by retired `compaction_id` is
+  deferred.
 
 ## Current Status
 
-All gates G0–G5 are closed; remaining work 0%. Focused Agent and Client tests
-and analyzers are green, both size-ratchet guards pass, contracts and docs are
-updated, the graph is refreshed, and the task is ready for protected review.
+All gates G0–G5 and the review-626 fixes are closed; remaining work 0%.
+Compaction records are retained with a separate superseded marker, focused
+Agent and Client tests and analyzers are green, both size-ratchet guards pass,
+contracts and docs are updated, the graph is refreshed, and the task is ready
+for protected review.

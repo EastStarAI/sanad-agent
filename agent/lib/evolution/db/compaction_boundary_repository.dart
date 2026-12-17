@@ -144,6 +144,7 @@ class CompactionBoundaryRepository {
         SELECT 1 FROM session_compaction_operations
         WHERE session_id = ? AND status = ? AND compaction_id != ?
           AND completed_at > ?
+          AND superseded_by_turn_id IS NULL
         LIMIT 1
         ''',
         [
@@ -747,19 +748,8 @@ class CompactionBoundaryRepository {
   }
 
   CompactionOperationRecord? findLatestCompletedForSession(String sessionId) {
-    final rows = _state.db.select(
-      '''
-      SELECT * FROM session_compaction_operations
-      WHERE session_id = ? AND status = ?
-      ORDER BY completed_at DESC, compaction_id DESC
-      LIMIT 1
-      ''',
-      [sessionId, CompactionStatus.completed.wireValue],
-    );
-    if (rows.isEmpty) {
-      return null;
-    }
-    return CompactionOperationCodec.fromRow(rows);
+    final completed = listCompletedForSession(sessionId);
+    return completed.isEmpty ? null : completed.first;
   }
 
   List<CompactionOperationRecord> listCompletedForSession(String sessionId) {
@@ -767,6 +757,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT * FROM session_compaction_operations
       WHERE session_id = ? AND status = ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY completed_at DESC, compaction_id DESC
       ''',
       [sessionId, CompactionStatus.completed.wireValue],
@@ -782,6 +773,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT * FROM session_compaction_operations
       WHERE session_id = ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY started_at ASC, compaction_id ASC
       ''',
       [sessionId],
@@ -806,6 +798,7 @@ class CompactionBoundaryRepository {
       WHERE session_id = ?
         AND status != ?
         AND tail_end_message_id < ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY started_at ASC, compaction_id ASC
       ''',
       [
@@ -900,22 +893,25 @@ class CompactionBoundaryRepository {
     return copied;
   }
 
-  /// Deletes terminal compaction operations whose retained tail ends at or
-  /// after the soft-rewind target row, so a dropped compaction no longer
-  /// drives model projection or history lifecycle. Callers own the
-  /// surrounding transaction.
-  int deleteTerminalAtOrAfterMessageRow({
+  /// Marks terminal compaction operations whose retained tail ends at or after
+  /// the soft-rewind target row superseded. Records stay stored for diagnostics
+  /// but leave active projection, lifecycle hydration, and fork cloning.
+  /// Callers own the surrounding transaction.
+  int markTerminalSupersededAtOrAfterMessageRow({
     required String sessionId,
     required int targetRowId,
+    required String supersededByTurnId,
   }) {
     _state.db.execute(
       '''
-      DELETE FROM session_compaction_operations
+      UPDATE session_compaction_operations
+      SET superseded_by_turn_id = ?
       WHERE session_id = ?
         AND status != ?
         AND tail_end_message_id >= ?
+        AND superseded_by_turn_id IS NULL
       ''',
-      [sessionId, CompactionStatus.started.wireValue, targetRowId],
+      [supersededByTurnId, sessionId, CompactionStatus.started.wireValue, targetRowId],
     );
     return _state.db.updatedRows;
   }
@@ -1076,6 +1072,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT 1 FROM session_compaction_operations
       WHERE session_id = ? AND status = ? AND completed_at > ?
+        AND superseded_by_turn_id IS NULL
       LIMIT 1
       ''',
       [

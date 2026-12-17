@@ -3,6 +3,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
+import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -151,13 +152,13 @@ void main() {
             .map((message) => message.content),
         containsAll(['third', 'third answer']),
       );
-      expect(
-        state.db.select(
-          'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
-          [sessionId],
-        ),
-        isEmpty,
-      );
+      final retained = boundaries.findById('compaction-replay-guard');
+      expect(retained, isNotNull);
+      expect(retained!.status, CompactionStatus.completed);
+      expect(retained.supersededByTurnId, isNotNull);
+      expect(retained.internalSummary?.currentGoal, 'guard replay');
+      expect(boundaries.listLifecycleForSession(sessionId), isEmpty);
+      expect(boundaries.listCompletedForSession(sessionId), isEmpty);
       final projection = builder.buildForSession(sessionId);
       expect(projection.usesCompactionBoundary, isFalse);
       expect(
@@ -223,13 +224,13 @@ void main() {
         sessions.getMessages(sessionId).map((message) => message.content),
         ['first', 'first answer', 'second edited'],
       );
-      expect(
-        state.db.select(
-          'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
-          [sessionId],
-        ),
-        isEmpty,
-      );
+      final retained = boundaries.findById('compaction-replay-guard');
+      expect(retained, isNotNull);
+      expect(retained!.status, CompactionStatus.completed);
+      expect(retained.supersededByTurnId, isNotNull);
+      expect(retained.internalSummary?.currentGoal, 'guard replay');
+      expect(boundaries.listLifecycleForSession(sessionId), isEmpty);
+      expect(boundaries.listCompletedForSession(sessionId), isEmpty);
       final projection = builder.buildForSession(sessionId);
       expect(projection.usesCompactionBoundary, isFalse);
       expect(

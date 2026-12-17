@@ -228,9 +228,10 @@ class SessionForkCommitRepository {
         assignedReplacement,
         ...superseded,
       ]);
-      _compactionBoundaries.deleteTerminalAtOrAfterMessageRow(
+      _compactionBoundaries.markTerminalSupersededAtOrAfterMessageRow(
         sessionId: sessionId,
         targetRowId: targetRowId,
+        supersededByTurnId: replacementIdentity.turnId,
       );
       for (final attachment in assignedReplacement.attachments) {
         _db.execute(

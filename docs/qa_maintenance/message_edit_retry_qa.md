@@ -34,10 +34,14 @@ description: "Quality Assurance matrix and test cases for the message edit and r
 - An earlier root target is accepted; that target and every active row after it
   become superseded while earlier rows, including earlier batch siblings that
   share its `turn_id`, remain active.
-- Replaying a target at or before a terminal compaction drops every terminal
-  compaction operation whose retained-tail end is at or after the target row;
-  earlier active rows are projected verbatim again. A terminal compaction whose
-  retained-tail end precedes the target stays intact and continues to project.
+- Replaying a target at or before a terminal compaction marks every terminal
+  compaction operation whose retained-tail end is at or after the target row
+  superseded without deleting it: its completed/failed status, summary, and
+  diagnostics stay retrievable by diagnostics lookup and the record stays
+  stored, while active projection, lifecycle hydration, and fork cloning ignore
+  it and earlier active rows are projected verbatim again. A terminal
+  compaction whose retained-tail end precedes the target stays intact and
+  continues to project.
 - Target identity mismatch (`message_id`, `turn_id`, or `request_id`), stale
   revision, superseded target, or missing target does not mutate history.
 - Accepted replay keeps the original records stored as inactive and shows only
@@ -81,10 +85,14 @@ description: "Quality Assurance matrix and test cases for the message edit and r
 - Transport timeout leaves the original timeline visible.
 - Reopening the session after acceptance hydrates only active history plus the
   replacement turn; superseded rows remain in the database and stay hidden.
-  Dropped terminal compaction operations are absent from hydrated history.
+  Superseded terminal compaction operations are excluded from hydrated history
+  while remaining stored and retrievable for diagnostics, and forks exclude
+  them from cloned operations.
 - Reconnect and a second attached client cannot resurrect a superseded target
   or dropped compaction from a stale live projection; the second client hides
-  the accepted tail and reconciles only active history plus the replacement
-  user echo.
-- A compaction dropped by the accepted rewind never reappears in model
-  projection on later reloads.
+  the accepted tail. Known live limitation: compaction lifecycle events carry
+  a stable compaction id but no turn/run identity, so the session replay
+  barrier can also block a genuinely new compaction tile after replay until
+  authoritative history hydration.
+- A compaction marked superseded by the accepted rewind never reappears in
+  model projection, lifecycle hydration, or fork clones on later reloads.

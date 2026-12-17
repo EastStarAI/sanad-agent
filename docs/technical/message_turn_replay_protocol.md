@@ -121,15 +121,20 @@ supersedes message rows. Original pre-compaction rows remain active in the
 `messages` table, so a rewind can restore them without inventing storage.
 
 When a replay target lies at or before a terminal compaction boundary, the
-soft-rewind transaction deletes every terminal (`completed` or `failed`)
+soft-rewind transaction marks every terminal (`completed` or `failed`)
 `session_compaction_operations` row whose retained-tail end is at or after the
-target row. The dropped compaction therefore no longer drives model projection
-and its lifecycle row disappears from history; active rows before the target
-(including rows the compaction had summarized) remain active and are projected
-verbatim again. A terminal compaction whose retained-tail end precedes the
-target stays intact and continues to drive projection for the earlier history.
-In-flight `started` operations are left to their owner; the history-revision
-bump makes their completion stale.
+target row superseded by setting `superseded_by_turn_id` to the replacement
+turn id. `status` keeps its completed/failed meaning, and the operation id,
+summary, and diagnostics remain stored and available through diagnostics
+lookup (`findById`). Marked rows are excluded from active boundary reads,
+lifecycle hydration, and fork cloning, so the dropped compaction no longer
+drives model projection and its lifecycle tile disappears from active history;
+active rows before the target (including rows the compaction had summarized)
+remain active and are projected verbatim again. A terminal compaction whose
+retained-tail end precedes the target stays intact and continues to drive
+projection for the earlier history. In-flight `started` operations are left to
+their owner and are not marked; the history-revision bump makes their
+completion stale.
 
 This includes a target inside a compaction's retained tail
 (`tail_start < target <= tail_end`), which previously could leave the boundary
@@ -177,8 +182,9 @@ session and applies this order:
    - compare-and-swap `sessions.history_revision`
    - revalidate that the target is still the exact active replay-eligible root
      row by `message_id`, `turn_id`, and `request_id`
-   - delete terminal `session_compaction_operations` rows whose
-     retained-tail end is at or after the target row
+   - mark terminal `session_compaction_operations` rows whose retained-tail
+     end is at or after the target row with `superseded_by_turn_id` set to the
+     replacement `turn_id`
    - mark the target root record and every later **active** record in that
      session `superseded`, with `superseded_by_turn_id` set to the replacement
      `turn_id`
@@ -195,9 +201,10 @@ rows.
 
 Normal history, timeline, and model context return `history_status = active`
 only. Superseded rows remain in SQLite for audit and recovery and are not
-resurrected by reconnect, cache hydration, or late live events. Deleted
-terminal compaction operations are likewise never resurrected by hydration or
-late live events.
+resurrected by reconnect, cache hydration, or late live events. Superseded
+terminal compaction rows are likewise retained with their marker and are never
+returned to active projection, lifecycle hydration, or fork clones by
+hydration, reconnect, or late live events.
 
 Clients reconcile by `message_id`, `turn_id`, `run_id`, and
 `history_revision`. They must not optimistically delete the original turn from
@@ -214,6 +221,17 @@ ambiguous, they add only a message tombstone and request authoritative tail
 hydration instead of guessing from text, timestamps, or a local list index;
 the exact boundary application result is the sole hydration authority. Legacy
 late events lacking both turn and run identity are blocked for that session.
+
+Known live-reconciliation limitation: compaction lifecycle events carry a
+stable `compaction_id` but no turn or run identity, so the existing session
+replay barrier blocks them just like other identity-less late events. After an
+accepted replay, a second attached client correctly hides the old tail and
+drops late events for the superseded compaction, but it can also miss a
+genuinely new compaction lifecycle event until authoritative history hydration
+runs; the dropped compaction's own marker is excluded separately by daemon
+queries, not by retired-id live filtering on the client. Distinguishing
+compaction lifecycle events by retired `compaction_id` is deferred to a
+follow-up.
 
 ## Input classification
 

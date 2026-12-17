@@ -83,10 +83,11 @@ single prompt performs no Stop and no history mutation.
 ## Original history
 
 Successful Edit or Retry does not delete the original turn. The previous root
-message and everything after it — later turns, reasoning, tool calls, dependent
-steers, and any dropped compaction operation — become inactive or are dropped
-from the active projection, while messages before the target remain active and
-stored. The timeline remains unchanged until the daemon accepts replay; it then
+message and everything after it — later turns, reasoning, tool calls, and
+dependent steers — become inactive, while any dropped compaction operation is
+marked superseded and hidden from active history and projection while its
+record stays stored for diagnostics. Messages before the target remain active
+and stored. The timeline remains unchanged until the daemon accepts replay; it then
 removes the old visible tail immediately and shows the durable replacement
 without allowing delayed tool or stream events to restore the old attempt. If
 the visible page does not contain the target boundary, Sanad refreshes the
