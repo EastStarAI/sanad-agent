@@ -15,6 +15,7 @@ import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
 import '../adapters/llm_adapter.dart';
+import '../adapters/tool_call_leak.dart';
 import '../adapters/llm_request_options.dart';
 import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
@@ -380,6 +381,7 @@ class RunnerStreamCoordinator {
     void Function()? onSteerContinuation,
     bool preserveModelStepId = false,
     ResponseContinuationCoordinator? continuation,
+    bool leakRetryInstruction = false,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
     StreamReservationHolder? streamReservationHolder,
@@ -399,6 +401,17 @@ class RunnerStreamCoordinator {
     var effectiveHistory = await host.prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
+    List<Message> withLeakInstruction(List<Message> history) =>
+        leakRetryInstruction
+        ? [
+            ...history,
+            Message(
+              role: MessageRole.user,
+              content: ToolCallLeak.retryInstruction,
+            ),
+          ]
+        : history;
+    effectiveHistory = withLeakInstruction(effectiveHistory);
 
     // Streamed text is accumulated in growable buffers: a provider may emit
     // thousands of deltas per answer, and `+=` would copy the whole prefix on
@@ -684,6 +697,7 @@ class RunnerStreamCoordinator {
           effectiveHistory = await host.prepareProviderHistory(
             runtimeSystemPrompt: runtimeSystemPrompt,
           );
+          effectiveHistory = withLeakInstruction(effectiveHistory);
         } catch (prepError) {
           finalizeMissingUnlessRecorded('no_provider_usage');
           rethrow;
@@ -699,6 +713,27 @@ class RunnerStreamCoordinator {
     if (host.admissionGate.stopRequested) return;
 
     if (lastMessage != null) {
+      final leakedToolCall =
+          accumulatedMessageMetadata[ToolCallLeak.causeMetadataKey] ==
+          ToolCallLeak.causeMetadataValue;
+      if (leakedToolCall) {
+        if (host.admissionGate.stopRequested) return;
+        _settleProviderRequest();
+        if (!continuation.claimLeakContinuation()) {
+          throw const ToolCallLeakException();
+        }
+        yield* streamNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          onToolEvent: onToolEvent,
+          onSteerContinuation: onSteerContinuation,
+          continuation: continuation,
+          onThoughtDelta: onThoughtDelta,
+          onReasoningDelta: onReasoningDelta,
+          streamReservationHolder: streamReservationHolder,
+          leakRetryInstruction: true,
+        );
+        return;
+      }
       if (lastMessage.toolCalls != null && lastMessage.toolCalls!.isNotEmpty) {
         isToolCall = true;
       }

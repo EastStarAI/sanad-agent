@@ -14,6 +14,7 @@ import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
 import 'adapters/llm_adapter.dart';
 import 'adapters/llm_request_options.dart';
+import 'adapters/tool_call_leak.dart';
 import '../core/di.dart';
 import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
@@ -1043,6 +1044,7 @@ class AgentRunner
     String? runtimeSystemPrompt,
     bool preserveModelStepId = false,
     ResponseContinuationCoordinator? continuation,
+    bool leakRetryInstruction = false,
   }) async {
     continuation ??= ResponseContinuationCoordinator();
     if (!preserveModelStepId || currentModelStepId == null) {
@@ -1059,6 +1061,17 @@ class AgentRunner
     var effectiveHistory = await _prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
+    List<Message> withLeakInstruction(List<Message> history) =>
+        leakRetryInstruction
+        ? [
+            ...history,
+            Message(
+              role: MessageRole.user,
+              content: ToolCallLeak.retryInstruction,
+            ),
+          ]
+        : history;
+    effectiveHistory = withLeakInstruction(effectiveHistory);
 
     final routing = _turnRoute.resolveTurnRouting();
     var model = routing.model;
@@ -1242,6 +1255,7 @@ class AgentRunner
           effectiveHistory = await _prepareProviderHistory(
             runtimeSystemPrompt: runtimeSystemPrompt,
           );
+          effectiveHistory = withLeakInstruction(effectiveHistory);
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
           rethrow;
@@ -1299,6 +1313,21 @@ class AgentRunner
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
+
+    final leakedToolCall =
+        responseMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
+        ToolCallLeak.causeMetadataValue;
+    if (leakedToolCall) {
+      _settleProviderRequest();
+      if (continuation.claimLeakContinuation()) {
+        return await _getNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          continuation: continuation,
+          leakRetryInstruction: true,
+        );
+      }
+      throw const ToolCallLeakException();
+    }
 
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);

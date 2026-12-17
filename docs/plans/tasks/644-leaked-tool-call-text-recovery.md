@@ -38,15 +38,15 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 - [x] First reproduce the bug through existing public adapter/runner seams with `stop` and no wire calls. Record the behavioral red, not a missing-helper compile failure. (Red recorded: 4 adapter cases — non-stream DSML, streamed DSML, shell-JSON lead-in, streamed Codex leak — and 4 runner cases failed behaviorally on baseline.)
 
 ### G2 — Both routes through the shared owner
-- [ ] Keep the existing Codex syntax recognizer; add the incident's DSML shape, the action-lead-in shell-JSON shape, and a shared quote/mention rule.
-- [ ] Stage ambiguous visible stream text before emission (including split markers); finalize classification after stream end and the final wire call list, or after decoding the non-stream response.
-- [ ] Publish non-leaks unchanged; suppress leaked text, clear the assistant content, mark the response incomplete, and drop provider message items so leaked text is never replayed; report the shared typed leak cause. No candidate text may escape while ambiguous; previously published clean prose is not retractable.
-- [ ] Keep existing Codex normalization and add a Codex streaming regression.
+- [x] Keep the existing Codex syntax recognizer; add the incident's DSML shape, the action-lead-in shell-JSON shape, and a shared quote/mention rule.
+- [x] Stage ambiguous visible stream text before emission (including split markers); finalize classification after stream end and the final wire call list, or after decoding the non-stream response.
+- [x] Publish non-leaks unchanged; suppress leaked text, clear the assistant content, mark the response incomplete, and drop provider message items so leaked text is never replayed; report the shared typed leak cause. No candidate text may escape while ambiguous; previously published clean prose is not retractable.
+- [x] Keep existing Codex normalization and add a Codex streaming regression. (Verified: `test/engine/adapters/deepseek_dsml_leak_recovery_test.dart` 7/7, `codex_responses_adapter_test.dart` 33/33.)
 
 ### G3 — Bounded continuation decision and typed failure
-- [ ] After terminal classification, both runner paths consume the same continuation decision before assistant persistence, plugins, steering/incomplete fallthrough, and success commit.
-- [ ] Discard the rejected assistant attempt and its replay state; re-request once from clean history with an outbound-only structured-call instruction.
-- [ ] On any further leak in the turn, take the existing typed turn-failure path with a cause and manual retry guidance, no raw markup, and no transport recovery or extra automatic retry.
+- [x] After terminal classification, both runner paths consume the same continuation decision before assistant persistence, plugins, steering/incomplete fallthrough, and success commit.
+- [x] Discard the rejected assistant attempt and its replay state; re-request once from clean history with an outbound-only structured-call instruction.
+- [x] On any further leak in the turn, take the existing typed turn-failure path with a cause and manual retry guidance, no raw markup, and no transport recovery or extra automatic retry. (Verified: `test/engine/tool_call_leak_runner_test.dart` 5/5, existing `agent_runner_test.dart` 81/81.)
 
 ### G4 — Contracts, docs, verification
 - [ ] Update the owning provider-protocol paragraph and the nearest contracts only where a durable invariant changes.
