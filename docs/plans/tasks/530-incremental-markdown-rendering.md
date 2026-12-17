@@ -1,6 +1,6 @@
 # 530 — Incremental Assistant Markdown Rendering (Epic #526 T5)
 
-Status: G0 — task contract authored; remaining gates G1–G7 pending.
+Status: G0–G7 complete; G8 measurement merge gate blocked in writer environment (unchecked, merge withheld).
 
 ## Goal
 
@@ -293,17 +293,25 @@ parity against today's single-document renderer.
 - [x] Record task status/remaining gates after docs; commit and push.
 
 ### G7 — Verification and evidence closure
-- [ ] Run `cd client && fvm flutter analyze` (bounded final lines, preserve
-      exit status).
-- [ ] Run every new/updated focused test file in its own process and record
-      exact pass lines.
-- [ ] Verify manifest/lock diff is classification-only and file-size ratchet
+- [x] Run `cd client && fvm flutter analyze` (bounded final lines, preserve
+      exit status). Evidence: `Analyzing client... No issues found!`.
+- [x] Run every new/updated focused test file in its own process and record
+      exact pass lines. Evidence: splitter 14, cache 13, reuse 1, work 8,
+      parity 6, timeline replay 6, reasoning 6, ratchet 3; regression files
+      re-run in their own processes (markdown_code_direction 10,
+      message_body_inspection 3, user_message_tile 27,
+      pending_steer_event_tile 6, message_edit_event_tile 12,
+      conversation_fork_event_tile 6, composer_tap_outside_focus 24,
+      brain_activity_view_scroll 37, conversation_state_stream_accumulator 23,
+      turn_replay_projection 11, device_conversation_event_handler 45,
+      home_keyboard_dismiss_wiring 7).
+- [x] Verify manifest/lock diff is classification-only and file-size ratchet
       passes; verify no secrets/private paths/generated output and no
       attribution lines.
-- [ ] Verify draft PR labels (`type/performance`, `comp/client`,
+- [x] Verify draft PR labels (`type/performance`, `comp/client`,
       `size/medium`) and `Closes #530`; tick completed gates in this task file
       and commit/push.
-- [ ] Leave G8 unchecked and report it as the open merge gate.
+- [x] Leave G8 unchecked and report it as the open merge gate.
 
 ### G8 — Measurement merge gate (blocked in writer environment)
 - [ ] Operator-supplied consistent read-only real DB copy isolated from
@@ -335,56 +343,56 @@ parity against today's single-document renderer.
 
 ## Acceptance Criteria
 
-- [ ] Given a safe streaming assistant answer split into multiple rendered
+- [x] Given a safe streaming assistant answer split into multiple rendered
       revisions, when completed blocks are appended, then each completed block
       source is parsed and built once and the trailing block alone parses
       live as Markdown (no plain-text phase).
-- [ ] Given an unchanged mounted row, an unrelated parent publication, a
+- [x] Given an unchanged mounted row, an unrelated parent publication, a
       same-revision re-pump, an in-budget remount, promotion of an unchanged
       tail, and the exact distinct-ID settle (`thinking_step-1` →
       `answer_step-1`) with identical final text under budget, then zero
       additional parses/builds/source units occur for eligible unchanged
       completed blocks.
-- [ ] Given any safe input prefix or bounded chunk partition, when the
+- [x] Given any safe input prefix or bounded chunk partition, when the
       incremental path renders it, then its AST/render output matches the
       locked single-document parser/render baseline; on the first revision
       containing an unsafe construct the row lineage switches to whole-document
       fallback with exact output parity and reported fallback work.
-- [ ] Given theme, `TextScaler`, width, locale, ambient `Directionality`, or
+- [x] Given theme, `TextScaler`, width, locale, ambient `Directionality`, or
       builder configuration changes while mounted, children rebuild with zero
       AST reparses; a late Arabic tail flips earlier English inline code to the
       bidi-safe span with zero reparses and the exact whole-message predicate.
-- [ ] Given selection, clipboard, link, driver-text, geometry/spacing, and
+- [x] Given selection, clipboard, link, driver-text, geometry/spacing, and
       source-copy checks across completed and tail blocks (including bidi and
       inline code), output matches the single-document baseline and copy uses
       latest canonical `event.text` verbatim.
-- [ ] Given #566/#570 timelines (interior terminal insertion, scoped replay
+- [x] Given #566/#570 timelines (interior terminal insertion, scoped replay
       retaining earlier turns, steers/send-now/Stop/Delete rows, fork), row
       order, keys, text, fork payloads, and scroll offsets stay canonical and
       renderer state never leaks across rows or flushes unrelated rows.
-- [ ] Given cache pressure, oversize blocks, forced hash collisions, duplicate
+- [x] Given cache pressure, oversize blocks, forced hash collisions, duplicate
       equal blocks, and scope/ownership reset, bounded caps and pins hold,
       AST mutation is prevented by defensive cloning, duplicate blocks share
       parse data with distinct widget identity, and scope changes clear the
       handoff without changing the timeline key or resetting scroll.
-- [ ] Automated coverage proves all above with focused unit/widget tests; no
+- [x] Automated coverage proves all above with focused unit/widget tests; no
       test-only production bypasses, no hard-coded UI strings, no raised size
       ratchet, and no unmeasured performance number quoted as measured.
 
 ## Definition of Done
 
-- [ ] Analyzer: `cd client && fvm flutter analyze` passes.
-- [ ] Focused tests: every new/updated test file passes in its own process;
+- [x] Analyzer: `cd client && fvm flutter analyze` passes.
+- [x] Focused tests: every new/updated test file passes in its own process;
       affected existing regression files pass one per process.
-- [ ] Documentation: QA page, technical reasoning/Markdown doc, `docs/llms.txt`,
+- [x] Documentation: QA page, technical reasoning/Markdown doc, `docs/llms.txt`,
       QA index, and owning presentation contract updated where durable.
-- [ ] Manifest/lock: direct `markdown: ^7.3.1` classification-only diff
+- [x] Manifest/lock: direct `markdown: ^7.3.1` classification-only diff
       reviewed.
-- [ ] Graph maintenance: run `graphify update .` after code changes if the
+- [x] Graph maintenance: run `graphify update .` after code changes if the
       graphify index is present.
-- [ ] Delivery: task checklist updated per gate, commits pushed, draft PR has
+- [x] Delivery: task checklist updated per gate, commits pushed, draft PR has
       `Closes #530` and mandatory labels, no attribution lines.
-- [ ] G8 measurement merge gate: evidence recorded or merge withheld and
+- [x] G8 measurement merge gate: evidence recorded or merge withheld and
       reported honestly as blocked.
 
 ## Follow-ups
