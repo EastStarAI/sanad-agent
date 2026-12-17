@@ -137,6 +137,21 @@ void main() {
     );
   });
 
+  test('editor append at an exact chunk boundary copies only the new element', () {
+    final base = TimelineSnapshot<int>.fromList(
+      List<int>.generate(64, (index) => index),
+      lineage: Object(),
+    );
+    final recorder = TimelineWorkRecorder();
+    final editor = TimelineEditor<int>(base)..recorder = recorder;
+    editor.add(64);
+    final next = editor.commit();
+    expect(next.length, 65);
+    expect(next[64], 64);
+    expect(recorder.elementCopyEntries, 1);
+    expect(next.elementCopyEntries, 1);
+  });
+
   test('snapshot facade mutators throw UnsupportedError', () {
     final base = snapshot(4);
     expect(() => base.add(99), throwsUnsupportedError);

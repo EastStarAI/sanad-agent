@@ -100,9 +100,9 @@ class TimelineEditor<T> extends ListBase<T> {
     if (incoming.isEmpty) return;
     final chunkSize = TimelineSnapshot.chunkSize;
     if (index == _length) {
-      if (_length == 0) {
+      if (_length == 0 || _length % chunkSize == 0) {
         _appendChunks(incoming);
-        _length = incoming.length;
+        _length += incoming.length;
         _changed = true;
         return;
       }
@@ -298,6 +298,7 @@ class TimelineEditor<T> extends ListBase<T> {
       return _base;
     }
     recorder?.directoryCopyEntries += _chunks.length;
+    recorder?.directoryStagingEntries += _chunks.length;
     recorder?.elementCopyEntries += _copiedElements;
     recorder?.committedRevisionDelta += 1;
     recorder?.applyCalls += 1;
@@ -308,6 +309,7 @@ class TimelineEditor<T> extends ListBase<T> {
       revision: _base.revision + 1,
       directoryCopyEntries: _chunks.length,
       elementCopyEntries: _copiedElements,
+      directoryStagingEntries: _chunks.length,
     );
   }
 }

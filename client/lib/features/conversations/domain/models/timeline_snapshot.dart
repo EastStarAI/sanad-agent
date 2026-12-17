@@ -15,6 +15,7 @@ part 'timeline_editor.dart';
 class TimelineWorkRecorder {
   int committedRevisionDelta = 0;
   int directoryCopyEntries = 0;
+  int directoryStagingEntries = 0;
   int elementCopyEntries = 0;
   int editorScannedEvents = 0;
   int classificationVisits = 0;
@@ -24,10 +25,15 @@ class TimelineWorkRecorder {
   int sequenceChunkComparisons = 0;
   int sequenceElementComparisons = 0;
   int projectedEventCount = 0;
+  int previousItemLookupEntries = 0;
+  int toolGroupBuilds = 0;
+  int memberCopyEntries = 0;
+  int toolSummaryMemberVisits = 0;
 
   void reset() {
     committedRevisionDelta = 0;
     directoryCopyEntries = 0;
+    directoryStagingEntries = 0;
     elementCopyEntries = 0;
     editorScannedEvents = 0;
     classificationVisits = 0;
@@ -37,6 +43,10 @@ class TimelineWorkRecorder {
     sequenceChunkComparisons = 0;
     sequenceElementComparisons = 0;
     projectedEventCount = 0;
+    previousItemLookupEntries = 0;
+    toolGroupBuilds = 0;
+    memberCopyEntries = 0;
+    toolSummaryMemberVisits = 0;
   }
 }
 
@@ -113,7 +123,9 @@ class TimelineSnapshot<T> extends ListBase<T> {
     required this.revision,
     required this.directoryCopyEntries,
     required this.elementCopyEntries,
-  }) : _chunks = List<List<T>>.unmodifiable([
+    int? directoryStagingEntries,
+  }) : directoryStagingEntries = directoryStagingEntries ?? chunks.length,
+       _chunks = List<List<T>>.unmodifiable([
          for (final chunk in chunks)
            chunk is UnmodifiableListView<T>
                ? chunk
@@ -184,6 +196,9 @@ class TimelineSnapshot<T> extends ListBase<T> {
 
   /// Directory references copied by the operation that produced this snapshot.
   final int directoryCopyEntries;
+
+  /// Directory references actually staged while producing this snapshot.
+  final int directoryStagingEntries;
 
   /// Element references copied by the operation that produced this snapshot.
   final int elementCopyEntries;
@@ -499,6 +514,54 @@ class TimelineSnapshot<T> extends ListBase<T> {
       revision: revision + 1,
       directoryCopyEntries: chunks.length,
       elementCopyEntries: incoming.length,
+    );
+  }
+
+  /// Replaces the tail after [prefixLength] with [suffix], sharing every full
+  /// prefix chunk object and staging only the boundary chunk and new suffix.
+  TimelineSnapshot<T> replaceSuffix(int prefixLength, Iterable<T> suffix) {
+    if (prefixLength < 0 || prefixLength > length) {
+      throw RangeError.range(prefixLength, 0, length, 'prefixLength');
+    }
+    final incoming =
+        suffix is List<T> ? suffix : suffix.toList(growable: false);
+    if (prefixLength == length) return appendAll(incoming);
+    if (incoming.length == length - prefixLength) {
+      var same = true;
+      for (var index = 0; index < incoming.length; index++) {
+        if (!identical(this[prefixLength + index], incoming[index])) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return this;
+    }
+    final chunkSize = TimelineSnapshot.chunkSize;
+    final fullPrefixChunks = prefixLength ~/ chunkSize;
+    final boundaryOffset = prefixLength % chunkSize;
+    final chunks = <List<T>>[];
+    for (var index = 0; index < fullPrefixChunks; index++) {
+      chunks.add(_chunks[index]);
+    }
+    final staged = <T>[];
+    if (boundaryOffset > 0) {
+      final boundary = _chunks[fullPrefixChunks];
+      for (var index = 0; index < boundaryOffset; index++) {
+        staged.add(boundary[index]);
+      }
+    }
+    for (final element in incoming) {
+      staged.add(element);
+    }
+    chunks.addAll(_pack(staged));
+    return TimelineSnapshot<T>._(
+      chunks: chunks,
+      length: prefixLength + incoming.length,
+      lineage: lineage,
+      revision: revision + 1,
+      directoryCopyEntries: chunks.length,
+      elementCopyEntries: staged.length,
+      directoryStagingEntries: chunks.length,
     );
   }
 

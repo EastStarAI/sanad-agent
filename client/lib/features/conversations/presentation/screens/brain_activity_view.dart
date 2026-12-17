@@ -466,7 +466,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       savedAnchorEventId: savedAnchor,
       anchorPresentBefore: anchorPresentBefore,
       activityEligible: widget.activityEligible,
-      includeActivityItem: false,
+      includeActivityItem: false, previousRunningEventCount: _runningEventCount,
     );
     final appendedNewEvents = plan.appendedNewEvents;
     final containsNewUserMessage = plan.containsNewUserMessage;

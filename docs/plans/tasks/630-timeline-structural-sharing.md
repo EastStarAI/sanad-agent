@@ -72,7 +72,7 @@ Independent review at `c385405b` = REQUEST-CHANGES. All findings accepted as wri
 - [x] F3: Gate fast-path edits on compatible lineage + publication intent, prove canonical-ID uniqueness across snapshot and batch, map exact positions via the owned index.
 - [x] F4: Freeze nested payload collections at ingress, use a private trusted-chunk path with consumed editor, and snapshot-adopt plain lists at cubit ingress.
 - [x] F5: Clear replay side-state unconditionally in `ConversationState.clear`.
-- [ ] F6: No prefix repack on append, no hot-path old-ID set rebuild, running state from proven spans, instrument real copy/scan/allocation sites, fix the 64-row boundary copy.
+- [x] F6: No prefix repack on append, no hot-path old-ID set rebuild, running state from proven spans, instrument real copy/scan/allocation sites, fix the 64-row boundary copy. Red-first: editor boundary elementCopyEntries 65 vs 1; open-tail prefix chunk identity false; hot-path previousIdSetRebuilt true. Verified: parity 20, snapshot contract 7, store/cubit/view stream test 2 (boundary + shared tool tail + visible fallback reason), transitions 5, immutability 3, ingress 2, pruning 5, queued 1, analyze green, view 1387 lines.
 - [ ] F7: Benchmark drives the real device store → cubit stream → view with offline fakes, stable-ID running deltas + history page + replay fixture, verified retained windows, genuine BEFORE arm that fails closed, real work counters + sampled peak memory + frame aggregates; fix QA doc contradiction; remove two trailing spaces. Measurement stays coordinator-run.
 
 ## Acceptance Criteria

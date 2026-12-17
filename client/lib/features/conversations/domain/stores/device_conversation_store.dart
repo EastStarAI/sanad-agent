@@ -93,6 +93,16 @@ class DeviceConversationStore {
   int? _displayedHistoryGeneration;
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
+  /// Owning-boundary allocation/publication diagnostics. They describe work
+  /// actually performed by this store; production does not branch on them.
+  int messagePublications = 0;
+  int queuedPublications = 0;
+  int queuedPublicationEntries = 0;
+  int retainedTimelineStores = 0;
+  int retainedTimelineEvictions = 0;
+  int queuedPruneVisits = 0;
+  int queuedRemovalEntries = 0;
+  int queuedAllocationEntries = 0;
 
   /// The latest typed refusal (`final_answer.error_code`) of each session.
   ///
@@ -278,6 +288,7 @@ class DeviceConversationStore {
       return;
     }
     _retainedSessionHistories.remove(sessionId);
+    retainedTimelineStores += 1;
     _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
       messages: _conversation.events,
       hasMore: _historyHasMore,
@@ -288,6 +299,7 @@ class DeviceConversationStore {
     );
     while (_retainedSessionHistories.length > _maxRetainedSessionHistories) {
       _retainedSessionHistories.remove(_retainedSessionHistories.keys.first);
+      retainedTimelineEvictions += 1;
     }
   }
 
@@ -446,14 +458,18 @@ class DeviceConversationStore {
         _queuedMessages[existingIndex] = event;
       } else {
         _queuedMessages.add(event);
+        queuedAllocationEntries += 1;
       }
       _emitQueuedMessages();
     } else {
       final requestId = event.metadata?['request_id'];
       if (requestId != null) {
-        final before = _queuedMessages.length;
-        _queuedMessages.removeWhere((e) => e.metadata?['request_id'] == requestId);
-        if (_queuedMessages.length != before) _emitQueuedMessages();
+        if (_removeQueuedWhere(
+              (e) => e.metadata?['request_id'] == requestId,
+            ) >
+            0) {
+          _emitQueuedMessages();
+        }
       }
       _conversation.apply(event);
       _trackRefusedTurn(event);
@@ -648,19 +664,18 @@ class DeviceConversationStore {
   void setQueuedMessages(List<CanonicalEvent> events) {
     _queuedMessages.clear();
     _queuedMessages.addAll(events);
+    queuedAllocationEntries += events.length;
     _emitQueuedMessages();
   }
 
   void removeQueuedMessagesForSession(String? sessionId) {
     if (sessionId == null) return;
-    _queuedMessages.removeWhere((event) => event.sessionId == sessionId);
+    _removeQueuedWhere((event) => event.sessionId == sessionId);
     _emitQueuedMessages();
   }
 
   void removeQueuedMessage(String requestId) {
-    final before = _queuedMessages.length;
-    _queuedMessages.removeWhere((event) => event.requestId == requestId);
-    if (_queuedMessages.length != before) {
+    if (_removeQueuedWhere((event) => event.requestId == requestId) > 0) {
       _emitQueuedMessages();
     }
   }
@@ -931,14 +946,30 @@ class DeviceConversationStore {
 
   void _emitMessages() {
     if (!_messagesController.isClosed) {
+      messagePublications += 1;
       _messagesController.add(_conversation.events);
     }
   }
 
   void _emitQueuedMessages() {
     if (!_queuedMessagesController.isClosed) {
+      queuedPublications += 1;
+      queuedPublicationEntries += _queuedMessages.length;
       _queuedMessagesController.add(List.unmodifiable(_queuedMessages));
     }
+  }
+
+  int _removeQueuedWhere(bool Function(CanonicalEvent) predicate) {
+    var removed = 0;
+    for (var index = _queuedMessages.length - 1; index >= 0; index--) {
+      queuedPruneVisits += 1;
+      if (predicate(_queuedMessages[index])) {
+        _queuedMessages.removeAt(index);
+        removed += 1;
+      }
+    }
+    queuedRemovalEntries += removed;
+    return removed;
   }
 
   void _emitPendingSuspended() {

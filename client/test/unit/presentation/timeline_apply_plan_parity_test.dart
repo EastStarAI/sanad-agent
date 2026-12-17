@@ -330,6 +330,8 @@ void main() {
     );
     expect(insertPlan.work.fastPath, TimelineFastPath.fullFallback);
     expect(insertPlan.work.fallbackReason, TimelineFallbackReason.interiorInsert);
+    expect(insertPlan.work.previousItemLookupEntries, 2);
+    expect(insertPlan.work.projectedEventCount, 3);
     _expectParityMatchesFullProjection(insertPlan, interiorInsert);
 
     final removed = [baseUser];
@@ -585,6 +587,156 @@ void main() {
     expect(plan.items[0].events.single.id, 'holder');
     expect(plan.items.last.events.last.id, 'target');
     expect(plan.items.last.events.last.status, EventStatus.running);
+  });
+
+  test('append after an open tool tail shares prefix chunks without repacking', () {
+    final events = <CanonicalEvent>[
+      for (var index = 0; index < 140; index += 1)
+        _answer('row-$index', 'answer-$index'),
+      _tool('tool-a', name: 'read_file'),
+    ];
+    final next = [...events, _tool('tool-b', name: 'read_file')];
+    final previousItems = projectConversationTimeline(events, includeActivityItem: false);
+    final previousSnapshot = TimelineSnapshot<ConversationTimelineItem>.fromList(
+      previousItems,
+      lineage: Object(),
+    );
+    final eventsSnapshot = _snapshot(events);
+    final nextSnapshot = eventsSnapshot.append(next.last);
+    final plan = buildTimelineApplyPlan(
+      previousEvents: eventsSnapshot,
+      nextEvents: nextSnapshot,
+      previousItems: previousSnapshot,
+      openAnchorIndex: 0,
+      isOpeningSession: false,
+      isHistoricalAppend: false,
+      hasNewerHistory: false,
+      savedAnchorEventId: null,
+      anchorPresentBefore: false,
+      activityEligible: false,
+      includeActivityItem: false,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.newItemAppend);
+    expect(plan.items, isA<TimelineSnapshot<ConversationTimelineItem>>());
+    final planSnapshot = plan.items as TimelineSnapshot<ConversationTimelineItem>;
+    expect(planSnapshot.length, 141);
+    expect(identical(planSnapshot.chunksCopy[0], previousSnapshot.chunksCopy[0]), isTrue);
+    expect(identical(planSnapshot.chunksCopy[1], previousSnapshot.chunksCopy[1]), isTrue);
+    expect(plan.work.itemSnapshotElementCopies, lessThanOrEqualTo(14));
+    expect(plan.work.itemSnapshotLogicalDirectoryEntries, 3);
+    expect(plan.work.itemSnapshotDirectoryCopies, 3);
+    expect(plan.work.toolGroupBuilds, 1);
+    expect(plan.work.memberCopyEntries, 3);
+    expect(plan.work.toolSummaryMemberVisits, 2);
+    expect(plan.work.nextSnapshotLogicalDirectoryEntries, 3);
+    expect(plan.work.snapshotDirectoryCopies, 0);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('append hot path reuses snapshot id index without rescanning running state', () {
+    final events = <CanonicalEvent>[
+      _user('u1'),
+      _answer('a1', 'first', status: EventStatus.running),
+      for (var index = 0; index < 398; index += 1)
+        _answer('row-$index', 'answer-$index'),
+    ];
+    final next = [...events, _answer('a2', 'second', status: EventStatus.running)];
+    final items = projectConversationTimeline(events, includeActivityItem: false);
+    final previousSnapshot = _snapshot(events);
+    TimelineApplyPlan run(List<CanonicalEvent> appended) {
+      return buildTimelineApplyPlan(
+        previousEvents: previousSnapshot,
+        nextEvents: previousSnapshot.append(appended.first),
+        previousItems: items,
+        openAnchorIndex: 0,
+        isOpeningSession: false,
+        isHistoricalAppend: false,
+        hasNewerHistory: false,
+        savedAnchorEventId: null,
+        anchorPresentBefore: false,
+        activityEligible: false,
+        includeActivityItem: false,
+        previousRunningEventCount: 1,
+      );
+    }
+
+    final warm = run([next.last]);
+    expect(warm.work.fastPath, TimelineFastPath.newItemAppend);
+    expect(warm.work.eventIdIndexBuilds, 1);
+    expect(warm.runningEventCount, 2);
+    final plan = run([_answer('a3', 'third', status: EventStatus.running)]);
+    expect(plan.work.fastPath, TimelineFastPath.newItemAppend);
+    expect(plan.work.previousIdSetRebuilt, isFalse);
+    expect(plan.work.previousItemMapRebuilt, isFalse);
+    expect(plan.work.eventIdIndexBuilds, 0);
+    expect(plan.work.eventIdIndexReuses, 1);
+    expect(plan.work.runningScanVisits, 0);
+    expect(plan.runningEventCount, 2);
+  });
+
+  test('full fallback records tool member copies and summary scans', () {
+    final next = [
+      _tool('tool-a', name: 'read_file'),
+      _tool('tool-b', name: 'read_file'),
+    ];
+    final plan = _plan(
+      previousEvents: const [],
+      nextEvents: next,
+      isHistoricalAppend: true,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.fullFallback);
+    expect(plan.work.fallbackReason, TimelineFallbackReason.historyReplace);
+    expect(plan.work.projectedEventCount, 2);
+    expect(plan.work.toolGroupBuilds, 1);
+    expect(plan.work.memberCopyEntries, 2);
+    expect(plan.work.toolSummaryMemberVisits, 2);
+  });
+
+  test('same-id replacement reuses item and event indexes without running scans', () {
+    final events = <CanonicalEvent>[
+      _user('u1'),
+      _answer('a1', 'first', status: EventStatus.running),
+      _answer('a2', 'second', status: EventStatus.running),
+      _answer('a3', 'third'),
+    ];
+    final items = TimelineSnapshot<ConversationTimelineItem>.fromList(
+      projectConversationTimeline(events, includeActivityItem: false),
+      lineage: Object(),
+    );
+    final previousSnapshot = _snapshot(events);
+    TimelineApplyPlan run(CanonicalEvent replacement, int index) {
+      return buildTimelineApplyPlan(
+        previousEvents: previousSnapshot,
+        nextEvents: previousSnapshot.replaceAt(index, replacement),
+        previousItems: items,
+        openAnchorIndex: 0,
+        isOpeningSession: false,
+        isHistoricalAppend: false,
+        hasNewerHistory: false,
+        savedAnchorEventId: null,
+        anchorPresentBefore: false,
+        activityEligible: false,
+        includeActivityItem: false,
+        previousRunningEventCount: 2,
+      );
+    }
+
+    final warm = run(_answer('a1', 'first', status: EventStatus.done), 1);
+    expect(warm.work.fastPath, TimelineFastPath.sameIdUpdate);
+    expect(warm.work.itemIndexBuilds, 1);
+    expect(warm.work.itemIndexEntries, 4);
+    expect(warm.work.itemIndexScans, 4);
+    expect(warm.work.runningScanVisits, 0);
+    expect(warm.runningEventCount, 1);
+    final plan = run(_answer('a2', 'second', status: EventStatus.done), 2);
+    expect(plan.work.fastPath, TimelineFastPath.sameIdUpdate);
+    expect(plan.work.itemIndexBuilds, 0);
+    expect(plan.work.itemIndexReuses, 1);
+    expect(plan.work.eventIdIndexBuilds, 0);
+    expect(plan.work.eventIdIndexReuses, 1);
+    expect(plan.work.previousIdSetRebuilt, isFalse);
+    expect(plan.work.runningScanVisits, 0);
+    expect(plan.runningEventCount, 1);
   });
 
   test('running count and replayable root invalidation match event state', () {

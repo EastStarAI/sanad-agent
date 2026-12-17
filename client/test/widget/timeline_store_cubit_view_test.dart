@@ -1,0 +1,229 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_apply_plan.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+
+import '../helpers/fake_conversation_repository.dart';
+import '../helpers/fake_device_preferences_repository.dart';
+import '../helpers/fake_device_repository.dart';
+import '../helpers/fake_socket.dart';
+import '../helpers/pump_app.dart';
+
+class _StoreBackedRepository extends FakeConversationRepository {
+  _StoreBackedRepository(this.store);
+  final DeviceConversationStore store;
+
+  @override
+  Stream<List<CanonicalEvent>> watchMessages(DeviceConfig agent) =>
+      store.messages;
+
+  @override
+  List<CanonicalEvent> currentMessages(DeviceConfig agent) =>
+      store.currentMessages;
+}
+
+class _CubitTimelineHost extends StatefulWidget {
+  const _CubitTimelineHost({required this.cubit});
+  final SessionMessagesCubit cubit;
+
+  @override
+  State<_CubitTimelineHost> createState() => _CubitTimelineHostState();
+}
+
+class _CubitTimelineHostState extends State<_CubitTimelineHost> {
+  late final Stream<List<CanonicalEvent>> _messagesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _messagesStream = widget.cubit.stream.map((state) => state.messages);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BrainActivityView(
+      messagesStream: _messagesStream,
+      initialMessages: widget.cubit.state.messages,
+      onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+      sessionId: 'session-1',
+      composerSessionId: 'session-1',
+    );
+  }
+}
+
+CanonicalEvent _answer(int index) => CanonicalEvent(
+  id: 'answer-$index',
+  kind: EventKind.finalAnswer,
+  text: 'answer-$index',
+  timestamp: DateTime.utc(2026, 12, 17, 0, 0, index),
+  sessionId: 'session-1',
+);
+
+CanonicalEvent _tool(String id, {EventStatus status = EventStatus.running}) =>
+    CanonicalEvent(
+      id: id,
+      kind: EventKind.toolCall,
+      status: status,
+      timestamp: DateTime.utc(2026, 12, 17, 1),
+      sessionId: 'session-1',
+      tool: <String, dynamic>{'name': 'read_file', 'input': <String, dynamic>{'path': '/tmp/$id'}},
+    );
+
+void main() {
+  late FakeSanadSocketService socket;
+  late FakeDeviceRepository agentRepository;
+  late FakeDeviceClientRegistry clientRegistry;
+  late TestDeviceCubit agentCubit;
+  late DeviceCapabilitiesStore capabilities;
+  late DeviceConnectionCoordinator resolver;
+  late DeviceConversationStore store;
+  late _StoreBackedRepository conversationRepository;
+  late SessionCubit sessionCubit;
+  late SessionMessagesCubit messagesCubit;
+  late DeviceConfig agent;
+  late List<TimelineApplyPlan> plans;
+
+  setUp(() {
+    socket = FakeSanadSocketService();
+    agentRepository = FakeDeviceRepository();
+    clientRegistry = FakeDeviceClientRegistry();
+    agentCubit = TestDeviceCubit(
+      socketService: socket,
+      agentRepository: agentRepository,
+      agentClientRegistry: clientRegistry,
+    );
+    resolver = createTestResolver(cloudSocket: socket, localSocket: socket);
+    capabilities = DeviceCapabilitiesStore(resolver);
+    store = DeviceConversationStore();
+    conversationRepository = _StoreBackedRepository(store);
+    agent = DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true);
+    agentRepository.seedAgents([agent], activeAgentId: agent.id);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    messagesCubit = SessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    plans = <TimelineApplyPlan>[];
+    timelineApplyPlanObserver = plans.add;
+  });
+
+  tearDown(() async {
+    timelineApplyPlanObserver = null;
+    await messagesCubit.close();
+    await sessionCubit.close();
+    await agentCubit.close();
+    await conversationRepository.dispose();
+    store.dispose();
+    capabilities.dispose();
+    resolver.dispose();
+    socket.dispose();
+  });
+
+  testWidgets(
+    'real store to cubit to view shares snapshots and reports fallback reasons',
+    (tester) async {
+      store.activateSession('session-1');
+      store.setHistory(List<CanonicalEvent>.generate(65, _answer));
+      await pumpTestApp(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionMessagesCubit: messagesCubit,
+        capabilities: capabilities,
+        child: SizedBox(
+          width: 800,
+          height: 600,
+          child: _CubitTimelineHost(cubit: messagesCubit),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(messagesCubit.state.messages.length, 65);
+
+      Future<void> deliver(VoidCallback update) async {
+        await tester.runAsync(() async {
+          update();
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      final countBeforeTool = plans.length;
+      await deliver(() => store.apply(_tool('tool-1')));
+      expect(store.currentMessages.length, 66);
+      expect(messagesCubit.state.messages.length, 66);
+      expect(find.byType(BrainActivityView), findsOneWidget);
+      expect(plans.length, greaterThan(countBeforeTool));
+      final afterFirstTool = plans.last;
+      expect(afterFirstTool.work.fastPath, TimelineFastPath.newItemAppend);
+      expect(afterFirstTool.work.fallbackReason, isNull);
+      final firstToolItems =
+          afterFirstTool.items as TimelineSnapshot<ConversationTimelineItem>;
+      expect(firstToolItems.length, 66);
+      expect(firstToolItems.directoryCopyEntries, 2);
+
+      final countBeforeSecond = plans.length;
+      await deliver(() => store.apply(_tool('tool-2')));
+      expect(messagesCubit.state.messages.length, 67);
+      expect(plans.length, greaterThan(countBeforeSecond));
+      final afterSecondTool = plans.last;
+      expect(afterSecondTool.work.fastPath, TimelineFastPath.newItemAppend);
+      expect(afterSecondTool.work.fallbackReason, isNull);
+      final secondItems =
+          afterSecondTool.items as TimelineSnapshot<ConversationTimelineItem>;
+      expect(secondItems.length, 66);
+      expect(
+        identical(secondItems.chunksCopy[0], firstToolItems.chunksCopy[0]),
+        isTrue,
+      );
+      expect(identical(secondItems.chunksCopy[1], firstToolItems.chunksCopy[1]), isFalse);
+      expect(afterSecondTool.work.itemSnapshotDirectoryCopies, 2);
+      expect(afterSecondTool.work.itemSnapshotElementCopies, lessThanOrEqualTo(2));
+      expect(afterSecondTool.work.itemSnapshotLogicalDirectoryEntries, 2);
+      expect(afterSecondTool.work.snapshotDirectoryCopies, 0);
+
+      final beforeReplace = plans.length;
+      await deliver(
+        () => store.setHistory(List<CanonicalEvent>.generate(10, _answer)),
+      );
+      expect(plans.length, greaterThan(beforeReplace));
+      final replacePlan = plans.last;
+      expect(replacePlan.work.fastPath, TimelineFastPath.fullFallback);
+      expect(replacePlan.work.fallbackReason, TimelineFallbackReason.lineageMismatch);
+    },
+  );
+
+  test('real store append at exact chunk boundary copies only the new element', () {
+    store.activateSession('session-1');
+    store.setHistory(List<CanonicalEvent>.generate(64, _answer));
+    final before = store.currentMessages as TimelineSnapshot<CanonicalEvent>;
+    expect(before.length, 64);
+    store.apply(_answer(64));
+    final after = store.currentMessages as TimelineSnapshot<CanonicalEvent>;
+    expect(after.length, 65);
+    expect(identical(after.chunksCopy[0], before.chunksCopy[0]), isTrue);
+    expect(identical(after.chunksCopy[1], before.chunksCopy[0]), isFalse);
+    expect(after.elementCopyEntries, 1);
+  });
+}

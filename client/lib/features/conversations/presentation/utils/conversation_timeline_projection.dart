@@ -86,6 +86,9 @@ List<ConversationTimelineItem> projectConversationTimeline(
       : {
           for (final item in previousItems) item.id: item,
         };
+  if (previousItems.isNotEmpty) {
+    recorder?.previousItemLookupEntries += previousItems.length;
+  }
   final currentTurnStart = includeActivityItem
       ? events.lastIndexWhere(
           (event) => event.kind == EventKind.userMessage,
@@ -106,9 +109,13 @@ List<ConversationTimelineItem> projectConversationTimeline(
         _sameEventInstances(previous.events, projectedEvents)) {
       return previous;
     }
-    return asGroup
-        ? ConversationTimelineItem.toolGroup(projectedEvents)
-        : ConversationTimelineItem.event(projectedEvents.single);
+    if (asGroup) {
+      recorder?.toolGroupBuilds += 1;
+      recorder?.memberCopyEntries += projectedEvents.length;
+      recorder?.toolSummaryMemberVisits += projectedEvents.length;
+      return ConversationTimelineItem.toolGroup(projectedEvents);
+    }
+    return ConversationTimelineItem.event(projectedEvents.single);
   }
 
   void flushTools() {
