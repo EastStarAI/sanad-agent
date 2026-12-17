@@ -341,6 +341,26 @@ parity against today's single-document renderer.
       regression; if O(L) residual/layout dominates, report and withhold the
       performance claim. Publish only aggregate counts/digests/timings.
 
+### G9 — Review fixes (review-625)
+- [ ] (1, code part only) Instrument EQUIVALENT execution sites in both arms:
+      package parse/build in the locked `MarkdownBody` arm and materialization
+      counter at the canonical text read; do not run matched profile
+      measurement; G8 stays open.
+- [ ] (2) Fence boundary agrees with the pinned markdown fence grammar (or
+      sticky whole-document fallback when the boundary is unproven) + NBSP
+      fixture in the oracle.
+- [ ] (3) Only admitted tails are indexed, fixed-size eviction metadata,
+      obsolete fallback entries disposed on replacement; tests on actual
+      retained state.
+- [ ] (4) Forced parsing isolated from shared pinned entries, tail vs
+      completed ownership tracked separately, scope epoch change publishes a
+      fresh handle/cache (real ownership generation, same-ID reset test).
+- [ ] (5) Render signature includes builder-consumed theme values; chip-color-
+      only change test with zero reparses.
+- [ ] (6) Exact selection text + clipboard payload parity vs locked renderer,
+      LTR-first and RTL-first, across completed/tail boundaries and after
+      settle; accessibility labels/order compared separately.
+
 ## Acceptance Criteria
 
 - [x] Given a safe streaming assistant answer split into multiple rendered
