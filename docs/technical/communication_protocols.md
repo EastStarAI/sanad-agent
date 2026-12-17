@@ -512,6 +512,15 @@ snapshot and rejects a clear older than the notice it would remove. During
 history hydration, an older daemon notice without this field is bound to the
 `execution_snapshot.revision` returned in the same envelope.
 
+A `session.runtime_notice` carries a transient `wait_kind` when the deadline has
+a specific meaning. `wait_kind: "usage_reset"` marks a validated provider
+usage-window reset: `resume_at` is then the absolute reset instant, and the
+Client renders that absolute local time instead of a seconds countdown
+(`waiting` = retry scheduled for that instant, `blocked` = the limit resets at
+that instant with no automatic continuation promised). The field is absent for
+ordinary throttle waits, and `resume_at` is omitted when no deadline was proven,
+so a rejected reset never renders a fabricated time.
+
 Actual changes to `(state, work_item_id, request_id, turn_started_at)` advance
 the per-session revision once. An idempotent recomputation neither advances the
 revision nor publishes another event. A later query may return a greater
