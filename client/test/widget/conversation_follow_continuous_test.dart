@@ -362,6 +362,109 @@ void main() {
     expect(controller.offset, greaterThan(rearmedOffset));
   });
 
+  testWidgets('committed reveal geometry activates bounded follow without another chunk', (tester) async {
+    final accumulator = StreamTextAccumulator()..append('seed');
+    final busy = _event(
+      'burst-row',
+      EventKind.thinking, '',
+      status: EventStatus.running,
+      runId: 'run-burst',
+      modelStepId: 'step-burst',
+    ).copyWith(textView: accumulator.view);
+    final initial = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      busy,
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      probe: probe,
+      initialMessages: initial,
+      activityEligible: true,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final controller = _timelineController(tester);
+    expect(controller.offset, 0, reason: 'short content opens without tail follow');
+
+    accumulator.append(List.generate(
+      28,
+      (index) => '\nburst line $index with enough words to wrap across the viewport width',
+    ).join());
+    messagesController.add([
+      initial.first,
+      busy.copyWith(textView: accumulator.view),
+    ]);
+    await tester.pump();
+
+    var previous = controller.offset;
+    var maxStep = 0.0;
+    for (var frame = 0; frame < 260; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final delta = (controller.offset - previous).abs();
+      if (delta > maxStep) maxStep = delta;
+      previous = controller.offset;
+    }
+    expect(controller.offset, greaterThan(0), reason: 'revealed text crosses the composer');
+    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
+  });
+
+  testWidgets('same-ID completion flushes text but converges with bounded follow', (tester) async {
+    final accumulator = StreamTextAccumulator()..append('streamed start');
+    final busy = _event(
+      'completion-row',
+      EventKind.thinking, '',
+      status: EventStatus.running,
+      runId: 'run-completion',
+      modelStepId: 'step-completion',
+    ).copyWith(textView: accumulator.view);
+    final history = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      for (var i = 0; i < 18; i += 1) _event('answer-$i', EventKind.finalAnswer, 'answer $i\nwith another line'),
+      busy,
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      probe: probe,
+      initialMessages: history,
+      activityEligible: true,
+      followLatestOnOpen: true,
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 16));
+    final controller = _timelineController(tester);
+    accumulator.append(
+      '${List.generate(20, (index) => '\ncompleted line $index with enough words to add height').join()}\ncompleted end',
+    );
+    final before = controller.offset;
+    messagesController.add([
+      ...history.sublist(0, history.length - 1),
+      busy.copyWith(status: EventStatus.done, text: accumulator.materialize()),
+    ]);
+    await tester.pump();
+
+    var previous = before;
+    var maxStep = 0.0;
+    for (var frame = 0; frame < 90; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final delta = (controller.offset - previous).abs();
+      if (delta > maxStep) maxStep = delta;
+      previous = controller.offset;
+    }
+    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
+  });
+
   group('Scoped flush lifecycle', () {
     testWidgets('UI Stop flushes before transport completes and bypasses the run', (tester) async {
       final accumulator = StreamTextAccumulator()..append('stop flush content ${'x' * 300} END_MARKER');

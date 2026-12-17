@@ -535,6 +535,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final previousMessages = _messages;
     final previousWasEmpty = previousMessages.isEmpty;
     final wasFollowingTail = _isFollowingTail;
+    final previousById = <String, CanonicalEvent>{
+      for (final message in previousMessages) message.id: message,
+    };
     final previousIds = previousMessages.map((message) => message.id).toSet();
     final lastExistingIndex = previousIds.isEmpty
         ? -1
@@ -628,8 +631,23 @@ class _BrainActivityViewState extends State<BrainActivityView>
     // paced assistant row drives continuous pixel follow through its committed
     // layout callback; non-paced growth keeps the minimum direct reveal.
     if (!containsNewAgentEvent) {
+      var completedAssistantInPlace = false;
       if (wasFollowingTail) {
-        if (_reveal.usesContinuousAssistantFollow) {
+        for (final message in messages) {
+          final previous = previousById[message.id];
+          if (previous != null &&
+              _reveal.isRunningAssistant(previous) &&
+              _reveal.isAssistantKind(message) &&
+              message.status != EventStatus.running) {
+            completedAssistantInPlace = true;
+            break;
+          }
+        }
+      }
+      if (wasFollowingTail) {
+        if (_reveal.usesContinuousAssistantFollow || completedAssistantInPlace) {
+          // Same-ID completion flushes text on this frame, but its offset must
+          // still converge through the bounded follower rather than a jump.
           _reveal.scheduleFollowAfterFrame();
         } else {
           _revealFollowedEvent(_timelineItems.last.id);

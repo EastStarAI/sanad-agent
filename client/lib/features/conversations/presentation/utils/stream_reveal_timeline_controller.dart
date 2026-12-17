@@ -172,7 +172,20 @@ class StreamRevealTimelineController {
     if (!_isMounted()) return;
     if (_isFollowingTail()) {
       advanceFollowFrame();
-    } else if (_autoFollowEligible()) {
+      return;
+    }
+    if (!_autoFollowEligible()) return;
+    if (!_canActivateTailFollow() || !_hasTimelineItems()) return;
+    final reachedBoundary = latestContentReachedComposerBoundary();
+    if (reachedBoundary == null) {
+      activateTailFollowAtBoundary();
+      return;
+    }
+    if (!reachedBoundary) return;
+    if (!tailFollow.activateAtBoundary(reachedBoundary: true)) return;
+    if (usesContinuousAssistantFollow) {
+      advanceFollowFrame();
+    } else {
       _onActivateAtBoundary();
     }
   }
