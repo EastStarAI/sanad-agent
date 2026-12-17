@@ -93,30 +93,30 @@ A large user image attachment (reported 4,890,839 bytes, ~4.9 MB (~4.66 MiB), 13
 - [x] Add new focused test file(s) for preparation parity, payload sanitizer/pruner, and runner preparation context/cancellation to the literal list when created; run them one file per process.
 
 ### G6 — Final delivery
-- [ ] Merge latest `origin/main` into `fix/635-large-image-unified-path` (never rebase), resolve conflicts, rerun the changed test files one at a time plus the ratchet guard and `fvm dart analyze`, and push.
-- [ ] Mark the PR ready with updated verification results; `Closes #635` remains, no attribution lines.
+- [x] Merge latest `origin/main` into `fix/635-large-image-unified-path` (never rebase), resolve conflicts, rerun the changed test files one at a time plus the ratchet guard and `fvm dart analyze`, and push.
+- [x] Mark the PR ready with updated verification results; `Closes #635` remains, no attribution lines.
 
 ## Acceptance Criteria
 
-- [ ] Given a reported-size (~4,890,839-byte) user PNG attachment, when OpenAI Chat or Codex builds and measures the request, then no `StackOverflowError` occurs and the serialized image uses the shared prepared image within the 4 MiB base64-character cap.
-- [ ] Given the same synthetic 16-bit PNG through the verified attachment reader and a real tool producer (same detail), when prepared, then decoded bytes, normalized MIME, dimensions, base64 and data URI match (including PNG→JPEG); canonical history and on-disk attachment bytes are unchanged; replay is not double-normalized.
-- [ ] Given a near-cap Codex tool result, a large diagnostic image/string through the dumper sanitizer, a large pruner `data:` input, or a ~6.5M-char URI/plain/marker blob through `estimateWirePayload`/`estimateMessage`/`estimateMediaTokens`, then no stack overflow occurs, strict validation/redaction remains intact, malformed/overlong fields are redacted rather than emitted, and estimator pricing/boundary behavior matches pinned tests.
-- [ ] Given a user image that exceeds the shared cap or fails store verification, then the turn fails locally with safe actionable text, zero HTTP calls, no fallback/omission, and no raw bytes or private path.
-- [ ] Given measurement plus dispatch of one model step, then preparation executes once (in-flight futures memoized on ID + SHA-256 + detail for verified inputs), a new step prepares cold, conflicting claims never hit, and cancellation while queued or active releases exactly once, kills active work, and prevents any late result or HTTP request.
-- [ ] Given both image paths, one owner owns size/format policy, conditional downscale/re-encode, base64/data-URI building, and image token/media estimation; GIF is bounded wire compatibility only; no divergent per-path policy remains.
-- [ ] Given the repository guards, `fvm dart analyze`, the per-file focused tests, and `file_size_ratchet_guard_test.dart` pass, allowlisted adapters are net-neutral or smaller, docs/contracts are updated, and the final `origin/main` merge preserves all results.
+- [x] Given a reported-size (~4,890,839-byte) user PNG attachment, when OpenAI Chat or Codex builds and measures the request, then no `StackOverflowError` occurs and the serialized image uses the shared prepared image within the 4 MiB base64-character cap.
+- [x] Given the same synthetic 16-bit PNG through the verified attachment reader and a real tool producer (same detail), when prepared, then decoded bytes, normalized MIME, dimensions, base64 and data URI match (including PNG→JPEG); canonical history and on-disk attachment bytes are unchanged; replay is not double-normalized.
+- [x] Given a near-cap Codex tool result, a large diagnostic image/string through the dumper sanitizer, a large pruner `data:` input, or a ~6.5M-char URI/plain/marker blob through `estimateWirePayload`/`estimateMessage`/`estimateMediaTokens`, then no stack overflow occurs, strict validation/redaction remains intact, malformed/overlong fields are redacted rather than emitted, and estimator pricing/boundary behavior matches pinned tests.
+- [x] Given a user image that exceeds the shared cap or fails store verification, then the turn fails locally with safe actionable text, zero HTTP calls, no fallback/omission, and no raw bytes or private path.
+- [x] Given measurement plus dispatch of one model step, then preparation executes once (in-flight futures memoized on ID + SHA-256 + detail for verified inputs), a new step prepares cold, conflicting claims never hit, and cancellation while queued or active releases exactly once, kills active work, and prevents any late result or HTTP request.
+- [x] Given both image paths, one owner owns size/format policy, conditional downscale/re-encode, base64/data-URI building, and image token/media estimation; GIF is bounded wire compatibility only; no divergent per-path policy remains.
+- [x] Given the repository guards, `fvm dart analyze`, the per-file focused tests, and `file_size_ratchet_guard_test.dart` pass, allowlisted adapters are net-neutral or smaller, docs/contracts are updated, and the final `origin/main` merge preserves all results.
 
 ## Definition of Done
 
-- [ ] Task file committed first (G1) and draft PR opened; gates committed/pushed in order with red-first tests.
-- [ ] Analyzer clean; literal per-file tests and ratchet guard pass with bounded output.
-- [ ] Docs/contracts updated and `graphify update .` run.
-- [ ] Latest `origin/main` merged, changed test files rerun one at a time plus ratchet/analyzer, branch pushed, PR marked ready.
-- [ ] No unrelated refactor, no new provider behavior, no allowlist increase, no attribution lines in commits or PR body.
+- [x] Task file committed first (G1) and draft PR opened; gates committed/pushed in order with red-first tests.
+- [x] Analyzer clean; literal per-file tests and ratchet guard pass with bounded output.
+- [x] Docs/contracts updated and `graphify update .` run.
+- [x] Latest `origin/main` merged, changed test files rerun one at a time plus ratchet/analyzer, branch pushed, PR marked ready.
+- [x] No unrelated refactor, no new provider behavior, no allowlist increase, no attribution lines in commits or PR body.
 
 ## Current status
 
-G1–G5 complete and verified (analyzer clean, literal per-file tests and size ratchet green). G6 final origin/main merge, rerun, push, and PR ready pending.
+Complete: G1–G6 verified. Merged `origin/main` (`9cbc351d`), reran analyzer and all literal per-file tests plus the size ratchet guard, pushed, and marked PR #640 ready for review.
 
 ## Out-of-scope follow-up
 
