@@ -343,6 +343,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
     assert(theme.brightness == Theme.of(context).brightness);
     final data = widget.data;
     final view = widget.textView;
+    final bufferedView = view != null && view.isBuffered ? view : null;
 
     // Revision and T3 append proof.
     var revisionChanged = false;
@@ -385,10 +386,15 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
     }
     MarkdownSplitResult split;
     if (revisionChanged) {
-      split = _splitter.consume(
-        data,
-        append: append && _hasRevision && !resetLineage,
-      );
+      split = bufferedView != null
+          ? _splitter.consumeView(
+              bufferedView,
+              append: append && _hasRevision && !resetLineage,
+            )
+          : _splitter.consume(
+              data,
+              append: append && _hasRevision && !resetLineage,
+            );
       _lastResult = split;
       _lastView = view;
       _lastData = data;
@@ -442,9 +448,15 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
 
         final ordered = <_BlockEntry>[];
         if (split.fallback) {
+          final fallbackData = bufferedView != null
+              ? bufferedView.materialize()
+              : data;
+          if (bufferedView != null) {
+            _probe?.recordPrefixMaterialization(bufferedView.length);
+          }
           ordered.add(
             _reconcileFallback(
-              data: data,
+              data: fallbackData,
               fallbackReason: split.fallbackReason ?? 'unknown',
               signature: signature,
               styleSheet: effectiveStyle,

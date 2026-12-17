@@ -318,7 +318,11 @@ class _StreamedMarkdownRevealState extends State<StreamedMarkdownReveal>
     }
     final prefixView = targetView?.prefix(length);
     final String prefixData;
-    if (prefixView != null) {
+    if (prefixView != null && prefixView.isBuffered && widget.blockMode) {
+      // The #625 block renderer consumes the buffered view range directly
+      // without flattening the already completed prefix on every frame.
+      prefixData = targetData;
+    } else if (prefixView != null) {
       prefixData = prefixView.materialize();
       MarkdownRenderScope.maybeOf(context)?.probe?.recordPrefixMaterialization(length);
     } else {

@@ -56,9 +56,18 @@ class StreamRevealBuffer {
   int get structuralReleases => _structuralReleases;
   int get creditMicros => (_credit * 1000000).round();
 
+  /// Work units measured while preparing confirmed structural spans. Measured
+  /// in `updateTarget`, never during a release tick.
+  int get structuralMeasurementUnits => _scan.measuredUnits;
+
   /// Whether the cursor is currently held by an unproven structural candidate.
-  bool get isWaitingOnSyntax =>
-      hasBacklog && _revealedUtf16 >= _structuralLimit(_source);
+  bool get isWaitingOnSyntax {
+    if (!hasBacklog) return false;
+    // A confirmed span is pending release, which the next advance performs
+    // atomically; it is not waiting on more syntax.
+    if (_scan.firstSpan != null) return false;
+    return _revealedUtf16 >= _structuralLimit(_source);
+  }
 
   /// Updates the canonical target. [append] asserts the caller proved [source]
   /// extends the previous target; otherwise extension is detected by content.
@@ -163,29 +172,22 @@ class StreamRevealBuffer {
   }
 
   bool _maybeReleaseStructural() {
-    final end = _scan.confirmedSpanEnd;
-    if (end == null || _revealedUtf16 < _scan.plainFrontier) return false;
-    final barrier = _scan.plainFrontier;
-    if (_revealedUtf16 < barrier) return false;
-    final start = math.max(_revealedUtf16, barrier);
-    final spanEnd = math.min(end, _source.length);
-    if (spanEnd > start) {
-      _revealedGraphemes += _countGraphemes(_source, start, spanEnd);
+    final span = _scan.firstSpan;
+    if (span == null || _revealedUtf16 < span.start) return false;
+    final spanEnd = math.min(span.end, _source.length);
+    if (spanEnd > _revealedUtf16) {
+      _revealedGraphemes += span.graphemes;
     }
     _revealedUtf16 = spanEnd;
-    _scan.completeSpan(spanEnd);
+    _scan.releaseFirstSpan();
     _structuralReleases += 1;
-    _scan.scan(_source);
     return true;
   }
 
   int _structuralLimit(String source) {
-    final spanEnd = _scan.confirmedSpanEnd;
+    final span = _scan.firstSpan;
+    if (span != null) return math.min(span.start, source.length);
     final frontier = _scan.plainFrontier;
-    if (spanEnd != null) {
-      if (_revealedUtf16 < frontier) return math.min(frontier, source.length);
-      return math.min(spanEnd, source.length);
-    }
     final incomplete = _scan.incompletePlainRevealLimit;
     if (incomplete != null && incomplete > frontier) return math.min(incomplete, source.length);
     return math.min(frontier, source.length);
@@ -234,84 +236,107 @@ class StreamRevealBuffer {
 /// source.
 class _StructuralScan {
   int plainFrontier = 0;
-  int? confirmedSpanEnd;
   int? incompletePlainRevealLimit;
   _ScanMode _mode = _ScanMode.normal;
   int _nextScanOffset = 0;
   MarkdownFenceOpen? _fence;
+  int _spanStart = 0;
   int _headerEnd = 0;
   int _headerColumns = 0;
+  final List<_ConfirmedSpan> _confirmedSpans = <_ConfirmedSpan>[];
+  int measuredUnits = 0;
+
+  _ConfirmedSpan? get firstSpan =>
+      _confirmedSpans.isEmpty ? null : _confirmedSpans.first;
 
   void reset(int offset) {
     plainFrontier = offset;
-    confirmedSpanEnd = null;
     incompletePlainRevealLimit = null;
     _mode = _ScanMode.normal;
     _nextScanOffset = offset;
     _fence = null;
+    _spanStart = 0;
     _headerEnd = 0;
     _headerColumns = 0;
+    _confirmedSpans.clear();
+    measuredUnits = 0;
   }
 
-  void completeSpan(int spanEnd) {
-    plainFrontier = spanEnd;
-    confirmedSpanEnd = null;
-    incompletePlainRevealLimit = null;
-    _mode = _ScanMode.normal;
-    _nextScanOffset = spanEnd;
-    _fence = null;
+  void releaseFirstSpan() {
+    if (_confirmedSpans.isNotEmpty) _confirmedSpans.removeAt(0);
+  }
+
+  void _confirmSpan(String source, int start, int end) {
+    final graphemes = StreamRevealBuffer._countGraphemes(source, start, end);
+    measuredUnits += end - start;
+    _confirmedSpans.add(
+      _ConfirmedSpan(start: start, end: end, graphemes: graphemes),
+    );
   }
 
   void scan(String source) {
     var guard = 0;
     while (guard < 100000) {
       guard += 1;
-      if (confirmedSpanEnd != null) return;
       switch (_mode) {
         case _ScanMode.normal:
-          final line = _readLine(source, plainFrontier);
+          final line = _readLine(source, _nextScanOffset);
           if (line == null) {
-            incompletePlainRevealLimit = source.length > plainFrontier ? source.length : null;
+            incompletePlainRevealLimit = source.length > plainFrontier
+                ? source.length
+                : null;
             return;
           }
           if (!line.terminated) {
+            plainFrontier = line.start;
+            _nextScanOffset = line.start;
             final content = line.content;
             if (MarkdownLineSafety.startsLikeFencePrefix(content) ||
                 MarkdownLineSafety.containsTablePipe(content)) {
               incompletePlainRevealLimit = null;
               return;
             }
-            incompletePlainRevealLimit = source.length > plainFrontier ? source.length : null;
+            incompletePlainRevealLimit = source.length > plainFrontier
+                ? source.length
+                : null;
             return;
           }
           incompletePlainRevealLimit = null;
           final fence = MarkdownLineSafety.fenceOpen(line.content);
           if (fence != null) {
+            plainFrontier = line.start;
+            _spanStart = line.start;
             _fence = fence;
             _nextScanOffset = line.end;
             _mode = _ScanMode.fenceAwaitClose;
             continue;
           }
           if (MarkdownLineSafety.containsTablePipe(line.content)) {
+            plainFrontier = line.start;
+            _spanStart = line.start;
             _headerEnd = line.end;
             _headerColumns = MarkdownLineSafety.tableRowColumnCount(line.content);
+            _nextScanOffset = line.end;
             _mode = _ScanMode.tableAwaitDelimiter;
             continue;
           }
           plainFrontier = line.end;
+          _nextScanOffset = line.end;
           continue;
         case _ScanMode.fenceAwaitClose:
           final line = _readLine(source, _nextScanOffset);
           if (line == null || !line.terminated) return;
           if (MarkdownLineSafety.isFenceClose(line.content, _fence!)) {
-            confirmedSpanEnd = line.end;
+            _confirmSpan(source, _spanStart, line.end);
             _mode = _ScanMode.normal;
-            return;
+            _fence = null;
+            _nextScanOffset = line.end;
+            continue;
           }
           _nextScanOffset = line.end;
           continue;
         case _ScanMode.tableAwaitDelimiter:
-          final line = _readLine(source, _headerEnd);
+          final line = _readLine(source, _nextScanOffset);
           if (line == null || !line.terminated) return;
           if (MarkdownLineSafety.isTableDelimiterRow(line.content) &&
               MarkdownLineSafety.tableDelimiterColumnCount(line.content) == _headerColumns) {
@@ -322,23 +347,26 @@ class _StructuralScan {
           // Not a table: the header line is ordinary prose.
           _mode = _ScanMode.normal;
           plainFrontier = _headerEnd;
+          _nextScanOffset = _headerEnd;
           continue;
         case _ScanMode.tableAwaitEnd:
           final line = _readLine(source, _nextScanOffset);
           if (line == null) return;
           if (MarkdownLineSafety.isBlank(line.content)) {
             if (!line.terminated) return;
-            confirmedSpanEnd = line.start;
+            _confirmSpan(source, _spanStart, line.start);
             _mode = _ScanMode.normal;
-            return;
+            _nextScanOffset = line.start;
+            continue;
           }
           if (!line.terminated) return;
           if (MarkdownLineSafety.fenceOpen(line.content) != null ||
               MarkdownLineSafety.isAtxHeading(line.content) ||
               MarkdownLineSafety.isThematicBreakLine(line.content)) {
-            confirmedSpanEnd = line.start;
+            _confirmSpan(source, _spanStart, line.start);
             _mode = _ScanMode.normal;
-            return;
+            _nextScanOffset = line.start;
+            continue;
           }
           _nextScanOffset = line.end;
           continue;
@@ -367,6 +395,18 @@ class _StructuralScan {
 }
 
 enum _ScanMode { normal, fenceAwaitClose, tableAwaitDelimiter, tableAwaitEnd }
+
+class _ConfirmedSpan {
+  const _ConfirmedSpan({
+    required this.start,
+    required this.end,
+    required this.graphemes,
+  });
+
+  final int start;
+  final int end;
+  final int graphemes;
+}
 
 class _ScanLine {
   const _ScanLine(this.content, this.start, this.end, {required this.terminated});

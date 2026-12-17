@@ -33,7 +33,25 @@ Widget _host({
   bool tickerEnabled = true,
   bool? containsRtl,
   VoidCallback? onLayoutChanged,
+  bool scrollable = false,
 }) {
+  final reveal = SizedBox(
+    width: 500,
+    child: MarkdownRenderScope(
+      scopeKey: fixture.scopeKey,
+      probe: fixture.probe,
+      child: StreamedMarkdownReveal(
+        data: fixture.data,
+        textView: fixture.view,
+        containsRtl: containsRtl,
+        bypassed: bypassed,
+        isFinal: true,
+        blockMode: true,
+        assistantProbe: true,
+        onLayoutChanged: onLayoutChanged,
+      ),
+    ),
+  );
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -42,26 +60,9 @@ Widget _host({
         data: MediaQueryData(disableAnimations: disableAnimations),
         child: TickerMode(
           enabled: tickerEnabled,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 500,
-              child: MarkdownRenderScope(
-                scopeKey: fixture.scopeKey,
-                probe: fixture.probe,
-                child: StreamedMarkdownReveal(
-                  data: fixture.data,
-                  textView: fixture.view,
-                  containsRtl: containsRtl,
-                  bypassed: bypassed,
-                  isFinal: true,
-                  blockMode: true,
-                  assistantProbe: true,
-                  onLayoutChanged: onLayoutChanged,
-                ),
-              ),
-            ),
-          ),
+          child: scrollable
+              ? SingleChildScrollView(child: reveal)
+              : Align(alignment: Alignment.topLeft, child: reveal),
         ),
       ),
     ),
@@ -111,12 +112,13 @@ void main() {
     await tester.pumpWidget(_host(fixture: fixture));
     expect(_visibleText(tester), isEmpty);
 
-    // One tick publishes at most one committed prefix and records one prefix read.
+    // One tick publishes at most one committed prefix without flattening the
+    // already completed prefix for the buffered #625 range path.
     await tester.pump(const Duration(milliseconds: 100));
     final revealed = _visibleText(tester);
     expect(revealed, isNotEmpty);
     expect('Hello world again', startsWith(revealed));
-    expect(fixture.probe.prefixMaterializationReads, readsBefore + 1);
+    expect(fixture.probe.prefixMaterializationReads, readsBefore);
 
     // A second pump without a new tick cannot append another committed revision
     // in the same frame.
@@ -126,7 +128,7 @@ void main() {
     // Drain deterministically under the fixed fixture; catch-up converges.
     await _settleFrames(tester, 120);
     expect(_visibleText(tester), 'Hello world again');
-    expect(fixture.probe.prefixMaterializationReads, greaterThan(readsBefore + 1));
+    expect(fixture.probe.prefixMaterializationReads, readsBefore);
   });
 
   testWidgets('grapheme pacing never splits emoji or combining sequences and carries credit', (
@@ -280,6 +282,60 @@ void main() {
     expect(_visibleText(tester), contains('backlog content'));
     await _settleFrames(tester, 120);
     expect(_visibleText(tester), fixture.data);
+  });
+
+  testWidgets('long completed prefix and large structural span avoid per-frame prefix flattening', (
+    tester,
+  ) async {
+    final prefix = List.generate(
+      140,
+      (index) => 'prefix line $index ${'p' * 50}',
+    ).join('\n') + '\n';
+    final fixture = _RevealFixture(prefix, scopeKey: 'long-prefix');
+    await tester.pumpWidget(
+      _host(fixture: fixture, bypassed: true, containsRtl: false, scrollable: true),
+    );
+    await tester.pump();
+    final prefixReadsBefore = fixture.probe.prefixMaterializationReads;
+
+    final fence = '```dart\n${List.generate(320, (index) => 'final value$index = $index;').join('\n')}\n```\n';
+    final tail = 'tail ${List.generate(80, (index) => 'word$index').join(' ')}\n';
+    fixture.append('$fence$tail');
+    await tester.pumpWidget(
+      _host(fixture: fixture, bypassed: false, containsRtl: false, scrollable: true),
+    );
+    await tester.pump();
+    final materializationsBeforeFrames = fixture.accumulator.materializationCount;
+
+    var previousCompleted = fixture.probe.completedBlockBuilds;
+    var previousTail = fixture.probe.tailBuilds;
+    var previousBuiltUnits = fixture.probe.builtSourceUnits;
+    var maxProductiveTailBuildUnits = 0;
+    var productiveFrames = 0;
+    for (var frame = 0; frame < 220; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final completed = fixture.probe.completedBlockBuilds;
+      final tailBuilds = fixture.probe.tailBuilds;
+      final builtUnits = fixture.probe.builtSourceUnits;
+      final completedDelta = completed - previousCompleted;
+      final tailDelta = tailBuilds - previousTail;
+      final builtDelta = builtUnits - previousBuiltUnits;
+      if (tailDelta > 0 && completedDelta == 0) {
+        productiveFrames += 1;
+        if (builtDelta > maxProductiveTailBuildUnits) {
+          maxProductiveTailBuildUnits = builtDelta;
+        }
+      }
+      previousCompleted = completed;
+      previousTail = tailBuilds;
+      previousBuiltUnits = builtUnits;
+    }
+
+    expect(_visibleText(tester), contains('word79'));
+    expect(productiveFrames, greaterThan(0));
+    expect(fixture.probe.prefixMaterializationReads, prefixReadsBefore);
+    expect(fixture.accumulator.materializationCount, materializationsBeforeFrames);
+    expect(maxProductiveTailBuildUnits, lessThan(prefix.length ~/ 2));
   });
 
   testWidgets('EventTile assistant boundary preserves selection, probe, arm and full-copy parity', (

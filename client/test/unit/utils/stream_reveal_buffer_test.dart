@@ -248,6 +248,32 @@ void main() {
       expect(buffer.structuralReleases, 1);
     });
 
+    test('prepares large structural span counts before the release tick', () {
+      final prefix = '${List.generate(400, (index) => 'prefix line $index').join('\n')}\n';
+      final fence = '```dart\n${List.generate(400, (index) => 'line $index').join('\n')}\n```\n';
+      const after = 'tail line\n';
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget(prefix);
+      _advanceUntilIdle(buffer);
+      expect(buffer.revealedUtf16, prefix.length);
+
+      buffer.updateTarget('$prefix$fence$after', append: true);
+      final measuredAtTarget = buffer.structuralMeasurementUnits;
+      expect(measuredAtTarget, greaterThanOrEqualTo(fence.length));
+
+      for (var i = 0; i < 20 && buffer.hasBacklog; i += 1) {
+        buffer.advance(const Duration(milliseconds: 16));
+        expect(
+          buffer.structuralMeasurementUnits,
+          measuredAtTarget,
+          reason: 'release ticks use the precomputed span count',
+        );
+      }
+      expect(buffer.structuralReleases, 1);
+      expect(buffer.revealedUtf16, '$prefix$fence$after'.length);
+    });
+
     test('prose followed by a non-delimiter line is not a table and resumes pacing', () {
       final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 400))
         ..updateTarget('intro\nnot | a table');

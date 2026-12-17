@@ -4,7 +4,55 @@ import 'dart:convert';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 
+import '../../domain/models/stream_text_accumulator.dart';
 import 'markdown_line_safety.dart';
+
+/// Read-only text range consumed by the splitter.
+///
+/// A buffered stream view is read in place without eagerly flattening its
+/// already completed prefix.
+abstract class _MarkdownSource {
+  int get length;
+  int codeUnitAt(int index);
+  String substring(int start, [int? end]);
+  String readAll();
+}
+
+class _StringMarkdownSource implements _MarkdownSource {
+  const _StringMarkdownSource(this.source);
+
+  final String source;
+
+  @override
+  int get length => source.length;
+
+  @override
+  int codeUnitAt(int index) => source.codeUnitAt(index);
+
+  @override
+  String substring(int start, [int? end]) => source.substring(start, end);
+
+  @override
+  String readAll() => source;
+}
+
+class _StreamViewMarkdownSource implements _MarkdownSource {
+  const _StreamViewMarkdownSource(this.view);
+
+  final StreamTextView view;
+
+  @override
+  int get length => view.length;
+
+  @override
+  int codeUnitAt(int index) => view.codeUnitAt(index);
+
+  @override
+  String substring(int start, [int? end]) => view.substring(start, end);
+
+  @override
+  String readAll() => view.materialize();
+}
 
 /// Parser configuration that participates in parse identity.
 ///
@@ -191,6 +239,15 @@ class MarkdownBlockSplitter {
   /// revision in the same buffer; scanning resumes from the previous cursor so
   /// committed blocks and finalized pending lines are never rescanned.
   MarkdownSplitResult consume(String source, {required bool append}) {
+    return _consume(_StringMarkdownSource(source), append: append);
+  }
+
+  /// Consumes a buffered [StreamTextView] range without flattening its prefix.
+  MarkdownSplitResult consumeView(StreamTextView view, {required bool append}) {
+    return _consume(_StreamViewMarkdownSource(view), append: append);
+  }
+
+  MarkdownSplitResult _consume(_MarkdownSource source, {required bool append}) {
     if (!append) {
       reset();
     } else if (_scanOffset > source.length) {
@@ -199,12 +256,12 @@ class MarkdownBlockSplitter {
     _lastVisitedLines = 0;
     _lastVisitedUnits = 0;
     if (_fallback) {
-      return _fallbackResult(source);
+      return _fallbackResult(source.readAll());
     }
 
     _scanNewText(source);
     if (_fallback) {
-      return _fallbackResult(source);
+      return _fallbackResult(source.readAll());
     }
 
     // The unfinished trailing line is part of the live tail. It cannot be
@@ -214,7 +271,7 @@ class MarkdownBlockSplitter {
     if (_lineBuffer.isNotEmpty && _pendingKind != _PendingKind.fenced) {
       final pendingLine = _lineBuffer.toString();
       if (_resolveAmbiguousSetextBoundary(pendingLine)) {
-        return _fallbackResult(source);
+        return _fallbackResult(source.readAll());
       }
       final continuesPendingList =
           _pendingListBlanks.isEmpty ||
@@ -227,13 +284,13 @@ class MarkdownBlockSplitter {
       );
       if (reason != null) {
         _triggerFallback(reason);
-        return _fallbackResult(source);
+        return _fallbackResult(source.readAll());
       }
     }
 
     final tailStartOffset = _pending.isNotEmpty ? _pending.first.startOffset : _lineStartOffset;
     final tailStartLine = _pending.isNotEmpty ? _pending.first.lineIndex : _lineCounter;
-    final tailSource = tailStartOffset <= source.length ? source.substring(tailStartOffset) : '';
+    final tailSource = tailStartOffset <= source.length ? source.substring(tailStartOffset, source.length) : '';
     return MarkdownSplitResult(
       blocks: _blocks,
       tailStartLine: tailStartLine,
@@ -262,7 +319,7 @@ class MarkdownBlockSplitter {
     );
   }
 
-  void _scanNewText(String source) {
+  void _scanNewText(_MarkdownSource source) {
     final length = source.length;
     final start = _scanOffset;
     var index = _scanOffset;
