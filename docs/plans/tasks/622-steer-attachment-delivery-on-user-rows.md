@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: done
-current_gate: G6
-remaining: ""
+status: in_progress
+current_gate: G7
+remaining: "G7"
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -115,6 +115,12 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Re-check 3 Finding 2 (scope confirmation, no code change): Delete and Stop recovery restore text only to the target persisted draft; returning staged file attachments to the composer remains explicitly out of scope and belongs to the PR #538 one-use recovery follow-up. State this in the task record and QA matrix.
   - Documented in this task record (Acceptance Criteria and Follow-ups), `docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md`, and owning Client/protocol/cache contracts; production code unchanged for Delete attachment-return scope.
 
+### G7 — Owner live finding: RTL alignment with attachments
+
+- [ ] Red-first widget coverage for pending steer, delivered user, and queued presentations: Arabic text + image is right-aligned (text and attachment grid together), English text + image is left-aligned (text and grid together), and Arabic text-only remains right-aligned exactly as on main.
+- [ ] Restore main's message-direction alignment rule across attachment presentation: resolve the message's text direction and align the row, text, and `user_attachment_grid` together (Arabic → right, English → left) without changing any other visual behavior, covering pending steer rows, delivered steer user rows, and queued rows.
+- [ ] Focused changed tests, file-size ratchet guard, analyzer, owning docs, and final merge/push green.
+
 ## Acceptance Criteria
 
 - [x] An `auto`-intent warm `think` with attachments during an owned `running` turn is classified as a steer, and the `session_pending_steers` row carries its ordered attachment ids (`attachment_ids`).
@@ -149,4 +155,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **done** — G0–G6 closed, including Re-check 3: lifecycle-first delivery retains the transient row and attachment thumbnail until canonical root-row replacement by request identity, and Delete/Stop attachment file restoration is explicitly out of scope (text-only draft restoration; PR #538 follow-up). PR #624 remains Draft for coordinator-owned review and merge; PR #538 remains open separately.
+Status: **in-progress** — G0–G6 closed; G7 (owner live finding: RTL alignment with attachments) open. Arabic text with an image must align right (text and attachment grid together), English text with an image aligns left, and Arabic text-only stays unchanged; pending steer, delivered user, and queued presentations are covered. PR #624 remains Draft.
