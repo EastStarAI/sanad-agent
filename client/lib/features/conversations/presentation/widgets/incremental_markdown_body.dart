@@ -445,6 +445,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
           ordered.add(
             _reconcileFallback(
               data: data,
+              fallbackReason: split.fallbackReason ?? 'unknown',
               signature: signature,
               styleSheet: effectiveStyle,
               builders: builders,
@@ -501,6 +502,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
 
   _BlockEntry _reconcileFallback({
     required String data,
+    required String fallbackReason,
     required _RenderSignature signature,
     required MarkdownStyleSheet styleSheet,
     required Map<String, MarkdownElementBuilder> builders,
@@ -540,7 +542,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
         builders: builders,
         isTail: true,
       );
-      _probe?.recordFallbackRevision();
+      _probe?.recordFallbackRevision(reason: fallbackReason);
     } else if (entry.signature != signature) {
       entry.disposeRecognizers();
       entry.children = _buildEntryChildren(

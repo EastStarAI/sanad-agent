@@ -20,6 +20,7 @@ class MarkdownRenderProbe {
   int completedBlockBuilds = 0;
   int tailBuilds = 0;
   final Map<String, int> missReasons = <String, int>{};
+  final Map<String, int> fallbackReasons = <String, int>{};
 
   void recordParse(int sourceUnits) {
     parseCalls += 1;
@@ -54,8 +55,9 @@ class MarkdownRenderProbe {
     materializedSourceUnits += sourceUnits;
   }
 
-  void recordFallbackRevision() {
+  void recordFallbackRevision({required String reason}) {
     fallbackRevisions += 1;
+    fallbackReasons[reason] = (fallbackReasons[reason] ?? 0) + 1;
   }
 
   void recordPromotion() {
@@ -77,5 +79,6 @@ class MarkdownRenderProbe {
     completedBlockBuilds = 0;
     tailBuilds = 0;
     missReasons.clear();
+    fallbackReasons.clear();
   }
 }

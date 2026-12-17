@@ -193,10 +193,15 @@ void main() {
     root
       ..recordParse(12)
       ..recordBuild(12, tail: true)
-      ..recordHit();
+      ..recordHit()
+      ..recordFallbackRevision(reason: 'list_marker')
+      ..recordFallbackRevision(reason: 'list_marker')
+      ..recordFallbackRevision(reason: 'reference_definition');
     final after = MarkdownProbeSnapshot.fromProbe(root);
     final settleBefore = after;
-    root.recordBuild(12, tail: false);
+    root
+      ..recordBuild(12, tail: false)
+      ..recordFallbackRevision(reason: 'reference_definition');
     final settleAfter = MarkdownProbeSnapshot.fromProbe(root);
     final pass = buildMarkdownPerfPassSummary(
       workload: MarkdownPerfWorkload.shortControl,
@@ -269,10 +274,21 @@ void main() {
     expect(probe['build_calls'], 1);
     expect(probe['tail_builds'], 1);
     expect(probe['cache_hits'], 1);
+    expect(probe['fallback_revisions'], 3);
+    expect(
+      probe['fallback_reasons'],
+      <String, int>{'list_marker': 2, 'reference_definition': 1},
+    );
     final settle = passes.single['settle_work'] as Map<String, Object>;
     expect(settle['build_calls'], 1);
     expect(settle['completed_block_builds'], 1);
+    expect(settle['fallback_revisions'], 1);
+    expect(
+      settle['fallback_reasons'],
+      <String, int>{'reference_definition': 1},
+    );
     final encoded = jsonEncode(summary);
+    expect(encoded, contains('"fallback_reasons":{"list_marker":2,"reference_definition":1}'));
     expect(encoded, contains('"workload":"short_control"'));
     expect(encoded, contains('"workload_index":3'));
     expect(encoded, isNot(contains('private')));

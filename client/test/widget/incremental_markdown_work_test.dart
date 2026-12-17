@@ -18,6 +18,8 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
+import '../support/synthetic_arabic_markdown.dart';
+
 const String _scopeKey = 'device-1|session-1|0|user-1';
 
 CanonicalEvent _event({
@@ -167,6 +169,39 @@ void main() {
       expect(probe.parseCalls - 3, tailChunks.length);
       expect(probe.completedBlockBuilds, 3);
       expect(probe.tailBuilds - tailBefore, tailChunks.length);
+    },
+  );
+
+  testWidgets(
+    'synthetic Arabic multi-block stream stays incremental and reports no fallback',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final probe = MarkdownRenderProbe();
+      final accumulator = StreamTextAccumulator();
+      final chunks = syntheticArabicMarkdownChunks(chunkSize: 40);
+      for (final chunk in chunks) {
+        accumulator.append(chunk);
+        await _pumpAssistant(
+          tester,
+          probe: probe,
+          event: _event(view: accumulator.view),
+        );
+      }
+      expect(
+        probe.fallbackRevisions,
+        0,
+        reason: 'fallback histogram: ${probe.fallbackReasons}',
+      );
+      expect(probe.fallbackReasons, isEmpty);
+      expect(probe.completedBlockBuilds, greaterThanOrEqualTo(6));
+      final finalText = accumulator.materialize();
+      expect(
+        _assistantText(tester, 'thinking_step-1'),
+        _normalized(await _pumpBaselineText(tester, finalText)),
+      );
     },
   );
 
@@ -406,13 +441,14 @@ void main() {
         event: _event(view: accumulator.view),
       );
       final fallbackBefore = fallbackProbe.fallbackRevisions;
-      accumulator.append('- bullet one');
+      accumulator.append('> quote one');
       await _pumpAssistant(
         tester,
         probe: fallbackProbe,
         event: _event(view: accumulator.view),
       );
       expect(fallbackProbe.fallbackRevisions, greaterThan(fallbackBefore));
+      expect(fallbackProbe.fallbackReasons['blockquote'], greaterThan(0));
       final parsedBeforeFallbackGrowth = fallbackProbe.parsedSourceUnits;
       final sourceBeforeGrowth = accumulator.materialize();
       accumulator.append(' more');
@@ -747,6 +783,7 @@ void main() {
       expect(_assistantText(tester, 'thinking_step-1'), contains(source.substring(2, 12)));
     }
     expect(probe.fallbackRevisions, sources.length);
+    expect(probe.fallbackReasons, <String, int>{'blockquote': sources.length});
     expect(probe.parseCalls, sources.length);
   });
 

@@ -5,6 +5,8 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
 
+import '../../support/synthetic_arabic_markdown.dart';
+
 String _astSignature(List<md.Node> nodes) {
   final buffer = StringBuffer();
   void write(md.Node node) {
@@ -116,7 +118,7 @@ void main() {
       expect(result.blocks.single.separatorAfter, '\r\n');
     });
 
-    test('ATX heading commits only after a finalized blank line', () {
+    test('ATX heading stays tail until a finalized blank or next line boundary', () {
       final splitter = MarkdownBlockSplitter();
       var result = splitter.consume('# Title\n', append: false);
       expect(result.blocks, isEmpty);
@@ -126,6 +128,13 @@ void main() {
       expect(result.blocks, hasLength(1));
       expect(result.blocks.single.parseSource, '# Title');
       expect(result.blocks.single.startLine, 0);
+
+      final direct = MarkdownBlockSplitter();
+      result = direct.consume('# Title\nBody\n', append: false);
+      expect(result.fallback, isFalse);
+      expect(result.blocks, hasLength(1));
+      expect(result.blocks.single.parseSource, '# Title');
+      expect(result.tailSource, 'Body\n');
     });
 
     test('unclosed fence stays tail; closing fence must be finalized and valid', () {
@@ -213,12 +222,18 @@ void main() {
       'Bare\rCR\r\rSecond\rblock',
       'First line\nsecond line\n\nThird line',
       'Link [docs](https://example.com).\n\nNext.',
+      '- item one\n- item two',
+      '1. ordered\n2. next',
+      '- item\n\n  continuation\n\nNext paragraph.',
+      'Paragraph\n- item\n1. next\n\nAfter',
+      '# Heading\nParagraph\n\n## Next\n- item',
+      '- item\n\nParagraph',
+      '- item\n\n```\ncode\n```\n\nAfter',
       '```\na\n```\u00a0\n```\nb\n\nc',
       '~~~\na\n~~~\u2028\nb\n\nc',
     ];
 
     const unsafeFixtures = <String>[
-      '- item one\n- item two',
       '> quoted\n> lines',
       '<div>html</div>',
       '---',
@@ -230,7 +245,9 @@ void main() {
       'Footnote[^1].',
       'See [x][late].\n\n[late]: https://example.com',
       'Paragraph\n\n[^1]: note',
-      '1. ordered\n2. next',
+      '- Use [label][id] here.',
+      '- Footnote[^1].',
+      '- item\n\n> quote',
       '    indented code',
       '\ttab code',
     ];
@@ -374,6 +391,40 @@ void main() {
           _astSignature(_baselineNodes(fixture)),
         );
       }
+    });
+
+    test('synthetic Arabic headings, lists and fenced block stay incremental at 40-char chunks', () {
+      final source = syntheticArabicMarkdown();
+      final chunks = syntheticArabicMarkdownChunks(chunkSize: 40);
+      expect(chunks.length, greaterThan(1));
+      final splitter = MarkdownBlockSplitter();
+      final accumulated = StringBuffer();
+      MarkdownSplitResult? result;
+      for (var index = 0; index < chunks.length; index++) {
+        accumulated.write(chunks[index]);
+        final prefix = accumulated.toString();
+        result = splitter.consume(prefix, append: index > 0);
+        expect(
+          result.fallback,
+          isFalse,
+          reason: 'chunk $index fallback=${result.fallbackReason}',
+        );
+        expect(
+          _incrementalSignature(result, prefix),
+          _astSignature(_baselineNodes(prefix)),
+          reason: 'prefix $index of synthetic Arabic document',
+        );
+      }
+      expect(result!.fallback, isFalse);
+      expect(result.blocks.length, greaterThanOrEqualTo(6));
+      final rebuilt = StringBuffer();
+      for (final block in result.blocks) {
+        rebuilt
+          ..write(block.source)
+          ..write(block.separatorAfter);
+      }
+      rebuilt.write(result.tailSource);
+      expect(rebuilt.toString(), source);
     });
 
     test('reference and footnote forms force fallback on their first unsafe revision', () {

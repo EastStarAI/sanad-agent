@@ -152,9 +152,17 @@ Tests were committed and run against the pre-fix base before implementation:
 - `test/unit/widgets/markdown_block_cache_test.dart`: 18/18.
 - `test/unit/bloc/auth_cubit_flow_test.dart`: 6/6.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
-- `test/widget/incremental_markdown_work_test.dart`: 16/16; locked arm check
-  with `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
+- `test/widget/incremental_markdown_work_test.dart`: 17/17 (includes the
+  red-first synthetic Arabic paragraphs/headings/lists/fenced-block stream at
+  40-char chunks staying incremental with empty fallback histogram and baseline
+  parity); locked arm check with `--dart-define=SANAD_MARKDOWN_ARM=locked`
+  (filtered test) 1/1.
+- `test/unit/utils/markdown_block_splitter_test.dart`: 16/16 (safe list/heading/
+  fence/paragraph fixtures match baseline at every prefix and bounded partition;
+  unsafe cross-document and structural fixtures stay sticky fallback; synthetic
+  Arabic stream test included).
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
+- `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
 - `test/widget/home_keyboard_dismiss_wiring_test.dart`: 7/7 (Home probe
   instrumentation test removed with the in-app finished-row trace removal).
 - `test/widget/markdown_timeline_replay_test.dart`: 6/6.
@@ -189,9 +197,9 @@ Tests were committed and run against the pre-fix base before implementation:
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
 - File sizes: `home_screen.dart` 987, `event_tile.dart` 914,
-  `incremental_markdown_body.dart` 692, `markdown_block_cache.dart` 514,
-  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 218,
-  `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 81,
+  `incremental_markdown_body.dart` 694, `markdown_block_cache.dart` 514,
+  `markdown_block_splitter.dart` 835, `app_markdown_renderer.dart` 218,
+  `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 84,
   `conversation_tail_follow.dart` 144, `conversation_timeline_geometry.dart`
   37; `brain_activity_view.dart` 1424 lines after D10's cohesive follow/geometry
   extraction, inside its unchanged 1426 allowlist entry (never raised).
@@ -200,11 +208,19 @@ Tests were committed and run against the pre-fix base before implementation:
 
 Safe streaming fixtures parse/build each completed block once; re-pumps,
 in-budget remounts, unchanged tail promotion, and exact settle add no eligible
-completed-block parse/build work. Unsafe lineages report a sticky fallback
-revision and reparse the whole document on each changing revision; changed,
-truncated, oversized, and evicted final text miss and render exact parity
-without stale text. No performance percentage or timing improvement is claimed
-here: the measurement merge gate below is not yet run.
+completed-block parse/build work. Safe top-level paragraphs, ATX headings,
+lists (tight/loose/nested/indented continuations), and closed fenced blocks
+stay incremental; cross-document references/footnotes and unsupported
+structural constructs (blockquotes, tables, HTML, indented code, thematic/
+setext) keep sticky whole-document fallback. Every fallback revision records a
+bounded per-rule reason in `MarkdownRenderProbe.fallbackReasons`, emitted as
+`fallback_reasons` in the benchmark probe/settle_work summaries. The synthetic
+Arabic structure regression (red-first) moved from `{list_marker: 9}` before
+the fix to `{}` after. Unsafe lineages report a sticky fallback revision and
+reparse the whole document on each changing revision; changed, truncated,
+oversized, and evicted final text miss and render exact parity without stale
+text. No performance percentage or timing improvement is claimed here: the
+measurement merge gate below is not yet run.
 
 ## Open Measurement Merge Gate (G8)
 
@@ -225,7 +241,12 @@ run-level cadence pacing/missed deadlines under a predeclared 5,000 µs
 tolerance, allowlisted workload enum output, offline rejection of network-backed
 media before rendering, follow-tail as the default/primary mode using the
 shared `ConversationTailFollow` helper (static opt-in only), real conversation
-geometry/theme/default text scale, and per-pass `scroll_work` (`mode`, `jumps`).
+geometry/theme/default text scale, per-pass `scroll_work` (`mode`, `jumps`),
+and the per-reason `fallback_reasons` histogram in `probe`/`settle_work`
+(item 22). The G8 blocking fallback gate reproduced the real-content
+Arabic/headings/lists/fenced fallback with a red-first synthetic 40-char stream
+(`{list_marker: 9}` before the splitter fix, `{}` after; finalized blocks stay
+incremental; cross-document fallback preserved).
 A short synthetic smoke ran once per arm on macOS after D10 in default
 follow-tail mode (valid v3 summaries under the ignored build output; no
 performance numbers inspected or quoted), and no full paired measurement has
@@ -304,8 +325,9 @@ The driver writes aggregates-only JSON (`schema` `sanad.markdown_bench.v3`,
 `cache_state`, `cadence_ms`, `chunk_count`, `rows` `{mounted, visible}` where
 visible intersects the visible content area, `scroll_work` `{mode, jumps}`,
 separate `streaming_frames` and `terminal_frame` aggregates with
-`over_budget_frames`, `pacing` fields, `probe` counters, and `settle_work`
-counters); no content, paths, or raw ids. Both arms use the identical helper,
+`over_budget_frames`, `pacing` fields, `probe` counters and `fallback_reasons`
+histogram, and `settle_work` counters/histogram); no content, paths, or raw
+ids. Both arms use the identical helper,
 geometry, theme, text scale, and scroll mode. Pacing
 rule (identical both arms): streaming chunk `i` deadline is `i * cadenceMs`,
 settle deadline is `chunks.length * cadenceMs`, lateness is non-negative

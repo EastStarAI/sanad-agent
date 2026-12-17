@@ -83,7 +83,7 @@ class MarkdownBlock {
   String separatorAfter = '';
 }
 
-enum _PendingKind { none, paragraph, heading, fenced }
+enum _PendingKind { none, paragraph, heading, list, fenced }
 
 class _Line {
   _Line({
@@ -136,10 +136,14 @@ class MarkdownSplitResult {
 
 /// Conservative finalized-line splitter for assistant Markdown.
 ///
-/// Fast subset: top-level paragraphs closed by a finalized blank line,
-/// blank-terminated top-level ATX headings, and closed fenced code blocks.
-/// Any unsupported or unsafe construct switches the row lineage permanently
-/// to whole-document fallback (never plain text).
+/// Fast subset: top-level paragraphs, ATX headings, top-level lists (including
+/// loose lists and nested/indented continuation lines), and closed fenced code
+/// blocks. Each block commits only at a boundary proven safe against the locked
+/// parser baseline; a pending list stays live tail until the next separated
+/// block. Any unsupported or cross-document construct (tables, HTML, indented
+/// code, blockquotes, reference links/definitions, footnotes, autolinks, etc.)
+/// switches the row lineage permanently to whole-document fallback (never plain
+/// text).
 class MarkdownBlockSplitter {
   final List<MarkdownBlock> _blocks = <MarkdownBlock>[];
   bool _fallback = false;
@@ -152,6 +156,7 @@ class MarkdownBlockSplitter {
   int _lastVisitedUnits = 0;
   final StringBuffer _lineBuffer = StringBuffer();
   final List<_Line> _pending = <_Line>[];
+  final List<_Line> _pendingListBlanks = <_Line>[];
   _PendingKind _pendingKind = _PendingKind.none;
   _FenceOpen? _fence;
 
@@ -169,6 +174,7 @@ class MarkdownBlockSplitter {
     _lastVisitedUnits = 0;
     _lineBuffer.clear();
     _pending.clear();
+    _pendingListBlanks.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
   }
@@ -200,9 +206,15 @@ class MarkdownBlockSplitter {
     // this revision. Complete inline links may still be closing, so a
     // trailing `]` or an unclosed `](` stays pending until the line finalizes.
     if (_lineBuffer.isNotEmpty) {
+      final pendingLine = _lineBuffer.toString();
+      final continuesPendingList =
+          _pendingListBlanks.isEmpty ||
+          _isIndentedListContinuation(pendingLine) ||
+          _isListMarkerLine(pendingLine);
       final reason = _unsafeReason(
-        _lineBuffer.toString(),
+        pendingLine,
         allowTrailingOpenLink: true,
+        insideList: _pendingKind == _PendingKind.list && continuesPendingList,
       );
       if (reason != null) {
         _triggerFallback(reason);
@@ -310,6 +322,11 @@ class MarkdownBlockSplitter {
       return;
     }
 
+    if (_pendingKind == _PendingKind.list) {
+      _handleListLine(line);
+      return;
+    }
+
     if (_isBlank(line.content)) {
       if (_pendingKind == _PendingKind.paragraph || _pendingKind == _PendingKind.heading) {
         _commitPendingBlock();
@@ -326,6 +343,12 @@ class MarkdownBlockSplitter {
         );
         if (reason != null) {
           _triggerFallback(reason);
+          return;
+        }
+        if (_isListMarkerLine(line.content)) {
+          _pendingKind = _PendingKind.list;
+          _pending.add(line);
+          _pendingListBlanks.clear();
           return;
         }
         final fence = _fenceOpen(line.content);
@@ -352,18 +375,59 @@ class MarkdownBlockSplitter {
           _triggerFallback(reason);
           return;
         }
-        if (_fenceOpen(line.content) != null || _isAtxHeading(line.content)) {
-          _triggerFallback('block_without_blank_separator');
+        if (_fenceOpen(line.content) != null ||
+            _isAtxHeading(line.content) ||
+            _listMarkerInterruptsParagraph(line.content)) {
+          _commitPendingBlock();
+          _handleLine(line);
           return;
         }
         _pending.add(line);
         return;
       case _PendingKind.heading:
-        _triggerFallback('heading_without_blank_separator');
+        _commitPendingBlock();
+        _handleLine(line);
         return;
+      case _PendingKind.list:
       case _PendingKind.fenced:
         return;
     }
+  }
+
+  void _handleListLine(_Line line) {
+    if (_isBlank(line.content)) {
+      _pendingListBlanks.add(line);
+      return;
+    }
+    final reason = _unsafeReason(
+      line.content,
+      allowTrailingOpenLink: false,
+      insideList: true,
+    );
+    if (reason != null) {
+      _triggerFallback(reason);
+      return;
+    }
+    if (_pendingListBlanks.isNotEmpty) {
+      final continuesList =
+          _isIndentedListContinuation(line.content) || _isListMarkerLine(line.content);
+      if (!continuesList) {
+        final blanks = StringBuffer();
+        for (final blank in _pendingListBlanks) {
+          blanks.write(blank.raw);
+        }
+        _commitPendingBlock();
+        if (_blocks.isNotEmpty) {
+          _blocks.last.separatorAfter += blanks.toString();
+        }
+        _pendingListBlanks.clear();
+        _handleLine(line);
+        return;
+      }
+      _pending.addAll(_pendingListBlanks);
+      _pendingListBlanks.clear();
+    }
+    _pending.add(line);
   }
 
   void _commitPendingBlock() {
@@ -406,6 +470,7 @@ class MarkdownBlockSplitter {
     _fallbackReason = reason;
     _blocks.clear();
     _pending.clear();
+    _pendingListBlanks.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
     _lineBuffer.clear();
@@ -431,36 +496,43 @@ class MarkdownBlockSplitter {
   String? _unsafeReason(
     String content, {
     required bool allowTrailingOpenLink,
+    bool insideList = false,
   }) {
     if (_isBlank(content)) return null;
-    // Leading indentation: the locked parser counts 4 columns (spaces or a
-    // tab after up to 3 spaces) as an indented code block.
-    var leading = 0;
-    while (leading < content.length) {
-      final code = content.codeUnitAt(leading);
-      if (code == 0x20) {
-        leading += 1;
-        continue;
+    String body;
+    if (insideList) {
+      // Indentation, nested list markers, blockquotes, and thematic lines
+      // inside a list block remain part of that block; splitting never occurs
+      // inside the list. Cross-document inline forms are still rejected below.
+      body = content.trimLeft();
+      if (body.isEmpty) return null;
+    } else {
+      // Leading indentation: the locked parser counts 4 columns (spaces or a
+      // tab after up to 3 spaces) as an indented code block.
+      var leading = 0;
+      while (leading < content.length) {
+        final code = content.codeUnitAt(leading);
+        if (code == 0x20) {
+          leading += 1;
+          continue;
+        }
+        if (code == 0x09) {
+          return 'tab_indent';
+        }
+        break;
       }
-      if (code == 0x09) {
-        return 'tab_indent';
+      if (leading >= 4) {
+        return 'indented_code';
       }
-      break;
-    }
-    if (leading >= 4) {
-      return 'indented_code';
-    }
-    final start = leading.clamp(0, content.length);
-    final body = content.substring(start);
+      final start = leading.clamp(0, content.length);
+      body = content.substring(start);
 
-    if (body.startsWith('>')) {
-      return 'blockquote';
-    }
-    if (_startsWithListMarker(body)) {
-      return 'list_marker';
-    }
-    if (_isThematicOrSetext(body)) {
-      return 'thematic_or_setext';
+      if (body.startsWith('>')) {
+        return 'blockquote';
+      }
+      if (_isThematicOrSetext(body)) {
+        return 'thematic_or_setext';
+      }
     }
 
     final masked = _maskInlineCode(body);
@@ -474,6 +546,57 @@ class MarkdownBlockSplitter {
       masked,
       allowTrailingOpenLink: allowTrailingOpenLink,
     );
+  }
+
+  static String? _listMarkerBody(String content) {
+    var leading = 0;
+    while (leading < content.length && leading < 4) {
+      final code = content.codeUnitAt(leading);
+      if (code == 0x20) {
+        leading += 1;
+        continue;
+      }
+      if (code == 0x09) return null;
+      break;
+    }
+    if (leading >= 4) return null;
+    if (leading >= content.length) return null;
+    return content.substring(leading);
+  }
+
+  static bool _isListMarkerLine(String content) {
+    final body = _listMarkerBody(content);
+    return body != null && _startsWithListMarker(body);
+  }
+
+  static bool _isIndentedListContinuation(String content) {
+    if (content.isEmpty) return false;
+    final first = content.codeUnitAt(0);
+    return first == 0x20 || first == 0x09;
+  }
+
+  static bool _listMarkerInterruptsParagraph(String content) {
+    final body = _listMarkerBody(content);
+    if (body == null || body.isEmpty) return false;
+    final first = body.codeUnitAt(0);
+    if (first == 0x2D || first == 0x2B || first == 0x2A) {
+      return _startsWithListMarker(body);
+    }
+    var digits = 0;
+    while (digits < body.length &&
+        digits < 9 &&
+        body.codeUnitAt(digits) >= 0x30 &&
+        body.codeUnitAt(digits) <= 0x39) {
+      digits += 1;
+    }
+    if (digits == 0 || digits >= body.length) return false;
+    final delimiter = body.codeUnitAt(digits);
+    if (delimiter != 0x2E && delimiter != 0x29) return false;
+    if (digits + 1 < body.length) {
+      final next = body.codeUnitAt(digits + 1);
+      if (next != 0x20 && next != 0x09) return false;
+    }
+    return int.tryParse(body.substring(0, digits)) == 1;
   }
 
   static bool _startsWithListMarker(String body) {
@@ -506,7 +629,7 @@ class MarkdownBlockSplitter {
     }
 
     if (only(0x3D)) return true; // '=' setext underline
-    if (only(0x2D)) return true; // '-' setext underline / thematic / list
+    if (only(0x2D) && compact.length >= 3) return true; // '-' thematic break
     if ((only(0x2A) || only(0x5F)) && compact.length >= 3) return true;
     return false;
   }

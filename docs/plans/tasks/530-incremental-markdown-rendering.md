@@ -353,7 +353,7 @@ identically on both arms. Static mode is retained only as a secondary mode
 selected by `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`; the default
 (omitted define) is follow-tail.
 
-Harness (G9 item 16; hardened by items 18–19 and 21/D10): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+Harness (G9 item 16; hardened by items 18–19, 21/D10 and 22): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 is the profile target and `markdown_perf_benchmark_driver.dart` is the
 `flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
 (`MaterialApp` with the real default app theme -> `MarkdownRenderScope` ->
@@ -486,8 +486,10 @@ and `build_us`/`raster_us`/`frame_span_us` aggregates
 `streaming_missed_deadlines`, `settle_deadlines`, `settle_lateness_us` stats,
 `settle_missed_deadlines`, `missed_deadlines`, `eligible`); `probe` (in-process
 parse/build, completed/tail builds, materialization,
-direction/fallback/cache/promotion counters); and `settle_work` (the same
-aggregate counters for the distinct-ID settle step). The coordinator's full
+direction/fallback/cache/promotion counters, and `fallback_reasons`, the
+bounded per-rule fallback histogram whose counts sum to `fallback_revisions`);
+and `settle_work` (the same aggregate counters and reason histogram for the
+distinct-ID settle step). The coordinator's full
 matched protocol is ≥5 paired counterbalanced runs per arm on one pinned SHA
 with one discarded warm-up run per arm before recorded runs, predeclared
 exclusions (failed/invalid summary, wrong arm, non-profile run, or
@@ -500,8 +502,20 @@ directory (`after-1.json`, `before-1.json`; both `arm` matching `after`/`before`
 `schema: sanad.markdown_bench.v3`, `scroll_mode: follow`, all passes carrying
 `scroll_work`). Both are harness smoke only, not matched evidence; no
 performance numbers were inspected or quoted and no full paired measurement has
-been run.
+been run. The item 21 smoke summaries predate item 22's additive
+`fallback_reasons` field; current harness summaries emit that histogram.
 
+- [x] Blocking fallback gate (coordinator finding 2026-12-17; after the
+      follow-tail harness): record a per-reason fallback histogram in the
+      probe/summary; reproduce the real-content fallback with a red-first
+      synthetic test (Arabic paragraphs, headings, lists, balanced fenced
+      block streamed in 40-char chunks; no real conversation text); keep safe
+      multi-block and huge-tail answers incremental while retaining fallback
+      for genuinely cross-document constructs. Evidence: synthetic red-first
+      probe histogram before fix `{list_marker: 9}` (9 fallback revisions over
+      12 chunks; splitter failed at chunk 3) -> after fix `{}` (0 fallback
+      revisions; completed blocks stay incremental and parity holds); G9 item
+      22. G8 overall remains open/unchecked.
 - [ ] Standalone profile benchmark drives the real conversation timeline
       (actual assistant row widget path in `event_tile.dart` inside the real
       scope/cache) from a committed synthetic fixed-cadence chunk-script
@@ -816,6 +830,27 @@ been run.
       (one test file per process); one short macOS smoke per arm in default
       follow-tail mode wrote valid ignored `after-1.json`/`before-1.json` v3
       summaries with no performance numbers quoted; G8 remains unchecked/open.
+
+- [x] (22, G8 blocking fallback histogram + safe Arabic structure) Add the
+      blocking G8 fallback gate after the follow-tail harness: record a
+      per-reason fallback histogram in probe/summary, reproduce real-content
+      fallback with a red-first synthetic test (Arabic paragraphs, headings,
+      lists, fenced block streamed in 40-char chunks; no real text), and fix
+      safe multi-block/huge-tail fallback while preserving correctness fallback
+      for cross-document constructs. Evidence: `MarkdownRenderProbe` records
+      bounded `fallbackReasons` on every fallback revision and summary
+      `probe`/`settle_work` emit diffed `fallback_reasons`; synthetic document is
+      built from generated base64 UTF-8 in `test/support/synthetic_arabic_markdown.dart`
+      (no Arabic literal in Dart source). Before fix the new widget test failed
+      with `fallback histogram: {list_marker: 9}` (9 fallback revisions over 12
+      chunks; splitter failed at chunk 3); after splitter list/heading/
+      interrupt support the probe histogram is `{}` with `fallbackRevisions 0`,
+      completed blocks stay incremental, and final output matches baseline.
+      Cross-document references/footnotes plus blockquotes/tables/HTML/indented
+      code/thematic/setext still force sticky fallback with baseline parity.
+      Splitter unit 16/16, incremental work 17/17, parity 11/11, reuse 1/1,
+      analyzer clean, ratchet 3/3 (one file per process); no paired measurement
+      run; G8 remains unchecked/open.
 
 ## Acceptance Criteria
 

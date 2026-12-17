@@ -49,6 +49,7 @@ class MarkdownProbeSnapshot {
     required this.materializedSourceUnits,
     required this.directionScans,
     required this.fallbackRevisions,
+    required this.fallbackReasons,
     required this.cacheHits,
     required this.cacheMisses,
     required this.promotions,
@@ -66,6 +67,7 @@ class MarkdownProbeSnapshot {
       materializedSourceUnits: probe.materializedSourceUnits,
       directionScans: probe.directionScans,
       fallbackRevisions: probe.fallbackRevisions,
+      fallbackReasons: Map<String, int>.unmodifiable(probe.fallbackReasons),
       cacheHits: probe.cacheHits,
       cacheMisses: probe.cacheMisses,
       promotions: probe.promotions,
@@ -82,6 +84,7 @@ class MarkdownProbeSnapshot {
   final int materializedSourceUnits;
   final int directionScans;
   final int fallbackRevisions;
+  final Map<String, int> fallbackReasons;
   final int cacheHits;
   final int cacheMisses;
   final int promotions;
@@ -98,6 +101,7 @@ class MarkdownProbeSnapshot {
       materializedSourceUnits: materializedSourceUnits - before.materializedSourceUnits,
       directionScans: directionScans - before.directionScans,
       fallbackRevisions: fallbackRevisions - before.fallbackRevisions,
+      fallbackReasons: _diffCountMaps(fallbackReasons, before.fallbackReasons),
       cacheHits: cacheHits - before.cacheHits,
       cacheMisses: cacheMisses - before.cacheMisses,
       promotions: promotions - before.promotions,
@@ -116,6 +120,7 @@ class MarkdownProbeSnapshot {
       'materialized_source_units': materializedSourceUnits,
       'direction_scans': directionScans,
       'fallback_revisions': fallbackRevisions,
+      'fallback_reasons': _sortedCountMap(fallbackReasons),
       'cache_hits': cacheHits,
       'cache_misses': cacheMisses,
       'promotions': promotions,
@@ -329,6 +334,24 @@ Map<String, Object> buildMarkdownPerfSummary({
     'peak_memory_bytes': peakMemoryBytes,
     'passes': passes,
   };
+}
+
+Map<String, int> _diffCountMaps(
+  Map<String, int> after,
+  Map<String, int> before,
+) {
+  final keys = <String>{...after.keys, ...before.keys}.toList()..sort();
+  final diff = <String, int>{};
+  for (final key in keys) {
+    final delta = (after[key] ?? 0) - (before[key] ?? 0);
+    if (delta != 0) diff[key] = delta;
+  }
+  return Map<String, int>.unmodifiable(diff);
+}
+
+Map<String, int> _sortedCountMap(Map<String, int> source) {
+  final keys = source.keys.toList()..sort();
+  return <String, int>{for (final key in keys) key: source[key]!};
 }
 
 Map<String, Object> _stats(List<int> values) {
