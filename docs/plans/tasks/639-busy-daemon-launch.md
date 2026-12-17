@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in-progress
-current_gate: "G4 (639a)"
-remaining: "639a: G4, G6a, G7a; 639b: G5, G6b"
+current_gate: "G6a (639a)"
+remaining: "639a: G6a, G7a; 639b: G5, G6b"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -60,9 +60,9 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 - [x] Run focused supervisor test files one file per process (`retry_policy_test.mjs`, `incident_regression_test.mjs`, `supervisor_test.mjs`); update checkboxes; commit and push.
 
 ### G4 — Deterministic exit-78 supervisor wait (#585) (639a)
-- [ ] Add the shared durable journal-wait helper (`runDir` watcher registered before initial scan, coalesced rescan, complete JSONL records, final rescan, task id + `seq` watermark, manifest `manifest.seq >= matched.seq` or journal-only assertions, immediate failure on wrong terminal result, watcher/timer cleanup, fixture teardown registered before waiting, failure deadline ≥3× bounded fixture budget, timeout output with observed task state and bounded journal tail).
-- [ ] Migrate the `supervisor_test.mjs` exit-78 test to the durable wait with short relaunch delays; verify repeated loaded runs and a deterministic delay mutant (postpone terminal event or manifest commit behind a fixture barrier; manual verification, not committed).
-- [ ] Run that test file (one process) plus the incident regression; update checkboxes; commit and push.
+- [x] Add the shared durable journal-wait helper (`runDir` watcher registered before initial scan, coalesced rescan, complete JSONL records, final rescan, task id + `seq` watermark, manifest `manifest.seq >= matched.seq` or journal-only assertions, immediate failure on wrong terminal result, watcher/timer cleanup, fixture teardown registered before waiting, failure deadline ≥3× bounded fixture budget, timeout output with observed task state and bounded journal tail).
+- [x] Migrate the `supervisor_test.mjs` exit-78 test to the durable wait with short relaunch delays; verify repeated loaded runs and a deterministic delay mutant (postpone terminal event or manifest commit behind a fixture barrier; manual verification, not committed).
+- [x] Run that test file (one process) plus the incident regression; update checkboxes; commit and push.
 
 ### G6a — Docs and contracts (639a)
 - [ ] Update `docs/agent_engine/sanad_delegate_relay.md` (probe policy table/exit-78 wording, launch retry defaults and per-continue reset, queue-stall scheduled-backoff rule, #585 test note) and `docs/technical/sanad_cli_architecture.md` (discovery bounded timeout-only retry, startup-attach intent, busy diagnostic/exhaustion wording, explicit `probeTimeout` override, forced-standalone single-probe policy).

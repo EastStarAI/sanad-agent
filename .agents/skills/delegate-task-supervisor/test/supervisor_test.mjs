@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
 import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
+import { waitForDurableJournalEvent } from './journal_wait.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -4065,7 +4066,7 @@ test('a non-transient block is never auto-retried', async () => {
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
-test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async () => {
+test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-retry-test-')));
   const runDir = join(root, 'run');
   const logPath = join(root, 'mock.log');
@@ -4073,37 +4074,44 @@ test('a spawn that exits 78 before a healthy daemon is relaunched and recorded',
     ...process.env,
     MOCK_LOG: logPath,
     MOCK_RUN_MS: '300',
-    MOCK_78_TIMES: '2',
   };
-  writeBrief(root, 'brief.md', 'brief');
+  writeBrief(root, 'brief.md', 'exit78x2');
   const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-78.json');
+  // Register the fixture teardown before waiting: a failed or timed-out durable
+  // wait must still close the detached supervisor worker for this fixture.
+  t.after(() => {
+    try { runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env); } catch {}
+  });
   runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--launch-retry-backoff-ms', '150',
+    '--launch-retry-backoff-ms', '30',
     '--verify-ms', '0',
   ], env);
 
-  const manifestPath = join(runDir, 'manifest.json');
-  const finished = await waitForCondition(() => {
-    const manifest = readJsonFile(manifestPath);
-    return manifest.tasks.flaky?.status === 'completed' ? manifest : null;
-  }, 20_000);
+  const finished = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  const events = finished.journal;
+  assert.ok(finished.manifest.seq >= finished.event.seq,
+    'the manifest carries the matched terminal transition before the wait resolves');
 
-  const events = readJournal(runDir);
   const relaunches = events.filter((event) => event.kind === 'launch_retry');
   assert.equal(relaunches.length, 2);
   assert.deepEqual(relaunches.map((event) => event.attempt), [1, 2]);
-  assert.deepEqual(relaunches.map((event) => event.backoffMs), [150, 300]);
+  assert.deepEqual(relaunches.map((event) => event.backoffMs), [30, 60]);
   assert.ok(relaunches.every((event) => event.exitCode === 78));
   assert.ok(relaunches.every((event) => isActionableEvent(event) === false));
   assert.equal(events.some((event) => event.to === 'failed'), false);
 
-  const state = finished.tasks.flaky;
+  const state = finished.task;
   assert.equal(state.launchRetries.length, 2);
   assert.deepEqual(state.launchRetries.map((entry) => entry.exitCode), [78, 78]);
   assert.equal(state.attempt, 1, 'a relaunch is the same attempt, not a new one');
   assert.match(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env), /launch-retries 2/);
-  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
 test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {
