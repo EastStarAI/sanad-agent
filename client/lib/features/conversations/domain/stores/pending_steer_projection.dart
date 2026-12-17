@@ -188,18 +188,25 @@ class PendingSteerProjection {
     Iterable<PendingSteerRecord> records, {
     required String sessionId,
   }) {
-    final incomingIds = records
+    final incoming = records
         .where((record) => record.sessionId == sessionId)
-        .map((record) => record.requestId)
-        .toSet();
-    final existing = _pendingSteersBySessionId[sessionId] ?? const <String, PendingSteerRecord>{};
-    for (final record in existing.values) {
-      if (!incomingIds.contains(record.requestId) && record.state == PendingSteerState.pending) {
-        _conversation.removeById('user_${record.requestId}');
+        .toList(growable: false);
+    final incomingIds = incoming.map((record) => record.requestId).toSet();
+    final existing = _pendingSteersBySessionId[sessionId];
+    if (existing != null) {
+      // Authoritative hydration replaces this session's local pending set:
+      // records the daemon no longer reports disappear from the map and the
+      // timeline regardless of the state they were last seen in.
+      for (final record in existing.values) {
+        if (!incomingIds.contains(record.requestId)) {
+          _removeTransientProjection(record.requestId);
+        }
       }
+      existing.removeWhere((requestId, _) => !incomingIds.contains(requestId));
+      if (existing.isEmpty) _pendingSteersBySessionId.remove(sessionId);
     }
-    for (final record in records) {
-      if (record.sessionId == sessionId) applyPendingSteer(record);
+    for (final record in incoming) {
+      applyPendingSteer(record);
     }
     emitMessages();
   }

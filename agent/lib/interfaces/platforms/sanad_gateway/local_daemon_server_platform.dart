@@ -346,8 +346,10 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
   void _acceptClient(WebSocket socket) {
     _clients.add(socket);
     _socketDeviceIds[socket] = _localDeviceId;
-    _logger.info(
-      '🔌 [client] Local client connected. Active local clients: ${_clients.length}',
+    // Anonymous local probes (CLI status/history queries) are transport-only:
+    // they stay FINE until a valid `client.hello` identifies a live Client.
+    _logger.fine(
+      '🔌 [client] Local client socket accepted. Active local clients: ${_clients.length}',
     );
 
     final welcomePayload = {
@@ -355,7 +357,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       'platform_id': platformId,
       'url': _config.localGatewayUrl,
     };
-    _logger.info('⬆️ [client] Sending register_success to client');
+    _logger.fine('⬆️ [client] Sending register_success to client');
     logFinePayload('⬆️ [client] Welcome payload:', welcomePayload);
     _sendToSocket(socket, welcomePayload);
 
@@ -364,6 +366,9 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         await _handleClientMessage(socket, data);
       },
       onDone: () {
+        final identifiedOrigin = _clientOrigins[socket];
+        final wasIdentified = _clientInstances.containsKey(socket)
+            || identifiedOrigin != null;
         _clients.remove(socket);
         _socketDeviceIds.remove(socket);
         _clientInstances.remove(socket);
@@ -384,9 +389,16 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
           _sessionDeviceIds.remove(sessionId);
           _sessionHardwareIds.remove(sessionId);
         }
-        _logger.info(
-          '🔌 [client] Local client disconnected. Active local clients: ${_clients.length}',
-        );
+        if (wasIdentified) {
+          final tag = identifiedOrigin?.displayTag ?? 'client';
+          _logger.info(
+            '🔌 [$tag] Local client disconnected. Active local clients: ${_clients.length}',
+          );
+        } else {
+          _logger.fine(
+            '🔌 [client] Local client disconnected. Active local clients: ${_clients.length}',
+          );
+        }
       },
       onError: (Object error, StackTrace stackTrace) {
         _logger.warning(
@@ -424,11 +436,19 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         });
         return;
       }
+      final wasIdentified = _clientInstances.containsKey(socket)
+          || _clientOrigins.containsKey(socket);
       _clientInstances[socket] = instanceId;
       _clientOrigins[socket] = AuthenticatedCommandOrigin.fromLocalHello(
         envelope,
       );
       deliveryPresence?.updateLocalMember(socket, clientInstanceId: instanceId);
+      if (!wasIdentified) {
+        final tag = _clientOrigins[socket]?.displayTag ?? 'client';
+        _logger.info(
+          '🔌 [$tag] Local client connected. Active local clients: ${_clients.length}',
+        );
+      }
       _sendToSocket(socket, const {
         'type': 'client.hello_ack',
         'protocol': 'sanad.identity_presence',
@@ -624,6 +644,12 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     return null;
   }
 
+  bool _isFineResponseEvent(String eventType) =>
+      eventType == 'thought_stream' ||
+      eventType == 'reasoning_stream' ||
+      eventType == CanonicalEventTypes.sessionStatus ||
+      eventType == CanonicalEventTypes.sessionHistory;
+
   Future<void> _sendAgentEventToSocket(
     WebSocket socket,
     Map<String, dynamic> envelope,
@@ -635,7 +661,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     };
     final eventType = payload['event'] ?? payload['type'] ?? 'unknown';
     final clientTag = _clientOrigins[socket]?.displayTag ?? 'client';
-    if (eventType == 'thought_stream' || eventType == 'reasoning_stream') {
+    if (_isFineResponseEvent(eventType)) {
       _logger.fine('⬆️ [$clientTag] Sending device_event: $eventType');
     } else {
       _logger.info('⬆️ [$clientTag] Sending device_event: $eventType');
@@ -758,7 +784,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       DeliveryScope.platformFamily || DeliveryScope.hardware => 'clients',
       DeliveryScope.device => 'client',
     };
-    if (eventType == 'thought_stream' || eventType == 'reasoning_stream') {
+    if (_isFineResponseEvent(eventType)) {
       _logger.fine('⬆️ [$clientTag] Sending device_event response: $eventType');
     } else {
       _logger.info('⬆️ [$clientTag] Sending device_event response: $eventType');

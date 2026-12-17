@@ -512,15 +512,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     setState(() {
       _messages = List.from(messages);
       _timelineItems = nextTimelineItems;
-      if (!isOpeningSession && newUserIndex < 0 && _timelineItems.isNotEmpty) {
+      if (!isOpeningSession && _timelineItems.isNotEmpty) {
         final projectedAnchor = _timelineItems.indexWhere(
           (item) => item.events.any(
             (event) => previousAnchorEventIds.contains(event.id),
           ),
         );
-        _openAnchorIndex = projectedAnchor >= 0
-            ? projectedAnchor
-            : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
+        if (projectedAnchor >= 0) _openAnchorIndex = projectedAnchor;
       }
       if (!isOpeningSession) {
         _pendingEntranceEventIds.addAll(
@@ -545,6 +543,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _autoFollowEligible = true;
         _isFollowingTail = false;
       }
+      // A refreshed snapshot can be shorter than the previous timeline, so the
+      // anchor is normalized after every replacement, including an empty list.
+      _openAnchorIndex = _timelineItems.isEmpty
+          ? 0
+          : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
     });
     _syncClockTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -585,16 +588,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (_autoFollowEligible) {
       _activateTailFollowAtBoundary();
     }
-  }
-
-  int _latestReplayableRootIndex(List<CanonicalEvent> messages) {
-    final latestCompletedCompaction = messages.lastIndexWhere(
-      (event) => event.metadata?['compaction_event'] == true && event.metadata?['compaction_status'] == 'completed',
-    );
-    for (int i = messages.length - 1; i > latestCompletedCompaction; i--) {
-      if (messages[i].isReplayableRootTurn) return i;
-    }
-    return -1;
   }
 
   void _prepareInitialSessionPosition() {
@@ -1170,6 +1163,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               final anchor = viewportHeight > 0
                                   ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
                                   : 0.0;
+                              final anchorIndex = _timelineItems.isEmpty
+                                  ? 0
+                                  : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
 
                               return SizedBox.expand(
                                 key: _scrollViewportKey,
@@ -1191,9 +1187,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                             bottom: 0,
                                           ),
                                           sliver: SliverList.builder(
-                                            itemCount: _openAnchorIndex,
+                                            itemCount: anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex - index - 1;
+                                              final itemIndex = anchorIndex - index - 1;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
@@ -1213,9 +1209,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                             bottom: bottomPadding,
                                           ),
                                           sliver: SliverList.builder(
-                                            itemCount: _timelineItems.length - _openAnchorIndex,
+                                            itemCount: _timelineItems.length - anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex + index;
+                                              final itemIndex = anchorIndex + index;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
@@ -1356,8 +1352,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
 
   Widget _buildEventTile(CanonicalEvent event) {
-    final latestRootIndex = _latestReplayableRootIndex(_messages);
-    final canReplay = !widget.hasNewerHistory && latestRootIndex >= 0 && _messages[latestRootIndex].id == event.id;
+    final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
       selector: (state) => state.pendingSuspendedRequest?.toolName,

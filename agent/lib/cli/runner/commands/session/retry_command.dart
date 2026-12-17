@@ -91,7 +91,7 @@ class SessionRetryCommand extends SessionSubcommandBase {
         final Map<String, dynamic> projection;
         try {
           projection = unwrapSessionPayload(
-            await client.getSessionHistory(sessionId: id),
+            await client.getSessionStatus(sessionId: id),
           );
         } on CliClientException catch (e) {
           if (sessionTransportErrorCodes.contains(e.code)) {

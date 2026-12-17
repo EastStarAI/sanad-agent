@@ -9,6 +9,7 @@ import '../media/tool_result_media_store.dart';
 import '../models/session_state.dart';
 import 'agent_state_database.dart';
 import 'compaction_boundary_repository.dart';
+import 'compaction_rewind_supersession_repository.dart';
 import 'message_history_identity.dart';
 import 'session_fork_copy.dart';
 import 'session_history_revision_repository.dart';
@@ -72,6 +73,7 @@ class SessionForkCommitRepository {
   final SessionRepository _sessions;
   final SessionMessageRepository _messages;
   final CompactionBoundaryRepository _compactionBoundaries;
+  final CompactionRewindSupersessionRepository _compactionSupersession;
   final AttachmentStore? Function()? _attachmentStore;
   final ToolResultMediaStore? Function()? _toolResultMediaStore;
 
@@ -80,18 +82,23 @@ class SessionForkCommitRepository {
     required SessionRepository sessions,
     required SessionMessageRepository messages,
     CompactionBoundaryRepository? compactionBoundaries,
+    CompactionRewindSupersessionRepository? compactionSupersession,
     AttachmentStore? Function()? attachmentStore,
     ToolResultMediaStore? Function()? toolResultMediaStore,
-  })  : _state = state,
-        _sessions = sessions,
-        _messages = messages,
-        _attachmentStore = attachmentStore,
-        _toolResultMediaStore = toolResultMediaStore,
-        _compactionBoundaries = compactionBoundaries ??
-            CompactionBoundaryRepository(
-              state,
-              SessionHistoryRevisionRepository(state),
-            );
+  }) : _state = state,
+       _sessions = sessions,
+       _messages = messages,
+       _attachmentStore = attachmentStore,
+       _toolResultMediaStore = toolResultMediaStore,
+       _compactionBoundaries =
+           compactionBoundaries ??
+           CompactionBoundaryRepository(
+             state,
+             SessionHistoryRevisionRepository(state),
+           ),
+       _compactionSupersession =
+           compactionSupersession ??
+           CompactionRewindSupersessionRepository(state);
 
   Database get _db => _state.db;
 
@@ -172,10 +179,10 @@ class SessionForkCommitRepository {
   }
 
   /// Compare-and-swaps [expectedHistoryRevision], revalidates the target as
-  /// the latest active root turn, soft-rewinds that tail, and inserts
+  /// the exact active replay-eligible root turn, soft-rewinds that tail, drops
+  /// terminal compaction operations at or after the target row, and inserts
   /// [replacement] in one transaction. Returns `null` when the session is
-  /// missing, the revision does not match, or the target is no longer the
-  /// latest active root.
+  /// missing, the revision does not match, or the target is no longer active.
   SoftRewindAdmissionCommit? commitSoftRewindAdmission({
     required String sessionId,
     required int expectedHistoryRevision,
@@ -196,8 +203,11 @@ class SessionForkCommitRepository {
       if (current != expectedHistoryRevision) {
         SqliteTransaction.abort(null);
       }
-      final active = _messages.getMessages(sessionId);
-      final targetIndex = _latestReplayableRootIndex(
+      final persisted = _messages.getPersistedMessages(sessionId);
+      final active = persisted
+          .map((entry) => entry.message)
+          .toList(growable: false);
+      final targetIndex = _replayTargetIndex(
         active,
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
@@ -206,6 +216,7 @@ class SessionForkCommitRepository {
       if (targetIndex < 0) {
         SqliteTransaction.abort(null);
       }
+      final targetRowId = persisted[targetIndex].rowId;
       final assignedReplacement = MessageHistoryIdentity.assignIdentities([
         replacement,
       ]).single;
@@ -224,6 +235,11 @@ class SessionForkCommitRepository {
         assignedReplacement,
         ...superseded,
       ]);
+      _compactionSupersession.markTerminalSupersededAtOrAfterMessageRow(
+        sessionId: sessionId,
+        targetRowId: targetRowId,
+        supersededByTurnId: replacementIdentity.turnId,
+      );
       for (final attachment in assignedReplacement.attachments) {
         _db.execute(
           '''
@@ -256,25 +272,25 @@ class SessionForkCommitRepository {
     }, immediate: true);
   }
 
-  static int _latestReplayableRootIndex(
+  static int _replayTargetIndex(
     List<Message> messages, {
     required String targetMessageId,
     required String targetTurnId,
     required String targetRequestId,
   }) {
-    final latestRootIndex = messages.lastIndexWhere(
-      MessageHistoryIdentity.isRootUser,
-    );
-    if (latestRootIndex < 0) return -1;
-    final target = messages[latestRootIndex];
-    final identity = MessageHistoryIdentity.read(target);
-    if (!identity.replayEligible ||
-        identity.messageId != targetMessageId ||
-        identity.turnId != targetTurnId ||
-        identity.requestId != targetRequestId) {
-      return -1;
+    for (var index = messages.length - 1; index >= 0; index--) {
+      final message = messages[index];
+      if (!MessageHistoryIdentity.isRootUser(message)) continue;
+      final identity = MessageHistoryIdentity.read(message);
+      if (!identity.replayEligible ||
+          identity.messageId != targetMessageId ||
+          identity.turnId != targetTurnId ||
+          identity.requestId != targetRequestId) {
+        continue;
+      }
+      return index;
     }
-    return latestRootIndex;
+    return -1;
   }
 
   /// Creates a child session and copies the active prefix through [targetTurnId]

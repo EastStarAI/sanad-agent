@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
@@ -29,6 +30,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/multiline_submission_shortcuts.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
@@ -241,7 +243,11 @@ class ComposerContainer extends StatelessWidget {
         child: composerCard,
       ),
     );
-    return AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
+    final surface = AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
+    return _ComposerDeviceOnlineEdge(
+      activeAgent: agentSlice.activeAgent,
+      child: surface,
+    );
   }
 
   Widget _buildAttachmentRail(BuildContext context) {
@@ -574,6 +580,40 @@ class ComposerContainer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The composer's single Offline->Online edge forwarder for every capability
+/// shape (including catalog-only composers without thinking controls). It stays
+/// mounted for the composer lifetime, so names/snapshot recovery receives one
+/// owner delivery per edge instead of forwarding from individual controls.
+class _ComposerDeviceOnlineEdge extends StatefulWidget {
+  final DeviceConfig? activeAgent;
+  final Widget child;
+
+  const _ComposerDeviceOnlineEdge({
+    required this.activeAgent,
+    required this.child,
+  });
+
+  @override
+  State<_ComposerDeviceOnlineEdge> createState() => _ComposerDeviceOnlineEdgeState();
+}
+
+class _ComposerDeviceOnlineEdgeState extends State<_ComposerDeviceOnlineEdge> {
+  @override
+  void didUpdateWidget(covariant _ComposerDeviceOnlineEdge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.activeAgent;
+    final current = widget.activeAgent;
+    if (previous == null || current == null) return;
+    if (previous.canonicalDeviceKey != current.canonicalDeviceKey) return;
+    if (previous.isOnline || !current.isOnline) return;
+    if (!getIt.isRegistered<ProviderUsageCubit>()) return;
+    getIt<ProviderUsageCubit>().noteDeviceCameOnline(agent: current);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Binds the composer's conversation state to the reusable
