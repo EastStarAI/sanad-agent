@@ -9,6 +9,7 @@ import '../../image/image_policy.dart';
 import '../../image/image_preparation.dart';
 import '../../image/image_worker.dart';
 import '../../tools/base_tool.dart';
+import '../../tools/tool_image_preparation.dart';
 import '../workspace_path_resolver.dart';
 
 typedef ExternalImagePathAuthorizer =
@@ -142,9 +143,11 @@ class ViewImageHandler {
         );
       }
       final bytes = await _readBytes(resolution.resolvedPath);
-      final processed = await _preparation.prepareBytes(
-        Uint8List.fromList(bytes),
+      final processed = await prepareToolImageBytes(
+        preparation: _preparation,
+        bytes: Uint8List.fromList(bytes),
         detail: detail,
+        context: context,
       );
       if (processed is ImagePreparationFailure) {
         return _failure(processed.code, processed.message);
@@ -170,6 +173,8 @@ class ViewImageHandler {
         ToolResultErrorCode.notFound,
         'Image file was not found.',
       );
+    } on ImageProcessingCancelled {
+      rethrow;
     } catch (_) {
       return _failure(
         ToolResultErrorCode.processingFailed,

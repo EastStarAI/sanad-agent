@@ -15,6 +15,7 @@ import '../../image/image_worker.dart';
 import '../../models/local_tool_spec.dart';
 import '../base_tool.dart';
 import '../runtime/spec_backed_tool.dart';
+import '../tool_image_preparation.dart';
 
 class ScreenshotTool extends SpecBackedTool {
   ScreenshotTool({
@@ -148,9 +149,11 @@ class ScreenshotTool extends SpecBackedTool {
             ' The screenshot image was not attached because the active model route does not accept image input.',
       );
     }
-    final processed = await _preparation.prepareBytes(
-      bytes,
+    final processed = await prepareToolImageBytes(
+      preparation: _preparation,
+      bytes: bytes,
       detail: ToolImageDetail.auto,
+      context: context,
     );
     if (processed is ImagePreparationFailure) {
       _logger.warning(
