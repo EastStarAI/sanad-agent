@@ -365,10 +365,10 @@ void main() {
       );
       expect(
         state.db.select('SELECT total_changes() AS c').first['c'] as int,
-        changesBefore + 1,
+        changesBefore,
         reason:
-            'the JSON-equality guard skips every row write; the only change '
-            'left is the pre-existing history-revision bump',
+            'the JSON-equality guard skips every row write and an identical '
+            'replacement is a no-op that does not bump history_revision',
       );
     });
 
