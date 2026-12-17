@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
@@ -465,6 +466,78 @@ void main() {
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
   });
 
+  testWidgets('reduced motion toggle keeps the paced reveal mounted without replay', (tester) async {
+    final accumulator = StreamTextAccumulator()
+      ..append(
+        'alpha line with enough words to pace slowly across several frames\n'
+        'beta line with enough words to pace slowly across several frames\n'
+        'gamma line with enough words to pace slowly across several frames\n'
+        'END_VISIBLE\n',
+      );
+    final busy = _event(
+      'motion-row',
+      EventKind.finalAnswer, '',
+      status: EventStatus.running,
+      runId: 'run-motion',
+      modelStepId: 'step-motion',
+    ).copyWith(textView: accumulator.view);
+    final initial = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      busy,
+    ];
+    Future<void> pumpTimeline({bool? disableAnimations}) {
+      return _pumpBrainActivityView(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionMessagesCubit: sessionMessagesCubit,
+        capabilities: capabilities,
+        messagesController: messagesController,
+        probe: probe,
+        initialMessages: initial,
+        activityEligible: true,
+        followLatestOnOpen: true,
+        disableAnimations: disableAnimations,
+      );
+    }
+
+    await pumpTimeline(disableAnimations: false);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(StreamedMarkdownReveal), findsOneWidget);
+    final revealState = tester.state(find.byType(StreamedMarkdownReveal));
+    for (var frame = 0; frame < 30; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (_visibleTimelineText(tester).isNotEmpty) break;
+    }
+    final partial = _visibleTimelineText(tester);
+    expect(partial, isNotEmpty);
+    expect(partial, isNot(contains('END_VISIBLE')));
+
+    await pumpTimeline(disableAnimations: true);
+    await tester.pump();
+    expect(_visibleTimelineText(tester), contains('END_VISIBLE'));
+    expect(
+      identical(tester.state(find.byType(StreamedMarkdownReveal)), revealState),
+      isTrue,
+      reason: 'reduced motion keeps the paced state mounted',
+    );
+
+    await pumpTimeline(disableAnimations: false);
+    await tester.pump();
+    expect(_visibleTimelineText(tester), contains('END_VISIBLE'));
+    expect(
+      identical(tester.state(find.byType(StreamedMarkdownReveal)), revealState),
+      isTrue,
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      _visibleTimelineText(tester),
+      contains('END_VISIBLE'),
+      reason: 'toggle-off never hides or replays already visible text',
+    );
+  });
+
   group('Scoped flush lifecycle', () {
     testWidgets('UI Stop flushes before transport completes and bypasses the run', (tester) async {
       final accumulator = StreamTextAccumulator()..append('stop flush content ${'x' * 300} END_MARKER');
@@ -716,6 +789,7 @@ Future<void> _pumpBrainActivityView(
   bool activityEligible = false,
   SessionExecutionSnapshot? executionSnapshot,
   bool followLatestOnOpen = false,
+  bool? disableAnimations,
   VoidCallback? onStop,
 }) {
   final widget = BrainActivityView(
@@ -742,7 +816,16 @@ Future<void> _pumpBrainActivityView(
       child: MarkdownRenderScope(
         scopeKey: 'timeline-scope-${_pumpCounter++}',
         probe: probe,
-        child: widget,
+        child: disableAnimations == null
+            ? widget
+            : Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    disableAnimations: disableAnimations,
+                  ),
+                  child: widget,
+                ),
+              ),
       ),
     ),
   );

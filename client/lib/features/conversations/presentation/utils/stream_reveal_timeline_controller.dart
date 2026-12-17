@@ -96,15 +96,16 @@ class StreamRevealTimelineController {
     return false;
   }
 
-  /// Scoped bypass decision for one assistant row. Non-assistant, non-running,
-  /// non-buffered, reduced-motion, inactive-timeline, pending-navigation,
-  /// Stop-admitted, and current-run-error rows render full canonical text.
+  /// Scoped row admission for one assistant row. Non-assistant, non-running,
+  /// non-buffered, inactive-timeline, pending-navigation, Stop-admitted, and
+  /// current-run-error rows render full canonical text. Reduced motion is a
+  /// presentation motion policy handled inside the mounted reveal state, not a
+  /// row-admission decision, so toggling it never unmounts paced state.
   bool isAssistantStreamBypassed(CanonicalEvent event) {
     if (!isAssistantKind(event)) return true;
     if (event.status != EventStatus.running) return true;
     final view = event.textView;
     if (view == null || !view.isBuffered) return true;
-    if (_reducedMotion) return true;
     if (!_activityEligible()) return true;
     if (_composerSessionId() != _sessionId()) return true;
     if (_bypassedRunKeys.contains(assistantRunKey(event))) return true;
