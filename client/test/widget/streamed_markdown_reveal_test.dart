@@ -290,10 +290,11 @@ void main() {
   testWidgets('long completed prefix and large structural span avoid per-frame prefix flattening', (
     tester,
   ) async {
-    final prefix = List.generate(
+    final prefixLines = List.generate(
       140,
       (index) => 'prefix line $index ${'p' * 50}',
-    ).join('\n') + '\n';
+    ).join('\n');
+    final prefix = '$prefixLines\n';
     final fixture = _RevealFixture(prefix, scopeKey: 'long-prefix');
     await tester.pumpWidget(
       _host(fixture: fixture, bypassed: true, containsRtl: false, scrollable: true),
