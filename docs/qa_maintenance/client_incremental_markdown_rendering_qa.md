@@ -12,7 +12,12 @@ single application-owned `AppMarkdownRenderer` boundary. Static callers keep the
 locked single-document `MarkdownBody` path; assistant rows enable block mode
 (`MarkdownBlockBody`) so completed blocks are parsed and built once, the trailing
 block renders live Markdown, and the distinct-ID settle handoff reuses the
-conversation-scoped parse cache.
+conversation-scoped parse cache. A single compile-time, default-off arm selector
+(`useLockedMarkdownArm` in `markdown_render_arm.dart`,
+`--dart-define=SANAD_MARKDOWN_ARM=locked`, ignored in release builds) switches
+the same `EventTile` assistant call site to the locked renderer for the BEFORE
+measurement arm. Probe attribution covers assistant rows only; static Markdown
+callers do not attach the probe.
 
 - **Splitter (`markdown_block_splitter.dart`)**: finalized-line LF/CRLF/bare-CR
   scanner with verbatim slices. The conservative fast subset promotes only
@@ -48,7 +53,12 @@ conversation-scoped parse cache.
   `(generation, startLine)` keys, and a stable wrapper so single-block rows do
   not remount when a tail appears. A probe-attached locked `MarkdownBody` arm
   hooks the package parse and builder execution sites; materialization is
-  accounted at the `EventTile` canonical `event.text` read per revision.
+  accounted at the `EventTile` canonical `event.text` read per revision. The
+  same assistant call site selects the locked arm when
+  `SANAD_MARKDOWN_ARM=locked` is compiled into a non-release measurement build,
+  preserving the scope probe and materialization/direction witnesses on both
+  arms; static Markdown callers keep the locked path without attaching the
+  probe.
 - **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
   exact whole-message direction/RTL predicate in the owning row. Direction/RTL
   is a render invalidation, not a parse invalidation: a late Arabic tail flips
@@ -66,8 +76,10 @@ conversation-scoped parse cache.
 `MarkdownRenderProbe` counts work at equivalent execution sites in both arms:
 the incremental block arm counts each parse/build at its block or fallback site,
 while the probe-attached locked `MarkdownBody` arm subclass counts the package
-`document.parseLines` and `MarkdownBuilder.build` sites. Parse calls and source
-units, builder calls, completed-block builds, tail builds, canonical `EventTile`
+`document.parseLines` and `MarkdownBuilder.build` sites. Counts are attributed
+to assistant rows only; static Markdown callers (tool/file/skill/static
+`EventTile` content) do not attach the probe. Parse calls and source units,
+builder calls, completed-block builds, tail builds, canonical `EventTile`
 text-read materialization reads, direction scans, fallback revisions,
 promotions, cache hits and misses with reasons, and per-occurrence builds are
 counter-only; no production bypass exists for tests and no matched profile
@@ -101,14 +113,30 @@ Tests were committed and run against the pre-fix base before implementation:
   consumption recorded 1 materialization read vs 0 from non-canonical use.
 - Selection/clipboard/semantics oracle was oracle-only; no production
   divergence was found (green after adding the exact oracles).
+- Re-check 2/fence Unicode: `markdown_block_splitter_test.dart:271` U+2028
+  prefix signature diverged; `:327` Unicode whitespace/separator property
+  oracle diverged. Approach: reject tilde info containing `\n`, `\r`, U+2028,
+  or U+2029 per the pinned fence regex while keeping NBSP valid.
+- Re-check 4/outgoing injected cache: `markdown_block_cache_test.dart:685`
+  expected outgoing injected cache A entryCount 0 after epoch replacement with
+  B, got 2.
+- Re-check 6/settle oracle was oracle-only (no red-before line); parameterized
+  for LTR-first and RTL-first fixtures across distinct-ID settle.
+- Re-check 1/arm enablement and attribution:
+  `incremental_markdown_work_test.dart:817` with
+  `SANAD_MARKDOWN_ARM=locked` expected the assistant call site to render a
+  locked `MarkdownBody`, found none; `:874` static Markdown under the scope
+  probe expected parseCalls 0, got 1; `:909` assistant beside static Markdown
+  expected parseCalls 1, got 2.
 
 ## Focused Verification
 
-- `test/unit/utils/markdown_block_splitter_test.dart`: 14/14.
-- `test/unit/widgets/markdown_block_cache_test.dart`: 17/17.
+- `test/unit/utils/markdown_block_splitter_test.dart`: 15/15.
+- `test/unit/widgets/markdown_block_cache_test.dart`: 18/18.
 - `test/unit/bloc/auth_cubit_flow_test.dart`: 6/6.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
-- `test/widget/incremental_markdown_work_test.dart`: 12/12.
+- `test/widget/incremental_markdown_work_test.dart`: 15/15; locked arm check
+  with `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
 - `test/widget/markdown_timeline_replay_test.dart`: 6/6.
 - `test/widget/reasoning_event_tile_test.dart`: 6/6.
@@ -152,7 +180,20 @@ here: the measurement merge gate below is not yet run.
 
 Status: **BLOCKED in the writer environment** — no operator-supplied read-only
 DB copy, profile BEFORE/AFTER arms, or Test Home could be run here. This gate
-remains unchecked and blocks merge until an operator supplies evidence.
+remains unchecked and blocks merge until an operator supplies evidence. The
+compile-time arm selector and assistant-only probe attribution are implemented;
+no matched profile arm was run.
+
+Arm commands (not run here):
+
+- AFTER/incremental arm (default): run the profile client build/launch without
+  setting `SANAD_MARKDOWN_ARM`; assistant rows use `MarkdownBlockBody`.
+- BEFORE/locked arm: run the same profile command with
+  `--dart-define=SANAD_MARKDOWN_ARM=locked`; the same `EventTile` assistant call
+  site uses the locked `MarkdownBody` with the same scope probe and
+  materialization/direction witnesses.
+- Never set `SANAD_MARKDOWN_ARM` in release builds; release builds force the
+  incremental arm. Probe attribution excludes static Markdown callers.
 
 Required protocol:
 

@@ -314,6 +314,18 @@ parity against today's single-document renderer.
 - [x] Leave G8 unchecked and report it as the open merge gate.
 
 ### G8 — Measurement merge gate (blocked in writer environment)
+Arm commands (selector implemented in G9 item 10; **not run** here and G8 stays
+open):
+- AFTER/incremental arm (default): run the profile client build/launch with
+  no `SANAD_MARKDOWN_ARM` define; assistant rows render `MarkdownBlockBody`.
+- BEFORE/locked arm: use the same profile command and add
+  `--dart-define=SANAD_MARKDOWN_ARM=locked`; the same `EventTile` assistant
+  call site renders the locked `MarkdownBody` with the same scope probe,
+  materialization, and direction witnesses.
+- Never set `SANAD_MARKDOWN_ARM` in release builds; release builds force the
+  incremental arm. Probe counts are attributed to assistant rows only; static
+  Markdown callers are excluded.
+
 - [ ] Operator-supplied consistent read-only real DB copy isolated from
       Primary (`mode=ro&immutable=1`), immutable, hashed before/after; isolated
       Test Home or disposable derivative per arm/run; no outbound/paid
@@ -422,13 +434,25 @@ parity against today's single-document renderer.
       red-before line); the test is labelled `oracle-only`, asserts both text
       directions and clipboard parity at thinking/settled states, and parity
       stays 11/11 green.
-- [ ] (10, re-check 1 measurement enablement) Add ONE compile-time, default-off
+- [x] (10, re-check 1 measurement enablement) Add ONE compile-time, default-off
       arm selector (for example `--dart-define=SANAD_MARKDOWN_ARM=locked`,
       never set in release builds) so the SAME assistant call site in
       `event_tile.dart` renders the locked renderer in the BEFORE arm with the
       same probes/witnesses; filter probe attribution to assistant rows (or
       report static Markdown separately). Document how to run each arm in G8's
       task section. Do not run matched profile measurement; G8 remains open.
+      Red-before: `incremental_markdown_work_test.dart:817` with
+      `SANAD_MARKDOWN_ARM=locked` expected the assistant call site to render a
+      locked `MarkdownBody`, found none (`MarkdownBlockBody` still hardcoded);
+      `:874` static Markdown under the scope probe expected parseCalls 0, got
+      1; `:909` assistant beside static Markdown expected parseCalls 1, got 2.
+      Evidence: `useLockedMarkdownArm` is one compile-time default-off selector
+      (`!kReleaseMode && SANAD_MARKDOWN_ARM == 'locked'`) wired at the same
+      `EventTile` assistant call site with `assistantProbe: true`, so both arms
+      share scope probe/materialization/direction witnesses; static Markdown
+      rows do not attach the probe. Default work 15/15 green, locked-define arm
+      test 1/1 green, analyzer no issues. Arm run commands are documented in G8
+      above; no profile measurement run and G8 remains unchecked.
 
 ## Acceptance Criteria
 

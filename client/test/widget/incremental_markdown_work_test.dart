@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/driver/ui_inspection_text.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -753,7 +755,7 @@ void main() {
   ) async {
     final probe = MarkdownRenderProbe();
     const data = 'Locked **paragraph**.\n\nSecond paragraph.';
-    const renderer = AppMarkdownRenderer(data: data, isFinal: true);
+    const renderer = AppMarkdownRenderer(data: data, isFinal: true, assistantProbe: true);
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -787,6 +789,127 @@ void main() {
     );
     expect(probe.parseCalls, 1);
     expect(probe.buildCalls, 1);
+  });
+
+  testWidgets('assistant call site follows compile-time arm selector with symmetric probe witnesses', (
+    tester,
+  ) async {
+    const bool lockedArm =
+        !kReleaseMode &&
+        String.fromEnvironment('SANAD_MARKDOWN_ARM') == 'locked';
+    final probe = MarkdownRenderProbe();
+    const data = 'Arm **paragraph**.\n\nSecond paragraph.';
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      event: _event(
+        id: 'answer_step-1',
+        kind: EventKind.finalAnswer,
+        status: EventStatus.done,
+        text: data,
+      ),
+    );
+    expect(
+      find.byKey(const Key('assistant_message_body:answer_step-1')),
+      findsOneWidget,
+    );
+    if (lockedArm) {
+      expect(
+        find.byWidgetPredicate((widget) => widget is MarkdownBody),
+        findsOneWidget,
+      );
+      expect(find.byType(MarkdownBlockBody), findsNothing);
+      expect(probe.parseCalls, 1);
+      expect(probe.parsedSourceUnits, data.length);
+      expect(probe.buildCalls, 1);
+      expect(probe.builtSourceUnits, data.length);
+    } else {
+      expect(find.byType(MarkdownBlockBody), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((widget) => widget is MarkdownBody),
+        findsNothing,
+      );
+      expect(probe.parseCalls, greaterThan(0));
+      expect(probe.buildCalls, greaterThan(0));
+    }
+    expect(probe.materializationReads, 1);
+    expect(probe.materializedSourceUnits, data.length);
+    expect(probe.directionScans, 1);
+    expect(_assistantText(tester, 'answer_step-1'), contains('Arm paragraph.'));
+  });
+
+  testWidgets('probe attribution reports only assistant rows, not static Markdown', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            width: 600,
+            child: MarkdownRenderScope(
+              scopeKey: _scopeKey,
+              probe: probe,
+              child: EventTile(
+                key: const ValueKey('static-1'),
+                isExpanded: true,
+                event: _event(
+                  id: 'static-1',
+                  kind: EventKind.error,
+                  status: EventStatus.error,
+                  text: 'Static **paragraph**.\n\nSecond paragraph.',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.byWidgetPredicate((widget) => widget is MarkdownBody),
+      findsOneWidget,
+    );
+    expect(probe.parseCalls, 0);
+    expect(probe.buildCalls, 0);
+    expect(probe.materializationReads, 0);
+    expect(probe.directionScans, 0);
+  });
+
+  testWidgets('assistant probe attribution stays assistant-only beside static Markdown', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      tileKey: const ValueKey('tile-assistant-1'),
+      event: _event(
+        id: 'answer_step-1',
+        kind: EventKind.finalAnswer,
+        status: EventStatus.done,
+        text: 'Assistant **paragraph**.',
+      ),
+      sibling: EventTile(
+        key: const ValueKey('tile-static-1'),
+        isExpanded: true,
+        event: _event(
+          id: 'static-1',
+          kind: EventKind.error,
+          status: EventStatus.error,
+          text: 'Static **paragraph**.\n\nSecond paragraph.',
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const Key('assistant_message_body:answer_step-1')),
+      findsOneWidget,
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.buildCalls, 1);
+    expect(probe.materializationReads, 1);
+    expect(probe.directionScans, 1);
   });
 
   testWidgets('canonical text read owns materialization accounting, not splitter consumption', (

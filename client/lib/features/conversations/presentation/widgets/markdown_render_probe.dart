@@ -2,8 +2,9 @@
 ///
 /// Counts work at the parse and builder execution sites owned by the client
 /// renderer so tests and the BEFORE/AFTER measurement arms can compare the
-/// same events with identical overhead. It stores only counters and bounded
-/// reason keys, never message content or identifiers.
+/// same events with identical overhead. Counts are attributed to assistant rows
+/// only; static Markdown callers do not attach the probe. It stores only
+/// counters and bounded reason keys, never message content or identifiers.
 class MarkdownRenderProbe {
   int parseCalls = 0;
   int parsedSourceUnits = 0;

@@ -29,6 +29,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/v
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
@@ -468,9 +469,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
               data: text,
               isFinal: true,
               onTapLink: _onTapLink,
-              blockMode: true,
+              blockMode: !useLockedMarkdownArm,
               textView: view,
               containsRtl: _primaryMarkdownBidi.containsRtl,
+              assistantProbe: true,
             ),
           ),
         ),
@@ -816,8 +818,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         return PlanTaskList(plan: widget.event.plan);
       default:
         final text = widget.event.text;
-        final probe = MarkdownRenderScope.maybeOf(context)?.probe;
-        _recordCanonicalMaterialization(text, widget.event.textView, probe);
         return Directionality(
           textDirection: TextUtils.getTextDirection(text),
           child: AppMarkdownRenderer(

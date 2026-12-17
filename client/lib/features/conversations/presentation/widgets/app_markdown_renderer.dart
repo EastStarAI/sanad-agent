@@ -27,6 +27,10 @@ class AppMarkdownRenderer extends StatelessWidget {
   final StreamTextView? textView;
   final bool? containsRtl;
 
+  /// Attributes symmetric probe counts to assistant rows only. Static callers
+  /// keep the locked renderer without attaching the measurement probe.
+  final bool assistantProbe;
+
   const AppMarkdownRenderer({
     super.key,
     required this.data,
@@ -36,6 +40,7 @@ class AppMarkdownRenderer extends StatelessWidget {
     this.blockMode = false,
     this.textView,
     this.containsRtl,
+    this.assistantProbe = false,
   });
 
   @override
@@ -54,7 +59,9 @@ class AppMarkdownRenderer extends StatelessWidget {
       context,
       isFinal: isFinal,
     );
-    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
+    final probe = assistantProbe
+        ? MarkdownRenderScope.maybeOf(context)?.probe
+        : null;
     return LayoutBuilder(
       builder: (layoutContext, constraints) {
         final effectiveBuilders =
