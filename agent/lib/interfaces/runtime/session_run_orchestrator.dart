@@ -16,9 +16,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
-import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -36,6 +34,9 @@ import 'session_creation_projector.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
 import 'session_input_classifier.dart';
+import 'session_pending_steer_command_coordinator.dart';
+import 'session_send_now_coordinator.dart';
+import 'session_steer_admission_coordinator.dart';
 
 export 'session_restart_checkpoint_manager.dart'
     show ControlledRestartBlocker, ControlledRestartCheckpointResult;
@@ -76,6 +77,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
   final Set<String> _busySessions = {};
+  final Set<String> _sendNowInFlight = {};
   final Map<String, String> _compactingSessionOwners = {};
   Set<String> get _compactingSessions => _compactingSessionOwners.keys.toSet();
   final Set<String> _resumingSessions = {};
@@ -90,6 +92,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   late final SessionTurnExecutor _turnExecutor;
   late final SessionRestartCheckpointManager _restartManager;
   late final SessionStopCoordinator _stopCoordinator;
+  late final SessionPendingSteerCommandCoordinator _pendingSteerCommands;
+  late final SessionSendNowCoordinator _sendNowCoordinator;
+  late final SessionSteerAdmissionCoordinator _steerAdmission;
   final SessionMetadataResolver _metadataResolver =
       const SessionMetadataResolver();
   late final SessionCreationProjector _creationProjector =
@@ -151,6 +156,28 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       runStopCleanupTimeout: runStopCleanupTimeout,
       logger: _logger,
     );
+    _pendingSteerCommands = SessionPendingSteerCommandCoordinator(
+      getPersistedState: () => persistedState, turnExecutor: _turnExecutor,
+      queueCoordinator: _queueCoordinator,
+      stopCoordinator: _stopCoordinator,
+      outcomePublisher: _outcomePublisher,
+    );
+    _sendNowCoordinator = SessionSendNowCoordinator(
+      turnExecutor: _turnExecutor,
+      stopCoordinator: _stopCoordinator,
+      queueCoordinator: _queueCoordinator,
+      outcomePublisher: _outcomePublisher,
+      busySessions: _busySessions,
+      sendNowInFlight: _sendNowInFlight,
+      getPersistedState: () => persistedState,
+      drainNextQueuedEvent: _drainNextQueuedEvent,
+    );
+    _steerAdmission = SessionSteerAdmissionCoordinator(
+      getPersistedState: () => persistedState,
+      queueCoordinator: _queueCoordinator,
+      turnExecutor: _turnExecutor,
+      outcomePublisher: _outcomePublisher,
+    );
     if (getIt.isRegistered<RuntimeRecoveryService>()) {
       getIt<RuntimeRecoveryService>().attachResumeHandler(_autoResumeWaiting);
     }
@@ -160,32 +187,17 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     return _queueCoordinator.getQueuedEvents(sessionId);
   }
 
-  void cancelPendingSteer({
+  Future<void> cancelPendingSteer({
     required String sessionId,
     required String targetRequestId,
     required String commandRequestId,
+    String? recoveryOwnerToken,
   }) {
-    final activeRun = _turnExecutor.getActiveRun(sessionId);
-    final store = persistedState;
-    final mutation = activeRun == null || store == null
-        ? const PendingSteerMutation(PendingSteerCancelOutcome.notFound, null)
-        : store.pendingInputs.cancel(
-            sessionId: sessionId,
-            requestId: targetRequestId,
-            runId: activeRun.runId,
-            generation: activeRun.generation,
-          );
-    if (mutation.outcome == PendingSteerCancelOutcome.cancelled ||
-        mutation.outcome == PendingSteerCancelOutcome.alreadyCancelled) {
-      activeRun?.agentRunner.cancelBufferedPendingSteer(targetRequestId);
-    }
-    _outcomePublisher.pendingSteerChanged(null, mutation.record);
-    _outcomePublisher.commandOutcome(
+    return _pendingSteerCommands.cancelPendingSteer(
       sessionId: sessionId,
-      type: 'session.pending_steer_cancel_result',
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,
-      outcome: SessionCommandOutcomePublisher.wireName(mutation.outcome.name),
+      recoveryOwnerToken: recoveryOwnerToken,
     );
   }
 
@@ -194,23 +206,22 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required String targetRequestId,
     required String commandRequestId,
   }) {
-    final store = persistedState;
-    final result = store == null
-        ? const QueueMutationResult(QueueMutationOutcome.notFound)
-        : store.executionState.deleteQueuedMessage(
-            sessionId: sessionId,
-            requestId: targetRequestId,
-          );
-    if (result.outcome == QueueMutationOutcome.deleted ||
-        result.outcome == QueueMutationOutcome.alreadyRemoved) {
-      _queueCoordinator.removeQueuedRunByRequestId(sessionId, targetRequestId);
-    }
-    _outcomePublisher.commandOutcome(
+    _pendingSteerCommands.deleteQueuedMessage(
       sessionId: sessionId,
-      type: 'session.queued_message_delete_result',
       targetRequestId: targetRequestId,
       commandRequestId: commandRequestId,
-      outcome: SessionCommandOutcomePublisher.wireName(result.outcome.name),
+    );
+  }
+
+  Future<void> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) {
+    return _sendNowCoordinator.sendPendingSteerNow(
+      sessionId: sessionId,
+      messageId: messageId,
+      requestId: requestId,
     );
   }
 
@@ -270,6 +281,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   bool isSessionBusy(String sessionId) {
     return _busySessions.contains(sessionId) ||
+        _sendNowInFlight.contains(sessionId) ||
         _suspendedEvents.containsKey(sessionId) ||
         persistedState?.findActiveWorkItem(sessionId) != null;
   }
@@ -279,6 +291,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   bool get hasMaintenanceBlockingActivity =>
       _controlledRestartDraining ||
       _busySessions.isNotEmpty ||
+      _sendNowInFlight.isNotEmpty ||
       _suspendedEvents.isNotEmpty ||
       _compactingSessions.isNotEmpty ||
       _resumingSessions.isNotEmpty ||
@@ -731,128 +744,20 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         );
         return;
       }
-      if (disposition == SessionInputDisposition.steer && activeRun != null) {
-        final requestId = steerRequestId;
-        final text = steerText;
-        if (requestId != null && text.isNotEmpty) {
-          final receivedAt = DateTime.now().toUtc();
-          final store = persistedState;
-          var pending = store?.pendingInputs.find(event.sessionId, requestId);
-          final existingWork = store?.workItems.findByRequestId(
-            event.sessionId,
-            requestId,
-          );
-          final commandRequestId = rawCommandRequestId ?? requestId;
-          final isQueuePromotion = isQueuePromotionCommand;
-          if (isQueuePromotion) {
-            final promoted = store!.executionState.promoteQueuedToPendingSteer(
-              sessionId: event.sessionId,
-              requestId: requestId,
-              runId: activeRun.runId,
-              generation: activeRun.generation,
-              text: text,
-              receivedAt: receivedAt,
-            );
-            if (promoted.outcome != QueueMutationOutcome.promoted) {
-              _outcomePublisher.commandOutcome(
-                sessionId: event.sessionId,
-                type: 'session.queued_message_steer_result',
-                targetRequestId: requestId,
-                commandRequestId: commandRequestId,
-                outcome: SessionCommandOutcomePublisher.wireName(
-                  promoted.outcome.name,
-                ),
-              );
-              _outcomePublisher.messageClassified(
-                event,
-                requestId: requestId,
-                classification: 'queue',
-              );
-              return;
-            }
-            pending = promoted.pendingSteer;
-            _queueCoordinator.removeQueuedRunByRequestId(
-              event.sessionId,
-              requestId,
-            );
-          } else if (existingWork != null) {
-            _outcomePublisher.messageClassified(
-              event,
-              requestId: requestId,
-              classification: existingWork.state == SessionWorkState.completed
-                  ? 'think'
-                  : 'queue',
-            );
-            return;
-          } else {
-            pending ??= store?.pendingInputs.insertPending(
-              sessionId: event.sessionId,
-              requestId: requestId,
-              runId: activeRun.runId,
-              generation: activeRun.generation,
-              text: text,
-              receivedAt: receivedAt,
-            );
-          }
-          pending ??= store == null
-              ? PendingSteerRecord(
-                  sessionId: event.sessionId,
-                  requestId: requestId,
-                  runId: activeRun.runId,
-                  generation: activeRun.generation,
-                  text: text,
-                  receivedAt: receivedAt,
-                  state: PendingSteerState.pending,
-                  revision: 1,
-                  updatedAt: receivedAt,
-                )
-              : null;
-          if (pending == null ||
-              pending.runId != activeRun.runId ||
-              pending.generation != activeRun.generation ||
-              pending.state.name != 'pending') {
-            _outcomePublisher.pendingSteerChanged(event.platformId, pending);
-            return;
-          }
-          if (store != null) {
-            activeRun.agentRunner.configurePendingSteerLifecycle(
-              runId: activeRun.runId,
-              generation: activeRun.generation,
-              onChanged: (record) => _outcomePublisher.pendingSteerChanged(null, record),
-              onCommitDelivery: (history, placements) =>
-                  _turnExecutor.commitPendingSteerDelivery(
-                    owner: activeRun,
-                    history: history,
-                    placements: placements,
-                  ),
-            );
-          }
-          activeRun.agentRunner.steerEvent(
-            text,
-            requestId: requestId,
-            receivedAt: receivedAt,
-          );
-          sessionManager.recordCanonicalUserMessageAccepted(
-            event.sessionId,
-            receivedAt,
-          );
-          _outcomePublisher.pendingSteerChanged(event.platformId, pending);
-          if (isQueuePromotion) {
-            _outcomePublisher.commandOutcome(
-              sessionId: event.sessionId,
-              type: 'session.queued_message_steer_result',
-              targetRequestId: requestId,
-              commandRequestId: commandRequestId,
-              outcome: 'promoted',
-            );
-          }
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: requestId,
-            classification: 'steer',
-          );
-          return;
-        }
+      if (disposition == SessionInputDisposition.steer &&
+          activeRun != null &&
+          steerRequestId != null &&
+          steerText.isNotEmpty) {
+        _steerAdmission.admit(
+          event: event,
+          activeRun: activeRun,
+          requestId: steerRequestId,
+          text: steerText,
+          isQueuePromotion: isQueuePromotionCommand,
+          commandRequestId: rawCommandRequestId ?? steerRequestId,
+          sessionManager: sessionManager,
+        );
+        return;
       }
 
       if (disposition == SessionInputDisposition.queue) {
@@ -1214,6 +1119,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       workItemId: workItemId,
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () {
+        if (_sendNowInFlight.contains(event.sessionId)) return;
         _busySessions.remove(event.sessionId);
         if (!_suspendedEvents.containsKey(event.sessionId)) {
           _drainNextQueuedEvent(event.sessionId);
@@ -1268,7 +1174,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     if (_controlledRestartDraining) {
       return;
     }
-    if (isSessionBusy(sessionId) || isSessionCompacting(sessionId)) {
+    if (_sendNowInFlight.contains(sessionId) ||
+        isSessionBusy(sessionId) ||
+        isSessionCompacting(sessionId)) {
       return;
     }
     final nextRun = _queueCoordinator.claimNext(sessionId);

@@ -35,6 +35,7 @@ import 'suspended_checkpoint_repository.dart';
 // facade only re-dispatches. Cleanup is composition-based via
 // `RuntimeStateCleanup`.
 class PersistedRuntimeStateRepository {
+  final AgentStateDatabase _state;
   final Database _db;
   late final SessionWorkItemRepository _workItems;
   late final SessionExecutionSnapshotRepository _executionSnapshots;
@@ -49,7 +50,8 @@ class PersistedRuntimeStateRepository {
     : this.fromState(AgentStateDatabase.attached(db));
 
   PersistedRuntimeStateRepository.fromState(AgentStateDatabase state)
-    : _db = state.db {
+    : _state = state,
+      _db = state.db {
     _workItems = SessionWorkItemRepository(state);
     _executionSnapshots = SessionExecutionSnapshotRepository(state);
     _pendingInputs = PendingInputRepository(state);
@@ -71,6 +73,10 @@ class PersistedRuntimeStateRepository {
 
   @visibleForTesting
   Database get db => _db;
+
+  /// The transaction boundary over the same connection used by every
+  /// repository in this aggregate, so composed transactions share one owner.
+  AgentStateDatabase get state => _state;
 
   /// Direct access to the work-item repository (Gate E composition).
   /// Use this when a caller needs only work-item operations and wants

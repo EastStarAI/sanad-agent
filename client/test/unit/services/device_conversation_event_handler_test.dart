@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +103,87 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(replayHydrationRequests, ['session-1']);
+  });
+
+  test('accepted replay with a visible shared-turn sibling and absent target requests hydration', () async {
+    socket.eventRouter.routeEvent(
+      _envelope('user_message', {
+        'content': 'batch root A',
+        'status': 'done',
+        'session_id': 'session-1',
+        'event_id': 'evt-root-a',
+        'request_id': 'request-a',
+        'message_id': 'message-a',
+        'turn_id': 'turn-shared',
+        'input_kind': 'root_turn',
+        'replay_eligible': true,
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages.map((event) => event.requestId), ['request-a']);
+
+    socket.eventRouter.routeEvent(
+      _envelope('session.turn_replay_result', {
+        'session_id': 'session-1',
+        'target_request_id': 'request-b',
+        'target_message_id': 'message-b',
+        'target_turn_id': 'turn-shared',
+        'replacement_message_id': 'replacement-message',
+        'replacement_turn_id': 'replacement-turn',
+        'history_revision': 6,
+        'outcome': 'accepted',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(replayHydrationRequests, ['session-1']);
+    expect(store.currentMessages.map((event) => event.requestId), ['request-a']);
+    expect(
+      store.currentMessages.where((event) => event.messageId == 'message-b'),
+      isEmpty,
+    );
+  });
+
+  test('accepted replay with ambiguous exact root matches requests hydration', () async {
+    for (final row in const [
+      ('evt-root-1', 'message-1', 'turn-shared'),
+      ('evt-root-2', 'message-2', 'turn-shared'),
+    ]) {
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'ambiguous ${row.$2}',
+          'status': 'done',
+          'session_id': 'session-1',
+          'event_id': row.$1,
+          'request_id': 'request-ambiguous',
+          'message_id': row.$2,
+          'turn_id': row.$3,
+          'input_kind': 'root_turn',
+          'replay_eligible': true,
+        }),
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages, hasLength(2));
+
+    socket.eventRouter.routeEvent(
+      _envelope('session.turn_replay_result', {
+        'session_id': 'session-1',
+        'target_request_id': 'request-ambiguous',
+        'target_turn_id': 'turn-shared',
+        'replacement_message_id': 'replacement-message',
+        'replacement_turn_id': 'replacement-turn',
+        'history_revision': 7,
+        'outcome': 'accepted',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(replayHydrationRequests, ['session-1']);
+    expect(
+      store.currentMessages.map((event) => event.messageId),
+      ['message-1', 'message-2'],
+    );
   });
 
   test('tracks background execution only from an authoritative snapshot', () async {
@@ -315,6 +397,60 @@ void main() {
     await recoveryFuture;
 
     expect(store.currentQueuedMessages, isEmpty);
+  });
+
+  test('pending delete recovery preserves queued messages and removes only its pending steer', () async {
+    store.apply(
+      CanonicalEvent(
+        id: 'queued-keep',
+        kind: EventKind.userMessage,
+        text: 'queued message',
+        sessionId: 'session-1',
+        metadata: {'queued': true, 'request_id': 'queued-request'},
+        timestamp: DateTime.parse('2026-07-15T10:30:00Z'),
+      ),
+    );
+    socket.eventRouter.routeEvent(
+      _envelope('session.pending_steer_changed', {
+        'session_id': 'session-1',
+        'request_id': 'pending-delete-1',
+        'run_id': 'run-1',
+        'generation': 1,
+        'text': 'delete me into the draft',
+        'received_at': '2026-07-15T10:00:00Z',
+        'state': 'pending',
+        'revision': 1,
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.currentMessages.single.id, 'user_pending-delete-1');
+    expect(store.currentQueuedMessages, hasLength(1));
+
+    final recoveryFuture = store.stopRecoveries.first;
+    socket.eventRouter.routeEvent(
+      _envelope('session.stop_draft_recovery', {
+        'session_id': 'session-1',
+        'stop_request_id': 'delete-command-1',
+        'recovery_reason': 'pending_delete',
+        'claim_required': false,
+        'items': [
+          {
+            'request_id': 'pending-delete-1',
+            'source': 'pending_steer',
+            'text': 'delete me into the draft',
+            'received_at': '2026-07-15T10:00:00Z',
+          },
+        ],
+      }),
+    );
+    final recovery = await recoveryFuture;
+
+    expect(recovery.recoveryReason, 'pending_delete');
+    expect(recovery.inputs.single.source, 'pending_steer');
+    expect(recovery.inputs.single.text, 'delete me into the draft');
+    expect(store.currentMessages, isEmpty);
+    expect(store.currentQueuedMessages, hasLength(1));
+    expect(store.currentQueuedMessages.single.requestId, 'queued-request');
   });
 
   test('stop draft recovery removes its pending steer bubble and blocks stale replay', () async {
@@ -1227,6 +1363,359 @@ void main() {
         isEmpty,
         reason: 'the conversation moved on, so the refusal is superseded',
       );
+    });
+  });
+
+  group('pending steer send-now reconciliation', () {
+    Map<String, dynamic> pendingChanged({
+      required String state,
+      required int revision,
+      String requestId = 'steer-1',
+      String messageId = 'message-1',
+      String turnId = 'turn-promoted',
+      String? deliveryMode,
+      int? historyRevision,
+    }) => _envelope('session.pending_steer_changed', {
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'run_id': 'run-1',
+      'generation': 3,
+      'text': 'move now',
+      'received_at': '2026-07-15T10:00:00Z',
+      'state': state,
+      'revision': revision,
+      'message_id': messageId,
+      'turn_id': turnId,
+      if (deliveryMode != null) 'delivery_mode': deliveryMode,
+      if (historyRevision != null) 'history_revision': historyRevision,
+    });
+
+    Map<String, dynamic> rootUserRow({
+      int? historyRevision,
+      String content = 'move now',
+      String requestId = 'steer-1',
+      String messageId = 'message-1',
+      String turnId = 'turn-promoted',
+    }) => _envelope('user_message', {
+      'content': content,
+      'status': 'done',
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'message_id': messageId,
+      'turn_id': turnId,
+      'input_kind': 'root_turn',
+      'history_status': 'active',
+      'replay_eligible': true,
+      if (historyRevision != null) 'history_revision': historyRevision,
+    });
+
+    Map<String, dynamic> resultEvent({
+      required String outcome,
+      String requestId = 'command-1',
+      String targetMessageId = 'message-1',
+      List<Map<String, dynamic>>? promoted,
+      Map<String, dynamic>? error,
+    }) => _envelope('session.pending_steer_send_now_result', {
+      'request_id': requestId,
+      'session_id': 'session-1',
+      'target_message_id': targetMessageId,
+      'outcome': outcome,
+      'stopped_tool_call_ids': const <String>[],
+      'promoted': promoted ??
+          (outcome == 'promoted'
+              ? const <Map<String, dynamic>>[
+                  {
+                    'message_id': 'message-1',
+                    'turn_id': 'turn-promoted',
+                    'request_id': 'steer-1',
+                    'role': 'user',
+                    'input_kind': 'root_turn',
+                    'replay_eligible': true,
+                  },
+                ]
+              : const <Map<String, dynamic>>[]),
+      if (error != null) 'error': error,
+    });
+
+    Future<void> routePromotedTwoTurnTimeline() async {
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'pending',
+          revision: 1,
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'pending',
+          revision: 1,
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'delivered',
+          revision: 2,
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+          deliveryMode: 'user_row',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        pendingChanged(
+          state: 'delivered',
+          revision: 2,
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+          deliveryMode: 'user_row',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        rootUserRow(
+          content: 'STEER-U1',
+          requestId: 'steer-1',
+          messageId: 'message-1',
+          turnId: 'turn-1',
+        ),
+      );
+      socket.eventRouter.routeEvent(
+        rootUserRow(
+          content: 'STEER-U2',
+          requestId: 'steer-2',
+          messageId: 'message-2',
+          turnId: 'turn-2',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        resultEvent(
+          outcome: 'promoted',
+          targetMessageId: 'message-1',
+          promoted: const <Map<String, dynamic>>[
+            {
+              'message_id': 'message-1',
+              'turn_id': 'turn-1',
+              'request_id': 'steer-1',
+              'role': 'user',
+              'input_kind': 'root_turn',
+              'replay_eligible': true,
+            },
+            {
+              'message_id': 'message-2',
+              'turn_id': 'turn-2',
+              'request_id': 'steer-2',
+              'role': 'user',
+              'input_kind': 'root_turn',
+              'replay_eligible': true,
+            },
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'STEER-U1-ACK',
+          'session_id': 'session-1',
+          'run_id': 'run-1',
+          'turn_id': 'turn-1',
+          'model_step_id': 'step-1',
+          'status': 'done',
+        }),
+      );
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'STEER-U2-ACK',
+          'session_id': 'session-1',
+          'run_id': 'run-2',
+          'turn_id': 'turn-2',
+          'model_step_id': 'step-2',
+          'status': 'done',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('promoted roots and their answers stay grouped per root live', () async {
+      await routePromotedTwoTurnTimeline();
+
+      expect(
+        store.currentMessages.map((event) => event.text).toList(),
+        ['STEER-U1', 'STEER-U1-ACK', 'STEER-U2', 'STEER-U2-ACK'],
+      );
+    });
+
+    test('accepted replay on the latest promoted root keeps the earlier turn answer', () async {
+      await routePromotedTwoTurnTimeline();
+
+      socket.eventRouter.routeEvent(
+        _envelope('session.turn_replay_result', {
+          'session_id': 'session-1',
+          'target_request_id': 'steer-2',
+          'target_message_id': 'message-2',
+          'target_turn_id': 'turn-2',
+          'replacement_message_id': 'replacement-message',
+          'replacement_turn_id': 'replacement-turn',
+          'history_revision': 9,
+          'outcome': 'accepted',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        store.currentMessages.map((event) => event.text).toList(),
+        ['STEER-U1', 'STEER-U1-ACK'],
+      );
+      expect(replayHydrationRequests, isEmpty);
+    });
+
+    test('promotion removes the transient row and preserves durable root metadata', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages.single.id, 'user_steer-1');
+
+      final results = <PendingSteerSendNowResult>[];
+      final subscription = store.pendingSteerSendNowResults.listen(results.add);
+      addTearDown(subscription.cancel);
+
+      socket.eventRouter.routeEvent(
+        pendingChanged(state: 'delivered', revision: 2, deliveryMode: 'user_row'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages, isEmpty);
+
+      socket.eventRouter.routeEvent(rootUserRow());
+      await Future<void>.delayed(Duration.zero);
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'promoted'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(results.single.outcome, PendingSteerSendNowOutcome.promoted);
+      expect(results.single.promoted.single.messageId, 'message-1');
+      expect(store.currentMessages, hasLength(1));
+      final row = store.currentMessages.single;
+      expect(row.kind, EventKind.userMessage);
+      expect(row.messageId, 'message-1');
+      expect(row.turnId, 'turn-promoted');
+      expect(row.inputKind, 'root_turn');
+      expect(row.metadata?['replay_eligible'], isTrue);
+      expect(row.isReplayableRootTurn, isTrue);
+
+      // A late lifecycle replay must not overwrite the durable root row with
+      // legacy steer metadata.
+      socket.eventRouter.routeEvent(
+        pendingChanged(state: 'delivered', revision: 3, deliveryMode: 'user_row'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.currentMessages, hasLength(1));
+      expect(store.currentMessages.single.inputKind, 'root_turn');
+      expect(store.currentMessages.single.metadata?['replay_eligible'], isTrue);
+    });
+
+    test(
+      'normal steer delivery keeps the canonical user row live without reload',
+      () async {
+        socket.eventRouter.routeEvent(
+          pendingChanged(state: 'pending', revision: 1),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages.single.id, 'user_steer-1');
+
+        socket.eventRouter.routeEvent(
+          pendingChanged(
+            state: 'delivered',
+            revision: 2,
+            deliveryMode: 'user_row',
+            historyRevision: 7,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages, isEmpty);
+
+        socket.eventRouter.routeEvent(rootUserRow(historyRevision: 7));
+        await Future<void>.delayed(Duration.zero);
+        expect(store.currentMessages, hasLength(1));
+        final row = store.currentMessages.single;
+        expect(row.kind, EventKind.userMessage);
+        expect(row.text, 'move now');
+        expect(row.id, 'user_steer-1');
+        expect(row.requestId, 'steer-1');
+        expect(row.messageId, 'message-1');
+        expect(row.turnId, 'turn-promoted');
+        expect(row.inputKind, 'root_turn');
+        expect(row.metadata?['history_revision'], 7);
+        expect(row.metadata?['replay_eligible'], isTrue);
+        expect(row.isReplayableRootTurn, isTrue);
+
+        socket.eventRouter.routeEvent(
+          _envelope('final_answer', {
+            'content': 'answered the steer',
+            'session_id': 'session-1',
+            'run_id': 'run-1',
+          }),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          store.currentMessages
+              .where((event) => event.kind == EventKind.userMessage)
+              .single
+              .id,
+          'user_steer-1',
+        );
+        expect(replayHydrationRequests, isEmpty);
+      },
+    );
+
+    test('error and malformed results keep the pending row retryable', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+
+      final results = <PendingSteerSendNowResult>[];
+      final subscription = store.pendingSteerSendNowResults.listen(results.add);
+      addTearDown(subscription.cancel);
+
+      // An older client or a newer daemon outcome it does not know is ignored
+      // without corrupting the current projection.
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'future_outcome'));
+      await Future<void>.delayed(Duration.zero);
+      expect(results, isEmpty);
+      expect(store.currentMessages, hasLength(1));
+
+      socket.eventRouter.routeEvent(
+        resultEvent(
+          outcome: 'error',
+          error: const {
+            'code': 'storage_unavailable',
+            'message': 'Could not persist the transition.',
+          },
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(results.single.outcome, PendingSteerSendNowOutcome.error);
+      expect(results.single.errorCode, 'storage_unavailable');
+      expect(store.currentMessages.single.metadata?['pending_steer_state'], 'pending');
+      expect(store.currentMessages.single.id, 'user_steer-1');
+    });
+
+    test('no-op result settles the pending row without mutating anything else', () async {
+      socket.eventRouter.routeEvent(pendingChanged(state: 'pending', revision: 1));
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(resultEvent(outcome: 'not_found'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(store.currentMessages, isEmpty);
     });
   });
 }

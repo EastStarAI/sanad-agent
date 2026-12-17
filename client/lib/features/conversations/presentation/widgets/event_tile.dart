@@ -37,6 +37,9 @@ class EventTile extends StatefulWidget {
   final ValueChanged<bool>? onToggleExpanded;
   final Future<void> Function(String requestId)? onCancelPendingSteer;
   final bool isCancellingPendingSteer;
+  final Future<void> Function(String messageId)? onSendPendingSteerNow;
+  final bool isSendNowInFlight;
+  final bool supportsPendingSteerSendNow;
   final bool canReplay;
   final bool isEditing;
   final bool isReplayPending;
@@ -67,6 +70,9 @@ class EventTile extends StatefulWidget {
     this.onToggleExpanded,
     this.onCancelPendingSteer,
     this.isCancellingPendingSteer = false,
+    this.onSendPendingSteerNow,
+    this.isSendNowInFlight = false,
+    this.supportsPendingSteerSendNow = false,
     this.canReplay = false,
     this.isEditing = false,
     this.isReplayPending = false,
@@ -215,6 +221,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           sessionId: widget.sessionId ?? widget.event.sessionId,
           onCancelPendingSteer: widget.onCancelPendingSteer,
           isCancellingPendingSteer: widget.isCancellingPendingSteer,
+          onSendPendingSteerNow: widget.onSendPendingSteerNow,
+          isSendNowInFlight: widget.isSendNowInFlight,
+          supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
           canReplay: widget.canReplay,
           isEditing: widget.isEditing,
           isReplayPending: widget.isReplayPending,

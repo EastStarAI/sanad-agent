@@ -1,0 +1,206 @@
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+
+import 'session_command_outcome_publisher.dart';
+import 'session_queue_coordinator.dart';
+import 'session_turn_executor.dart';
+
+/// Owns the non-interrupting steer admission path: pending-row persistence,
+/// queue-to-steer promotion, runner lifecycle wiring, and the ordered
+/// classified/pending-changed projections.
+///
+/// Extracted from the orchestrator so its size ratchet keeps shrinking; the
+/// orchestrator still decides disposition and ownership before calling here.
+class SessionSteerAdmissionCoordinator {
+  final PersistedRuntimeStateRepository? Function() _persistedState;
+  final SessionQueueCoordinator _queueCoordinator;
+  final SessionTurnExecutor _turnExecutor;
+  final SessionCommandOutcomePublisher _outcomePublisher;
+
+  SessionSteerAdmissionCoordinator({
+    required PersistedRuntimeStateRepository? Function() getPersistedState,
+    required SessionQueueCoordinator queueCoordinator,
+    required SessionTurnExecutor turnExecutor,
+    required SessionCommandOutcomePublisher outcomePublisher,
+  }) : _persistedState = getPersistedState,
+       _queueCoordinator = queueCoordinator,
+       _turnExecutor = turnExecutor,
+       _outcomePublisher = outcomePublisher;
+
+  void admit({
+    required GatewayEvent event,
+    required ActiveRun activeRun,
+    required String requestId,
+    required String text,
+    required bool isQueuePromotion,
+    required String commandRequestId,
+    required SessionManager sessionManager,
+  }) {
+    final receivedAt = DateTime.now().toUtc();
+    final store = _persistedState();
+    var pending = store?.pendingInputs.find(event.sessionId, requestId);
+    final existingWork = store?.workItems.findByRequestId(
+      event.sessionId,
+      requestId,
+    );
+    if (isQueuePromotion) {
+      final promoted = store!.executionState.promoteQueuedToPendingSteer(
+        sessionId: event.sessionId,
+        requestId: requestId,
+        runId: activeRun.runId,
+        generation: activeRun.generation,
+        text: text,
+        receivedAt: receivedAt,
+      );
+      if (promoted.outcome != QueueMutationOutcome.promoted) {
+        _outcomePublisher.commandOutcome(
+          sessionId: event.sessionId,
+          type: 'session.queued_message_steer_result',
+          targetRequestId: requestId,
+          commandRequestId: commandRequestId,
+          outcome: SessionCommandOutcomePublisher.wireName(
+            promoted.outcome.name,
+          ),
+        );
+        _outcomePublisher.messageClassified(
+          event,
+          requestId: requestId,
+          classification: 'queue',
+        );
+        return;
+      }
+      pending = promoted.pendingSteer;
+      _queueCoordinator.removeQueuedRunByRequestId(event.sessionId, requestId);
+    } else if (existingWork != null) {
+      _outcomePublisher.messageClassified(
+        event,
+        requestId: requestId,
+        classification: existingWork.state == SessionWorkState.completed
+            ? 'think'
+            : 'queue',
+      );
+      return;
+    } else {
+      pending ??= store?.pendingInputs.insertPending(
+        sessionId: event.sessionId,
+        requestId: requestId,
+        runId: activeRun.runId,
+        generation: activeRun.generation,
+        text: text,
+        receivedAt: receivedAt,
+      );
+    }
+    pending ??= store == null
+        ? PendingSteerRecord(
+            sessionId: event.sessionId,
+            requestId: requestId,
+            runId: activeRun.runId,
+            generation: activeRun.generation,
+            text: text,
+            receivedAt: receivedAt,
+            state: PendingSteerState.pending,
+            revision: 1,
+            updatedAt: receivedAt,
+          )
+        : null;
+    if (pending == null ||
+        pending.runId != activeRun.runId ||
+        pending.generation != activeRun.generation ||
+        pending.state.name != 'pending') {
+      _outcomePublisher.pendingSteerChanged(event.platformId, pending);
+      return;
+    }
+    if (store != null) {
+      activeRun.agentRunner.configurePendingSteerLifecycle(
+        runId: activeRun.runId,
+        generation: activeRun.generation,
+        onChanged: (record) =>
+            _publishPendingSteerChanged(event.platformId, record, activeRun),
+        onCommitDelivery: (history, placements) =>
+            _turnExecutor.commitPendingSteerDelivery(
+              owner: activeRun,
+              history: history,
+              placements: placements,
+            ),
+      );
+    }
+    activeRun.agentRunner.steerEvent(
+      text,
+      requestId: requestId,
+      receivedAt: receivedAt,
+      messageId: pending.messageId,
+      turnId: activeRun.turnId,
+    );
+    sessionManager.recordCanonicalUserMessageAccepted(
+      event.sessionId,
+      receivedAt,
+    );
+    _outcomePublisher.pendingSteerChanged(event.platformId, pending);
+    if (isQueuePromotion) {
+      _outcomePublisher.commandOutcome(
+        sessionId: event.sessionId,
+        type: 'session.queued_message_steer_result',
+        targetRequestId: requestId,
+        commandRequestId: commandRequestId,
+        outcome: 'promoted',
+      );
+    }
+    _outcomePublisher.messageClassified(
+      event,
+      requestId: requestId,
+      classification: 'steer',
+    );
+  }
+
+  /// Publishes the pending lifecycle update and, for a normal steer that just
+  /// committed a separate root row, the matching canonical user row after the
+  /// durable transaction succeeded.
+  void _publishPendingSteerChanged(
+    String platformId,
+    PendingSteerRecord? record,
+    ActiveRun activeRun,
+  ) {
+    _outcomePublisher.pendingSteerChanged(platformId, record);
+    if (record == null ||
+        record.state != PendingSteerState.delivered ||
+        record.deliveryMode != 'user_row') {
+      return;
+    }
+    final messageId = record.messageId;
+    if (messageId == null || messageId.isEmpty) return;
+    Message? root;
+    for (final message in activeRun.agentRunner.history.reversed) {
+      if (message.role == MessageRole.user &&
+          message.metadata?['message_id']?.toString() == messageId) {
+        root = message;
+        break;
+      }
+    }
+    if (root == null) return;
+    final historyRevision = record.historyRevision;
+    final published = root.copyWith(
+      metadata: {
+        ...?root.metadata,
+        'input_kind': 'root_turn',
+        'replay_eligible': true,
+        'history_revision': ?historyRevision,
+      },
+    );
+    _outcomePublisher.promotedUserMessage(
+      sessionId: record.sessionId,
+      platformId: platformId,
+      message: published,
+      turnId:
+          record.turnId ??
+          root.metadata?['turn_id']?.toString() ??
+          activeRun.turnId ??
+          '',
+      runId: record.runId,
+      requestId: record.requestId,
+    );
+  }
+}

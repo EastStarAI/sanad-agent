@@ -15,6 +15,8 @@ class PendingSteerRecord {
   final String? anchorMessageId;
   final String? anchorToolCallId;
   final int? historyRevision;
+  final String? deliveryMode;
+  final String? sendNowRequestId;
 
   const PendingSteerRecord({
     required this.sessionId,
@@ -31,6 +33,8 @@ class PendingSteerRecord {
     this.anchorMessageId,
     this.anchorToolCallId,
     this.historyRevision,
+    this.deliveryMode,
+    this.sendNowRequestId,
   });
 
   factory PendingSteerRecord.fromRow(Map<String, Object?> row) {
@@ -49,6 +53,8 @@ class PendingSteerRecord {
       anchorMessageId: row['anchor_message_id'] as String?,
       anchorToolCallId: row['anchor_tool_call_id'] as String?,
       historyRevision: row['history_revision'] as int?,
+      deliveryMode: row['delivery_mode'] as String?,
+      sendNowRequestId: row['send_now_request_id'] as String?,
     );
   }
 
@@ -67,6 +73,8 @@ class PendingSteerRecord {
     if (anchorMessageId != null) 'anchor_message_id': anchorMessageId,
     if (anchorToolCallId != null) 'anchor_tool_call_id': anchorToolCallId,
     if (historyRevision != null) 'history_revision': historyRevision,
+    if (deliveryMode != null) 'delivery_mode': deliveryMode,
+    if (sendNowRequestId != null) 'send_now_request_id': sendNowRequestId,
   };
 }
 

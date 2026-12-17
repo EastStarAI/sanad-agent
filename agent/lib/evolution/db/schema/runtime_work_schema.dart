@@ -187,6 +187,41 @@ class RuntimeWorkSchema {
       CREATE INDEX IF NOT EXISTS idx_session_pending_steers_active
       ON session_pending_steers(session_id, state, received_at);
     ''');
+    // Plan 566: additive promotion identity. Promoted rows keep state
+    // 'delivered' and record how they were delivered plus the command request
+    // id that promoted them; legacy rows keep delivery_mode NULL.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_pending_steers ADD COLUMN delivery_mode TEXT',
+    );
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_pending_steers ADD COLUMN send_now_request_id TEXT',
+    );
+    db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_session_pending_steers_message
+      ON session_pending_steers(session_id, message_id);
+    ''');
+
+    // Plan 566: durable idempotency receipt for atomic pending-steer send-now
+    // promotion, keyed by the command request id and retained with the session.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS session_pending_steer_send_now_receipts (
+        session_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        target_message_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        interrupted_turn_id TEXT,
+        stopped_tool_call_ids TEXT NOT NULL DEFAULT '[]',
+        promoted_json TEXT NOT NULL DEFAULT '[]',
+        error_code TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (session_id, request_id),
+        FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
+      );
+    ''');
 
     // Stop recovery remains durable until the initiating client confirms
     // that it persisted the recovered input into its session draft.

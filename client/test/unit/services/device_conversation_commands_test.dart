@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/turn_replay_re
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -105,6 +106,77 @@ void main() {
           'the Client keeps the legacy delivery classification: it never opts '
           'into the daemon `steer_only` rejection',
     );
+  });
+
+  test('cancelPendingSteer sends additive owner token with the caller command id', () async {
+    final commandRequestId = await commands.cancelPendingSteer(
+      requestId: 'steer-1',
+      sessionId: 'session-1',
+      commandRequestId: 'cancel-command-1',
+      recoveryOwnerToken: 'owner-secret-1',
+    );
+
+    expect(commandRequestId, 'cancel-command-1');
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_cancel');
+    expect(command['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'steer-1',
+      'command_request_id': 'cancel-command-1',
+      'recovery_owner_token': 'owner-secret-1',
+    });
+  });
+
+  test('cancelPendingSteer without token preserves legacy wire fields', () async {
+    final commandRequestId = await commands.cancelPendingSteer(
+      requestId: 'steer-2',
+      sessionId: 'session-1',
+    );
+
+    expect(commandRequestId, startsWith('req_'));
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_cancel');
+    expect(command['payload'], {
+      'session_id': 'session-1',
+      'request_id': 'steer-2',
+      'command_request_id': commandRequestId,
+    });
+  });
+
+  test('sendPendingSteerNow emits one intent-only command with exact fields', () async {
+    final acceptedRequestId = await commands.sendPendingSteerNow(
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      requestId: 'send-now-1',
+    );
+
+    expect(acceptedRequestId, 'send-now-1');
+    expect(socket.capturedCommands, hasLength(1));
+    final command = socket.capturedCommands.single;
+    expect(command['command'], 'session.pending_steer_send_now');
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(payload.keys.toSet(), {'request_id', 'session_id', 'message_id'});
+    expect(payload, {
+      'request_id': 'send-now-1',
+      'session_id': 'session-1',
+      'message_id': 'message-1',
+    });
+    expect(command.toString(), isNot(contains('stop')));
+    expect(command.toString(), isNot(contains('steer_only')));
+    expect(command.toString(), isNot(contains('draft')));
+  });
+
+  test('sendPendingSteerNow sends nothing while disconnected', () async {
+    socket.setConnected(false);
+
+    final acceptedRequestId = await commands.sendPendingSteerNow(
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      requestId: 'send-now-1',
+    );
+
+    expect(acceptedRequestId, isNull);
+    expect(socket.capturedCommands, isEmpty);
   });
 
   test('deleteSession fails when the daemon does not confirm deletion', () async {
@@ -931,6 +1003,101 @@ void main() {
     expect(history, hasLength(1));
     expect(store.currentMessages.single.kind, EventKind.finalAnswer);
     expect(store.currentMessages.single.text, 'done');
+  });
+
+  test('history hydration emits pending_delete stop recovery for a deleted pending steer', () async {
+    store.activateSession('session-1');
+    final recoveryFuture = store.stopRecoveries.first;
+    final future = commands.loadSessionHistory('session-1');
+    final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'payload': {
+        'request_id': payload['request_id'],
+        'messages': const [],
+        'pending_steers': const [],
+        'stop_draft_recovery': {
+          'session_id': 'session-1',
+          'stop_request_id': 'delete-command-history',
+          'recovery_reason': 'pending_delete',
+          'claim_required': false,
+          'items': [
+            {
+              'request_id': 'pending-history-1',
+              'source': 'pending_steer',
+              'text': 'Restore from history',
+              'received_at': '2026-07-15T10:00:00Z',
+            },
+          ],
+        },
+      },
+    });
+
+    await future;
+    final recovery = await recoveryFuture;
+    expect(recovery.sessionId, 'session-1');
+    expect(recovery.stopRequestId, 'delete-command-history');
+    expect(recovery.recoveryReason, 'pending_delete');
+    expect(recovery.claimRequired, isFalse);
+    expect(recovery.inputs, hasLength(1));
+    expect(recovery.inputs.single.requestId, 'pending-history-1');
+    expect(recovery.inputs.single.source, 'pending_steer');
+    expect(recovery.inputs.single.text, 'Restore from history');
+  });
+
+  test('history hydration records authoritative stop recovery presence and absence', () async {
+    store.activateSession('session-1');
+    final snapshots = <StopRecoveryHistorySnapshot>[];
+    final subscription = store.stopRecoveryHistory.listen(snapshots.add);
+    addTearDown(subscription.cancel);
+
+    Future<void> hydrate({Map<String, dynamic>? stopRecovery}) async {
+      final future = commands.loadSessionHistory('session-1');
+      final payload = socket.capturedCommands.last['payload'] as Map<String, dynamic>;
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session_history',
+        'payload': {
+          'request_id': payload['request_id'],
+          'messages': const [],
+          'pending_steers': const [],
+          if (stopRecovery != null) 'stop_draft_recovery': stopRecovery,
+        },
+      });
+      await future;
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await hydrate();
+    expect(
+      snapshots.last,
+      const StopRecoveryHistorySnapshot(sessionId: 'session-1'),
+    );
+
+    snapshots.clear();
+    await hydrate(
+      stopRecovery: const {
+        'session_id': 'session-1',
+        'stop_request_id': 'delete-command-authority',
+        'recovery_reason': 'pending_delete',
+        'claim_required': false,
+        'items': [
+          {
+            'request_id': 'pending-authority-1',
+            'source': 'pending_steer',
+            'text': 'Authoritative recovery',
+          },
+        ],
+      },
+    );
+    expect(
+      snapshots.last,
+      const StopRecoveryHistorySnapshot(
+        sessionId: 'session-1',
+        stopRequestId: 'delete-command-authority',
+      ),
+    );
   });
 
   test('history hydration reconciles a delivered steer by request id', () async {
@@ -1901,6 +2068,19 @@ void main() {
       'stop_request_id': 'stop-1',
       'recovery_owner_token': 'owner-secret-1',
     });
+  });
+
+  test('recovery ack returns false without sending while disconnected', () async {
+    socket.setConnected(false);
+
+    final acknowledged = await commands.acknowledgeStopRecovery(
+      sessionId: 'session-1',
+      stopRequestId: 'stop-disconnected',
+      recoveryOwnerToken: 'owner-disconnected',
+    );
+
+    expect(acknowledged, isFalse);
+    expect(socket.capturedCommands, isEmpty);
   });
 
   test('daemon restart recovery ack sends claimant_id without a user owner token', () async {

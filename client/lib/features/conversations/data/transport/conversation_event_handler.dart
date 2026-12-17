@@ -6,6 +6,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
@@ -103,6 +104,23 @@ class ConversationEventHandler {
       return;
     }
 
+    if (eventType == 'session.pending_steer_send_now_result') {
+      try {
+        _conversationStore.applyPendingSteerSendNowResult(
+          PendingSteerSendNowResult.fromJson({
+            ...payload,
+            if (eventSessionId != null) 'session_id': eventSessionId,
+            if (payload['request_id'] == null && requestId != null)
+              'request_id': requestId,
+          }),
+        );
+      } on FormatException {
+        // Additive result events from a newer daemon must not corrupt state on
+        // an older or partially updated client.
+      }
+      return;
+    }
+
     if (eventType == 'session.pending_steer_changed') {
       try {
         _conversationStore.applyPendingSteer(
@@ -176,13 +194,7 @@ class ConversationEventHandler {
           targetRequestId.isNotEmpty) {
         final targetTurnId = payload['target_turn_id']?.toString();
         final targetMessageId = payload['target_message_id']?.toString();
-        final hadLocalBoundary = _conversationStore.hasReplayBoundary(
-          sessionId: eventSessionId,
-          targetRequestId: targetRequestId,
-          targetTurnId: targetTurnId,
-          targetMessageId: targetMessageId,
-        );
-        _conversationStore.applyTurnReplayAccepted(
+        final applied = _conversationStore.applyTurnReplayAccepted(
           sessionId: eventSessionId,
           targetRequestId: targetRequestId,
           targetTurnId: targetTurnId,
@@ -190,7 +202,7 @@ class ConversationEventHandler {
           targetMessageId: targetMessageId,
         );
         final reconcileTail = _onReplayTailHydrationRequired;
-        if (!hadLocalBoundary && reconcileTail != null) {
+        if (!applied && reconcileTail != null) {
           unawaited(reconcileTail(eventSessionId));
         }
       }

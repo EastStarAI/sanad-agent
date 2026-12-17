@@ -57,6 +57,8 @@ class AgentToCanonical {
         'metadata': ?metadata,
         if (metadata?['request_id'] != null)
           'request_id': metadata?['request_id'],
+        if (metadata?['history_revision'] != null)
+          'history_revision': metadata?['history_revision'],
         ...MessageHistoryIdentity.wireFields(response.message),
       };
     } else if (response.isToolUse) {

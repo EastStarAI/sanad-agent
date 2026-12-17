@@ -49,6 +49,26 @@ void main() {
       expect(event.payload['confirm'], isTrue);
     });
 
+    test('translates pending-steer send-now as a session-scoped command', () {
+      final event = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.sessionPendingSteerSendNow,
+        'payload': {
+          'request_id': 'send-now-1',
+          'session_id': 'session-1',
+          'message_id': 'message-1',
+        },
+      });
+
+      expect(event, isNotNull);
+      expect(event!.type, CanonicalEventTypes.sessionPendingSteerSendNow);
+      expect(event.sessionId, 'session-1');
+      expect(event.payload, {
+        'request_id': 'send-now-1',
+        'session_id': 'session-1',
+        'message_id': 'message-1',
+      });
+    });
+
     test('returns null for unhandled commands', () {
       final event = CanonicalCommandTranslator.translate({
         'command': 'secret.get',

@@ -131,6 +131,7 @@ class ConversationInputState extends Equatable {
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
   final String? error;
 
   const ConversationInputState({
@@ -159,6 +160,7 @@ class ConversationInputState extends Equatable {
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
     this.error,
   });
 
@@ -202,6 +204,7 @@ class ConversationInputState extends Equatable {
     List<CanonicalEvent>? queuedMessages,
     Set<String>? queuedMutationRequestIds,
     Set<String>? pendingSteerCancellationRequestIds,
+    Set<String>? pendingSteerSendNowInFlightMessageIds,
     String? error,
     bool clearError = false,
   }) {
@@ -243,6 +246,8 @@ class ConversationInputState extends Equatable {
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
       pendingSteerCancellationRequestIds: pendingSteerCancellationRequestIds ?? this.pendingSteerCancellationRequestIds,
+      pendingSteerSendNowInFlightMessageIds:
+          pendingSteerSendNowInFlightMessageIds ?? this.pendingSteerSendNowInFlightMessageIds,
       error: clearError ? null : error ?? this.error,
     );
   }
@@ -274,6 +279,7 @@ class ConversationInputState extends Equatable {
     queuedMessages,
     queuedMutationRequestIds,
     pendingSteerCancellationRequestIds,
+    pendingSteerSendNowInFlightMessageIds,
     error,
   ];
 }

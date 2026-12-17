@@ -60,6 +60,11 @@ class Capability {
   /// This Agent produces origin-correlated voice output (`voice_origin_v1`).
   final bool supportsVoiceOrigin;
 
+  /// This Agent supports the atomic pending-steer send-now command
+  /// (`pending_steer_send_now_v1`). Absent on older daemons: the Client keeps
+  /// the previous non-interactive pending label and never composes a fallback.
+  final bool supportsPendingSteerSendNow;
+
   /// This Agent stamps assistant stream deltas with a run-owned `stream_seq`
   /// and answers `session.stream_state` (`stream_sequence_v1`).
   ///
@@ -118,6 +123,7 @@ class Capability {
     this.dictationRelayMaxSessionSeconds =
         dictationRelayContractMaxSessionSeconds,
     this.supportsVoiceOrigin = false,
+    this.supportsPendingSteerSendNow = false,
     this.supportsStreamSequence = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
@@ -197,6 +203,7 @@ class Capability {
         caps['dictation_relay_v1'],
       ),
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
+      supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
       supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
       supportsStop: caps['supports_stop'] ?? false,
       supportsWorkplace: caps['supports_workplace'] ?? false,
@@ -259,6 +266,7 @@ class Capability {
         other.dictationRelayMaxSessionSeconds ==
             dictationRelayMaxSessionSeconds &&
         other.supportsVoiceOrigin == supportsVoiceOrigin &&
+        other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
@@ -304,6 +312,7 @@ class Capability {
     dictationRelayMaxSessionBytes,
     dictationRelayMaxSessionSeconds,
     supportsVoiceOrigin,
+    supportsPendingSteerSendNow,
     supportsStreamSequence,
     supportsStop,
     supportsWorkplace,
