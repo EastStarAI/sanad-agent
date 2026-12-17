@@ -4,8 +4,8 @@ issue: 528
 epic: 526
 title: Owned immutable timeline snapshot, lineage-aware diff, and incremental projection
 status: in-progress
-current_gate: G1
-remaining_percent: 85
+current_gate: G3
+remaining_percent: 70
 ---
 
 ## Goal
@@ -23,7 +23,7 @@ Remove per-update full-history copies and full re-derivation from the Client con
 7. **S3 budget law:** files at their limit get new cohesive owners (pure diff/apply-plan code moves to `presentation/utils/timeline_apply_plan.dart`; extract cohesive helpers from the store/cubit rather than compressing). No line trimming, no raised ratchet caps; lower caps when a file shrinks and remove entries at or under 1000. Preserve #570 turn-block/scoped-replay and pending-steer/send-now behavior and #594 `CompletionPaintObserver`/`ConversationLatencyTrace` wiring and markers.
 8. **T4/T5 seam:** structural event/item ownership only. Keep canonical widget keys, selection/copy, links, semantics, and scrolling unchanged; no theme/textScaler/width/RTL/locale input enters the structural snapshot or plan. Renderer Markdown/parse/copy/selection changes belong to T5 (#530).
 9. **Parallel-work discipline:** other writers may edit `event_tile.dart`, `home_screen.dart`, `brain_activity_view.dart`, `canonical_event.dart`, `conversation_timeline_projection.dart`, and their tests. Keep edits to those shared files minimal and behavior-preserving.
-10. **B4 measurement law:** measurement is the **last gate**, marked **coordinator-run**. The writer adds only the probes/defines the plan requires and does **not** run the measurement. Each run uses its own disposable per-run Home as the selected state root (`SANAD_HOME` / explicit `--home <absolute-per-run-Home>`), with the sealed read-only approved fixture copy as the source, the derivative DB at `<runHome>/state.db` verified as the actual opened path before timing, and the sealed copy re-hashed unchanged afterwards. Fail closed if the fixture, isolation, or terminal-paint probe cannot be proven; never substitute a synthetic benchmark or idle paint.
+10. **B4 measurement law (owner decision 2026-12-17):** the live-runtime sealed Home procedure is replaced by a **standalone Flutter profile-mode benchmark** under `client/integration_test/perf/` run with `flutter drive --profile`. It drives the real timeline path (store → cubit → view) with a fixed-cadence event script of 100–400 retained events (streaming appends, history page, replay); both arms on one SHA using a compile-time, default-off, release-forced-off arm define when the BEFORE path must stay selectable, or measuring BEFORE on the pinned base commit with the same harness. The fixture loads from `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`; only a synthetic fixture is committed. Aggregates are JSON only: per-frame UI build/raster, over-budget frames, copy/allocation counters from study §2.4, and peak memory. No live Agent, provider, or network. The full matched run stays **coordinator-run**.
 11. Reference windows 100/400 are not caps; no 400 hard limit and no wall-clock assertions in CI tests. No UI masking/throttling, optimistic rows, wire changes, or weakening of existing tests.
 
 ## Status
@@ -33,19 +33,14 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 ## Gates
 
 ### G1 — Tracked task plan and draft PR
-- [ ] Write this task file from the study brief and critic decisions; confirm the task number is free on main and open PRs.
-- [ ] Re-anchor symbols, line counts, and overlaps on current `origin/main`.
-- [ ] Commit gate 1; push; open a Draft PR "Part of #526, Closes #528" with labels `type/performance`, `comp/client`, `size/*`.
+- [x] Write this task file from the study brief and critic decisions; confirm the task number is free on main and open PRs. (`630` free; draft PR #631.)
+- [x] Re-anchor symbols, line counts, and overlaps on current `origin/main` (`cb7eb849`).
+- [x] Commit gate 1; push; open a Draft PR "Part of #526, Closes #528" with labels `type/performance`, `comp/client`, `size/*`. (`b19685a7`, PR #631)
 
 ### G2 — Red-first failing tests
-- [ ] Write the new snapshot/state/store/projection/apply-plan/pruning/cubit/widget tests and extend existing replay/projection/cubit suites per the test matrix, so each fails on the pre-change base for an observed copy/traversal/scan/identity/immutability/parity reason (not missing class alone); record the red-before lines.
-- [ ] Cover exact element-sequence equality shortcuts (identical snapshot, shared chunks, independent equal-content owners, equal revision with different sequence), defensive adoption/mutated caller lists, frozen `metadata`/`tool`/`plan`, and mutable editor alias attempts.
-- [ ] Cover promoted-root interior insertion + hundreds of A deltas, pending-steer tail suffix, live/hydrated order, retained earlier-root row on scoped replay, and held old snapshots across every mutator.
-- [ ] Cover same-id same-role interior/tail replacements, proven-new append gating, hidden reasoning and running ask-user boundaries, tool-group join/split/member replacement (group id = first member), visible↔hidden/id-change transitions, and differential parity against full projection and legacy apply outcomes.
-- [ ] Cover anchor presence/remap/clamp token rules, saved-anchor newly available, replayable-root invalidation from old or new rows, running-count/clock updates, history-append/activity/flags-only changes, and complete fallback reasons.
-- [ ] Cover single-pass pending pruning visit/alloc bounds (empty set zero visits, original-set identity, k ids at 400/>400 events, send-now empty-set zero work).
-- [ ] Cover unchanged-queue emission guard side-effect parity (changed/unchanged queue, present/absent/settled ids, cancel/send-now, history flags) and ordinary non-message state delivery through the equality path.
-- [ ] Cover widget parity at 400 and >400 events: manual anchor/pixel parity, minimal user/growth reveal, structural entrance/follow, replay/fork targets, theme/textScaler/width/RTL/locale rebuild with unchanged keys and scroll, tool-group keys/expansion, no per-tile replay scan, no full copy on stream delta.
+- [x] Write failing-first behavioral probes and single-pass pruning coverage: `client/test/unit/stores/timeline_structural_red_probe_test.dart` (events getter identity, store publication identity, caller-list adoption, metadata freeze, state props traversal, projected single-event immutability) and `client/test/unit/bloc/session_intervention_coordinator_pruning_test.dart` (k=3 cancellation visits, empty-set identity/zero work, send-now empty-set zero work, single-pass filter).
+  - Red-before lines on the untouched paths (before wiring): `events getter…`: `identical(state.events, state.events)` false (per-read `List.unmodifiable` copy); `store publication…`: `identical(published.last, store.currentMessages)` false; `metadata map…`: `throwsUnsupportedError` observed mutable map; `state equality…`: `props.first` was the raw messages list; pruning: `visits 403 > 400` for 3 cancellation ids, `identical(retained, pending)` false for empty cancellation and empty send-now sets.
+- [ ] Remaining matrix items to add with their owning units: exact element-sequence equality shortcuts (identical snapshot/shared chunks/independent equal content/equal revision differing sequence), promoted-root interior insertion + hundreds of A deltas, pending-steer tail suffix, retained earlier-root replay row and held old snapshots, same-id same-role interior/tail replacements and differential parity vs full projection/legacy apply, anchor token rules, replayable-root invalidation from old or new rows, running-count/clock, unchanged-queue emission parity, and 400/>400 widget parity.
 
 ### G3 — Snapshot, ownership, and incremental projection implementation
 - [ ] Add `client/lib/features/conversations/domain/models/timeline_snapshot.dart`: immutable chunked `TimelineSnapshot<T>`, lineage/revision laws, structural append/replace/insert/remove/fromList/reorder, chunk-aware iterator, read-only facade mutators throwing `UnsupportedError`, lineage-aware `diffFrom`, and copy/compare counters. No package dependency.
@@ -63,10 +58,10 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 - [ ] Add `docs/qa_maintenance/client_timeline_structural_sharing_qa.md` (automated regression matrix, failing-first evidence, measurement procedure and result slot, boundaries) and index it in `docs/llms.txt`; update `docs/technical/client_conversation_navigation.md` and `docs/qa_maintenance/conversation_tool_groups_and_compact_window_qa.md` only where the durable behavior changed.
 - [ ] Keep changes to any parallel-writer file (`event_tile.dart`, `home_screen.dart`, `canonical_event.dart` surface, three shared tests) minimal and conflict-free.
 
-### G5 — Before/after profile measurement (coordinator-run; last gate, not run by writer)
-- [ ] Add the matched probes/defines the measurement plan requires (bounded in-memory accepted-ingress recorder, `finalAnswer.arrival` at authoritative apply, `terminal.paint` post-frame verified by terminal answer widget/content, follow/manual state, AFTER owning-boundary counters/fallback reasons via diagnostic sink, `SANAD_LATENCY_TRACE=true` preserved) without enabling them in shipping release behavior or logging per chunk.
-- [ ] Document the sealed read-only fixture copy, per-run disposable Home as state root with verified opened DB path and sealed unchanged re-hash, direct diagnostic profile driver launch, scripted loopback SSE provider, fixed controls, 100/400/>400 windows, tail and promoted-root/pending-steer scenarios, short and 2 MiB/4 KiB paced/burst text, counterbalanced runs, exclusions, and outcome classification.
-- [ ] **Coordinator-run:** execute matched BEFORE (base without #528) and AFTER (base + #528 only) runs in sealed per-run disposable Homes, record T1 markers, per-frame build/layout/paint/jank against actual refresh budget, GC/retained heap, attribution buckets, idle-to-activity-removal and final-answer-arrival-to-terminal-paint separately, and attach sanitized bounded evidence; report blocked/UNMEASURED where applicable.
+### G5 — Standalone profile benchmark harness (coordinator-run; last gate, not run by writer)
+- [ ] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: synthetic fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, compile-time default-off/release-forced-off arm define, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.
+- [ ] Document the benchmark procedure, controls, windows, scenarios, and output schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
+- [ ] **Coordinator-run:** execute matched BEFORE (pinned base commit with the same harness, or arm define off) and AFTER (base + #528 only) runs; attach JSON aggregates and analysis; report blocked/UNMEASURED where applicable.
 
 ## Acceptance Criteria
 
