@@ -4,6 +4,7 @@ import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
@@ -95,6 +96,11 @@ class SessionSendNowCoordinator {
       pendingInputs: store.pendingInputs,
       workItems: store.workItems,
       executionState: store.executionState,
+      attachmentStore:
+          store.attachmentStore ??
+          (getIt.isRegistered<AttachmentStore>()
+              ? getIt<AttachmentStore>()
+              : null),
     );
     final precheck = dbCoordinator.precheck(
       sessionId: sessionId,
@@ -280,6 +286,8 @@ class SessionSendNowCoordinator {
     final requestMetadata = CommandAuthority.stampTurnMetadata({
       'root_precommitted': true,
       'received_at': dispatch.receivedAt.toUtc().toIso8601String(),
+      if (dispatch.attachmentIds.isNotEmpty)
+        'attachment_ids': dispatch.attachmentIds,
     }, authority);
     final request = AgentTurnRequest(
       sessionId: sessionId,

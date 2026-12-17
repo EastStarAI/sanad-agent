@@ -36,6 +36,7 @@ class SessionSteerAdmissionCoordinator {
     required ActiveRun activeRun,
     required String requestId,
     required String text,
+    required List<String> attachmentIds,
     required bool isQueuePromotion,
     required String commandRequestId,
     required SessionManager sessionManager,
@@ -48,6 +49,9 @@ class SessionSteerAdmissionCoordinator {
       requestId,
     );
     if (isQueuePromotion) {
+      final promotedIds = attachmentIds.isNotEmpty
+          ? attachmentIds
+          : queuedSteerAttachmentIds(existingWork?.payload);
       final promoted = store!.executionState.promoteQueuedToPendingSteer(
         sessionId: event.sessionId,
         requestId: requestId,
@@ -55,6 +59,7 @@ class SessionSteerAdmissionCoordinator {
         generation: activeRun.generation,
         text: text,
         receivedAt: receivedAt,
+        attachmentIds: promotedIds,
       );
       if (promoted.outcome != QueueMutationOutcome.promoted) {
         _outcomePublisher.commandOutcome(
@@ -92,6 +97,7 @@ class SessionSteerAdmissionCoordinator {
         generation: activeRun.generation,
         text: text,
         receivedAt: receivedAt,
+        attachmentIds: attachmentIds,
       );
     }
     pending ??= store == null
@@ -105,6 +111,7 @@ class SessionSteerAdmissionCoordinator {
             state: PendingSteerState.pending,
             revision: 1,
             updatedAt: receivedAt,
+            attachmentIds: attachmentIds,
           )
         : null;
     if (pending == null ||
@@ -112,6 +119,17 @@ class SessionSteerAdmissionCoordinator {
         pending.generation != activeRun.generation ||
         pending.state.name != 'pending') {
       _outcomePublisher.pendingSteerChanged(event.platformId, pending);
+      return;
+    }
+    if (!_sameOrderedAttachmentIds(pending.attachmentIds, attachmentIds)) {
+      _outcomePublisher.steerRejected(
+        event: event,
+        requestId: requestId,
+        code: 'request_conflict',
+        message:
+            'Pending steer $requestId already reserves a different ordered '
+            'attachment list.',
+      );
       return;
     }
     if (store != null) {
@@ -134,6 +152,7 @@ class SessionSteerAdmissionCoordinator {
       receivedAt: receivedAt,
       messageId: pending.messageId,
       turnId: activeRun.turnId,
+      attachmentIds: pending.attachmentIds,
     );
     sessionManager.recordCanonicalUserMessageAccepted(
       event.sessionId,
@@ -153,6 +172,34 @@ class SessionSteerAdmissionCoordinator {
       event,
       requestId: requestId,
       classification: 'steer',
+    );
+  }
+
+  static bool _sameOrderedAttachmentIds(List<String> left, List<String> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (left[index] != right[index]) return false;
+    }
+    return true;
+  }
+
+  /// Reports a queue promotion whose owner changed before it could promote.
+  void rejectStaleQueuePromotion({
+    required GatewayEvent event,
+    required String targetRequestId,
+    required String commandRequestId,
+  }) {
+    _outcomePublisher.commandOutcome(
+      sessionId: event.sessionId,
+      type: 'session.queued_message_steer_result',
+      targetRequestId: targetRequestId,
+      commandRequestId: commandRequestId,
+      outcome: 'stale_owner',
+    );
+    _outcomePublisher.messageClassified(
+      event,
+      requestId: targetRequestId,
+      classification: 'queue',
     );
   }
 

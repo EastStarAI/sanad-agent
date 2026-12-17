@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../core/models/message.dart';
+import '../attachments/attachment_store.dart';
 import 'message_history_identity.dart';
 import '../models/session_execution_snapshot.dart';
 import '../models/suspended_checkpoint.dart';
@@ -37,6 +38,7 @@ import 'suspended_checkpoint_repository.dart';
 class PersistedRuntimeStateRepository {
   final AgentStateDatabase _state;
   final Database _db;
+  final AttachmentStore? _attachmentStore;
   late final SessionWorkItemRepository _workItems;
   late final SessionExecutionSnapshotRepository _executionSnapshots;
   late final SessionExecutionStateCoordinator _executionState;
@@ -46,12 +48,18 @@ class PersistedRuntimeStateRepository {
   late final LegacyRuntimeStateMigrator _legacy;
   late final RuntimeStateCleanup _cleanup;
 
-  PersistedRuntimeStateRepository(Database db)
-    : this.fromState(AgentStateDatabase.attached(db));
+  PersistedRuntimeStateRepository(Database db, {AttachmentStore? attachmentStore})
+    : this.fromState(
+        AgentStateDatabase.attached(db),
+        attachmentStore: attachmentStore,
+      );
 
-  PersistedRuntimeStateRepository.fromState(AgentStateDatabase state)
-    : _state = state,
-      _db = state.db {
+  PersistedRuntimeStateRepository.fromState(
+    AgentStateDatabase state, {
+    AttachmentStore? attachmentStore,
+  }) : _state = state,
+       _db = state.db,
+       _attachmentStore = attachmentStore {
     _workItems = SessionWorkItemRepository(state);
     _executionSnapshots = SessionExecutionSnapshotRepository(state);
     _pendingInputs = PendingInputRepository(state);
@@ -77,6 +85,9 @@ class PersistedRuntimeStateRepository {
   /// The transaction boundary over the same connection used by every
   /// repository in this aggregate, so composed transactions share one owner.
   AgentStateDatabase get state => _state;
+
+  /// Attachment store used by atomic steer promotion when registered.
+  AttachmentStore? get attachmentStore => _attachmentStore;
 
   /// Direct access to the work-item repository (Gate E composition).
   /// Use this when a caller needs only work-item operations and wants

@@ -305,6 +305,18 @@ final class HostedBinaryRelay {
         return _HostedMedia(bytes, attachment.mimeType);
       }
     }
+    try {
+      final staged = _store.findStagedAttachmentByMediaId(
+        sessionId: sessionId,
+        mediaId: mediaId,
+      );
+      if (staged != null) {
+        final bytes = await _store.readVerifiedAttachment(staged);
+        if (bytes != null) return _HostedMedia(bytes, staged.mimeType);
+      }
+    } on Object {
+      // Fall through to view-image tool media resolution.
+    }
     final projected = await ViewImageMediaProjection.resolve(
       sessionId: sessionId,
       mediaId: mediaId,

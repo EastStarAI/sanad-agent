@@ -67,6 +67,8 @@ evidence_fingerprint: "sha256:1f92463d390f35c6731087bc335672a612766e50a396b08131
 - The Agent resolves every ID against the exact session, reconstructs canonical metadata from its repository, and atomically persists that immutable ordered list with the user message before execution admission.
 - Local and cloud transports map the same typed contract. A remote route without `supports_attachments=true` returns `attachment_capability_unavailable`; no optimistic user message is created, and the client retains its draft.
 
+> **Supersession note (Plan 622):** The earlier fail-closed rule for steer attachment lists is narrowed to explicit steer commands (`steer`, `session.steer`, and `think` with `mode: steer`), which now return one correlated `steer_attachments_unsupported` error before translation. An ordinary admitted `think` with ordered `attachment_ids` is still translated and may be classified by the daemon as an auto-intent steer; its staged rows are claimed atomically onto the delivered first-class `root_turn` user row. See `docs/plans/tasks/622-steer-attachment-delivery-on-user-rows.md`.
+
 ## Progress log
 
 ### 2026-09-15 — R0 complete

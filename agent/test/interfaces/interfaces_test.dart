@@ -2058,6 +2058,7 @@ Use the review skill.''',
           'Change direction',
           requestId: 'steer-active-1',
           receivedAt: anyNamed('receivedAt'),
+          attachmentIds: anyNamed('attachmentIds'),
         ),
       ).called(1);
       expect(
@@ -2130,6 +2131,7 @@ Use the review skill.''',
           any,
           requestId: anyNamed('requestId'),
           receivedAt: anyNamed('receivedAt'),
+          attachmentIds: anyNamed('attachmentIds'),
         ),
       );
       await responseSubscription.cancel();
@@ -3974,6 +3976,7 @@ Use the review skill.''',
             'adjust the resumed work',
             requestId: 'steer-persisted-answer',
             receivedAt: anyNamed('receivedAt'),
+            attachmentIds: anyNamed('attachmentIds'),
           ),
         ).called(1);
         expect(terminalCommittedSessions, [sessionId]);
