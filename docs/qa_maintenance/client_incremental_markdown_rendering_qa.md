@@ -265,7 +265,12 @@ both every-prefix oracle fixtures: `Title\n-\n- a\n\n` takes sticky
 `setext_list_boundary` fallback when its ambiguous `-` underline would split
 from an interrupting list boundary, and `- item\nTitle\n-\n\n` keeps its
 loose-list trailing blank line in the list parse source; both match baseline
-at every prefix. Unsafe lineages report a
+at every prefix. Re-check 10 extended the guard across blank separators:
+`Title\n-\n\n- a\n\n` and `Title\n-\n\n-` keep the blank-committed
+paragraph safe until a following list marker would split the locked parser's
+list, then take sticky `setext_list_boundary` fallback; non-list boundaries
+clear the pending ambiguity, preserving existing safe setext commits.
+Unsafe lineages report a
 sticky fallback revision and reparse the whole document on each changing
 revision; changed, truncated, oversized, and evicted final text miss and render
 exact parity without stale text. No performance percentage or timing

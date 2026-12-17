@@ -991,6 +991,19 @@ and first-mismatch fields documented above instead of frame/pass aggregates.
       measurement run; G8 remains unchecked/open and the measured series stays
       as is for the coordinator's real-data re-check.
 
+- [x] (26, Re-check 10 blank-separator guard) Added `Title\n-\n\n- a\n\n` and
+      `Title\n-\n\n-` to the unsafe sticky-fallback every-prefix oracle
+      red-first. The blank-separator commit path now remembers a committed
+      paragraph containing a list-ambiguous `-` setext underline; the next
+      nonblank line (finalized or trailing incomplete) is checked before
+      normal handling, taking sticky `setext_list_boundary` fallback when it
+      is a list marker and clearing the pending ambiguity on any non-list
+      boundary. Existing `Title\n-\n\n` commit and `Title\n-\n\nNext` safe
+      cases remain incremental; no new incremental cases. Splitter oracle
+      19/19, parity widget 11/11, incremental work 19/19, ratchet 3/3,
+      analyzer clean (one test file per process); no measurement run; G8
+      remains unchecked/open.
+
 ## Acceptance Criteria
 
 - [x] Given a safe streaming assistant answer split into multiple rendered

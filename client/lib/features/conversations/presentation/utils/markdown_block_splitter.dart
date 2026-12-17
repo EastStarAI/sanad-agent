@@ -157,6 +157,11 @@ class MarkdownBlockSplitter {
   bool _fallback = false;
   String? _fallbackReason;
 
+  /// A paragraph containing a list-ambiguous `-` setext underline committed
+  /// on a blank separator; a following list marker must take sticky fallback
+  /// instead of splitting the locked parser's list.
+  bool _ambiguousSetextBoundaryPending = false;
+
   int _scanOffset = 0;
   int _lineStartOffset = 0;
   int _lineCounter = 0;
@@ -175,6 +180,7 @@ class MarkdownBlockSplitter {
     _blocks.clear();
     _fallback = false;
     _fallbackReason = null;
+    _ambiguousSetextBoundaryPending = false;
     _scanOffset = 0;
     _lineStartOffset = 0;
     _lineCounter = 0;
@@ -215,6 +221,9 @@ class MarkdownBlockSplitter {
     // trailing `]` or an unclosed `](` stays pending until the line finalizes.
     if (_lineBuffer.isNotEmpty && _pendingKind != _PendingKind.fenced) {
       final pendingLine = _lineBuffer.toString();
+      if (_resolveAmbiguousSetextBoundary(pendingLine)) {
+        return _fallbackResult(source);
+      }
       final continuesPendingList =
           _pendingListBlanks.isEmpty ||
           _isIndentedListContinuation(pendingLine) ||
@@ -322,6 +331,7 @@ class MarkdownBlockSplitter {
 
   void _handleLine(_Line line) {
     if (_fallback) return;
+    if (_resolveAmbiguousSetextBoundary(line.content)) return;
 
     if (_pendingKind == _PendingKind.fenced) {
       if (_isFenceClose(line.content, _fence!)) {
@@ -475,6 +485,9 @@ class MarkdownBlockSplitter {
       raw.write(line.raw);
     }
     final source = raw.toString();
+    final ambiguousSetextParagraph =
+        _pendingKind == _PendingKind.paragraph &&
+        _pendingParagraphContainsListSetextUnderline();
     _blocks.add(
       MarkdownBlock(
         startLine: first.lineIndex,
@@ -490,6 +503,9 @@ class MarkdownBlockSplitter {
     _pending.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
+    if (ambiguousSetextParagraph) {
+      _ambiguousSetextBoundaryPending = true;
+    }
   }
 
   void _consumeBlankSeparator(_Line line) {
@@ -503,12 +519,24 @@ class MarkdownBlockSplitter {
   void _triggerFallback(String reason) {
     _fallback = true;
     _fallbackReason = reason;
+    _ambiguousSetextBoundaryPending = false;
     _blocks.clear();
     _pending.clear();
     _pendingListBlanks.clear();
     _pendingKind = _PendingKind.none;
     _fence = null;
     _lineBuffer.clear();
+  }
+
+  bool _resolveAmbiguousSetextBoundary(String content) {
+    if (!_ambiguousSetextBoundaryPending) return false;
+    if (MarkdownLineSafety.isBlank(content)) return false;
+    if (_isListMarkerLine(content)) {
+      _triggerFallback('setext_list_boundary');
+      return true;
+    }
+    _ambiguousSetextBoundaryPending = false;
+    return false;
   }
 
   bool _pendingParagraphContainsListSetextUnderline() {

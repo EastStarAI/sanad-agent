@@ -241,6 +241,8 @@ void main() {
       '    indented code',
       '\ttab code',
       'Title\n-\n- a\n\n',
+      'Title\n-\n\n- a\n\n',
+      'Title\n-\n\n-',
     ];
 
     List<String> boundedPartitions(String source) {
