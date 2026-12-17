@@ -1,6 +1,8 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/attachments/steer_attachment_claim.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -23,6 +25,7 @@ PendingSteerDeliveryCommit commitPendingSteerDeliveryInTransaction({
   required int generation,
   required List<Message> history,
   required List<PendingSteerPlacement> placements,
+  AttachmentStore? attachmentStore,
 }) {
   return state.transaction((transaction) {
     final persisted = sessionManager.saveSessionHistoryInTransaction(
@@ -60,6 +63,41 @@ PendingSteerDeliveryCommit commitPendingSteerDeliveryInTransaction({
       }
       if (deliveredIdentity == null || deliveredIdentity.messageId.isEmpty) {
         throw StateError('Persisted steer identity is missing after commit.');
+      }
+      if (isRootRow) {
+        final durablePending = persistedState.pendingInputs.find(
+          sessionId,
+          requestId,
+          transaction: transaction,
+        );
+        if (durablePending == null ||
+            durablePending.runId != runId ||
+            durablePending.generation != generation) {
+          throw StateError(
+            'Pending steer admission is missing or owned elsewhere at commit.',
+          );
+        }
+        final expectedAttachmentIds = durablePending.attachmentIds;
+        if (expectedAttachmentIds.isNotEmpty || deliveredAt.attachments.isNotEmpty) {
+          requireRootSteerAttachmentRow(
+            deliveredAt,
+            requestId: requestId,
+            expectedIds: expectedAttachmentIds,
+          );
+          if (expectedAttachmentIds.isNotEmpty) {
+            final store = attachmentStore;
+            if (store == null) {
+              throw const SteerAttachmentClaimException('store_unavailable');
+            }
+            store.claimAdmissionRows(
+              transaction,
+              sessionId: sessionId,
+              admissionId: requestId,
+              attachmentIds: expectedAttachmentIds,
+              messageId: deliveredIdentity.messageId,
+            );
+          }
+        }
       }
       final anchorIndex = isLegacySteerRow || isRootRow
           ? placement.anchorIndex - 1

@@ -6,6 +6,32 @@ import '../../../models/agent_turn_request.dart';
 
 /// Translates raw gateway data (Canonical Protocol) to Sanad Agent GatewayEvents.
 class CanonicalToAgent {
+  /// Whether [data] is an explicit steer that carries attachment identity.
+  ///
+  /// A steer cannot carry files: only the attachment admission surface can own
+  /// staged bytes, and a steer has no admission of its own. Both gateway
+  /// ingresses refuse this shape with one correlated typed outcome before
+  /// translation, so it is never silently dropped; [translate] keeps returning
+  /// `null` for it as a last fail-closed guard. A text-only steer, including a
+  /// queue promotion, is unaffected.
+  static bool isAttachmentBearingSteer(Map<String, dynamic> data) {
+    final command = data['command']?.toString();
+    final rawPayload = data['payload'];
+    final payload = rawPayload is Map<String, dynamic>
+        ? rawPayload
+        : rawPayload is Map
+        ? Map<String, dynamic>.from(rawPayload)
+        : <String, dynamic>{};
+    final mode = payload['mode']?.toString();
+    final isSteer =
+        command == 'steer' ||
+        command == 'session.steer' ||
+        (command == 'think' && mode == 'steer');
+    if (!isSteer) return false;
+    final attachmentIds = _attachmentIds(payload);
+    return attachmentIds == null || attachmentIds.isNotEmpty;
+  }
+
   static GatewayEvent? translate(Map<String, dynamic> data, String platformId) {
     final command = data['command'] as String?;
     final rawPayload = data['payload'];
@@ -37,10 +63,7 @@ class CanonicalToAgent {
         : MessageDeliveryIntent.auto;
     final attachmentIds = _attachmentIds(payload);
     if (attachmentIds == null) return null;
-    if ((command == 'steer' || (command == 'think' && mode == 'steer')) &&
-        attachmentIds.isNotEmpty) {
-      return null;
-    }
+    if (isAttachmentBearingSteer(data)) return null;
     if (command == 'steer' || (command == 'think' && mode == 'steer')) {
       final text = payload['message'] as String? ?? '';
       final turnRequest = AgentTurnRequest(

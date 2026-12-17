@@ -40,6 +40,7 @@ import 'runtime/deferred_tool_result.dart';
 import 'runtime/llm_route_snapshot.dart';
 import 'runtime/response_continuation_coordinator.dart';
 import 'runtime/steer_coordinator.dart' as steer_lib;
+import 'runtime/runner_pending_steer_bridge.dart';
 import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
@@ -209,12 +210,8 @@ class AgentRunner
   String? _authoritativeWorkItemId;
   int? _authoritativeGeneration;
   LLMRouteSnapshot? _lastSuccessfulLlmRoute;
-  void Function(PendingSteerRecord record)? _onPendingSteerChanged;
-  PendingSteerDeliveryCommit Function(
-    List<Message> history,
-    List<steer_lib.PendingSteerPlacement> placements,
-  )?
-  _onCommitPendingSteerDelivery;
+  late final RunnerPendingSteerBridge _pendingSteerBridge =
+      RunnerPendingSteerBridge(this);
   FutureOr<void> Function(Message message)? _onRootMessageCommitted;
 
   /// Exact adapter/provider/model route that completed the latest LLM request
@@ -352,8 +349,10 @@ class AgentRunner
   }) {
     _authoritativeRunId = runId;
     _authoritativeGeneration = generation;
-    _onPendingSteerChanged = onChanged;
-    _onCommitPendingSteerDelivery = onCommitDelivery;
+    _pendingSteerBridge.configure(
+      onChanged: onChanged,
+      onCommitDelivery: onCommitDelivery,
+    );
   }
 
   void endAuthoritativeRun(String? runId) {
@@ -363,8 +362,7 @@ class AgentRunner
     _authoritativeWorkItemId = null;
     _authoritativeGeneration = null;
     _admissionGate.clearCancellationScope();
-    _onPendingSteerChanged = null;
-    _onCommitPendingSteerDelivery = null;
+    _pendingSteerBridge.clear();
     _onRootMessageCommitted = null;
     _activeProviderInstanceId = null;
     _turnRoute.setTurnRunId(null);
@@ -953,6 +951,7 @@ class AgentRunner
     DateTime? receivedAt,
     String? messageId,
     String? turnId,
+    List<String> attachmentIds = const [],
   }) {
     _steerCoordinator.steerEvent(
       text,
@@ -960,6 +959,7 @@ class AgentRunner
       receivedAt: receivedAt,
       messageId: messageId,
       turnId: turnId,
+      attachmentIds: attachmentIds,
     );
   }
 
@@ -970,96 +970,22 @@ class AgentRunner
       _steerCoordinator.removePendingSteers(requestIds);
 
   bool reservePendingSteerForCallback(steer_lib.PendingSteer steer) =>
-      _reservePendingSteer(steer);
+      _pendingSteerBridge.reserve(steer);
 
   void commitPendingSteerDeliveryForCallback(
     List<steer_lib.PendingSteerPlacement> placements,
-  ) => _commitPendingSteerDelivery(placements);
+  ) => _pendingSteerBridge.commit(placements);
 
   void releasePendingSteerAfterDeliveryFailureForCallback(
     steer_lib.PendingSteer steer,
-  ) => _releasePendingSteerAfterDeliveryFailure(steer);
+  ) => _pendingSteerBridge.releaseAfterDeliveryFailure(steer);
 
-  bool _reservePendingSteer(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return true;
-    }
-    final mutation = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .reserve(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    final record = mutation.record;
-    if (record != null) _onPendingSteerChanged?.call(record);
-    return mutation.outcome == PendingSteerReserveOutcome.reserved;
-  }
+  bool get supportsAttachmentSteerDeliveryForCallback =>
+      _pendingSteerBridge.supportsAttachmentSteerDelivery;
 
-  void _commitPendingSteerDelivery(
-    List<steer_lib.PendingSteerPlacement> placements,
-  ) {
-    final commit = _onCommitPendingSteerDelivery;
-    if (commit == null) {
-      _saveHistory();
-      for (final placement in placements) {
-        _markPendingSteerDeliveredFallback(placement.steer);
-      }
-      return;
-    }
-    final result = commit(List<Message>.unmodifiable(history), placements);
-    history = List<Message>.from(result.history);
-    for (final record in result.records) {
-      _onPendingSteerChanged?.call(record);
-    }
-  }
-
-  void _markPendingSteerDeliveredFallback(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .markDelivered(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-          deliveryMode: 'user_row',
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
-
-  void _releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .releaseDeliveryAfterFailure(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
+  List<UserAttachment> loadPendingSteerAttachmentsForCallback(
+    steer_lib.PendingSteer steer,
+  ) => _pendingSteerBridge.loadPendingSteerAttachments(steer);
 
   bool _claimOwnedAutomaticRetry() {
     if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) {
@@ -1399,16 +1325,16 @@ class AgentRunner
 
     if (_steerCoordinator.hasPendingSteers) {
       _settleProviderRequest();
-      _steerCoordinator.markLastAssistantSupersededBySteer(
-        RunnerSteerCallbacks(this),
+      final callbacks = RunnerSteerCallbacks(this);
+      final delivered = _steerCoordinator.appendPendingSteersAsUserMessages(
+        callbacks,
       );
-      _steerCoordinator.appendPendingSteersAsUserMessages(
-        RunnerSteerCallbacks(this),
-      );
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      if (delivered > 0) {
+        return await _getNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          continuation: continuation,
+        );
+      }
     }
 
     if (responseMessage.finishReason == LLMFinishReason.incomplete &&

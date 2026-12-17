@@ -171,8 +171,10 @@ void setupDI() {
   // Persisted runtime state repository (post-Plan 30): durable mirror of
   // suspended runs, queued messages, and active runtime notices.
   getIt.registerLazySingleton<PersistedRuntimeStateRepository>(
-    () =>
-        PersistedRuntimeStateRepository.fromState(getIt<AgentStateDatabase>()),
+    () => PersistedRuntimeStateRepository.fromState(
+      getIt<AgentStateDatabase>(),
+      attachmentStore: getIt<AttachmentStore>(),
+    ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
     () => AgentStateMaintenanceService(getIt<AgentStateDatabase>()),

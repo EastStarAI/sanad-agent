@@ -216,6 +216,58 @@ void main() {
   );
 
   test(
+    'serves staged pending attachment media for its owning session only',
+    () async {
+      const bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      final upload = await store.create(
+        fileName: 'pending-photo.png',
+        expectedSize: bytes.length,
+        expectedSha256: sha256.convert(bytes).toString(),
+      );
+      await store.write(upload, bytes);
+      final staged = await store.commit(
+        upload,
+        sessionId: 'session-a',
+        admissionId: 'request-staged',
+      );
+      socket.emitted.clear();
+
+      await socket.receive('conversation_media_fetch', {
+        'version': 'v1',
+        'route_id': 'route-staged',
+        'device_id': 'device-a',
+        'session_id': 'session-a',
+        'request_id': 'media-request-staged',
+        'media_id': staged.mediaId,
+        'purpose': 'thumbnail',
+      });
+      expect(socket.emitted.map((entry) => entry.$1), [
+        'conversation_media_start',
+        'conversation_media_chunk',
+        'conversation_media_complete',
+      ]);
+      final start = socket.emitted.first.$2 as Map;
+      expect(start['mime_type'], 'image/png');
+      expect(start['size_bytes'], bytes.length);
+      final chunk = socket.emitted[1].$2 as Map;
+      expect(chunk['data'], bytes);
+
+      socket.emitted.clear();
+      await socket.receive('conversation_media_fetch', {
+        'version': 'v1',
+        'route_id': 'route-staged-foreign',
+        'device_id': 'device-a',
+        'session_id': 'session-b',
+        'request_id': 'media-request-foreign',
+        'media_id': staged.mediaId,
+        'purpose': 'thumbnail',
+      });
+      final error = socket.emitted.single.$2 as Map;
+      expect(error['error_code'], 'unavailable');
+    },
+  );
+
+  test(
     'admits multi-file uploads whose chunks arrive before staging finished (114 D4)',
     () async {
       // Socket.IO listeners are not awaited: a gateway may forward the first
