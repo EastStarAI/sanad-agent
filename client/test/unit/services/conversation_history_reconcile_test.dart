@@ -1,12 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
+import '../../helpers/fake_conversation_repository.dart';
 import '../../mocks/mock_socket_service.dart';
 
 /// Issue 516: the shared resume/reconnect reconciliation re-anchors the open
@@ -924,6 +930,229 @@ void main() {
       expect(store.historyNextCursor, 'cursor-202');
     });
   });
+
+  group('local send history settlement', () {
+    late ComposerOutbox outbox;
+    late ConversationCommands localCommands;
+
+    setUp(() {
+      store.activateSession('session-1');
+      outbox = ComposerOutbox(persistence: _HistoryOutboxPersistence());
+      localCommands = ConversationCommands(
+        gateway: gateway,
+        conversationStore: store,
+        mapper: UnifiedDeviceMapper(),
+        outbox: outbox,
+        deviceId: 'agent-1',
+      );
+    });
+
+    void seedSend(String requestId, String text) {
+      outbox.beginLocalSend(
+        deviceId: 'agent-1',
+        sessionId: 'session-1',
+        requestId: requestId,
+        text: text,
+        now: DateTime.now().toUtc(),
+      );
+      store.projectLocalUserMessage(
+        OptimisticUserRow.build(
+          requestId: requestId,
+          sessionId: 'session-1',
+          text: text,
+          timestamp: DateTime.now().toUtc(),
+        ),
+      );
+    }
+
+    Map<String, dynamic> row(String requestId, {required String createdAt}) => {
+      'id': 'evt-$requestId',
+      'event_id': 'evt-$requestId',
+      'message_id': 'msg-$requestId',
+      'sender': 'user',
+      'type': 'user_message',
+      'content': 'hello',
+      'created_at': createdAt,
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'input_kind': 'root_turn',
+    };
+
+    test('a durable history row retires its outbox entry and keeps only the daemon row', () async {
+      seedSend('req-durable', 'hello');
+      seedSend('req-pending', 'pending');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('req-durable', createdAt: DateTime.now().toUtc().toIso8601String())],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+      );
+      await future;
+
+      expect(outbox.entryFor('req-durable'), isNull);
+      expect(outbox.entryFor('req-pending')!.state, ComposerOutboxState.sending);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected).single.requestId, 'req-pending');
+      final durable = store.currentMessages.where((e) => e.requestId == 'req-durable').toList();
+      expect(durable, hasLength(1));
+      expect(OptimisticUserRow.isProjected(durable.single), isFalse);
+    });
+
+    test('an exhausted page with a predating oldest row proves absence and withdraws the row', () async {
+      seedSend('req-absent', 'gone');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')],
+        hasMore: false,
+        hasNewer: false,
+      );
+      await future;
+
+      expect(outbox.entryFor('req-absent')!.state, ComposerOutboxState.failed);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected), isEmpty);
+    });
+
+    test('a failed read fails closed and keeps the entry sending', () async {
+      seedSend('req-failed-read', 'waiting');
+      final future = localCommands.loadSessionHistory('session-1');
+      final requestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'error',
+        'payload': {
+          'request_id': requestId,
+          'error': {'code': 'history_failed', 'message': 'boom'},
+        },
+      });
+      await expectLater(future, throwsA(anything));
+
+      expect(outbox.entryFor('req-failed-read')!.state, ComposerOutboxState.sending);
+    });
+
+    test('an offline read fails closed and keeps the entry sending', () async {
+      seedSend('req-offline', 'waiting');
+      socket.setConnected(false);
+      await expectLater(localCommands.loadSessionHistory('session-1'), throwsA(anything));
+
+      expect(outbox.entryFor('req-offline')!.state, ComposerOutboxState.sending);
+    });
+
+    test('a durable failure answer in history keeps failure_answer and origin_message_id', () async {
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [
+          {
+            'id': 'evt-failed-answer',
+            'event_id': 'evt-failed-answer',
+            'sender': 'assistant',
+            'type': 'final_answer',
+            'content': 'The turn failed after acceptance.',
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+            'session_id': 'session-1',
+            'failure_answer': true,
+            'origin_message_id': 'msg-origin-history',
+          },
+        ],
+      );
+      await future;
+
+      final answerEvent = store.currentMessages.firstWhere((e) => e.kind == EventKind.finalAnswer);
+      expect(answerEvent.metadata?['failure_answer'], isTrue);
+      expect(answerEvent.metadata?['origin_message_id'], 'msg-origin-history');
+    });
+
+    test('proven absence restores the pending draft through the cache owner', () async {
+      final cacheStore = ConversationCacheStore();
+      final repository = FakeConversationRepository();
+      final cacheRepository = ConversationCacheRepository(
+        cache: cacheStore,
+        transport: repository,
+        outbox: outbox,
+      );
+      addTearDown(() async {
+        cacheRepository.dispose();
+        cacheStore.dispose();
+        await repository.dispose();
+      });
+      cacheRepository.setSessionDraft(
+        'agent-1',
+        'session-1',
+        ConversationDraft(
+          text: 'hello',
+          workspaceId: null,
+          providerId: null,
+          model: null,
+          thinkingMode: null,
+          permissionMode: null,
+          pendingRequestId: 'req-absent-draft',
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      seedSend('req-absent-draft', 'hello');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')], hasMore: false, hasNewer: false);
+      await future;
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = cacheRepository.sessionDraft('agent-1', 'session-1');
+      expect(draft?.pendingRequestId, isNull);
+      expect(draft?.text, 'hello');
+      expect(
+        outbox.entryFor('req-absent-draft'),
+        isNull,
+        reason: 'the failed entry retires once the draft again holds the text',
+      );
+    });
+
+    test('a superseded generation fails closed and never retires the outbox entry', () async {
+      seedSend('req-stale', 'waiting');
+      final first = localCommands.loadSessionHistory('session-1');
+      final firstRequestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      final second = localCommands.loadSessionHistory('session-1');
+      final secondRequestId = (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+
+      answer(
+        rows: [row('req-stale', createdAt: DateTime.now().toUtc().toIso8601String())],
+        requestId: firstRequestId,
+      );
+      await first;
+      expect(outbox.entryFor('req-stale')!.state, ComposerOutboxState.sending);
+
+      answer(
+        rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+        requestId: secondRequestId,
+      );
+      await second;
+      expect(outbox.entryFor('req-stale')!.state, ComposerOutboxState.sending);
+    });
+
+    test('a partial page missing the request keeps the entry sending and the live row', () async {
+      seedSend('req-partial', 'waiting');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+      );
+      await future;
+
+      expect(outbox.entryFor('req-partial')!.state, ComposerOutboxState.sending);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected).single.requestId, 'req-partial');
+    });
+  });
+}
+
+class _HistoryOutboxPersistence implements ComposerOutboxPersistence {
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => const [];
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {}
 }
 
 Map<String, dynamic> _row(int id) => {

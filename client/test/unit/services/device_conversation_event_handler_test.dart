@@ -6,6 +6,8 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1728,6 +1730,285 @@ void main() {
       expect(store.currentMessages, isEmpty);
     });
   });
+
+  group('local send settlement', () {
+    late ComposerOutbox outbox;
+
+    void seedLocalSend(String requestId) {
+      outbox.beginLocalSend(
+        deviceId: 'agent-1',
+        sessionId: 'session-1',
+        requestId: requestId,
+        text: 'hello',
+      );
+      store.projectLocalUserMessage(
+        OptimisticUserRow.build(
+          requestId: requestId,
+          sessionId: 'session-1',
+          text: 'hello',
+          timestamp: DateTime.now().toUtc(),
+        ),
+      );
+    }
+
+    Iterable<CanonicalEvent> projectedRows() =>
+        store.currentMessages.where(OptimisticUserRow.isProjected);
+
+    setUp(() {
+      outbox = ComposerOutbox(persistence: _HandlerOutboxPersistence());
+      handler.dispose();
+      handler = ConversationEventHandler(
+        device: device,
+        gateway: gateway,
+        conversationStore: store,
+        mapper: UnifiedDeviceMapper(),
+        outbox: outbox,
+        onReplayTailHydrationRequired: (sessionId) async {
+          replayHydrationRequests.add(sessionId);
+        },
+      );
+    });
+
+    test('a queued event for the same request withdraws only the local row', () async {
+      seedLocalSend('req-local');
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'hello',
+          'session_id': 'session-1',
+          'request_id': 'req-local',
+          'queued': true,
+          'input_kind': 'root_turn',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(store.currentQueuedMessages, hasLength(1));
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: 'req-local'), isFalse);
+    });
+
+    test('an attributed blocked notice removes the matching local row', () async {
+      seedLocalSend('req-blocked');
+      socket.eventRouter.routeEvent(
+        _envelope('session.runtime_notice', {
+          'session_id': 'session-1',
+          'request_id': 'req-blocked',
+          'status': 'blocked',
+          'reason': 'provider_blocked',
+          'title': 'Blocked',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-blocked')!.state, ComposerOutboxState.failed);
+    });
+
+    test('an unattributed blocked notice keeps the local row', () async {
+      seedLocalSend('req-kept');
+      socket.eventRouter.routeEvent(
+        _envelope('session.runtime_notice', {
+          'session_id': 'session-1',
+          'status': 'blocked',
+          'reason': 'provider_blocked',
+          'title': 'Blocked',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), hasLength(1));
+      expect(outbox.entryFor('req-kept')!.state, ComposerOutboxState.sending);
+    });
+
+    test('a post-accept failure answer keeps the row and its metadata on the real wire path', () async {
+      seedLocalSend('req-failed');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'The turn failed after acceptance.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-failed',
+          'run_id': 'run-1',
+          'failure_answer': true,
+          'origin_message_id': 'msg-origin-1',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), hasLength(1));
+      expect(outbox.entryFor('req-failed')!.state, ComposerOutboxState.sending);
+      final answer = store.currentMessages.firstWhere((e) => e.kind == EventKind.finalAnswer);
+      expect(answer.metadata?['failure_answer'], isTrue);
+      expect(answer.metadata?['origin_message_id'], 'msg-origin-1');
+    });
+
+    test('a pre-dispatch error naming the request removes the row and marks failed', () async {
+      seedLocalSend('req-refused');
+      socket.eventRouter.routeEvent(
+        _envelope('error', {
+          'content': 'Workspace folder is unavailable.',
+          'status': 'error',
+          'session_id': 'session-1',
+          'request_id': 'req-refused',
+          'error_code': 'turn_failed',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-refused')!.state, ComposerOutboxState.failed);
+    });
+
+    test('a delayed echo for the same request upgrades the row in place and retires the entry', () async {
+      seedLocalSend('req-echo');
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'hello',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-echo',
+          'input_kind': 'root_turn',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final rows = store.currentMessages.where((e) => e.kind == EventKind.userMessage).toList();
+      expect(rows, hasLength(1));
+      expect(OptimisticUserRow.isProjected(rows.single), isFalse);
+      expect(rows.single.metadata?[OptimisticUserRow.slotKey], 'req-echo');
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('the real final_answer refusal payload removes the row and fails the entry', () async {
+      seedLocalSend('req-refused-final');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'Error: Workspace folder is unavailable.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-refused-final',
+          'run_id': 'run-refused',
+          'error_code': 'turn_failed',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-refused-final')!.state, ComposerOutboxState.failed);
+    });
+
+    test('an unattributed refusal settles only the sole sending entry of that session', () async {
+      seedLocalSend('req-solo');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'Error: Bad state: Workspace folder is unavailable.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'run_id': 'run-refused',
+          'error_code': 'turn_failed',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-solo')!.state, ComposerOutboxState.failed);
+    });
+
+    test('a failure answer identified only by origin_message_id keeps the row', () async {
+      seedLocalSend('req-origin');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'The turn failed after acceptance.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-origin',
+          'run_id': 'run-1',
+          'origin_message_id': 'msg-origin-only',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), hasLength(1));
+      expect(outbox.entryFor('req-origin')!.state, ComposerOutboxState.sending);
+      final answer = store.currentMessages.firstWhere((e) => e.kind == EventKind.finalAnswer);
+      expect(answer.metadata?['origin_message_id'], 'msg-origin-only');
+    });
+
+    test('stop recovery before acceptance removes the row and fails the entry', () async {
+      seedLocalSend('req-stop');
+      socket.eventRouter.routeEvent(
+        _envelope('session.stop_draft_recovery', {
+          'session_id': 'session-1',
+          'stop_request_id': 'stop-1',
+          'items': [
+            {'request_id': 'req-stop', 'source': 'pending_steer', 'text': 'hello'},
+          ],
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-stop')!.state, ComposerOutboxState.failed);
+    });
+
+    test('stop recovery after acceptance keeps the upgraded daemon row', () async {
+      seedLocalSend('req-accepted');
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'hello',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-accepted',
+          'event_id': 'server_user_1',
+          'input_kind': 'root_turn',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        _envelope('session.stop_draft_recovery', {
+          'session_id': 'session-1',
+          'stop_request_id': 'stop-2',
+          'items': [
+            {'request_id': 'req-accepted', 'source': 'pending_steer', 'text': 'hello'},
+          ],
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final rows = store.currentMessages.where((e) => e.requestId == 'req-accepted').toList();
+      expect(rows, hasLength(1));
+      expect(OptimisticUserRow.isProjected(rows.single), isFalse);
+    });
+
+    test('a pending-steer record for the same request withdraws the row and retires the entry', () async {
+      seedLocalSend('req-steer');
+      socket.eventRouter.routeEvent(
+        _envelope('session.pending_steer_changed', {
+          'session_id': 'session-1',
+          'request_id': 'req-steer',
+          'run_id': 'run-1',
+          'generation': 1,
+          'text': 'hello',
+          'received_at': '2026-07-15T10:00:00Z',
+          'state': 'pending',
+          'revision': 1,
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: 'req-steer'), isFalse);
+    });
+  });
+}
+
+class _HandlerOutboxPersistence implements ComposerOutboxPersistence {
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => const [];
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {}
 }
 
 Map<String, dynamic> _envelope(String event, Map<String, dynamic> payload) => {

@@ -77,6 +77,26 @@ description: "QA scenarios for persistent conversation snapshots, draft acceptan
 4. Deliver the canonical acceptance for request A.
 5. **Expected:** The draft is cleared and the session is reordered.
 
+### Local Send Bubble and Outbox
+
+1. With a slow daemon holding the echo, send a text message from an idle, connected, open session.
+2. **Expected:** the user row is painted on the first eligible frame from local state with the raw `request_id`; the composer is empty (single visible copy); when the echo arrives the row upgrades in place exactly once with the same slot key and no second entrance. Repeating after a restart while pending restores the bubble from the hydrated outbox and keeps the composer empty; nothing is auto-resent.
+
+| Case | Expected |
+|---|---|
+| Busy session, disconnected gateway, queue intent, steer, replay, attachment send, or New Conversation create await | No local row, no outbox entry, composer text stays. |
+| Proven pre-dispatch refusal or attributed `blocked` notice naming the request | Bubble removed and draft text returns to the composer. |
+| Post-accept failure answer (`failure_answer: true` and/or `origin_message_id`), including a lost/delayed echo | Row is kept and its metadata survives both live mapping and history rows; only authoritative history settles it. |
+| Unattributed notice, ambiguous error, or disconnect after projection | Row and `sending` entry stay; composer stays empty; no timer, mark, or auto-resend. |
+| Same-request `queued` row or steer echo | Local row withdrawn; only the daemon-owned queued/steer surface remains. |
+| History page (`has_more == true`) missing the request, failed/superseded/offline read | Row and `sending` entry stay in the live slot. |
+| History page carrying the durable row for the same request | Local row retired in place; durable row remains. |
+| History page whose oldest durable row predates `shownAt - 10 min` with `has_more == false && has_newer == false` | Proven absence: bubble withdrawn, outbox entry `failed`, draft text restored to the composer. |
+| New Conversation first send | The session is created and activated before projection; the composer hides through the outbox change once the entry exists, and the bubble paints only after the created session is active. |
+| Session switch | Local rows never resurrect from history. |
+| Authoritative session deletion vs partial/cached session list | Deletion retires that session's entries; a partial list never evicts. |
+| Composer visibility on pending draft | Composer shows no text while the local row projects; refusal restores the exact draft; a post-send draft edit is never clobbered. |
+
 ### Persistence Size and Ordering
 
 1. Load more than 50 sessions into one section and restart.

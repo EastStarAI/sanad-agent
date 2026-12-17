@@ -1,4 +1,5 @@
 import '../models/canonical_event.dart';
+import '../models/optimistic_user_row.dart';
 
 /// Proof that two slices describe the same durable history.
 ///
@@ -24,6 +25,7 @@ class CanonicalTimelineReconciler {
     CanonicalEvent right, {
     bool allowLegacyUserFallback = false,
   }) {
+    if (OptimisticUserRow.isProjected(left) || OptimisticUserRow.isProjected(right)) return false;
     if (left.sessionId != null && right.sessionId != null && left.sessionId != right.sessionId) {
       return false;
     }

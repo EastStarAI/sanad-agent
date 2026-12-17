@@ -4,12 +4,14 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 
 import '../../devices/data/device_connection_coordinator.dart';
 
 class ConversationClientRegistryImpl implements ManagedConversationClientRegistry {
   final DeviceConnectionCoordinator _connectionCoordinator;
   final DeviceCapabilitiesStore _capabilitiesStore;
+  final ComposerOutbox? _outbox;
   final Map<String, SocketConversationClient> _clientsByAgentId = {};
   final Map<String, ConnectionScope> _scopeByAgentId = {};
   final Map<String, bool> _lastConnectedState = {};
@@ -26,8 +28,9 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   ConversationClientRegistryImpl(
     this._connectionCoordinator,
     this._capabilitiesStore, {
+    ComposerOutbox? outbox,
     this.localReconnectGracePeriod = const Duration(seconds: 10),
-  }) {
+  }) : _outbox = outbox {
     _connectionSubscription = _connectionCoordinator.changes.listen(_onConnectionChanged);
   }
 
@@ -112,6 +115,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       config: config,
       socketService: endpoint.socketService,
       capabilitiesStore: _capabilitiesStore,
+      outbox: _outbox,
     );
     _clientsByAgentId[config.id] = client;
     _scopeByAgentId[config.id] = configScope;

@@ -183,6 +183,7 @@ class _AppAuthListenerState extends State<AppAuthListener> {
           widget.conversationCacheRepository.clearCloudUserScope(cloudDeviceIds);
           widget.mediaByteCache.bindAccount(null);
           unawaited(widget.conversationCachePersistor.flush());
+          unawaited(widget.conversationCacheRepository.flushComposerOutbox());
           context.read<DeviceConnectionCoordinator>().clearEventDeduplicationState();
           unawaited(context.read<DeviceCubit>().resetForLogout());
           if (ClientCliPlatform.isSupported) {

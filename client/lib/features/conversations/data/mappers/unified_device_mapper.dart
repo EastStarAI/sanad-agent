@@ -90,6 +90,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
       'attachments': row['attachments'] ?? metadata['attachments'],
+      'failure_answer': row['failure_answer'] ?? metadata['failure_answer'],
+      'origin_message_id': row['origin_message_id'] ?? metadata['origin_message_id'],
     };
     final historyStructuredFields = switch (type) {
       'tool_use' => <String, dynamic>{
@@ -750,6 +752,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       // the terminal outcome of a turn that never completed. It stays typed so
       // the client can tell a failure apart from an answer.
       if (event['error_code'] != null) 'error_code': event['error_code'],
+      if (event['failure_answer'] != null) 'failure_answer': event['failure_answer'],
+      if (event['origin_message_id'] != null) 'origin_message_id': event['origin_message_id'],
       if (event['attachments'] is List) 'attachments': event['attachments'],
     };
     for (final key in const ['received_at', 'started_at', 'terminal_at']) {

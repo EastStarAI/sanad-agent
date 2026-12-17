@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 
 import 'canonical_timeline_reconciler.dart';
@@ -53,9 +54,47 @@ class ConversationState {
     _events.clear();
     for (final event in history) {
       if (event.kind == EventKind.reasoning) continue;
+      if (OptimisticUserRow.isProjected(event)) continue;
       if (_isSuperseded(event)) continue;
       _applyInternal(event);
     }
+  }
+
+  /// Daemon-owned events only: local projected rows never enter folds or
+  /// persisted history.
+  List<CanonicalEvent> get durableEvents =>
+      _events.where((event) => !OptimisticUserRow.isProjected(event)).toList(growable: false);
+
+  List<CanonicalEvent> get localEvents =>
+      _events.where(OptimisticUserRow.isProjected).toList(growable: false);
+
+  /// Carries still-pending local rows across a history load. A page that
+  /// carries the durable row for the same request id replaces the local row.
+  void restoreLocalRows(List<CanonicalEvent> rows) {
+    final durableRequestIds = durableEvents.map((event) => event.requestId).whereType<String>().toSet();
+    for (final row in rows) {
+      final requestId = row.requestId;
+      if (requestId == null || durableRequestIds.contains(requestId)) continue;
+      insertLocalUserRow(row);
+    }
+  }
+
+  bool hasLocalUserRow(String requestId) =>
+      _events.any((event) => OptimisticUserRow.isProjected(event) && event.requestId == requestId);
+
+  void insertLocalUserRow(CanonicalEvent event) {
+    final existing = OptimisticUserRow.projectedIndexFor(_events, event);
+    if (existing != -1) {
+      _events[existing] = event;
+      return;
+    }
+    _events.add(event);
+  }
+
+  bool removeLocalUserRow(String requestId) {
+    final before = _events.length;
+    _events.removeWhere((event) => OptimisticUserRow.isProjected(event) && event.requestId == requestId);
+    return _events.length != before;
   }
 
   /// Apply a new event to the state.
@@ -330,6 +369,18 @@ class ConversationState {
       event.runId == null;
 
   void _applyInternal(CanonicalEvent event) {
+    if (OptimisticUserRow.isProjected(event)) return;
+    final projectedIndex = OptimisticUserRow.projectedIndexFor(_events, event);
+    if (projectedIndex != -1 && event.kind == EventKind.userMessage) {
+      if (OptimisticUserRow.isOrdinaryRoot(event)) {
+        final existing = _events[projectedIndex];
+        _events[projectedIndex] = _withSlotKey(existing, _merge(existing, event));
+        return;
+      }
+      // Same-request non-root user event (steer or queued input): the local row
+      // is withdrawn and the daemon-owned surface applies normally.
+      _events.removeAt(projectedIndex);
+    }
     if (_isRunningAssistantStream(event)) {
       _removeSupersededRunningStream(event);
     }
@@ -361,7 +412,7 @@ class ConversationState {
     }
 
     final index = _events.indexWhere(
-      (existing) => CanonicalTimelineReconciler.matches(existing, event),
+      (existing) => !OptimisticUserRow.isProjected(existing) && CanonicalTimelineReconciler.matches(existing, event),
     );
 
     if (index == -1) {
@@ -381,7 +432,13 @@ class ConversationState {
     if (event.metadata?['compaction_event'] == true && !_shouldApplyCompactionLifecycle(existing, event)) {
       return;
     }
-    _events[index] = _merge(existing, event);
+    _events[index] = _withSlotKey(existing, _merge(existing, event));
+  }
+
+  CanonicalEvent _withSlotKey(CanonicalEvent existing, CanonicalEvent merged) {
+    final slot = existing.metadata?[OptimisticUserRow.slotKey];
+    if (slot == null || merged.metadata?[OptimisticUserRow.slotKey] == slot) return merged;
+    return merged.copyWith(metadata: {...?merged.metadata, OptimisticUserRow.slotKey: slot});
   }
 
   /// Places a new live row under the visible root row of its own `turn_id`,
@@ -605,13 +662,17 @@ class ConversationState {
     };
   }
 
+  bool _isLegacyOptimistic(CanonicalEvent event) =>
+      event.metadata?['optimistic'] == true && !OptimisticUserRow.isProjected(event);
+
   int _findMatchingOptimisticUserMessage(CanonicalEvent incoming) {
+    if (OptimisticUserRow.isProjected(incoming)) return -1;
     final requestId = incoming.metadata?['request_id']?.toString();
     if (requestId != null && requestId.isNotEmpty) {
       final byRequestId = _events.indexWhere(
         (event) =>
             event.kind == EventKind.userMessage &&
-            event.metadata?['optimistic'] == true &&
+            _isLegacyOptimistic(event) &&
             event.metadata?['request_id']?.toString() == requestId,
       );
       if (byRequestId != -1) return byRequestId;
@@ -622,7 +683,7 @@ class ConversationState {
     for (var i = 0; i < _events.length; i += 1) {
       final event = _events[i];
       if (event.kind != EventKind.userMessage) continue;
-      if (event.metadata?['optimistic'] != true) continue;
+      if (!_isLegacyOptimistic(event)) continue;
       if (event.text != incoming.text) continue;
       if (event.sessionId != incoming.sessionId) continue;
 

@@ -5,7 +5,9 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/fake_socket.dart';
@@ -1216,4 +1218,64 @@ void main() {
     expect((await client.getSessions(query: queryA)).sessions.single.id, 'fresh-a');
     expect(commandsNamed('get_sessions'), isEmpty);
   });
+
+  test('activating a session restores a hydrated pending outbox row before any echo', () async {
+    final outbox = ComposerOutbox(persistence: _SeededClientOutboxPersistence());
+    await outbox.hydrate();
+    final restoredClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: DeviceCapabilitiesStore(
+        createTestResolver(cloudSocket: socket, localSocket: socket),
+      ),
+      outbox: outbox,
+    );
+    restoredClient.activateSession('session-1');
+
+    final row = restoredClient.currentMessages.single;
+    expect(OptimisticUserRow.isProjected(row), isTrue);
+    expect(row.requestId, 'req-restart');
+    expect(row.text, 'persisted hello');
+    restoredClient.dispose();
+    outbox.dispose();
+  });
+
+  test('sendMessage on an idle active session projects the row and outbox through the client wiring', () async {
+    final outbox = ComposerOutbox(persistence: _SeededClientOutboxPersistence()..entries = const []);
+    final wiredClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: DeviceCapabilitiesStore(
+        createTestResolver(cloudSocket: socket, localSocket: socket),
+      ),
+      outbox: outbox,
+    );
+    wiredClient.activateSession('session-1');
+    final requestId = await wiredClient.sendMessage('hello', sessionId: 'session-1');
+    expect(requestId, isNotNull);
+    expect(wiredClient.currentMessages.single.requestId, requestId);
+    expect(wiredClient.currentMessages.single.metadata?['local_send_state'], 'sending');
+    expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId!), isTrue);
+    wiredClient.dispose();
+    outbox.dispose();
+  });
+}
+
+class _SeededClientOutboxPersistence implements ComposerOutboxPersistence {
+  List<ComposerOutboxEntry> entries = [
+    ComposerOutboxEntry(
+      deviceId: 'agent-1',
+      sessionId: 'session-1',
+      requestId: 'req-restart',
+      text: 'persisted hello',
+      state: ComposerOutboxState.sending,
+      shownAt: DateTime.utc(2026, 12, 18, 9),
+    ),
+  ];
+
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => List.of(entries);
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {}
 }

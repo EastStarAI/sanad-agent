@@ -14,6 +14,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_query.
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_command_failure.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -2530,6 +2532,150 @@ void main() {
       'secret_values': {'DEMO_TOKEN': ' dummy value '},
     });
   });
+
+  group('local send projection', () {
+    late ComposerOutbox outbox;
+    late ConversationCommands localCommands;
+
+    setUp(() {
+      store.activateSession('session-1');
+      outbox = ComposerOutbox(persistence: _MemoryOutboxPersistence());
+      localCommands = ConversationCommands(
+        gateway: gateway,
+        conversationStore: store,
+        mapper: UnifiedDeviceMapper(),
+        outbox: outbox,
+        deviceId: 'agent-1',
+      );
+    });
+
+    test('idle connected auto text send writes the row and outbox entry synchronously', () async {
+      await localCommands.sendMessage('hello');
+
+      final payload = socket.capturedCommands.single['payload'] as Map;
+      final requestId = payload['request_id'] as String;
+      final row = store.currentMessages.single;
+      expect(row.kind, EventKind.userMessage);
+      expect(row.requestId, requestId);
+      expect(row.metadata?['local_send_state'], 'sending');
+      expect(OptimisticUserRow.isProjected(row), isTrue);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId), isTrue);
+    });
+
+    test('disconnected and queued sends write nothing', () async {
+      socket.setConnected(false);
+      expect(await localCommands.sendMessage('offline'), isNull);
+      socket.setConnected(true);
+      expect(await localCommands.sendMessage('later', intent: MessageDeliveryIntent.queue), isNotNull);
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+      expect(socket.capturedCommands.single['command'], 'think');
+    });
+
+    test('a send bound to another session never projects into the current timeline', () async {
+      await localCommands.sendMessage('elsewhere', sessionId: 'session-other');
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('a busy session writes nothing', () async {
+      store.applyExecutionPayload({
+        'session_id': 'session-1',
+        'state': 'running',
+        'work_item_id': 'work-1',
+        'request_id': 'req-busy',
+        'revision': 1,
+        'updated_at': '2026-12-18T09:00:00Z',
+      });
+      expect(store.isSessionProcessing('session-1'), isTrue);
+      await localCommands.sendMessage('busy');
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('steer and attachment sends write nothing', () async {
+      await localCommands.steerMessage('promoted', requestId: 'req-steer', sessionId: 'session-1');
+      expect(outbox.entries, isEmpty);
+      expect(store.currentMessages, isEmpty);
+
+      socket.hostedAdmissionCompleter = Completer<List<String>>();
+      final send = localCommands.sendMessageWithAttachments(
+        'inspect',
+        sessionId: 'session-1',
+        attachments: const [
+          {
+            'name': 'private.png',
+            'mime_type': 'image/png',
+            'size_bytes': 1,
+            'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'data_base64': 'AA==',
+          },
+        ],
+      );
+      await Future<void>.delayed(Duration.zero);
+      socket.hostedAdmissionCompleter!.complete(['opaque-attachment']);
+      await send;
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('a disconnected gateway writes nothing and a disconnect after projection keeps sending', () async {
+      socket.setConnected(false);
+      expect(await localCommands.sendMessage('offline'), isNull);
+      expect(outbox.entries, isEmpty);
+
+      socket.setConnected(true);
+      await localCommands.sendMessage('stays');
+      final requestId = (socket.capturedCommands.last['payload'] as Map)['request_id'] as String;
+      expect(outbox.entries, hasLength(1));
+      socket.setConnected(false);
+      expect(store.currentMessages.single.requestId, requestId);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId), isTrue);
+    });
+
+    test('replay writes nothing to the local row or outbox', () async {
+      final future = localCommands.replayTurn(
+        sessionId: 'session-1',
+        targetRequestId: 'req-old',
+        action: TurnReplayAction.edit,
+        message: 'edited',
+      );
+      final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session.turn_replay_result',
+        'payload': {
+          'request_id': payload['request_id'],
+          'outcome': 'accepted',
+          'replay_safety': 'safe',
+          'requires_confirmation': false,
+        },
+      });
+      await future;
+      expect(outbox.entries, isEmpty);
+      expect(store.currentMessages, isEmpty);
+    });
+
+    test('an optional outbox keeps existing no-outbox sends unprojected', () async {
+      await commands.sendMessage('plain', sessionId: 'session-1');
+      expect(store.currentMessages, isEmpty);
+    });
+  });
+}
+
+class _MemoryOutboxPersistence implements ComposerOutboxPersistence {
+  List<ComposerOutboxEntry> stored = [];
+
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => stored;
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {
+    stored = List.of(entries);
+  }
 }
 
 Map<String, dynamic> _historyRow(String id, String content) => {
