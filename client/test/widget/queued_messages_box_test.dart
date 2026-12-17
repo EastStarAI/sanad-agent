@@ -151,6 +151,81 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   });
 
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    for (final width in const [175.0, 240.0]) {
+      testWidgets('queued row actions fit at ${width.toInt()}px (${locale.languageCode})', (tester) async {
+        String? steeredRequestId;
+        String? deletedRequestId;
+        String? copiedText;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text']?.toString();
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+
+        const rawText = 'queued text';
+        final event = CanonicalEvent(
+          id: 'user_raw-request',
+          kind: EventKind.userMessage,
+          text: rawText,
+          timestamp: DateTime.utc(2026, 7, 15),
+          metadata: const {'request_id': 'raw-request', 'queued': true},
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: width,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: QueuedMessageRow(
+                      message: event,
+                      isPending: false,
+                      onSteer: (_, {required requestId}) => steeredRequestId = requestId,
+                      onDelete: ({required requestId}) => deletedRequestId = requestId,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CopyButton).hitTestable(), findsOneWidget);
+        expect(find.byType(TextButton).hitTestable(), findsOneWidget);
+        expect(find.byIcon(Icons.delete_outline).hitTestable(), findsOneWidget);
+
+        await tester.tap(find.byType(TextButton));
+        expect(steeredRequestId, 'raw-request');
+
+        await tester.tap(find.byType(CopyButton));
+        await tester.pump();
+        expect(copiedText, rawText);
+        await tester.pump(ToastUtils.defaultDuration);
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        expect(deletedRequestId, 'raw-request');
+      });
+    }
+  }
+
   testWidgets('queued row actions stay compact in RTL', (tester) async {
     final event = CanonicalEvent(
       id: 'user_req-ar',
