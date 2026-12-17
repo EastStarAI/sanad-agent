@@ -1551,6 +1551,7 @@ void main() {
       expect(conversationRepository.sentAttachmentRequests, hasLength(1), reason: 'no automatic resend');
 
       conversationRepository.failAttachmentAdmission = false;
+      inputCubit.retryDraftAttachment(inputCubit.state.draftAttachments.single.id);
       await inputCubit.sendMessage('look at this');
       expect(conversationRepository.sentAttachmentRequests, hasLength(2));
       expect(inputCubit.state.draftAttachments, isEmpty);
@@ -1629,6 +1630,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
     List<Map<String, dynamic>> attachments = const [],
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     if (onSend != null) return onSend!();
     return super.sendMessage(
@@ -1637,6 +1639,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
       attachments: attachments,
       omitThinkingMode: omitThinkingMode,
       sendStamp: sendStamp,
+      onAttachmentUploadProgress: onAttachmentUploadProgress,
     );
   }
 

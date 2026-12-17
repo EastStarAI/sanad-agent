@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -88,11 +87,10 @@ void main() {
       conversationCacheRepository: cacheRepository,
       preferencesRepository: FakeDevicePreferencesRepository(),
     );
-    inputCubit = ConversationInputCubit(messagesCubit: sessionMessagesCubit);
   });
 
   tearDown(() async {
-    await inputCubit.close();
+    unawaited(inputCubit.close());
     await sessionMessagesCubit.close();
     await sessionCubit.close();
     await agentCubit.close();
@@ -103,7 +101,8 @@ void main() {
     socket.dispose();
   });
 
-  Future<void> pumpPanel(WidgetTester tester) async {
+  Future<void> pumpPanel(WidgetTester tester, {String? sessionId}) async {
+    inputCubit = ConversationInputCubit(messagesCubit: sessionMessagesCubit);
     sessionMessagesCubit.setNextMessagePreferences(
       providerId: 'provider-1',
       model: 'model-1',
@@ -117,6 +116,7 @@ void main() {
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
       child: ConversationInputPanel(
+        sessionId: sessionId,
         onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           unawaited(inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp));
         },
@@ -126,13 +126,17 @@ void main() {
   }
 
   Future<DraftAttachment> addImage(WidgetTester tester, [String name = 'photo.png']) async {
-    inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
-    await inputCubit.addDraftAttachment(
-      name: name,
-      bytes: _png,
-      source: DraftAttachmentSource.picker,
-      capability: _capability,
+    // The cubit awaits a zero delay before marking the item ready, which fake
+    // time only advances through a pump.
+    unawaited(
+      inputCubit.addDraftAttachment(
+        name: name,
+        bytes: _png,
+        source: DraftAttachmentSource.picker,
+        capability: _capability,
+      ),
     );
+    await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
     return inputCubit.state.draftAttachments.last;
   }
@@ -191,6 +195,9 @@ void main() {
   testWidgets('image-only message sends by the Send button', (tester) async {
     await pumpPanel(tester);
     await addImage(tester);
+    expect(inputCubit.state.nextMessageProviderId, 'provider-1');
+    expect(inputCubit.state.nextMessageModel, 'model-1');
+    expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.ready);
     expect(find.byKey(const Key('send_message_btn')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('send_message_btn')));
@@ -204,7 +211,7 @@ void main() {
   testWidgets('failed upload keeps the image with Retry, blocks Enter, and Retry re-dispatches once', (
     tester,
   ) async {
-    await pumpPanel(tester);
+    await pumpPanel(tester, sessionId: 'session-1');
     final image = await addImage(tester);
     conversationRepository.failAttachmentAdmission = true;
 
@@ -216,9 +223,9 @@ void main() {
 
     expect(conversationRepository.sentAttachmentRequests, hasLength(1));
     expect(find.byKey(ValueKey('draft_attachment_${image.id}')), findsOneWidget);
+    expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.failed);
     expect(find.byKey(ValueKey('retry_attachment_${image.id}')), findsOneWidget);
     expect(find.byKey(const Key('send_message_acceptance_indicator')), findsNothing);
-    expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.failed);
     expect(inputCubit.state.isSubmittingMessage, isFalse);
 
     // Enter while failed must not dispatch another attempt automatically.

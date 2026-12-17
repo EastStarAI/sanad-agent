@@ -59,6 +59,11 @@ class ComposerSendStopButton extends StatelessWidget {
     // export, or slash lookup runs, and carry it with this submission only.
     final sendStamp = ConversationLatencyTrace.instance.captureSendStamp();
     final dictation = readDictationCubit(context);
+    bool hasSendableContent() {
+      if (chatController.exportPlainText().trim().isNotEmpty) return true;
+      final cubit = maybeInputCubit(context);
+      return cubit != null && cubit.state.draftAttachments.isNotEmpty;
+    }
     if (isDictating && dictation != null) {
       final settled = await dictation.sendWhenSettled();
       if (!context.mounted) return;
@@ -67,11 +72,11 @@ class ComposerSendStopButton extends StatelessWidget {
       // chance to land before reading the controller.
       await WidgetsBinding.instance.endOfFrame;
       if (!context.mounted) return;
-      if (chatController.exportPlainText().trim().isEmpty) return;
+      if (!hasSendableContent()) return;
       onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
       return;
     }
-    if (chatController.exportPlainText().trim().isEmpty) return;
+    if (!hasSendableContent()) return;
     onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
   }
 

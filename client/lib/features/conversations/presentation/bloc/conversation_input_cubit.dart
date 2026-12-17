@@ -34,20 +34,70 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   final Map<String, List<DraftAttachment>> _draftsByScope = {};
   String _draftScope = '';
 
+  /// True from the submit gesture until admission/dispatch settles. Cubit-owned
+  /// so draft snapshots cannot clear the sending indicator mid-upload.
+  bool _isSubmitting = false;
+  String? _submittedOriginScope;
+  String? _submittingScope;
+  Set<String> _submittingIds = {};
+
   ConversationInputCubit({
     required this.messagesCubit,
   }) : super(_stateFromMessages(messagesCubit.state)) {
     _messagesSubscription = messagesCubit.stream.listen((state) {
+      final movedAttachments = _moveSubmittedToCreatedSessionScope(state.activeSessionId);
       emit(
         _stateFromMessages(
           state,
           isAwaitingMessageAcceptance: this.state.isAwaitingMessageAcceptance,
+          isSubmittingMessage: _isSubmitting,
         ).copyWith(
-          draftAttachments: this.state.draftAttachments,
+          draftAttachments: movedAttachments ?? this.state.draftAttachments,
           attachmentError: this.state.attachmentError,
         ),
       );
     });
+  }
+
+  /// Moves in-flight submitted attachments from a New-conversation scope to
+  /// the session it created, so the composer keeps showing the uploading image
+  /// after navigation rebinds the draft scope. Returns the new active list when
+  /// the moved scope is the active one.
+  List<DraftAttachment>? _moveSubmittedToCreatedSessionScope(String? activeSessionId) {
+    final submittingScope = _submittingScope;
+    if (!_isSubmitting || submittingScope == null) return null;
+    final created = _createdSessionScope(submittingScope);
+    if (created == null || activeSessionId == null || activeSessionId.trim().isEmpty) return null;
+    final createdId = created.substring(created.indexOf('\u0000') + 1);
+    if (createdId != activeSessionId) return null;
+    final source = _scopeAttachments(submittingScope);
+    final moving = source.where((item) => _submittingIds.contains(item.id)).toList(growable: false);
+    if (moving.isEmpty) return null;
+    final remaining = List<DraftAttachment>.unmodifiable(
+      source.where((item) => !_submittingIds.contains(item.id)),
+    );
+    final target = _scopeAttachments(created);
+    final present = target.map((item) => item.id).toSet();
+    final targetNext = List<DraftAttachment>.unmodifiable([
+      ...target,
+      ...moving.where((item) => !present.contains(item.id)),
+    ]);
+    if (remaining.isEmpty) {
+      _draftsByScope.remove(submittingScope);
+    } else {
+      _draftsByScope[submittingScope] = remaining;
+    }
+    _submittingScope = created;
+    if (created == _draftScope) {
+      return targetNext;
+    }
+    _draftsByScope[created] = targetNext;
+    if (submittingScope == _draftScope) {
+      _draftScope = created;
+      _draftsByScope.remove(created);
+      return targetNext;
+    }
+    return null;
   }
 
   /// The draft scope key for a device/session (New conversation when
@@ -61,6 +111,11 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   void setDraftScope({required String? deviceId, required String? sessionId}) {
     final nextScope = draftScopeKey(deviceId: deviceId, sessionId: sessionId);
     if (nextScope == _draftScope) return;
+    if (_isSubmitting &&
+        _draftScope == _submittingScope &&
+        nextScope == _submittedOriginScope) {
+      return;
+    }
     if (_draftScope.isNotEmpty) {
       _draftsByScope[_draftScope] = state.draftAttachments;
     }
@@ -142,14 +197,17 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   }
 
   void retryDraftAttachment(String id) {
+    if (_isSubmitting) return;
+    if (!state.draftAttachments.any((attachment) => attachment.id == id)) return;
     emit(
       state.copyWith(
         draftAttachments: List.unmodifiable([
           for (final attachment in state.draftAttachments)
-            attachment.id == id
+            attachment.status == DraftAttachmentStatus.failed
                 ? attachment.copyWith(
                     status: DraftAttachmentStatus.ready,
                     clearError: true,
+                    clearUploadProgress: true,
                   )
                 : attachment,
         ]),
@@ -211,6 +269,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     final submittedScope = _draftScope;
     final submittedIds = attachments.map((attachment) => attachment.id).toSet();
     if (trimmedText.isEmpty && attachments.isEmpty) return;
+    if (_isSubmitting) return;
     if (state.pendingSuspendedRequest != null) {
       emit(
         state.copyWith(
@@ -227,9 +286,55 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       emit(state.copyWith(error: 'Select a workspace before sending your first Sanad Agent message.'));
       return;
     }
+    if (attachments.any((attachment) => attachment.status != DraftAttachmentStatus.ready)) {
+      return;
+    }
 
-    // Sending is a new user action: earlier rejection feedback is stale.
-    if (state.attachmentError != null) emit(state.copyWith(clearAttachmentError: true));
+    // Sending is a new user action: earlier rejection feedback is stale. The
+    // image upload state and the sending state start synchronously after the
+    // guards and before the first await, so an early error can never leave a
+    // stuck uploading tile.
+    _isSubmitting = true;
+    _submittedOriginScope = submittedScope;
+    _submittingScope = submittedScope;
+    _submittingIds = submittedIds;
+    final stagedAttachments = List<DraftAttachment>.unmodifiable([
+      for (final attachment in attachments)
+        attachment.isImage
+            ? attachment.copyWith(
+                status: DraftAttachmentStatus.uploading,
+                clearError: true,
+                clearUploadProgress: true,
+              )
+            : attachment,
+    ]);
+    if (submittedScope == _draftScope) {
+      emit(
+        state.copyWith(
+          draftAttachments: stagedAttachments,
+          isSubmittingMessage: true,
+          clearAttachmentError: true,
+        ),
+      );
+    } else {
+      _draftsByScope[submittedScope] = stagedAttachments;
+      emit(state.copyWith(isSubmittingMessage: true, clearAttachmentError: true));
+    }
+
+    void reportProgress(int fileIndex, double progress) {
+      if (isClosed || !_isSubmitting) return;
+      if (fileIndex < 0 || fileIndex >= attachments.length) return;
+      final submitted = attachments[fileIndex];
+      if (!submitted.isImage) return;
+      _updateSubmittedAttachment(
+        submitted.id,
+        (attachment) => attachment.copyWith(
+          status: DraftAttachmentStatus.uploading,
+          uploadProgress: progress.clamp(0.0, 1.0).toDouble(),
+        ),
+      );
+    }
+
     try {
       final accepted = await messagesCubit.sendMessage(
         trimmedText,
@@ -245,39 +350,124 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
               'data_base64': base64Encode(attachment.bytes),
             },
         ],
+        onAttachmentUploadProgress: reportProgress,
       );
       if (!accepted && attachments.isNotEmpty) {
-        // A refused first send in a New conversation has already created the
-        // session and moved the text there: the attachments move with it, so
-        // nothing submitted stays behind in the New draft.
-        final createdScope = _createdSessionScope(submittedScope);
-        if (createdScope != null) _moveDraftAttachments(submittedIds, from: submittedScope, to: createdScope);
-        // Never refuse silently: the attachments stay in the draft and the
-        // composer states that the send did not go through.
-        if (_draftScope == submittedScope || _draftScope == createdScope) {
-          emit(state.copyWith(attachmentError: const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed)));
-        }
-      }
-      if (accepted && attachments.isNotEmpty) {
-        final cached = _draftsByScope[submittedScope];
-        if (cached != null) {
-          final remaining = cached.where((item) => !submittedIds.contains(item.id)).toList(growable: false);
-          if (remaining.isEmpty) {
-            _draftsByScope.remove(submittedScope);
-          } else {
-            _draftsByScope[submittedScope] = List.unmodifiable(remaining);
-          }
-        }
-        if (_draftScope == submittedScope) {
-          final remaining = state.draftAttachments
-              .where((item) => !submittedIds.contains(item.id))
-              .toList(growable: false);
-          emit(state.copyWith(draftAttachments: List.unmodifiable(remaining), clearAttachmentError: remaining.isEmpty));
-        }
+        _settleSubmissionFailure(
+          submittedScope: submittedScope,
+          submittedIds: submittedIds,
+          errorText: null,
+        );
+      } else if (accepted && attachments.isNotEmpty) {
+        _settleSubmissionSuccess(submittedIds);
+      } else {
+        _isSubmitting = false;
+        _submittedOriginScope = null;
+        _submittingScope = null;
+        _submittingIds = {};
+        emit(state.copyWith(isSubmittingMessage: false));
       }
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      _settleSubmissionFailure(
+        submittedScope: submittedScope,
+        submittedIds: submittedIds,
+        errorText: e.toString(),
+      );
     }
+  }
+
+  void _updateSubmittedAttachment(
+    String id,
+    DraftAttachment Function(DraftAttachment) update,
+  ) {
+    var activeChanged = false;
+    final active = [
+      for (final attachment in state.draftAttachments)
+        if (attachment.id == id)
+          (() {
+            activeChanged = true;
+            return update(attachment);
+          })()
+        else
+          attachment,
+    ];
+    for (final key in _draftsByScope.keys.toList(growable: false)) {
+      final cached = _draftsByScope[key]!;
+      if (!cached.any((attachment) => attachment.id == id)) continue;
+      _draftsByScope[key] = List.unmodifiable([
+        for (final attachment in cached) attachment.id == id ? update(attachment) : attachment,
+      ]);
+    }
+    if (activeChanged) {
+      emit(state.copyWith(draftAttachments: List.unmodifiable(active)));
+    }
+  }
+
+  void _settleSubmissionSuccess(Set<String> submittedIds) {
+    final activeRemaining = List<DraftAttachment>.unmodifiable(
+      state.draftAttachments.where((item) => !submittedIds.contains(item.id)),
+    );
+    for (final key in _draftsByScope.keys.toList(growable: false)) {
+      final cached = _draftsByScope[key]!;
+      final remaining = cached.where((item) => !submittedIds.contains(item.id)).toList(growable: false);
+      if (remaining.isEmpty) {
+        _draftsByScope.remove(key);
+      } else if (remaining.length != cached.length) {
+        _draftsByScope[key] = List.unmodifiable(remaining);
+      }
+    }
+    _isSubmitting = false;
+    _submittedOriginScope = null;
+    _submittingScope = null;
+    _submittingIds = {};
+    emit(
+      state.copyWith(
+        draftAttachments: activeRemaining,
+        isSubmittingMessage: false,
+        clearAttachmentError: activeRemaining.isEmpty,
+      ),
+    );
+  }
+
+  void _settleSubmissionFailure({
+    required String submittedScope,
+    required Set<String> submittedIds,
+    required String? errorText,
+  }) {
+    // A refused first send in a New conversation has already created the
+    // session and moved the text there: the attachments move with it, so
+    // nothing submitted stays behind in the New draft.
+    final createdScope = _createdSessionScope(submittedScope);
+    if (createdScope != null) {
+      _moveDraftAttachments(submittedIds, from: submittedScope, to: createdScope);
+    }
+    DraftAttachment markFailed(DraftAttachment attachment) => submittedIds.contains(attachment.id)
+        ? attachment.copyWith(
+            status: DraftAttachmentStatus.failed,
+            clearError: true,
+            clearUploadProgress: true,
+          )
+        : attachment;
+    final active = List<DraftAttachment>.unmodifiable(state.draftAttachments.map(markFailed));
+    for (final key in _draftsByScope.keys.toList(growable: false)) {
+      _draftsByScope[key] = List.unmodifiable(_draftsByScope[key]!.map(markFailed));
+    }
+    _isSubmitting = false;
+    _submittedOriginScope = null;
+    _submittingScope = null;
+    _submittingIds = {};
+    final activeScopeOwnsSubmission = _draftScope == submittedScope || _draftScope == createdScope;
+    emit(
+      state.copyWith(
+        draftAttachments: active,
+        isSubmittingMessage: false,
+        isAwaitingMessageAcceptance: false,
+        attachmentError: activeScopeOwnsSubmission
+            ? const DraftAttachmentError(DraftAttachmentErrorKind.sendFailed)
+            : state.attachmentError,
+        error: errorText,
+      ),
+    );
   }
 
   /// The scope of the session a New-conversation send at [submittedScope]
@@ -669,6 +859,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   static ConversationInputState _stateFromMessages(
     SessionMessagesState state, {
     bool isAwaitingMessageAcceptance = false,
+    bool isSubmittingMessage = false,
   }) {
     return ConversationInputState(
       isProcessing: state.isProcessing,
@@ -691,6 +882,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       executionSnapshot: state.executionSnapshot,
       attentionState: state.attentionState,
       isAwaitingMessageAcceptance: isAwaitingMessageAcceptance,
+      isSubmittingMessage: isSubmittingMessage,
       queuedMessages: state.queuedMessages,
       queuedMutationRequestIds: state.queuedMutationRequestIds,
       pendingSteerCancellationRequestIds: state.pendingSteerCancellationRequestIds,

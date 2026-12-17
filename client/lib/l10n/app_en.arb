@@ -842,6 +842,23 @@
   "@attachmentErrorSendFailed": {
     "description": "Composer feedback when admitting or sending attachments failed; the draft is kept."
   },
+  "attachmentUploading": "Uploading…",
+  "@attachmentUploading": {
+    "description": "Composer attachment rail status while an image upload has no byte progress (the local admission path)."
+  },
+  "attachmentUploadingPercent": "Uploading {percent}%",
+  "@attachmentUploadingPercent": {
+    "description": "Composer attachment rail status for an image whose hosted upload reports real byte progress.",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "attachmentUploadFailed": "Upload failed",
+  "@attachmentUploadFailed": {
+    "description": "Composer attachment rail status when an image upload failed; the item keeps its Retry action."
+  },
   "workspaceBrowserTitle": "Choose Workspace",
   "workspaceBrowserNewFolder": "New Folder",
   "workspaceBrowserFolderNameLabel": "Folder Name",

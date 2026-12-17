@@ -262,6 +262,14 @@ class ComposerContainer extends StatelessWidget {
         error: state.attachmentError,
         borderColor: borderColor,
         dimTextColor: dimTextColor,
+        onRetry: (id) {
+          if (cubit.state.isSubmittingMessage) return;
+          cubit.retryDraftAttachment(id);
+          onSendAttempt(
+            intent: MessageDeliveryIntent.auto,
+            sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+          );
+        },
       ),
     );
   }

@@ -17,6 +17,7 @@ abstract class ConversationCommandGateway {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   });
 
   Future<Map<String, dynamic>?> request({
@@ -77,11 +78,13 @@ class SocketConversationCommandGateway implements ConversationCommandGateway {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) => _controller.admitHostedAttachments(
     deviceId: _config.accountDeviceId ?? _config.id,
     sessionId: sessionId,
     requestId: requestId,
     attachments: attachments,
+    onProgress: onProgress,
   );
 
   @override

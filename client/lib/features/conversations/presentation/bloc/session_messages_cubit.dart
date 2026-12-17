@@ -29,6 +29,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 
 import 'session_intervention_coordinator.dart';
+import 'session_message_submission_coordinator.dart';
 import 'session_messages_state.dart';
 import 'session_resume_refresh_coordinator.dart';
 import 'session_route_context_coordinator.dart';
@@ -49,6 +50,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
   late final SessionRouteContextCoordinator _routeContext;
   late final SessionInterventionCoordinator _interventionCoordinator;
   late final SessionResumeRefreshCoordinator _resumeRefreshCoordinator;
+  late final SessionMessageSubmissionCoordinator _submissionCoordinator;
   StreamSubscription? _agentStateSubscription;
   StreamSubscription<DeviceConversationCacheSnapshot>? _cacheSubscription;
   StreamSubscription? _sessionStateSubscription;
@@ -125,6 +127,19 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
       scheduleDelayedLoading: _scheduleDelayedLoading, cancelDelayedLoading: () => _delayedLoadingTimer?.cancel(),
       getNavigationGeneration: () => _requestGeneration);
+    _submissionCoordinator = SessionMessageSubmissionCoordinator(
+      conversationRepository: conversationRepository,
+      sessionCubit: sessionCubit,
+      getCurrentAgent: () => _currentAgent,
+      getState: () => state,
+      emit: emit,
+      nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
+      selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
+      requiresWorkspace: _requiresWorkspace,
+      effectiveProviderFor: _effectiveProviderFor,
+      effectiveModelFor: _effectiveModelFor,
+      freshSessionIdsAwaitingFirstTurn: _freshSessionIdsAwaitingFirstTurn,
+    );
     _agentStateSubscription = agentCubit.stream.listen(_handleDeviceStateChange);
     _cacheSubscription = conversationCacheRepository?.snapshotStream.listen(_handleCacheSnapshot);
     _sessionStateSubscription = sessionCubit.stream.listen(_handleSessionStateChange);
@@ -868,106 +883,24 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     );
   }
 
-  /// Sends [text], creating the session first when none is active.
-  ///
-  /// [omitThinkingMode] is set by the composer when the target route's
-  /// resolved thinking control is `noControl`/`unknown`: the user cannot see or
-  /// choose a value there, so no `thinking_mode` is sent with `create_session`
-  /// or the turn and none is written onto the new session. The stored
-  /// per-device preference is left untouched for routes that do offer it.
+  /// Sends [text], creating the session first when none is active. Delegates to
+  /// the submission coordinator, which owns eager session creation, attachment
+  /// admission/dispatch, thinking-mode application, and the acceptance marker.
   Future<bool> sendMessage(
     String text, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
-    bool omitThinkingMode = false, SendLatencyStamp? sendStamp,
-  }) async {
-    final agent = _currentAgent;
-    if (agent == null) return false;
-    final thinkingForTurn = omitThinkingMode ? null : _nextMessageThinkingByAgentId[agent.id];
-    final workspaceId = _selectedWorkspaceForAgent(agent)?.id;
-    if (_requiresWorkspace(agent) && (workspaceId == null || workspaceId.isEmpty)) {
-      emit(state.copyWith(error: 'Select a workspace before sending your first Sanad Agent message.'));
-      return false;
-    }
-
-    try {
-      var targetSessionId = state.activeSessionId;
-      if (targetSessionId == null || targetSessionId.isEmpty) {
-        // Unified session-creation path: the first send always creates the
-        // session eagerly (with or without a workspace), then navigates to it.
-        // There is no deferred daemon-side draft creation path.
-        final createdSession = await conversationRepository.createSession(
-          agent,
-          workspaceId: workspaceId,
-          title: text.length > 80 ? '${text.substring(0, 77)}...' : text,
-          isTitlePlaceholder: true,
-          providerId: _effectiveProviderFor(agent, targetSessionId),
-          model: _effectiveModelFor(agent, targetSessionId),
-          thinkingMode: thinkingForTurn,
-        );
-        targetSessionId = createdSession.id;
-        _freshSessionIdsAwaitingFirstTurn.add(createdSession.id);
-        conversationRepository.activateSession(agent, targetSessionId);
-        // Keep SessionCubit's selectedSession in sync with the locally created
-        // session immediately, so that stream listeners in this cubit (which
-        // derive activeSessionId via _selectedSessionBelongsToCurrentClient)
-        // do not clear activeSessionId before the remote session_created event
-        // arrives. Without this, the next sendMessage() would see a null
-        // activeSessionId and create yet another new session.
-        sessionCubit.markSessionSelectedSync(createdSession);
-        sessionCubit.transferNewConversationDraftToSession(
-          agent.id,
-          createdSession.id,
-        );
-        emit(state.copyWith(activeSessionId: targetSessionId));
-      }
-
-      final repository = conversationRepository;
-      final String? requestId;
-      if (attachments.isNotEmpty) {
-        if (repository is! AttachmentSendRepository) {
-          throw StateError('Attachment admission is unavailable.');
-        }
-        requestId = await (repository as AttachmentSendRepository).sendMessageWithAttachments(
-          agent,
-          text,
-          sessionId: targetSessionId,
-          workspaceId: workspaceId,
-          providerId: _effectiveProviderFor(agent, targetSessionId),
-          model: _effectiveModelFor(agent, targetSessionId),
-          thinkingMode: thinkingForTurn,
-          attachments: attachments,
-          intent: intent, sendStamp: sendStamp,
-        );
-      } else {
-        requestId = await repository.sendMessage(
-          agent,
-          text,
-          sessionId: targetSessionId,
-          workspaceId: workspaceId,
-          providerId: _effectiveProviderFor(agent, targetSessionId),
-          model: _effectiveModelFor(agent, targetSessionId),
-          thinkingMode: thinkingForTurn,
-          intent: intent, sendStamp: sendStamp,
-        );
-      }
-      if (targetSessionId.isNotEmpty && !omitThinkingMode) {
-        sessionCubit.applyThinkingMode(targetSessionId, thinkingForTurn);
-      }
-      if (requestId != null && targetSessionId.isNotEmpty) {
-        sessionCubit.markSessionDraftAwaitingAcceptance(
-          agent.id,
-          targetSessionId,
-          requestId,
-        );
-        return true;
-      }
-      return false;
-    } catch (e) {
-      emit(state.copyWith(error: e.toString()));
-      return false;
-    }
-  }
+    bool omitThinkingMode = false,
+    SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+  }) => _submissionCoordinator.sendMessage(
+    text,
+    intent: intent,
+    attachments: attachments,
+    omitThinkingMode: omitThinkingMode,
+    sendStamp: sendStamp,
+    onAttachmentUploadProgress: onAttachmentUploadProgress,
+  );
 
   Future<void> steerMessage(String text, {required String requestId}) =>
       _interventionCoordinator.steerMessage(text, requestId: requestId);

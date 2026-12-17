@@ -92,6 +92,12 @@ This matrix validates the Plan 32d client surface without changing daemon author
 | Press Shift+Enter on desktop | A newline is inserted and no message is dispatched. |
 | Press Control+Enter or Command+Enter | The composer dispatches explicit `queue` intent without inserting an unintended newline. |
 | Use Enter while the session is idle, waiting, blocked, queued, or stopping | The client still sends intent rather than deciding steer locally; only a live steerable run may receive a pending steer. |
+| Press Enter on a draft with an image and optional text in a new conversation with a slow remote upload | The send indicator appears at once, the image stays visible in the rail with a thin progress bar (determinate with percentage only from hosted chunk acks), duplicate Enter/Send is blocked, and the rail clears only after admission and authoritative acceptance. |
+| Send the same image draft in an existing conversation and as an auto-intent steer while a turn is running | The retained image progress and immediate sending state behave the same as New Conversation; exactly one dispatch occurs. |
+| Send an image to a same-machine local agent while `attachment.admit` is pending | The image stays visible with an indeterminate progress bar and no percentage; the send indicator shows immediately until admission settles. |
+| Fail an image admission or transport before `think` | The image stays in the rail as failed with Retry, the text and all retained attachments remain, the sending indicator clears, no `think` or optimistic user row is emitted, and nothing resends automatically; Enter/Send is blocked while failed. |
+| Tap Retry on a failed image | Exactly one manual re-dispatch of the full retained submission starts through the same save/acceptance path, with no automatic second attempt. |
+| Press Enter or tap Send with an image and empty text | The image-only message dispatches like a text send and clears only after acceptance; an empty text-only draft remains blocked. |
 
 ## Conversation Opening and Reading Position
 
@@ -114,7 +120,8 @@ This matrix validates the Plan 32d client surface without changing daemon author
 ## Automated Coverage
 
 - `conversation_input_panel_rebuild_test.dart` covers unrelated snapshot protection, immediate-send flushing, canonical cleanup, device switching, disposal flushing, context metadata persistence, and missing provider/model presentation validation.
-- `conversation_input_cubit_test.dart` covers authoritative empty-route initialization, preservation of an existing route, route preference persistence, and defense-in-depth dispatch rejection.
+- `conversation_input_cubit_test.dart` covers authoritative empty-route initialization, preservation of an existing route, route preference persistence, defense-in-depth dispatch rejection, and #649 retained image uploading/progress, scope move/removal, admission failure, manual Retry, failed-send blocking, image-only send, steer, and post-dispatch refusal settlement.
+- `image_upload_send_feedback_test.dart` covers the composer surface for #649: immediate sending indicator and retained image progress after Enter, snapshot/rebind protection, failed image Retry with Enter blocking, and image-only Enter/Send dispatch.
 - `provider_setup_flow_test.dart` covers propagation of the authoritative readiness snapshot through the ready callback.
 - `conversation_input_composer_toggle_test.dart` covers responsive bottom controls, auto/queue keyboard intents, running-only tooltip behavior, runtime stop behavior, and accessible action targets.
 - `composer_tap_outside_focus_test.dart` covers mobile deliberate pointer-up refusal/dismissal, drag and drag-return/long-hold non-dismissal, manual keyboard behavior, desktop pointer-down `onTapOutside` parity (message, Send, model chip) and activation, #488 recycled-message non-restoration, mobile `TextFieldTapRegion` grouping for Send/Stop/model/thinking/permission/workspace/attachment/voice/card blank-area controls, live focus and `TextInput` connection while model dialog/attachment sheet/popup menus are open and after close, mobile and mouse parity, semantics outside-tap dismissal, inline editor `TextFieldTapRegion` controls, Read more pass-through, and New Conversation header tap/drag behavior.
