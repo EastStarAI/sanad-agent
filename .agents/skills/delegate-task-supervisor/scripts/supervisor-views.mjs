@@ -105,6 +105,7 @@ export function describeQueuedTask(manifest, id, now = Date.now()) {
     active: snapshot.active,
     maxConcurrency: snapshot.maxConcurrency,
     queuedAt: entry.state.queuedAt ?? null,
+    launchRetryAt: verdict.launchRetryAt,
     queuedForMs: verdict.queuedForMs,
     stallThresholdMs: verdict.thresholdMs,
     stalled: entry.state.queueStall != null || verdict.stalled,

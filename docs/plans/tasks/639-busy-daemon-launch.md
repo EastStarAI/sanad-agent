@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in-progress
-current_gate: "G3 (639a)"
-remaining: "639a: G3, G4, G6a, G7a; 639b: G5, G6b"
+current_gate: "G4 (639a)"
+remaining: "639a: G4, G6a, G7a; 639b: G5, G6b"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -54,10 +54,10 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 - [x] Run that ONE test file plus the guard and ratchet tests; update the task checkboxes; commit and push.
 
 ### G3 — Supervisor: per-attempt budget, backoff schedule, queue-stall policy, cancel (639a)
-- [ ] Reset `launchRetries`/`launchRetryAt` only in the accepted `continue` transition (`scripts/supervisor-worker/requests.mjs`); keep attempt history/journal. Lock defaults at 15 s base / 60 s cap (15/30/60 s, three relaunches); update handshake/fixture assertions. Cancel clears/disposes the pending per-task launch-retry timer/timestamp while preserving settled/queued guards and existing statuses.
-- [ ] Update `queueStallVerdict` (`scripts/supervisor-stalls.mjs`) and its journal/status consumers so a future `launchRetryAt` is scheduled backoff, not `launch_pending`; once due apply the ordinary threshold from the later of queue entry and eligibility.
-- [ ] Add failing-first tests: three relaunch notices then terminal exit 78 (four spawns) on attempt 1, then ordinal 1 and completion on attempt 2 via the named incident regression `2026-12-17/continue-restores-launch-budget` (fixture per-task/per-attempt counter or brief directives; pin identity by task and `seq`, not treating `launch_retry.attempt` as task attempt number); pure default schedule/cap/window assertions and exact journal `backoffMs` with short override delays; queue-stall injected-`now` before-due/overdue cases; cancel-before-eligibility and post-eligibility scheduler barrier cases. Capture red-before lines.
-- [ ] Run focused supervisor test files one file per process (`retry_policy_test.mjs`, `incident_regression_test.mjs`, `supervisor_test.mjs`); update checkboxes; commit and push.
+- [x] Reset `launchRetries`/`launchRetryAt` only in the accepted `continue` transition (`scripts/supervisor-worker/requests.mjs`); keep attempt history/journal. Lock defaults at 15 s base / 60 s cap (15/30/60 s, three relaunches); update handshake/fixture assertions. Cancel clears/disposes the pending per-task launch-retry timer/timestamp while preserving settled/queued guards and existing statuses.
+- [x] Update `queueStallVerdict` (`scripts/supervisor-stalls.mjs`) and its journal/status consumers so a future `launchRetryAt` is scheduled backoff, not `launch_pending`; once due apply the ordinary threshold from the later of queue entry and eligibility.
+- [x] Add failing-first tests: three relaunch notices then terminal exit 78 (four spawns) on attempt 1, then ordinal 1 and completion on attempt 2 via the named incident regression `2026-12-17/continue-restores-launch-budget` (fixture per-task/per-attempt counter or brief directives; pin identity by task and `seq`, not treating `launch_retry.attempt` as task attempt number); pure default schedule/cap/window assertions and exact journal `backoffMs` with short override delays; queue-stall injected-`now` before-due/overdue cases; cancel-before-eligibility and post-eligibility scheduler barrier cases. Capture red-before lines.
+- [x] Run focused supervisor test files one file per process (`retry_policy_test.mjs`, `incident_regression_test.mjs`, `supervisor_test.mjs`); update checkboxes; commit and push.
 
 ### G4 — Deterministic exit-78 supervisor wait (#585) (639a)
 - [ ] Add the shared durable journal-wait helper (`runDir` watcher registered before initial scan, coalesced rescan, complete JSONL records, final rescan, task id + `seq` watermark, manifest `manifest.seq >= matched.seq` or journal-only assertions, immediate failure on wrong terminal result, watcher/timer cleanup, fixture teardown registered before waiting, failure deadline ≥3× bounded fixture budget, timeout output with observed task state and bounded journal tail).
