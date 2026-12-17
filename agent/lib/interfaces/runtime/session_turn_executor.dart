@@ -18,6 +18,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/runtime/session_acceptance_guard.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
@@ -255,6 +256,7 @@ class SessionTurnExecutor {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
     final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    final replayDispatch = SessionAcceptanceGuard.isReplayDispatch(turnRequest);
     final content = turnRequest.message;
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
@@ -384,7 +386,7 @@ class SessionTurnExecutor {
         });
       }
 
-      if (!isResume && !rootPrecommitted) {
+      if (!isResume && !rootPrecommitted && !replayDispatch) {
         final proceed = await const TurnAcceptanceStage().admit(
           event: event,
           turnRequest: turnRequest,

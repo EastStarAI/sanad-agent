@@ -10,6 +10,13 @@ import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher
 class SessionAcceptanceGuard {
   const SessionAcceptanceGuard();
 
+  /// Replay admissions commit their replacement root with evidence before
+  /// dispatch; the dispatched event executes that accepted root instead of
+  /// being reclassified as a duplicate raw send.
+  static bool isReplayDispatch(AgentTurnRequest turnRequest) =>
+      turnRequest.metadata['turn_replay_action'] != null &&
+      turnRequest.metadata['replayed_request_id'] != null;
+
   bool disposeIfNeeded(
     GatewayEvent event,
     AgentTurnRequest turnRequest,
@@ -17,7 +24,8 @@ class SessionAcceptanceGuard {
     SessionCommandOutcomePublisher outcomePublisher,
   ) {
     if ((event.type != 'message' && event.type != 'think') ||
-        turnRequest.metadata['root_precommitted'] == true) {
+        turnRequest.metadata['root_precommitted'] == true ||
+        isReplayDispatch(turnRequest)) {
       return false;
     }
     final requestId = turnRequest.requestId;
