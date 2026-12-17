@@ -1,62 +1,8 @@
-import 'dart:convert';
-
-// ignore: depend_on_referenced_packages
-import 'package:markdown/markdown.dart' as md;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
 
+import '../../../integration_test/perf/markdown_parity_oracle.dart';
 import '../../support/synthetic_arabic_markdown.dart';
-
-String _astSignature(List<md.Node> nodes) {
-  final buffer = StringBuffer();
-  void write(md.Node node) {
-    if (node is md.Text) {
-      buffer.write('T:${node.text}');
-      return;
-    }
-    if (node is md.Element) {
-      final attributes = node.attributes.entries.map((entry) => '${entry.key}=${entry.value}').join(',');
-      buffer.write('E:${node.tag}[$attributes](');
-      final children = node.children;
-      if (children != null) {
-        for (final child in children) {
-          write(child);
-        }
-      }
-      buffer.write(')');
-      return;
-    }
-    buffer.write('?');
-  }
-
-  for (final node in nodes) {
-    write(node);
-  }
-  return buffer.toString();
-}
-
-/// Locked package path, independent of the production parse helper.
-List<md.Node> _baselineNodes(String source) {
-  final document = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
-    encodeHtml: false,
-  );
-  return document.parseLines(const LineSplitter().convert(source));
-}
-
-String _incrementalSignature(MarkdownSplitResult result, String source) {
-  if (result.fallback) {
-    return _astSignature(_baselineNodes(source));
-  }
-  final nodes = <md.Node>[];
-  for (final block in result.blocks) {
-    nodes.addAll(_baselineNodes(block.parseSource));
-  }
-  if (result.tailParseSource.isNotEmpty) {
-    nodes.addAll(_baselineNodes(result.tailParseSource));
-  }
-  return _astSignature(nodes);
-}
 
 void main() {
   group('finalized-line state machine promotes only proven boundaries', () {
@@ -273,6 +219,7 @@ void main() {
       'Paragraph one\n\n---\n\n***\n\n___\n\nHeading\n===\n\nTitle\n-\n\nNext.',
       'Inline <br> tag and <https://example.com> link.\n\n- item <br> <mailto:a@b.com>\n\nAfter.',
       '```dart\nfinal values = <String>[]; // a | b\n---\n<https://example.com>\nTitle\n-\n```\n\nAfter.',
+      '```\n[ref]: https://example.com\n```\n\nAfter.',
     ];
 
     const unsafeFixtures = <String>[
@@ -283,6 +230,7 @@ void main() {
       'Use [label][id] here.',
       'Use [label][] here.',
       'Use [label] here.',
+      'Paragraph.\n\n[ref]: https://example.com\n\nUse [ref].',
       'Footnote[^1].',
       'See [x][late].\n\n[late]: https://example.com',
       'Paragraph\n\n[^1]: note',
@@ -327,8 +275,8 @@ void main() {
           final result = splitter.consume(prefix, append: true);
           expect(result.fallback, isFalse, reason: 'prefix "$prefix"');
           expect(
-            _incrementalSignature(result, prefix),
-            _astSignature(_baselineNodes(prefix)),
+            incrementalMarkdownParitySignature(result, prefix),
+            markdownAstSignature(parseLockedMarkdownBaseline(prefix)),
             reason: 'prefix "$prefix" of "$fixture"',
           );
           previousSource = prefix;
@@ -348,8 +296,8 @@ void main() {
           final source = accumulated.toString();
           expect(last!.fallback, isFalse, reason: 'partition "$partition"');
           expect(
-            _incrementalSignature(last, source),
-            _astSignature(_baselineNodes(source)),
+            incrementalMarkdownParitySignature(last, source),
+            markdownAstSignature(parseLockedMarkdownBaseline(source)),
             reason: 'partition "$partition" of "$fixture"',
           );
         }
@@ -382,8 +330,8 @@ void main() {
             final result = splitter.consume(source, append: false);
             final reason = 'U+${unit.toRadixString(16).padLeft(4, '0')} in $source';
             expect(
-              _incrementalSignature(result, source),
-              _astSignature(_baselineNodes(source)),
+              incrementalMarkdownParitySignature(result, source),
+              markdownAstSignature(parseLockedMarkdownBaseline(source)),
               reason: reason,
             );
           }
@@ -424,8 +372,8 @@ void main() {
             fail('fallback must stay sticky for "$fixture"');
           }
           expect(
-            _incrementalSignature(result, prefix),
-            _astSignature(_baselineNodes(prefix)),
+            incrementalMarkdownParitySignature(result, prefix),
+            markdownAstSignature(parseLockedMarkdownBaseline(prefix)),
             reason: 'prefix "$prefix" of "$fixture"',
           );
         }
@@ -434,8 +382,8 @@ void main() {
         expect(result.blocks, isEmpty);
         expect(result.tailSource, fixture);
         expect(
-          _incrementalSignature(result, fixture),
-          _astSignature(_baselineNodes(fixture)),
+          incrementalMarkdownParitySignature(result, fixture),
+          markdownAstSignature(parseLockedMarkdownBaseline(fixture)),
         );
       }
     });
@@ -457,8 +405,8 @@ void main() {
           reason: 'chunk $index fallback=${result.fallbackReason}',
         );
         expect(
-          _incrementalSignature(result, prefix),
-          _astSignature(_baselineNodes(prefix)),
+          incrementalMarkdownParitySignature(result, prefix),
+          markdownAstSignature(parseLockedMarkdownBaseline(prefix)),
           reason: 'prefix $index of synthetic Arabic document',
         );
       }

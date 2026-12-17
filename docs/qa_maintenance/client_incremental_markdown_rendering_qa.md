@@ -166,11 +166,12 @@ Tests were committed and run against the pre-fix base before implementation:
   `list_container_transition` with baseline parity); locked arm check with
   `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
 - `test/unit/utils/markdown_block_splitter_test.dart`: 19/19 (safe list/heading/
-  fence/paragraph/thematic/setext/inline-HTML/pipe-table/fenced-content
-  fixtures match baseline at every prefix and bounded partition; unsafe
-  cross-document, multi-block HTML, and list-container fence fixtures stay
-  sticky fallback with every-prefix baseline parity; synthetic Arabic stream
-  test included).
+  fence/paragraph/thematic/setext/inline-HTML/pipe-table/fenced-content/fenced-
+  reference-definition fixtures match baseline at every prefix and bounded
+  partition via the shared `markdown_parity_oracle.dart` comparator; unsafe
+  cross-document, outside-fence reference-definition, multi-block HTML, and
+  list-container fence fixtures stay sticky fallback with every-prefix baseline
+  parity; synthetic Arabic stream test included).
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
 - `test/widget/home_keyboard_dismiss_wiring_test.dart`: 7/7 (Home probe
@@ -183,12 +184,17 @@ Tests were committed and run against the pre-fix base before implementation:
   exact selection/clipboard parity (LTR-first/RTL-first, completed/tail and
   distinct-ID settle), separate semantics label/order parity, locked-arm probe
   parse/build counts, and canonical-read materialization accounting.
-- `test/unit/conversations/markdown_perf_harness_test.dart`: 8/8 (standalone
+- `test/unit/conversations/markdown_perf_harness_test.dart`: 10/10 (standalone
   profile harness fixture validation, allowlisted workload labels, offline
   network-media rejection on every rendered chunk prefix including prefix-only
   reference images, separate frame aggregates, cadence tolerance/pacing
   eligibility, row rect visibility, scroll mode parsing, per-pass `scroll_work`
-  validation, and v3 summary schema coverage).
+  validation, v3 summary schema coverage, shared prefix-parity oracle counts
+  and no-text summary checks, and first-mismatch tracker/nonzero failure
+  behavior).
+- Local-only real-fixture parity mode run (2026-12-17): 1308 chunk prefixes
+  checked, 0 mismatches, summary `mode: "parity"` with no fixture text or path;
+  see the G8 command in `docs/plans/tasks/530-incremental-markdown-rendering.md`.
 - `test/widget/markdown_perf_timeline_host_test.dart`: 2/2 (host follow-tail
   activation/reveal jumps over overflowing streamed updates using the shared
   `ConversationTailFollow`; static mode keeps offset and jump count at zero).
@@ -234,17 +240,40 @@ the fix to `{}` after. The real-fixture rules regression moved its four-case
 40-char synthetic stream from `{html_or_autolink: 6, thematic_or_setext: 2,
 table_or_pipe: 2}` (10 fallback revisions) to `{}` (0); the unproven
 list-container fence fixture intentionally moves from `{}` (0) to
-`{list_container_transition: 2}` with sticky baseline parity. Unsafe lineages
-report a sticky fallback revision and reparse the whole document on each
-changing revision; changed, truncated, oversized, and evicted final text miss
-and render exact parity without stale text. No performance percentage or
-timing improvement is claimed here: the measurement merge gate below is not
-yet run.
+`{list_container_transition: 2}` with sticky baseline parity. Counter
+semantics: `probe` is the delta from pass start through terminal settle while
+`settle_work` is the delta from before the terminal settle frame through
+settle; `recordFallbackRevision` increments `fallback_revisions` and
+`fallback_reasons[reason]` together, so the reasons sum equals
+`fallback_revisions` within each object. In `530-smoke3/after.json` the
+long-safe streaming probe passes carry matching 36/36 and 240/240
+`reference_or_shortcut` counts (total 552 = 552); their `settle_work` deltas
+are 0/{} because the complete final document takes the incremental path (the
+streaming fallback came from an inline-code span split across a chunk
+boundary). The cross-document fixture's `[x]:` lines are inside fenced code
+blocks, so those literal code strings are not reference definitions; reference
+definitions outside fenced code still force sticky `reference_definition`
+fallback (covered by the splitter oracle's fenced-safe and outside-fence
+fixtures). The local-only parity mode in `markdown_parity_oracle.dart` compares
+incremental-vs-locked AST signatures for every workload chunk prefix, emits
+only counts and first-mismatch workload/chunk index/reason (no text) in a
+`mode: "parity"` summary, and fails the run on nonzero mismatches. Local
+real-fixture parity run: 1308 prefixes, 0 mismatches. Unsafe lineages report a
+sticky fallback revision and reparse the whole document on each changing
+revision; changed, truncated, oversized, and evicted final text miss and render
+exact parity without stale text. No performance percentage or timing
+improvement is claimed here: the measurement merge gate below is not yet run.
 
 ## Open Measurement Merge Gate (G8)
 
 Status: **UNCHECKED** — Owner decision D9 (2026-12-17) replaces the live-runtime
-procedure with a standalone Flutter profile-mode benchmark. It drives the real
+procedure with a standalone Flutter profile-mode benchmark. Owner decision D11
+(2026-12-17, locked) time-boxes T5: this is the last implementation turn, then
+the coordinator runs ONE matched real-fixture series; PR #625 merges only if
+real-data parity mismatches = 0 AND over-budget frames drop ≥30 % (or a clear
+high-percentile frame-time drop) AND the owner's TH1 epic test passes;
+otherwise PR #625 is closed and the lesson recorded, with no new splitter rules
+beyond this turn. It drives the real
 conversation timeline (the actual assistant row widget path in `event_tile.dart`
 inside the real `MarkdownRenderScope`/cache) from a synthetic fixed-cadence chunk
 script; both arms run on one SHA via the compile-time `SANAD_MARKDOWN_ARM`
@@ -269,7 +298,13 @@ incremental; cross-document fallback preserved). Item 23 refined the remaining
 real-fixture constructs: fenced-content/thematic-setext/inline-HTML/pipe-table
 synthetic cases moved from `{html_or_autolink: 6, thematic_or_setext: 2,
 table_or_pipe: 2}` to `{}`, while the Re-check 8 list-container fence fixture
-falls back as `{list_container_transition: 2}` and keeps baseline parity.
+falls back as `{list_container_transition: 2}` and keeps baseline parity. Item
+24 adds the local-only real-data prefix parity mode (same fixture define plus
+`--dart-define=SANAD_MD_BENCH_PARITY=true`), compares every workload chunk
+prefix through the shared `markdown_parity_oracle.dart`, writes only counts and
+first-mismatch workload/index/reason in a `mode: "parity"` summary, and fails
+nonzero mismatches; a local real-fixture run checked 1308 prefixes with 0
+mismatches. See the task G8 section for the exact command.
 A short synthetic smoke ran once per arm on macOS after D10 in default
 follow-tail mode (valid v3 summaries under the ignored build output; no
 performance numbers inspected or quoted), and no full paired measurement has

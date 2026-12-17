@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'markdown_parity_oracle.dart';
 import 'markdown_perf_fixture.dart';
 import 'markdown_perf_metrics.dart';
 import 'markdown_perf_timeline.dart';
@@ -51,10 +52,10 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('standalone markdown profile benchmark', (tester) async {
-    if (!kProfileMode) {
+    const parityMode = bool.fromEnvironment('SANAD_MD_BENCH_PARITY');
+    if (!parityMode && !kProfileMode) {
       throw StateError('markdown benchmark must run with flutter drive --profile');
     }
-    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
 
     final scrollMode = MarkdownPerfScrollMode.parse(
       const String.fromEnvironment(
@@ -65,6 +66,20 @@ void main() {
     final fixture = loadMarkdownPerfFixture(
       const String.fromEnvironment('SANAD_MD_BENCH_FIXTURE'),
     );
+    if (parityMode) {
+      final parity = checkMarkdownFixtureParity(fixture);
+      final summary = buildMarkdownPerfParitySummary(
+        arm: useLockedMarkdownArm ? 'before' : 'after',
+        scrollMode: scrollMode,
+        parity: parity,
+      );
+      binding.reportData = <String, dynamic>{'markdown_benchmark': summary};
+      parity.requirePassed();
+      return;
+    }
+
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+
     final frameTimings = <ui.FrameTiming>[];
     void collectTimings(List<ui.FrameTiming> batch) {
       frameTimings.addAll(batch);

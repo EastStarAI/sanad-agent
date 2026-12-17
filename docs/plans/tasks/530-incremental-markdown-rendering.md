@@ -94,6 +94,13 @@ parity against today's single-document renderer.
   instead of ad-hoc 900×700 values, with the chosen values documented in G8.
   Aggregates report per-pass scroll work (jumps per pass) identically on both
   arms.
+- Owner decision D11 (2026-12-17, locked): **T5 is time-boxed — the current
+  implementation turn is the last implementation turn.** After it, the
+  coordinator runs ONE matched real-fixture series; PR #625 merges only if
+  real-data parity mismatches = 0 AND over-budget frames drop ≥30 % (or a clear
+  high-percentile frame-time drop) AND the owner's TH1 epic test passes;
+  otherwise PR #625 is closed and the lesson is recorded. Do not start new
+  splitter rules beyond what the current turn requires.
 - Extras outside this issue are recorded under Follow-ups, not implemented.
 
 ## Execution Gates
@@ -353,7 +360,16 @@ identically on both arms. Static mode is retained only as a secondary mode
 selected by `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`; the default
 (omitted define) is follow-tail.
 
-Harness (G9 item 16; hardened by items 18–19, 21/D10 and 22): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+Owner decision D11 (2026-12-17, locked): T5 is time-boxed — the current
+implementation turn is the last implementation turn. After it, the coordinator
+runs ONE matched real-fixture series; PR #625 merges only if real-data parity
+mismatches = 0 AND over-budget frames drop ≥30 % (or a clear high-percentile
+frame-time drop) AND the owner's TH1 epic test passes; otherwise PR #625 is
+closed and the lesson recorded. Do not start new splitter rules beyond what the
+current turn requires.
+
+Harness (G9 item 16; hardened by items 18–19, 21/D10, 22 and parity mode in
+item 24): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 is the profile target and `markdown_perf_benchmark_driver.dart` is the
 `flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
 (`MaterialApp` with the real default app theme -> `MarkdownRenderScope` ->
@@ -451,6 +467,55 @@ The commands above use the default FOLLOW-TAIL mode; for the secondary static
 comparison only, add
 `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static` to either command.
 
+Local-only real-data prefix parity mode (run locally before the matched series;
+never commit real/private fixture text):
+
+```
+CARGO_PROFILE_RELEASE_STRIP=none \
+SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/parity.json" \
+fvm flutter drive --profile -d macos \
+  --target=integration_test/perf/markdown_perf_benchmark_test.dart \
+  --driver=integration_test/perf/markdown_perf_benchmark_driver.dart \
+  --dart-define=SANAD_MD_BENCH_FIXTURE="<abs path>" \
+  --dart-define=SANAD_MD_BENCH_PARITY=true
+```
+
+Parity mode uses the same fixture input define, skips measurement frames, and
+for every fixture answer workload and EVERY contiguous chunk prefix compares the
+incremental arm AST signature with the locked parser baseline using the shared
+comparator in `client/integration_test/perf/markdown_parity_oracle.dart` (the
+same comparison as the every-prefix splitter oracle). Its
+`sanad.markdown_bench.v3` summary has `mode: "parity"` and emits only counts plus
+the first mismatching workload/chunk index/reason in `parity`:
+`prefixes_checked`, `mismatch_count`, `first_mismatch_workload`,
+`first_mismatch_workload_index`, `first_mismatch_chunk_index`, and
+`first_mismatch_reason` (no content, paths, or raw labels). A non-zero
+mismatch_count throws/fails the run after reporting the summary (driver exits
+1); `first_mismatch_reason` is the bounded `incremental_ast_mismatch` code.
+
+A local real-fixture parity run on 2026-12-17 checked **1308 chunk prefixes
+with 0 mismatches** (no text, no performance numbers).
+
+Counter semantics and real-fixture reference definitions: `probe` is the delta
+from pass start through terminal settle; `settle_work` is the delta from before
+the terminal settle frame through settle. `MarkdownRenderProbe.recordFallbackRevision`
+increments both `fallback_revisions` and `fallback_reasons[reason]` together,
+so within either object the sum of `fallback_reasons` counts equals
+`fallback_revisions`. In the coordinator `530-smoke3/after.json`, long-safe
+streaming `probe` passes carry matching 36/36 and 240/240
+`reference_or_shortcut` counts (total 552 = 552); their `settle_work` deltas are
+0/{} because the complete final document takes the incremental path (the
+streaming fallback was a conservative boundary fallback from an inline-code
+span split across chunks, not a failure of final-document parsing). The
+cross-document fixture's `[x]:` lines are inside fenced code blocks; item 23
+intentionally stopped fenced code content from triggering unsafe rules, so
+those literal code strings are not link reference definitions and no longer
+fall back. Reference definitions outside fenced code still force sticky
+`reference_definition` fallback (covered by the splitter every-prefix oracle,
+including the new fenced-safe and outside-fence-unsafe fixtures), and the local
+real-fixture parity run proves every prefix's incremental AST matches the
+locked arm.
+
 Predeclared cadence tolerance and exclusion rule (identical for both arms):
 each pass starts its monotonic stopwatch at t=0; streaming chunk `i` has
 scheduled deadline `i * cadenceMs` and the terminal settle has deadline
@@ -503,7 +568,9 @@ directory (`after-1.json`, `before-1.json`; both `arm` matching `after`/`before`
 `scroll_work`). Both are harness smoke only, not matched evidence; no
 performance numbers were inspected or quoted and no full paired measurement has
 been run. The item 21 smoke summaries predate item 22's additive
-`fallback_reasons` field; current harness summaries emit that histogram.
+`fallback_reasons` field; current harness summaries emit that histogram. The
+local-only parity mode summary carries `mode: "parity"` and the `parity` counts
+and first-mismatch fields documented above instead of frame/pass aggregates.
 
 - [x] Blocking fallback gate (coordinator finding 2026-12-17; after the
       follow-tail harness): record a per-reason fallback histogram in the
@@ -884,6 +951,30 @@ been run. The item 21 smoke summaries predate item 22's additive
       classification; splitter unit 19/19, incremental work 19/19, analyzer
       clean, ratchet 3/3 (one test file per process); no paired measurement
       run; G8 remains unchecked/open.
+
+- [x] (24, D11 time-box + local real-data parity) Record owner decision D11
+      (T5 time-boxed; one final matched real-fixture series; PR #625 merges
+      only with real-data parity mismatches = 0 AND ≥30 % over-budget-frame
+      drop or clear high-percentile frame-time drop AND owner TH1 epic pass;
+      otherwise close PR #625 and record the lesson; no new splitter rules)
+      and add a local-only prefix parity mode to the benchmark harness. The
+      mode uses the same `SANAD_MD_BENCH_FIXTURE` input plus
+      `--dart-define=SANAD_MD_BENCH_PARITY=true`, compares every workload's
+      every contiguous chunk prefix incremental-vs-locked AST signature through
+      shared `client/integration_test/perf/markdown_parity_oracle.dart` (same
+      comparator as the splitter every-prefix oracle), writes only
+      `prefixes_checked`, `mismatch_count`, and first-mismatch
+      workload/workload-index/chunk-index/reason in the `parity` summary object
+      (no text/paths), and throws/fails nonzero mismatches.
+      Added fenced-safe and outside-fence-unsafe `[ref]:` fixtures to the
+      splitter oracle; documented counter semantics (`probe` pass delta vs
+      `settle_work` terminal delta; `fallback_revisions` equals
+      `fallback_reasons` sum) and that cross-document fixture `[x]:` lines are
+      inside fenced code, so removing that false positive is correct while
+      real reference definitions outside fences still force fallback. Local
+      real-fixture parity run: 1308 prefixes, 0 mismatches. Harness unit 10/10,
+      splitter unit 19/19, analyzer clean, ratchet 3/3 (one test file per
+      process); no matched measurement run; G8 remains unchecked/open.
 
 ## Acceptance Criteria
 

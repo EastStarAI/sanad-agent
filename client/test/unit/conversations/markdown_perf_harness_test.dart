@@ -5,6 +5,7 @@ import 'dart:ui' show FrameTiming, Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 
+import '../../../integration_test/perf/markdown_parity_oracle.dart';
 import '../../../integration_test/perf/markdown_perf_fixture.dart';
 import '../../../integration_test/perf/markdown_perf_metrics.dart';
 
@@ -394,6 +395,117 @@ void main() {
         Rect.zero,
       ], viewport),
       2,
+    );
+  });
+
+  test('prefix parity oracle checks every chunk prefix and leaks no fixture text', () {
+    final temp = Directory.systemTemp.createTempSync('markdown_bench_parity_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    const secret = 'PRIVATE_FIXTURE_SENTINEL_9384';
+    final chunks = <String>[
+      'Intro paragraph with $secret.\n\n',
+      '```dart\n[ref]: https://example.invalid/secret-path\n',
+      '```\n\n',
+      '| A | B |\n| --- | --- |\n',
+      '| 1 | 2 |\n\n',
+      'Inline <br> and <https://example.invalid/page> link.\n',
+    ];
+    final path = _writeFixture(temp, 'fixture.json', <Map<String, Object>>[
+      <String, Object>{
+        'workload': 'long_safe_multiblock',
+        'chunks': chunks,
+        'cadenceMs': 30,
+      },
+    ]);
+    final fixture = loadMarkdownPerfFixture(path);
+    final parity = checkMarkdownFixtureParity(fixture);
+    expect(parity.prefixesChecked, chunks.length);
+    expect(parity.mismatchCount, 0);
+    expect(parity.firstMismatchWorkload, isNull);
+    expect(parity.firstMismatchWorkloadIndex, isNull);
+    expect(parity.firstMismatchChunkIndex, isNull);
+    expect(parity.firstMismatchReason, isNull);
+    expect(parity.passed, isTrue);
+    parity.requirePassed();
+    final summary = buildMarkdownPerfParitySummary(
+      arm: 'after',
+      scrollMode: MarkdownPerfScrollMode.followTail,
+      parity: parity,
+    );
+    expect(summary['schema'], 'sanad.markdown_bench.v3');
+    expect(summary['mode'], 'parity');
+    expect(summary['arm'], 'after');
+    expect(summary['scroll_mode'], 'follow');
+    final parityJson = summary['parity'] as Map<String, Object?>;
+    expect(parityJson['prefixes_checked'], chunks.length);
+    expect(parityJson['mismatch_count'], 0);
+    expect(parityJson['first_mismatch_workload'], isNull);
+    final encoded = jsonEncode(summary);
+    expect(encoded, isNot(contains(secret)));
+    expect(encoded, isNot(contains('https://example.invalid')));
+    expect(encoded, isNot(contains(temp.path)));
+  });
+
+  test('parity tracker keeps only the first mismatch and requires zero mismatches', () {
+    final tracker = MarkdownParityTracker();
+    tracker.recordComparison(
+      matches: true,
+      workload: MarkdownPerfWorkload.shortControl,
+      workloadIndex: 0,
+      chunkIndex: 0,
+      mismatchReason: 'incremental_ast_mismatch',
+    );
+    tracker.recordComparison(
+      matches: false,
+      workload: MarkdownPerfWorkload.longSafeMultiblock,
+      workloadIndex: 1,
+      chunkIndex: 4,
+      mismatchReason: 'incremental_ast_mismatch',
+    );
+    tracker.recordComparison(
+      matches: false,
+      workload: MarkdownPerfWorkload.crossDocumentFallback,
+      workloadIndex: 2,
+      chunkIndex: 7,
+      mismatchReason: 'incremental_ast_mismatch',
+    );
+    final result = tracker.toResult();
+    expect(result.prefixesChecked, 3);
+    expect(result.mismatchCount, 2);
+    expect(result.firstMismatchWorkload, 'long_safe_multiblock');
+    expect(result.firstMismatchWorkloadIndex, 1);
+    expect(result.firstMismatchChunkIndex, 4);
+    expect(result.firstMismatchReason, 'incremental_ast_mismatch');
+    expect(result.passed, isFalse);
+    expect(
+      () => result.requirePassed(),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('mismatch_count=2'),
+        ),
+      ),
+    );
+    final summary = buildMarkdownPerfParitySummary(
+      arm: 'after',
+      scrollMode: MarkdownPerfScrollMode.followTail,
+      parity: result,
+    );
+    final parity = summary['parity'] as Map<String, Object?>;
+    expect(parity['prefixes_checked'], 3);
+    expect(parity['mismatch_count'], 2);
+    expect(parity['first_mismatch_workload'], 'long_safe_multiblock');
+    expect(parity['first_mismatch_workload_index'], 1);
+    expect(parity['first_mismatch_chunk_index'], 4);
+    expect(parity['first_mismatch_reason'], 'incremental_ast_mismatch');
+    expect(
+      () => buildMarkdownPerfParitySummary(
+        arm: 'other',
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        parity: result,
+      ),
+      throwsArgumentError,
     );
   });
 }

@@ -130,6 +130,52 @@ class MarkdownProbeSnapshot {
   }
 }
 
+/// Aggregate prefix-parity result for the local-only real-fixture mode.
+///
+/// Carries only counts and bounded identifiers; fixture content and paths never
+/// enter the summary.
+class MarkdownParityResult {
+  const MarkdownParityResult({
+    required this.prefixesChecked,
+    required this.mismatchCount,
+    required this.firstMismatchWorkload,
+    required this.firstMismatchWorkloadIndex,
+    required this.firstMismatchChunkIndex,
+    required this.firstMismatchReason,
+  });
+
+  final int prefixesChecked;
+  final int mismatchCount;
+  final String? firstMismatchWorkload;
+  final int? firstMismatchWorkloadIndex;
+  final int? firstMismatchChunkIndex;
+  final String? firstMismatchReason;
+
+  bool get passed => mismatchCount == 0;
+
+  void requirePassed() {
+    if (passed) return;
+    throw StateError(
+      'markdown prefix parity failed: mismatch_count=$mismatchCount '
+      'workload=${firstMismatchWorkload ?? 'none'} '
+      'workload_index=${firstMismatchWorkloadIndex ?? -1} '
+      'chunk_index=${firstMismatchChunkIndex ?? -1} '
+      'reason=${firstMismatchReason ?? 'none'}',
+    );
+  }
+
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'prefixes_checked': prefixesChecked,
+      'mismatch_count': mismatchCount,
+      'first_mismatch_workload': firstMismatchWorkload,
+      'first_mismatch_workload_index': firstMismatchWorkloadIndex,
+      'first_mismatch_chunk_index': firstMismatchChunkIndex,
+      'first_mismatch_reason': firstMismatchReason,
+    };
+  }
+}
+
 /// One pass's scheduled-delivery lateness readings in microseconds.
 class MarkdownPerfPacingSample {
   const MarkdownPerfPacingSample({
@@ -333,6 +379,24 @@ Map<String, Object> buildMarkdownPerfSummary({
     'pacing': summarizeMarkdownPacing(pacingSamples),
     'peak_memory_bytes': peakMemoryBytes,
     'passes': passes,
+  };
+}
+
+/// Builds the local-only parity summary (no frame/pass aggregates).
+Map<String, Object?> buildMarkdownPerfParitySummary({
+  required String arm,
+  required MarkdownPerfScrollMode scrollMode,
+  required MarkdownParityResult parity,
+}) {
+  if (arm != 'before' && arm != 'after') {
+    throw ArgumentError.value(arm, 'arm', 'must be before or after');
+  }
+  return <String, Object?>{
+    'schema': 'sanad.markdown_bench.v3',
+    'mode': 'parity',
+    'arm': arm,
+    'scroll_mode': scrollMode.id,
+    'parity': parity.toJson(),
   };
 }
 
