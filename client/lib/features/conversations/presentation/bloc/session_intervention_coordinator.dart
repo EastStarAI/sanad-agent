@@ -119,36 +119,50 @@ class SessionInterventionCoordinator {
   }
 
   /// Keeps only in-flight targets whose pending row is still authoritative.
+  ///
+  /// Single pass with zero message work when no target is in flight; returns
+  /// the original set identity when every target is still present.
   Set<String> prunePendingSteerSendNowInFlight(
     Iterable<CanonicalEvent> messages,
   ) {
-    final pendingMessageIds = messages
-        .where(
-          (event) =>
-              event.kind == EventKind.userMessage &&
-              event.metadata?['pending_steer_state'] == 'pending',
-        )
-        .map((event) => event.messageId)
-        .whereType<String>()
-        .toSet();
-    return getState().pendingSteerSendNowInFlightMessageIds
-        .where(pendingMessageIds.contains)
-        .toSet();
+    final pending = getState().pendingSteerSendNowInFlightMessageIds;
+    if (pending.isEmpty) return pending;
+    final retained = <String>{};
+    for (final event in messages) {
+      if (retained.length == pending.length) break;
+      if (event.kind != EventKind.userMessage ||
+          event.metadata?['pending_steer_state'] != 'pending') {
+        continue;
+      }
+      final messageId = event.messageId;
+      if (messageId != null && pending.contains(messageId)) {
+        retained.add(messageId);
+      }
+    }
+    if (retained.length == pending.length) return pending;
+    return retained;
   }
 
   /// Keeps only cancellation intents whose pending steer still awaits one.
+  ///
+  /// Single pass with zero message work when no cancellation is pending;
+  /// returns the original set identity when every intent still awaits.
   Set<String> prunePendingSteerCancellations(
     Iterable<CanonicalEvent> messages,
   ) {
-    return getState()
-        .pendingSteerCancellationRequestIds
-        .where(
-          (requestId) => messages.any(
-            (event) =>
-                event.requestId == requestId && event.awaitsSteerCancellation,
-          ),
-        )
-        .toSet();
+    final pending = getState().pendingSteerCancellationRequestIds;
+    if (pending.isEmpty) return pending;
+    final retained = <String>{};
+    for (final event in messages) {
+      if (retained.length == pending.length) break;
+      if (!event.awaitsSteerCancellation) continue;
+      final requestId = event.requestId;
+      if (requestId != null && pending.contains(requestId)) {
+        retained.add(requestId);
+      }
+    }
+    if (retained.length == pending.length) return pending;
+    return retained;
   }
 
   SessionInterventionCoordinator({

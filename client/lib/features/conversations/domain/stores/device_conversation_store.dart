@@ -194,7 +194,7 @@ class DeviceConversationStore {
   );
 
   DeviceConversationStoreSnapshot get snapshot => DeviceConversationStoreSnapshot(
-    messages: List<CanonicalEvent>.unmodifiable(_conversation.events),
+    messages: _conversation.events,
     currentSessionId: _currentSessionId,
     isDraftSession: _isDraftSession,
     isDraftProcessing: _isDraftProcessing,
@@ -279,7 +279,7 @@ class DeviceConversationStore {
     }
     _retainedSessionHistories.remove(sessionId);
     _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
-      messages: List<CanonicalEvent>.from(_conversation.events),
+      messages: _conversation.events,
       hasMore: _historyHasMore,
       nextCursor: _historyNextCursor,
       hasNewer: _historyHasNewer,
@@ -449,10 +449,11 @@ class DeviceConversationStore {
       }
       _emitQueuedMessages();
     } else {
-      final reqId = event.metadata?['request_id'];
-      if (reqId != null) {
-        _queuedMessages.removeWhere((e) => e.metadata?['request_id'] == reqId);
-        _emitQueuedMessages();
+      final requestId = event.metadata?['request_id'];
+      if (requestId != null) {
+        final before = _queuedMessages.length;
+        _queuedMessages.removeWhere((e) => e.metadata?['request_id'] == requestId);
+        if (_queuedMessages.length != before) _emitQueuedMessages();
       }
       _conversation.apply(event);
       _trackRefusedTurn(event);

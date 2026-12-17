@@ -1,6 +1,8 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
+import 'package:sanad_client/features/conversations/domain/models/timeline_editor.dart';
+import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
 
 import 'canonical_timeline_reconciler.dart';
 
@@ -14,11 +16,25 @@ import 'canonical_timeline_reconciler.dart';
 /// - `toolCall`            → merge `tool` fields (input from `tool_use`, output
 ///                            from `tool_result`) and advance status.
 /// - everything else       → replace by id.
+///
+/// Ownership law: this class is the only editor of its timeline. It publishes
+/// an immutable [TimelineSnapshot] whose chunks it shares across commits; every
+/// public mutator opens one private [TimelineEditor], commits once, and
+/// discards the editor. [events] returns the owned snapshot without copying.
 class ConversationState {
-  ConversationState({ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto})
-    : _thinkingStreamMode = thinkingStreamMode;
+  ConversationState({
+    ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto,
+    TimelineWorkRecorder? workRecorder,
+  }) : _thinkingStreamMode = thinkingStreamMode,
+       _lineage = Object(),
+       _snapshot = TimelineSnapshot<CanonicalEvent>.origin(lineage: Object()),
+       _workRecorder = workRecorder {
+    _snapshot = TimelineSnapshot<CanonicalEvent>.origin(lineage: _lineage);
+  }
 
-  final List<CanonicalEvent> _events = [];
+  Object _lineage;
+  TimelineSnapshot<CanonicalEvent> _snapshot;
+  TimelineWorkRecorder? _workRecorder;
   ThinkingStreamMode _thinkingStreamMode;
   final Set<String> _supersededTurnIds = <String>{};
   final Set<String> _supersededRunIds = <String>{};
@@ -26,17 +42,29 @@ class ConversationState {
   final Set<String> _retainedReplayRowKeys = <String>{};
   final Set<String> _legacyReplayBarrierSessionIds = <String>{};
 
-  List<CanonicalEvent> get events => List.unmodifiable(_events);
+  /// Zero-copy read of the owned immutable timeline snapshot.
+  List<CanonicalEvent> get events => _snapshot;
 
-  bool get isEmpty => _events.isEmpty;
+  /// Typed view of the owned snapshot for diff/apply consumers.
+  TimelineSnapshot<CanonicalEvent> get timeline => _snapshot;
+
+  int get timelineRevision => _snapshot.revision;
+
+  /// Attaches or detaches the optional work sink used by diagnostics/tests.
+  set workRecorder(TimelineWorkRecorder? recorder) => _workRecorder = recorder;
+
+  bool get isEmpty => _snapshot.isEmpty;
 
   void clear() {
-    _events.clear();
+    if (_snapshot.isEmpty) return;
     _supersededTurnIds.clear();
     _supersededRunIds.clear();
     _supersededMessageIds.clear();
     _retainedReplayRowKeys.clear();
     _legacyReplayBarrierSessionIds.clear();
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.clear();
+    _snapshot = editor.commit();
   }
 
   void updateThinkingStreamMode(ThinkingStreamMode value) {
@@ -49,34 +77,53 @@ class ConversationState {
   /// never persisted into the visible timeline from history, so a session
   /// reopened from the DB never rebuilds them (see transient-reasoning law in
   /// `client/AGENTS.md`).
+  ///
+  /// A full history replacement mints a fresh lineage token so independent
+  /// owners never share revision lineage; the folded contents commit one
+  /// revision and caller-list mutation cannot alter the stored snapshot.
   void setHistory(List<CanonicalEvent> history) {
-    _events.clear();
+    final previous = _snapshot;
+    _lineage = Object();
+    final editor = TimelineEditor<CanonicalEvent>(
+      TimelineSnapshot<CanonicalEvent>.origin(lineage: _lineage),
+    )..recorder = _workRecorder;
     for (final event in history) {
       if (event.kind == EventKind.reasoning) continue;
       if (_isSuperseded(event)) continue;
-      _applyInternal(event);
+      _applyInternal(editor, event);
+    }
+    final committed = editor.commit();
+    _snapshot = committed;
+    if (!identical(committed, previous)) {
+      _workRecorder?.committedRevisionDelta += 1;
     }
   }
 
   /// Apply a new event to the state.
   void apply(CanonicalEvent event) {
     if (_isSuperseded(event) || _isBlockedLegacyLiveEvent(event)) return;
-    _applyInternal(event);
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    _applyInternal(editor, event);
+    _snapshot = editor.commit();
   }
 
   void removeThinkingByRunId(String runId) {
-    _events.removeWhere(
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.removeWhere(
       (event) => (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) && event.runId == runId,
     );
+    _snapshot = editor.commit();
   }
 
   void removeRunningThinkingForSession(String sessionId) {
-    _events.removeWhere(
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.removeWhere(
       (event) =>
           (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) &&
           event.status == EventStatus.running &&
           event.sessionId == sessionId,
     );
+    _snapshot = editor.commit();
   }
 
   bool removeRunningThinkingStep({
@@ -84,8 +131,8 @@ class ConversationState {
     String? runId,
     String? sessionId,
   }) {
-    final before = _events.length;
-    _events.removeWhere(
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.removeWhere(
       (event) =>
           (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) &&
           event.status == EventStatus.running &&
@@ -93,11 +140,16 @@ class ConversationState {
           (runId == null || event.runId == runId) &&
           (sessionId == null || event.sessionId == sessionId),
     );
-    return _events.length != before;
+    final committed = editor.commit();
+    final changed = !identical(committed, _snapshot);
+    _snapshot = committed;
+    return changed;
   }
 
   void removeById(String id) {
-    _events.removeWhere((event) => event.id == id);
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.removeWhere((event) => event.id == id);
+    _snapshot = editor.commit();
   }
 
   /// Defensive fallback when `stopped` arrives before a terminal tool_result.
@@ -106,21 +158,25 @@ class ConversationState {
     String? sessionId,
     String message = 'Command cancelled by user.',
   }) {
-    for (var index = 0; index < _events.length; index++) {
-      final event = _events[index];
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    var changed = false;
+    for (var index = 0; index < editor.length; index++) {
+      final event = editor[index];
       if (event.kind != EventKind.toolCall || event.status != EventStatus.running) {
         continue;
       }
       if (event.runId != runId) continue;
       if (sessionId != null && event.sessionId != sessionId) continue;
-      _events[index] = event.copyWith(
+      editor[index] = event.copyWith(
         status: EventStatus.cancelled,
         tool: {
           ...?event.tool,
           'output': message,
         },
       );
+      changed = true;
     }
+    _snapshot = changed ? editor.commit() : _snapshot;
   }
 
   /// Hide the superseded root turn by stable identity. Late live events with
@@ -135,9 +191,12 @@ class ConversationState {
     if (messageId != null && messageId.isNotEmpty) {
       _supersededMessageIds.add(messageId);
     }
-    final before = _events.length;
-    _events.removeWhere(_isSuperseded);
-    return _events.length != before;
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.removeWhere(_isSuperseded);
+    final committed = editor.commit();
+    final changed = !identical(committed, _snapshot);
+    _snapshot = committed;
+    return changed;
   }
 
   /// Hides the superseded replay tail at the exact target row and tombstones
@@ -160,21 +219,22 @@ class ConversationState {
     final normalizedMessageId =
         messageId != null && messageId.isNotEmpty ? messageId : null;
     _legacyReplayBarrierSessionIds.add(sessionId);
+    final events = _snapshot;
     final rootIndices = <int>[
-      for (var index = 0; index < _events.length; index++)
-        if (_isExactReplayRoot(_events[index], sessionId)) index,
+      for (var index = 0; index < events.length; index++)
+        if (_isExactReplayRoot(events[index], sessionId)) index,
     ];
     var matches = <int>[];
     if (normalizedMessageId != null) {
       matches = <int>[
         for (final index in rootIndices)
-          if (_events[index].messageId == normalizedMessageId) index,
+          if (events[index].messageId == normalizedMessageId) index,
       ];
     }
     if (matches.isEmpty && targetRequestId.isNotEmpty) {
       matches = <int>[
         for (final index in rootIndices)
-          if (_events[index].requestId == targetRequestId) index,
+          if (events[index].requestId == targetRequestId) index,
       ];
     }
     if (matches.length != 1) {
@@ -185,16 +245,16 @@ class ConversationState {
     }
     final boundary = matches.single;
     final earlierRootTurnIds = <String>{
-      for (final event in _events.take(boundary))
+      for (final event in events.take(boundary))
         if (event.kind == EventKind.userMessage &&
             !event.isSteerInput &&
             event.turnId != null)
           event.turnId!,
     };
-    final retained = _events.take(boundary).toList(growable: true);
+    final retained = events.take(boundary).toList(growable: true);
     final removedTail = <CanonicalEvent>[];
-    for (var index = boundary; index < _events.length; index++) {
-      final event = _events[index];
+    for (var index = boundary; index < events.length; index++) {
+      final event = events[index];
       final eventTurnId = event.turnId;
       final belongsToEarlierTurn =
           eventTurnId != null &&
@@ -228,11 +288,14 @@ class ConversationState {
     for (final event in retained) {
       _retainedReplayRowKeys.addAll(_replayRowKeys(event));
     }
-    final before = _events.length;
-    _events
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor
       ..clear()
       ..addAll(retained);
-    return _events.length != before;
+    final committed = editor.commit();
+    final changed = !identical(committed, _snapshot);
+    _snapshot = committed;
+    return changed;
   }
 
   bool _isExactReplayRoot(CanonicalEvent event, String sessionId) {
@@ -260,9 +323,11 @@ class ConversationState {
   }
 
   void moveToEnd(String id) {
-    final index = _events.indexWhere((event) => event.id == id);
-    if (index < 0 || index == _events.length - 1) return;
-    _events.add(_events.removeAt(index));
+    final index = _snapshot.indexWhere((event) => event.id == id);
+    if (index < 0 || index == _snapshot.length - 1) return;
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    editor.moveElement(index, editor.length - 1);
+    _snapshot = editor.commit();
   }
 
   void moveAfterAnchor(
@@ -270,18 +335,19 @@ class ConversationState {
     String? anchorMessageId,
     String? anchorToolCallId,
   }) {
-    final sourceIndex = _events.indexWhere((event) => event.id == id);
+    final sourceIndex = _snapshot.indexWhere((event) => event.id == id);
     if (sourceIndex < 0) return;
-    final hasAnchor = _events.any(
+    final hasAnchor = _snapshot.any(
       (candidate) =>
           (anchorToolCallId != null && candidate.toolCallId == anchorToolCallId) ||
           (anchorMessageId != null && candidate.messageId == anchorMessageId),
     );
     if (!hasAnchor) return;
-    final event = _events[sourceIndex];
+    final editor = TimelineEditor<CanonicalEvent>(_snapshot)..recorder = _workRecorder;
+    final event = editor[sourceIndex];
     final anchoredSteers = <CanonicalEvent>[event];
-    _events.removeAt(sourceIndex);
-    _events.removeWhere((candidate) {
+    editor.removeAt(sourceIndex);
+    editor.removeWhere((candidate) {
       final metadata = candidate.metadata;
       final sharesAnchor =
           (anchorToolCallId != null && metadata?['anchor_tool_call_id']?.toString() == anchorToolCallId) ||
@@ -290,21 +356,22 @@ class ConversationState {
       anchoredSteers.add(candidate);
       return true;
     });
-    final anchorIndex = _events.lastIndexWhere(
+    final anchorIndex = editor.lastIndexWhere(
       (candidate) =>
           (anchorToolCallId != null && candidate.toolCallId == anchorToolCallId) ||
           (anchorMessageId != null && candidate.messageId == anchorMessageId),
     );
     if (anchorIndex < 0) {
-      _events.addAll(anchoredSteers);
-      return;
+      editor.addAll(anchoredSteers);
+    } else {
+      anchoredSteers.sort((left, right) {
+        final byReceivedAt = left.timestamp.compareTo(right.timestamp);
+        if (byReceivedAt != 0) return byReceivedAt;
+        return (left.requestId ?? left.id).compareTo(right.requestId ?? right.id);
+      });
+      editor.insertAll(anchorIndex + 1, anchoredSteers);
     }
-    anchoredSteers.sort((left, right) {
-      final byReceivedAt = left.timestamp.compareTo(right.timestamp);
-      if (byReceivedAt != 0) return byReceivedAt;
-      return (left.requestId ?? left.id).compareTo(right.requestId ?? right.id);
-    });
-    _events.insertAll(anchorIndex + 1, anchoredSteers);
+    _snapshot = editor.commit();
   }
 
   bool _isSuperseded(CanonicalEvent event) {
@@ -329,9 +396,9 @@ class ConversationState {
       event.turnId == null &&
       event.runId == null;
 
-  void _applyInternal(CanonicalEvent event) {
+  void _applyInternal(TimelineEditor<CanonicalEvent> events, CanonicalEvent event) {
     if (_isRunningAssistantStream(event)) {
-      _removeSupersededRunningStream(event);
+      _removeSupersededRunningStream(events, event);
     }
     // Any event that advances the turn past a running `reasoning` stream
     // supersedes it. Reasoning is a transient, live-only artifact: once a
@@ -339,10 +406,11 @@ class ConversationState {
     // new user message) the reasoning row is removed rather than finalized,
     // so it never lingers in the timeline or in history.
     if (event.kind != EventKind.reasoning) {
-      _dropSupersededRunningReasoning(event);
+      _dropSupersededRunningReasoning(events, event);
     }
     if (event.kind == EventKind.toolCall && event.status == EventStatus.running && event.modelStepId != null) {
       _completeThinkingStep(
+        events,
         modelStepId: event.modelStepId!,
         runId: event.runId,
         sessionId: event.sessionId,
@@ -352,7 +420,7 @@ class ConversationState {
     // same model step. Provider reasoning is transient: it has already been
     // dropped by the supersede pass above.
     if (event.kind == EventKind.finalAnswer && event.status == EventStatus.done) {
-      _events.removeWhere(
+      events.removeWhere(
         (existing) =>
             existing.kind == EventKind.thinking &&
             existing.status == EventStatus.running &&
@@ -360,47 +428,47 @@ class ConversationState {
       );
     }
 
-    final index = _events.indexWhere(
+    final index = events.indexWhere(
       (existing) => CanonicalTimelineReconciler.matches(existing, event),
     );
 
     if (index == -1) {
       if (event.kind == EventKind.userMessage) {
-        final existingIndex = _findMatchingOptimisticUserMessage(event);
+        final existingIndex = _findMatchingOptimisticUserMessage(events, event);
         if (existingIndex != -1) {
-          _events[existingIndex] = _merge(_events[existingIndex], event);
+          events[existingIndex] = _merge(events[existingIndex], event);
           return;
         }
       }
 
-      _insertInTurnBlock(event);
+      _insertInTurnBlock(events, event);
       return;
     }
 
-    final existing = _events[index];
+    final existing = events[index];
     if (event.metadata?['compaction_event'] == true && !_shouldApplyCompactionLifecycle(existing, event)) {
       return;
     }
-    _events[index] = _merge(existing, event);
+    events[index] = _merge(existing, event);
   }
 
   /// Places a new live row under the visible root row of its own `turn_id`,
   /// ahead of any later root, so a pre-published promoted root never leaves an
   /// earlier turn's rows after a later root. Rows without an identified visible
   /// root keep arrival order.
-  void _insertInTurnBlock(CanonicalEvent event) {
+  void _insertInTurnBlock(TimelineEditor<CanonicalEvent> events, CanonicalEvent event) {
     final turnId = event.turnId;
     if (turnId != null) {
-      final rootIndex = _events.indexWhere(
+      final rootIndex = events.indexWhere(
         (existing) =>
             existing.kind == EventKind.userMessage &&
             !existing.isSteerInput &&
             existing.turnId == turnId,
       );
       if (rootIndex >= 0) {
-        var insertAt = _events.length;
-        for (var index = rootIndex + 1; index < _events.length; index++) {
-          final candidate = _events[index];
+        var insertAt = events.length;
+        for (var index = rootIndex + 1; index < events.length; index++) {
+          final candidate = events[index];
           if (candidate.kind == EventKind.userMessage &&
               !candidate.isSteerInput &&
               candidate.turnId != null &&
@@ -409,11 +477,11 @@ class ConversationState {
             break;
           }
         }
-        _events.insert(insertAt, event);
+        events.insert(insertAt, event);
         return;
       }
     }
-    _events.add(event);
+    events.add(event);
   }
 
   bool _isRunningAssistantStream(CanonicalEvent event) =>
@@ -423,8 +491,11 @@ class ConversationState {
   /// supersedes. Matching follows the same turn-identity rules as
   /// [_matchesModelStep] (modelStepId when present, else runId), and falls
   /// back to sessionId so a bare successor still clears the live reasoning.
-  void _dropSupersededRunningReasoning(CanonicalEvent incoming) {
-    _events.removeWhere((existing) {
+  void _dropSupersededRunningReasoning(
+    TimelineEditor<CanonicalEvent> events,
+    CanonicalEvent incoming,
+  ) {
+    events.removeWhere((existing) {
       if (existing.kind != EventKind.reasoning || existing.status != EventStatus.running) {
         return false;
       }
@@ -433,8 +504,11 @@ class ConversationState {
     });
   }
 
-  void _removeSupersededRunningStream(CanonicalEvent incoming) {
-    _events.removeWhere((existing) {
+  void _removeSupersededRunningStream(
+    TimelineEditor<CanonicalEvent> events,
+    CanonicalEvent incoming,
+  ) {
+    events.removeWhere((existing) {
       if (existing.id == incoming.id || existing.kind != incoming.kind || existing.status != EventStatus.running) {
         return false;
       }
@@ -448,13 +522,14 @@ class ConversationState {
     });
   }
 
-  void _completeThinkingStep({
+  void _completeThinkingStep(
+    TimelineEditor<CanonicalEvent> events, {
     required String modelStepId,
     String? runId,
     String? sessionId,
   }) {
-    for (var index = 0; index < _events.length; index++) {
-      final event = _events[index];
+    for (var index = 0; index < events.length; index++) {
+      final event = events[index];
       if ((event.kind != EventKind.thinking && event.kind != EventKind.reasoning) ||
           event.status != EventStatus.running ||
           event.modelStepId != modelStepId ||
@@ -462,7 +537,7 @@ class ConversationState {
           (sessionId != null && event.sessionId != sessionId)) {
         continue;
       }
-      _events[index] = event.copyWith(status: EventStatus.done);
+      events[index] = event.copyWith(status: EventStatus.done);
     }
   }
 
@@ -605,10 +680,13 @@ class ConversationState {
     };
   }
 
-  int _findMatchingOptimisticUserMessage(CanonicalEvent incoming) {
+  int _findMatchingOptimisticUserMessage(
+    TimelineEditor<CanonicalEvent> events,
+    CanonicalEvent incoming,
+  ) {
     final requestId = incoming.metadata?['request_id']?.toString();
     if (requestId != null && requestId.isNotEmpty) {
-      final byRequestId = _events.indexWhere(
+      final byRequestId = events.indexWhere(
         (event) =>
             event.kind == EventKind.userMessage &&
             event.metadata?['optimistic'] == true &&
@@ -619,8 +697,8 @@ class ConversationState {
 
     var bestIndex = -1;
     var bestDeltaMs = 1 << 62;
-    for (var i = 0; i < _events.length; i += 1) {
-      final event = _events[i];
+    for (var i = 0; i < events.length; i += 1) {
+      final event = events[i];
       if (event.kind != EventKind.userMessage) continue;
       if (event.metadata?['optimistic'] != true) continue;
       if (event.text != incoming.text) continue;

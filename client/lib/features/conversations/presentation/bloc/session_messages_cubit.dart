@@ -766,7 +766,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         final attention = _attentionFor(agent, activeSessionId);
         emit(
           state.copyWith(
-            messages: List.from(messages),
+            messages: messages,
             hasOlderHistory: conversationRepository.historyHasMore(agent), hasNewerHistory: conversationRepository.historyHasNewer(agent),
             pendingSteerCancellationRequestIds:
                 _interventionCoordinator.prunePendingSteerCancellations(messages),
@@ -809,7 +809,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
             .toSet();
         emit(
           state.copyWith(
-            queuedMessages: List.from(queuedMessages),
+            queuedMessages: queuedMessages.toList(growable: false),
             queuedMutationRequestIds: state.queuedMutationRequestIds.intersection(visibleIds),
           ),
         );
