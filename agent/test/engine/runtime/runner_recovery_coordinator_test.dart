@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/cli/models/runtime_retry_state.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -354,6 +356,95 @@ void main() {
       );
     });
 
+    test('a trusted usage window waits exactly for its reset deadline', () async {
+      final isolatedState = AgentStateDatabase.inMemory();
+      addTearDown(isolatedState.dispose);
+      final providerRepo = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      final now = DateTime.utc(2026, 12, 17, 12);
+      providerRepo.createInstance(
+        ProviderInstance(
+          id: 'provider-1',
+          templateId: 'openai',
+          displayName: 'provider-1',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      var clock = now;
+      final limiter = ProviderRateLimiter(
+        now: () => clock,
+        holdRepository: ProviderDispatchHoldRepository(
+          isolatedState.db,
+          now: () => clock,
+        ),
+      );
+      final timers = <_RecordingWaitTimer>[];
+      final isolatedRecovery = RuntimeRecoveryService(
+        providerRepo,
+        limiter,
+        autoFailoverEnabled: false,
+        now: () => clock,
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingWaitTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+      // A fresh relative reset in the evidenced envelope.
+      const body =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_in_seconds":6593}}';
+      final future = coordinator.handleRuntimeFailure(
+        LlmHttpException(
+          statusCode: 429,
+          body: body,
+          headers: const {},
+          operation: 'codex.responses',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: false,
+        failedProviderInstanceIds: <String>{},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final notice = isolatedRecovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.waiting);
+      expect(notice.reason, RuntimeFailureReason.rateLimit);
+      expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+      expect(
+        notice.resumeAt!.difference(notice.createdAt),
+        const Duration(seconds: 6593),
+      );
+      expect(
+        timers.single.duration,
+        const Duration(seconds: 6593),
+        reason: 'one exact scheduled retry, never a short cadence',
+      );
+      expect(
+        notice.resumeAt!.toUtc(),
+        limiter.activeHold('provider-1') == null
+            ? null
+            : clock.add(limiter.activeHold('provider-1')!),
+        reason: 'the provider hold names the same deadline as the notice',
+      );
+
+      isolatedRecovery.abort('session-1');
+      await expectLater(future, throwsA(isA<Object>()));
+    });
+
     /// 2026-11-09: a provider 429 produced a live Client banner
     /// (`retrying automatically in 30s (attempt 1 of 3)`) while
     /// `sanad session show --json` reported `runtime_notice: null`. The chain
@@ -569,4 +660,24 @@ void main() {
       );
     });
   });
+}
+
+/// A timer whose firing is driven by the test, so the requested wait duration
+/// and its cancellation are observable without sleeping.
+class _RecordingWaitTimer implements Timer {
+  final Duration duration;
+  final void Function() _callback;
+  bool _active = true;
+
+  _RecordingWaitTimer(this.duration, this._callback);
+
+  bool get isActive => _active;
+
+  @override
+  void cancel() {
+    _active = false;
+  }
+
+  @override
+  int get tick => 0;
 }

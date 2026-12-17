@@ -49,6 +49,10 @@ class RuntimeRecoveryService {
   /// duplicate callbacks when restore/bootstrap paths overlap.
   final Set<String> _resumeInFlight = <String>{};
 
+  /// Deadline already claimed per session, so a restored callback that fires
+  /// more than once claims the overdue wait only once.
+  final Map<String, String> _claimedResumeDeadlines = {};
+
   /// Track the last clear reason per session to help runner distinguish
   /// between stop and resume/retry when a wait is aborted.
   final Map<String, String> _lastClearReason = {};
@@ -120,8 +124,19 @@ class RuntimeRecoveryService {
     void Function(Map<String, dynamic> payload)? noticeSink,
     this.autoFailoverEnabled = false,
     Random? random,
+    DateTime Function()? now,
+    Timer Function(Duration, void Function())? scheduleTimer,
   }) : _noticeSink = noticeSink,
-       _random = random ?? Random();
+       _random = random ?? Random(),
+       _now = now ?? DateTime.now,
+       _scheduleTimer = scheduleTimer ?? Timer.new;
+
+  /// Injectable clock for deadline arithmetic and restore rechecks.
+  final DateTime Function() _now;
+
+  /// Injectable cancelable-timer factory so a long provider wait is proven
+  /// cancelable without sleeping through it in tests.
+  final Timer Function(Duration, void Function()) _scheduleTimer;
 
   void attachNoticeSink(void Function(Map<String, dynamic> payload)? sink) {
     _noticeSink = sink;
@@ -209,6 +224,7 @@ class RuntimeRecoveryService {
           limit: notice.limitRpm,
           retryAttempt: notice.retryAttempt,
           retryBudget: notice.retryBudget,
+          waitKind: notice.waitKind,
           actions: effectiveActions,
           createdAt:
               DateTime.tryParse(notice.createdAt) ?? DateTime.now().toUtc(),
@@ -412,6 +428,8 @@ class RuntimeRecoveryService {
     bool automaticRetryScheduled = false,
     int? retryAttempt,
     int? retryBudget,
+    String? waitKind,
+    DateTime? resumeAt,
   }) {
     final decision = reason.decision();
     if (!_acceptsRun(sessionId, runId)) return decision;
@@ -424,8 +442,12 @@ class RuntimeRecoveryService {
       clear(sessionId, runId: runId);
       return effectiveDecision;
     }
-    final now = DateTime.now();
-    final resumeAt = retryAfter == null ? null : now.add(retryAfter);
+    final now = _now();
+    // One canonical UTC due time: a caller that owns a provider reset passes
+    // the exact instant so the notice, the provider hold, and the scheduled
+    // retry never disagree.
+    final effectiveResumeAt =
+        resumeAt ?? (retryAfter == null ? null : now.add(retryAfter));
     final baseStatus = effectiveDecision.noticeStatus;
     // A scheduled attempt outranks the reason's default presentation: the
     // request is going to run again, so the canonical state is `waiting`.
@@ -483,10 +505,11 @@ class RuntimeRecoveryService {
       message: message ?? _defaultMessage(reason, resolvedProviderDisplayName),
       providerInstanceId: providerInstanceId,
       providerDisplayName: resolvedProviderDisplayName,
-      resumeAt: resumeAt,
+      resumeAt: effectiveResumeAt,
       limit: limit,
       retryAttempt: retryAttempt,
       retryBudget: retryBudget,
+      waitKind: waitKind,
       actions: effectiveActions,
       createdAt: now,
       updatedAt: now,
@@ -604,6 +627,7 @@ class RuntimeRecoveryService {
         : null;
     _cancelResumeTimer(sessionId);
     _resumeInFlight.remove(sessionId);
+    _claimedResumeDeadlines.remove(sessionId);
     _cancelTokens.remove(_runKey(sessionId, runId));
     if (reasonOverride != null) {
       _lastClearReason[_runKey(sessionId, runId)] = reasonOverride;
@@ -667,16 +691,37 @@ class RuntimeRecoveryService {
     final token = cancelToken(sessionId, runId: runId);
     final jitterMs = addJitter ? _random.nextInt(500) : 0;
     final wait = delay + Duration(milliseconds: jitterMs);
-    final completed = await Future.any<bool>([
-      token.then((_) => false),
-      Future<bool>.delayed(wait, () => true),
-    ]);
-    return completed;
+    // A genuinely cancelable timer: stopping the turn cancels the scheduled
+    // retry instead of leaving a timer that can fire later. A provider reset
+    // deadline is waited for exactly, so no jitter shifts it.
+    final completer = Completer<bool>();
+    final timer = _scheduleTimer(wait, () {
+      if (!completer.isCompleted) completer.complete(true);
+    });
+    token.whenComplete(() {
+      timer.cancel();
+      if (!completer.isCompleted) completer.complete(false);
+    });
+    return completer.future;
   }
 
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
     _limiter.recordProviderCooldown(providerInstanceId, retryAfter);
   }
+
+  /// Records the provider-instance hold until one canonical UTC instant.
+  void recordProviderHoldUntil(String providerInstanceId, DateTime until) {
+    _limiter.recordProviderHoldUntil(providerInstanceId, until);
+  }
+
+  /// Whether the provider instance is currently held at dispatch.
+  bool isProviderHeld(String? providerInstanceId) {
+    if (providerInstanceId == null || providerInstanceId.isEmpty) return false;
+    return _limiter.activeHold(providerInstanceId) != null;
+  }
+
+  /// The daemon-UTC instant every deadline calculation shares.
+  DateTime nowUtc() => _now().toUtc();
 
   void _emit(RuntimeNotice notice, {String? reasonOverride}) {
     // Always log the lifecycle transition so recovery states are visible in
@@ -732,6 +777,7 @@ class RuntimeRecoveryService {
         limitRpm: notice.limit,
         retryAttempt: notice.retryAttempt,
         retryBudget: notice.retryBudget,
+        waitKind: notice.waitKind,
         actions: notice.actions.map((a) => a.name).toList(),
         createdAt: notice.createdAt,
       );
@@ -856,15 +902,32 @@ class RuntimeRecoveryService {
     if (handler == null) return;
     _cancelResumeTimer(notice.sessionId);
     final safeDelay = delay.isNegative ? Duration.zero : delay;
-    _resumeTimers[notice.sessionId] = Timer(safeDelay, () async {
+    _resumeTimers[notice.sessionId] = _scheduleTimer(safeDelay, () async {
       _resumeTimers.remove(notice.sessionId);
       final active = _active[notice.sessionId];
       if (active == null || active.status != RuntimeNoticeStatus.waiting) {
         return;
       }
+      // The deadline is rechecked at claim time: a restored or rescheduled
+      // callback that fires early waits for the remaining interval instead of
+      // claiming the turn.
+      final deadline = active.resumeAt;
+      if (deadline != null && deadline.toUtc().isAfter(_now().toUtc())) {
+        _scheduleResume(
+          active,
+          deadline.toUtc().difference(_now().toUtc()),
+        );
+        return;
+      }
+      // Only the run that durably owns the waiting work may claim the wake, so
+      // an overdue wait is claimed once rather than once per restored callback.
+      if (!_ownsRestoredWait(active)) return;
+      final deadlineKey = deadline?.toUtc().toIso8601String() ?? 'none';
+      if (_claimedResumeDeadlines[notice.sessionId] == deadlineKey) return;
       if (_resumeInFlight.contains(notice.sessionId)) {
         return;
       }
+      _claimedResumeDeadlines[notice.sessionId] = deadlineKey;
       _resumeInFlight.add(notice.sessionId);
       try {
         await handler(active);
@@ -872,5 +935,26 @@ class RuntimeRecoveryService {
         _resumeInFlight.remove(notice.sessionId);
       }
     });
+  }
+
+  /// Whether [notice] still names the durable work item that owns its wait.
+  bool _ownsRestoredWait(RuntimeNotice notice) {
+    final store = _persistedState;
+    if (store == null) return true;
+    final work = store.findActiveWorkItem(notice.sessionId);
+    if (work == null) return false;
+    final ownerRunId = work.continuationMetadata['owner_run_id']?.toString();
+    if (notice.runId != null &&
+        ownerRunId != null &&
+        ownerRunId.isNotEmpty &&
+        ownerRunId != notice.runId) {
+      return false;
+    }
+    if (notice.requestId != null &&
+        work.requestId != null &&
+        work.requestId != notice.requestId) {
+      return false;
+    }
+    return true;
   }
 }

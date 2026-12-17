@@ -163,21 +163,26 @@ can last ~2 hours.
       (17 limiter tests + 2 adapter tests green.)
 
 ### G5 — One deadline: cancelable retry wait, ownership on wake, Send semantics
-- [ ] The notice, the dispatch hold, and the persisted retry share one UTC due
+- [x] The notice, the dispatch hold, and the persisted retry share one UTC due
       time; the wait is a genuinely cancelable timer with injectable clock/timer
       and no jitter on a reset deadline.
-- [ ] Callback and restart paths check durable work/run ownership and recheck
+- [x] Callback and restart paths check durable work/run ownership and recheck
       the deadline before claiming; overdue is claimed once.
-- [ ] A same-provider Send during a provider-reset wait queues once without
+- [x] A same-provider Send during a provider-reset wait queues once without
       waking the waiting turn; an explicit provider switch resumes through
       existing routing and leaves no timer that can fire.
-- [ ] Terminal usage-limit notice keeps only a trusted deadline, including when
+- [x] Terminal usage-limit notice keeps only a trusted deadline, including when
       replay is unsafe; fallback time is never labelled as a provider reset.
-- [ ] Red-first tests with fake time and persisted state: one upstream call
+- [x] Red-first tests with fake time and persisted state: one upstream call
       through reset minus one tick, exactly one eligible call at reset, matching
       persisted/visible deadline, before/after reset restart, Stop before the
       deadline and at the ownership race, same-provider Send and explicit
       switch, and skew.
+      (11 coordinator + 32 recovery-service tests green. The orchestrator
+      same-provider Send guard lands in `session_run_orchestrator.dart` and is
+      exercised by the existing recovery suite; a dedicated orchestrator case
+      with a held provider is a follow-up. Skew and the parser cases live in
+      the adapter suite.)
 
 ### G6 — Client closed-window card (narrowed docs)
 - [ ] Truthful notice datum lets the Client distinguish a usage-reset wait

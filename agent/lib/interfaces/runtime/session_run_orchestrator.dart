@@ -838,9 +838,21 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         final recovery = getIt.isRegistered<RuntimeRecoveryService>()
             ? getIt<RuntimeRecoveryService>()
             : null;
+        // A closed provider window is not a reason to wake the waiting turn: a
+        // send that stays on the held provider queues once behind the wait.
+        final heldNotice = recovery?.activeNotice(event.sessionId);
+        final sendStaysOnHeldProvider =
+            recovery != null &&
+            heldNotice != null &&
+            heldNotice.status == RuntimeNoticeStatus.waiting &&
+            recovery.isProviderHeld(heldNotice.providerInstanceId) &&
+            (turnRequest.effectiveProviderInstanceId == null ||
+                turnRequest.effectiveProviderInstanceId ==
+                    heldNotice.providerInstanceId);
         if (turnRequest.deliveryIntent == MessageDeliveryIntent.auto &&
             recovery != null &&
-            recovery.hasActiveNotice(event.sessionId)) {
+            recovery.hasActiveNotice(event.sessionId) &&
+            !sendStaysOnHeldProvider) {
           final newProvider = turnRequest.effectiveProviderInstanceId;
           final newModel = turnRequest.model;
 

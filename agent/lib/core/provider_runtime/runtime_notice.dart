@@ -49,6 +49,15 @@ class RuntimeNotice {
     return ms < 0 ? 0 : ms;
   }
 
+  /// How the runtime expects a deadline to be honoured. Null for an ordinary
+  /// throttle wait; [waitKindUsageWindowReset] for a validated provider
+  /// usage-window reset, which the Client presents as an absolute reset time
+  /// instead of a seconds countdown.
+  final String? waitKind;
+
+  /// The only defined kind today: a validated provider usage-window reset.
+  static const String waitKindUsageWindowReset = 'usage_reset';
+
   /// Active rate-limit value, when relevant.
   final int? limit;
 
@@ -83,6 +92,7 @@ class RuntimeNotice {
     this.limit,
     this.retryAttempt,
     this.retryBudget,
+    this.waitKind,
     this.actions = const [],
     required this.createdAt,
     required this.updatedAt,
@@ -129,6 +139,7 @@ class RuntimeNotice {
     if (limit != null) 'limit': {'requests_per_minute': limit},
     if (retryAttempt != null) 'retry_attempt': retryAttempt,
     if (retryBudget != null) 'retry_budget': retryBudget,
+    if (waitKind != null) 'wait_kind': waitKind,
     'actions': actions.map((a) => _snakeCase(a.name)).toList(),
   };
 }

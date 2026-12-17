@@ -187,14 +187,17 @@ class ProviderRateLimiter {
   /// shorter hint, never cleared by a session stop or route change, and is
   /// restored before admission by a reconstructed runtime.
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
-    final until = _now().add(retryAfter);
+    recordProviderHoldUntil(providerInstanceId, _now().add(retryAfter));
+  }
+
+  /// Records the provider-instance hold until one canonical UTC instant.
+  void recordProviderHoldUntil(String providerInstanceId, DateTime until) {
+    final target = until.toUtc();
     final current = _activeCooldown(providerInstanceId);
-    if (current == null || until.isAfter(current)) {
-      _cooldowns[providerInstanceId] = until;
+    if (current == null || target.isAfter(current)) {
+      _cooldowns[providerInstanceId] = target;
     }
-    if (holdRepository != null) {
-      holdRepository!.holdUntil(providerInstanceId, until);
-    }
+    holdRepository?.holdUntil(providerInstanceId, target);
   }
 
   DateTime? _activeCooldown(String providerInstanceId) {

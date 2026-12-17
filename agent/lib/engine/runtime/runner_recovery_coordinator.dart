@@ -529,12 +529,25 @@ class RunnerRecoveryCoordinator {
     final retryAfter =
         trustedRetryAfter ??
         (usageWindowWall ? Duration.zero : fallbackRetryDelay(reason, attempt));
+    // One canonical UTC due time for a trusted provider reset: the notice, the
+    // provider-instance hold, and the scheduled retry all name this instant.
+    final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
+    final dueAt = trustedReset == null
+        ? null
+        : recovery.nowUtc().add(trustedReset);
+    final waitKind = dueAt == null
+        ? null
+        : RuntimeNotice.waitKindUsageWindowReset;
     final decision = reason.decision();
     final budget = automaticRetryBudget(reason);
     final exhaustedAutomaticRetries = attempt >= budget;
     if (reason == RuntimeFailureReason.rateLimit ||
         reason == RuntimeFailureReason.upstreamRateLimit) {
-      recovery.recordProviderCooldown(providerInstanceId, retryAfter);
+      if (dueAt != null) {
+        recovery.recordProviderHoldUntil(providerInstanceId, dueAt);
+      } else {
+        recovery.recordProviderCooldown(providerInstanceId, retryAfter);
+      }
     }
 
     if (!streamStarted && decision.allowAutoFailover) {
@@ -633,6 +646,8 @@ class RunnerRecoveryCoordinator {
         providerInstanceId: providerInstanceId,
         requestId: host.turnRoute.turnRequestId,
         retryAfter: retryAfter,
+        resumeAt: dueAt,
+        waitKind: waitKind,
         runId: host.authoritativeRunId,
         // The attempt is scheduled, so the canonical state is `waiting` with
         // the attempt counters a reader needs to tell it apart from a stop.
@@ -643,9 +658,14 @@ class RunnerRecoveryCoordinator {
             '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId))}'
             '$scheduleNote',
       );
+      // A provider reset deadline is waited for exactly: no jitter shifts it.
+      final waitDelay = dueAt == null
+          ? retryAfter
+          : dueAt.difference(recovery.nowUtc());
       final resumed = await recovery.waitForRetry(
         host.sessionId,
-        retryAfter,
+        waitDelay.isNegative ? Duration.zero : waitDelay,
+        addJitter: dueAt == null,
         runId: host.authoritativeRunId,
       );
       if (!resumed) {
@@ -727,6 +747,8 @@ class RunnerRecoveryCoordinator {
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
       retryAfter: terminalRetryAfter,
+      resumeAt: dueAt,
+      waitKind: waitKind,
       message: '${buildNoticeMessage(reason, providerBody, displayName)}'
           '$retryNote',
       forceBlocked: budgetExhaustedWaiting,
