@@ -2,8 +2,8 @@
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
 status: in_progress
-current_gate: "Review fixes (review-629)"
-remaining: "Independent review, exact-head CI green, merge"
+current_gate: "Re-check 1 CI failures (review-629)"
+remaining: "Re-check 1 CI failures; exact-head All required checks pass, merge"
 depends_on: [566]
 ---
 
@@ -203,6 +203,14 @@ Independent review of PR #629 at `366fb202` returned REQUEST-CHANGES with four b
 - [x] F2 — keep atomic rollback while retaining an explicit pending-close outcome, surface the storage failure, and retry the owner-checked close before admitting/queuing another send, restart-safe; test with a real injected SQLite write failure and recovery.
 - [x] F3 — pass a failed-card/latest-root precondition through the existing replay command enforced in authoritative daemon admission (not bypassed on revision retry); stale-card test with a newer committed root; intentional earlier-message replay (#626) unchanged.
 - [x] F4 — fix the `agent_runner.dart` debug probe for `RuntimeTurnFailed` so both `compaction_preflight_integration_test.dart` cases pass while production failures still propagate.
+
+### Re-check 1 CI failures (review-629)
+
+Re-check 1 at `74c0cba7` accepted F1–F3 and local F4, while exact-head `Test agent (2/4)` and `Test agent (3/4)` failed on legacy blocked-turn expectations and notice-gated admission tests. All failures were captured from run `49981488385` and must keep their coverage under the locked closed-turn contract, or reveal a real runtime defect fixed red-first.
+
+- [ ] R1 — update legacy engine failure-path tests to the locked closed-turn contract without deleting coverage: `agent_runner_test.dart`, `cross_provider_projection_runner_test.dart`, `unsupported_image_tool_recovery_test.dart`, `compaction_streaming_usage_reconciliation_test.dart`, and `attachment_replay_boundary_test.dart` (`RuntimeTurnFailed` + terminal cancelled/`failed_turn` closure instead of `RuntimeRecoveryRequired`/blocked notice).
+- [ ] R2 — update old notice-gated admission tests to the locked closed-turn contract: `interfaces_test.dart` and `sanad_bridge_provider_test.dart`; if any test exposes a genuinely broken runtime path, fix the code red-first.
+- [ ] R3 — run each changed Agent test file one by one, full Agent/Client analyzers, ratchets/guards, `git diff --check`, `graphify update .`, and `lint_wiki`; push and confirm exact-head `All required checks pass` is green.
 
 ## Acceptance criteria
 
