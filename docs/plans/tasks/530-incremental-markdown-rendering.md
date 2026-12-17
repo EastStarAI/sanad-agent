@@ -453,11 +453,16 @@ open):
       rows do not attach the probe. Default work 15/15 green, locked-define arm
       test 1/1 green, analyzer no issues. Arm run commands are documented in G8
       above; no profile measurement run and G8 remains unchecked.
-- [ ] (11, re-check 2 item 1) Locked arm must use the row-owned direction
+- [x] (11, re-check 2 item 1) Locked arm must use the row-owned direction
       predicate (`containsRtl ?? TextUtils.containsRtl(data)`) at
       `app_markdown_renderer.dart:72`, so the BEFORE arm performs no uncounted
       extra direction scan while static Markdown behavior stays unchanged.
-      Red-first test required.
+      Red-before: `incremental_markdown_work_test.dart:862` locked arm with
+      row-owned `containsRtl: true` still expected no inline-code chip
+      (`find.text('code')` findsNothing), found 1 because it rescanned
+      `TextUtils.containsRtl(data)`. Evidence: work 16/16 and parity 11/11 green
+      after honoring `containsRtl ?? TextUtils.containsRtl(data)` in the locked
+      builder, preserving the static fallback.
 - [ ] (12, re-check 2 item 2) Make measurement collection real from the stock
       Home scope: add one compile-time, default-off, release-forced-off probe
       define (or reuse the established T1 `SANAD_LATENCY_TRACE` channel) so the

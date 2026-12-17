@@ -69,7 +69,7 @@ class AppMarkdownRenderer extends StatelessWidget {
             <String, MarkdownElementBuilder>{
               'code': AppInlineCodeBuilder(
                 context,
-                hasRtlText: TextUtils.containsRtl(data),
+                hasRtlText: containsRtl ?? TextUtils.containsRtl(data),
                 maxWidth: constraints.maxWidth,
               ),
             };

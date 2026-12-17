@@ -58,7 +58,10 @@ callers do not attach the probe.
   `SANAD_MARKDOWN_ARM=locked` is compiled into a non-release measurement build,
   preserving the scope probe and materialization/direction witnesses on both
   arms; static Markdown callers keep the locked path without attaching the
-  probe.
+  probe. The locked builder consumes the row-owned
+  `containsRtl ?? TextUtils.containsRtl(data)` predicate so the BEFORE arm
+  performs no uncounted extra direction scan while static callers retain the
+  `TextUtils.containsRtl(data)` fallback.
 - **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
   exact whole-message direction/RTL predicate in the owning row. Direction/RTL
   is a render invalidation, not a parse invalidation: a late Arabic tail flips
@@ -128,6 +131,11 @@ Tests were committed and run against the pre-fix base before implementation:
   locked `MarkdownBody`, found none; `:874` static Markdown under the scope
   probe expected parseCalls 0, got 1; `:909` assistant beside static Markdown
   expected parseCalls 1, got 2.
+- Re-check 2 item 1/locked direction predicate:
+  `incremental_markdown_work_test.dart:862` locked arm with row-owned
+  `containsRtl: true` expected no inline-code chip (`find.text('code')`
+  findsNothing), found 1 because the locked builder rescanned
+  `TextUtils.containsRtl(data)`.
 
 ## Focused Verification
 

@@ -838,6 +838,33 @@ void main() {
     expect(_assistantText(tester, 'answer_step-1'), contains('Arm paragraph.'));
   });
 
+  testWidgets('locked arm consumes row-owned RTL predicate without rescanning', (
+    tester,
+  ) async {
+    Widget buildRenderer({bool? containsRtl}) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SizedBox(
+          width: 500,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: AppMarkdownRenderer(
+              data: 'English `code`.',
+              isFinal: true,
+              containsRtl: containsRtl,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(buildRenderer(containsRtl: true));
+    expect(find.text('code'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(buildRenderer());
+    expect(find.text('code'), findsOneWidget);
+  });
+
   testWidgets('probe attribution reports only assistant rows, not static Markdown', (
     tester,
   ) async {
