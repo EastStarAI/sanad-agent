@@ -480,7 +480,7 @@ void main() {
           timers.add(timer);
           return timer;
         },
-      );
+      )..attachPersistedState(PersistedRuntimeStateRepository(isolatedState.db));
       getIt.unregister<RuntimeRecoveryService>();
       getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
@@ -793,7 +793,7 @@ void main() {
           timers.add(timer);
           return timer;
         },
-      );
+      )..attachPersistedState(PersistedRuntimeStateRepository(isolatedState.db));
       getIt.unregister<RuntimeRecoveryService>();
       getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
     });
@@ -917,6 +917,14 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(host.claims, 0, reason: 'the provider hold was extended');
       expect(timers.last.duration, const Duration(seconds: 300));
+
+      // The owning wait publishes and persists the extended canonical deadline.
+      final extended = clock.add(const Duration(seconds: 300));
+      expect(isolatedRecovery.activeNotice('session-1')!.resumeAt!.toUtc(),
+          extended);
+      final row = PersistedRuntimeStateRepository(isolatedState.db)
+          .findNotice('session-1');
+      expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
 
       clock = clock.add(const Duration(seconds: 300));
       timers.last.fire();

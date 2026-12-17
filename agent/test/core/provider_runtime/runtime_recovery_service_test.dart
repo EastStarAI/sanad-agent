@@ -995,6 +995,77 @@ void main() {
     );
 
     test(
+      'a restored callback publishes a hold extension before waking',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(
+          now: () => clock,
+          holdRepository: ProviderDispatchHoldRepository(
+            state.db,
+            now: () => clock,
+          ),
+        );
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        final wakes = <String?>[];
+        service.attachResumeHandler((notice) async {
+          wakes.add(notice.runId);
+        });
+        _seedSession(state, 's-ext');
+        final initial = base.add(const Duration(seconds: 30));
+        limiter.recordUsageHoldUntil('prov-ext', initial);
+        persisted.upsertNotice(
+          sessionId: 's-ext',
+          requestId: 'req-ext',
+          runId: 'run-ext',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-ext',
+          resumeAt: initial.toUtc().toIso8601String(),
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        );
+        service.restoreActiveNotices();
+        final restoredTimer = timers.single;
+        expect(restoredTimer.duration, const Duration(seconds: 30));
+
+        // Another session extends the provider hold after bootstrap.
+        final extended = base.add(const Duration(seconds: 90));
+        clock = base.add(const Duration(seconds: 10));
+        limiter.recordUsageHoldUntil('prov-ext', extended);
+
+        clock = initial;
+        await restoredTimer.fire();
+        expect(wakes, isEmpty, reason: 'the hold was extended');
+        expect(
+          service.activeNotice('s-ext')!.resumeAt!.toUtc(),
+          extended,
+          reason: 'the visible deadline names the extended instant',
+        );
+        final row = persisted.findNotice('s-ext');
+        expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
+        expect(timers.last.duration, const Duration(seconds: 60));
+
+        clock = extended;
+        await timers.last.fire();
+        expect(wakes, equals(['run-ext']));
+      },
+    );
+
+    test(
       'a stale restored callback never claims a replaced run',
       () async {
         final persisted = PersistedRuntimeStateRepository(state.db);

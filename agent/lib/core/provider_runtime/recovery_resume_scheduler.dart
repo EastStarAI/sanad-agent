@@ -17,12 +17,15 @@ class RecoveryResumeScheduler {
     required DateTime? Function(String providerInstanceId) usageHoldUntil,
     required RuntimeNotice? Function(String sessionId) activeNotice,
     required bool Function(RuntimeNotice notice) ownsWait,
+    required RuntimeNotice? Function(RuntimeNotice notice, DateTime deadline)
+    publishDeadline,
     Random? random,
   }) : _now = now,
        _scheduleTimer = scheduleTimer,
        _usageHoldUntil = usageHoldUntil,
        _activeNotice = activeNotice,
        _ownsWait = ownsWait,
+       _publishDeadline = publishDeadline,
        _random = random ?? Random();
 
   final DateTime Function() _now;
@@ -30,6 +33,8 @@ class RecoveryResumeScheduler {
   final DateTime? Function(String providerInstanceId) _usageHoldUntil;
   final RuntimeNotice? Function(String sessionId) _activeNotice;
   final bool Function(RuntimeNotice notice) _ownsWait;
+  final RuntimeNotice? Function(RuntimeNotice notice, DateTime deadline)
+  _publishDeadline;
   final Random _random;
 
   /// The runtime-owned resume callback used for restored waits. It is expected
@@ -107,6 +112,18 @@ class RecoveryResumeScheduler {
     return completer.future;
   }
 
+  /// Returns [notice] with a later [deadline] published, or [notice] itself
+  /// when it already names that deadline.
+  RuntimeNotice _withPublishedDeadline(
+    RuntimeNotice notice,
+    DateTime? deadline,
+  ) {
+    if (deadline == null) return notice;
+    final current = notice.resumeAt?.toUtc();
+    if (current != null && !deadline.isAfter(current)) return notice;
+    return _publishDeadline(notice, deadline) ?? notice;
+  }
+
   /// The effective absolute deadline of a waiting notice: its own due time, or
   /// a later validated provider hold extension, whichever is later.
   DateTime? effectiveDeadline(RuntimeNotice notice) {
@@ -140,6 +157,10 @@ class RecoveryResumeScheduler {
       }
       final now = _now().toUtc();
       final deadline = effectiveDeadline(active);
+      // A hold extension learned after bootstrap is published and persisted
+      // before the callback reschedules, so the visible deadline never lags
+      // behind the deadline admission enforces.
+      final owned = _withPublishedDeadline(active, deadline);
       final superseded =
           active.runId != scheduledRunId ||
           active.requestId != scheduledRequestId ||
@@ -148,14 +169,14 @@ class RecoveryResumeScheduler {
         final remaining = deadline != null && deadline.isAfter(now)
             ? deadline.difference(now)
             : Duration.zero;
-        scheduleResume(active, remaining);
+        scheduleResume(owned, remaining);
         return;
       }
       // The deadline is rechecked at claim time: a restored or rescheduled
       // callback that fires early waits for the remaining interval instead of
       // claiming the turn, including a later provider hold extension.
       if (deadline != null && deadline.isAfter(now)) {
-        scheduleResume(active, deadline.difference(now));
+        scheduleResume(owned, deadline.difference(now));
         return;
       }
       // Only the run that durably owns the waiting work may claim the wake, so
@@ -167,7 +188,7 @@ class RecoveryResumeScheduler {
       _claimedResumeDeadlines[notice.sessionId] = deadlineKey;
       _resumeInFlight.add(notice.sessionId);
       try {
-        await handler(active);
+        await handler(owned);
       } finally {
         _resumeInFlight.remove(notice.sessionId);
       }

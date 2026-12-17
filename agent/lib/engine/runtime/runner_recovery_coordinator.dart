@@ -695,8 +695,16 @@ class RunnerRecoveryCoordinator {
         if (!resumed || waitUntil == null) break;
         final extendedUntil = recovery.usageHoldUntil(providerInstanceId);
         if (extendedUntil == null || !extendedUntil.isAfter(waitUntil)) break;
-        waitUntil = extendedUntil;
-        final remaining = extendedUntil.difference(recovery.nowUtc());
+        // Publish and persist the extended canonical deadline for this wait
+        // before waiting again, so the visible notice never shows the old time.
+        final published = recovery.publishWaitingDeadline(
+          host.sessionId,
+          extendedUntil,
+          runId: host.authoritativeRunId,
+          requestId: host.turnRoute.turnRequestId,
+        );
+        waitUntil = published?.resumeAt?.toUtc() ?? extendedUntil;
+        final remaining = waitUntil.difference(recovery.nowUtc());
         waitDelay = remaining.isNegative ? Duration.zero : remaining;
       }
       if (!resumed) {

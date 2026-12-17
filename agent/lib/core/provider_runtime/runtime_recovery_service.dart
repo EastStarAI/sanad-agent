@@ -124,6 +124,7 @@ class RuntimeRecoveryService {
       usageHoldUntil: _limiter.usageHoldUntil,
       activeNotice: (sessionId) => _active[sessionId],
       ownsWait: _ownsRestoredWait,
+      publishDeadline: _publishWaitingDeadline,
       random: _random,
     );
   }
@@ -283,6 +284,67 @@ class RuntimeRecoveryService {
 
   /// The active notice for [sessionId], or null.
   RuntimeNotice? activeNotice(String sessionId) => _active[sessionId];
+
+  /// Publishes and persists a later canonical deadline for [sessionId]'s
+  /// waiting notice when another session extends the provider hold.
+  ///
+  /// The owning wait stays authoritative: a notice that is no longer waiting,
+  /// or belongs to another run or request, is left untouched.
+  RuntimeNotice? publishWaitingDeadline(
+    String sessionId,
+    DateTime resumeAt, {
+    String? runId,
+    String? requestId,
+  }) {
+    final existing = _active[sessionId];
+    if (existing == null || existing.status != RuntimeNoticeStatus.waiting) {
+      return existing;
+    }
+    if (runId != null && existing.runId != null && existing.runId != runId) {
+      return existing;
+    }
+    if (requestId != null &&
+        existing.requestId != null &&
+        existing.requestId != requestId) {
+      return existing;
+    }
+    final target = resumeAt.toUtc();
+    final current = existing.resumeAt?.toUtc();
+    if (current != null && !target.isAfter(current)) return existing;
+    final updated = RuntimeNotice(
+      sessionId: existing.sessionId,
+      requestId: existing.requestId,
+      runId: existing.runId,
+      status: existing.status,
+      reason: existing.reason,
+      severity: existing.severity,
+      title: existing.title,
+      message: existing.message,
+      providerInstanceId: existing.providerInstanceId,
+      providerDisplayName: existing.providerDisplayName,
+      resumeAt: target,
+      limit: existing.limit,
+      retryAttempt: existing.retryAttempt,
+      retryBudget: existing.retryBudget,
+      waitKind: existing.waitKind,
+      actions: existing.actions,
+      createdAt: existing.createdAt,
+      updatedAt: _now().toUtc(),
+    );
+    _active[sessionId] = updated;
+    _emit(updated);
+    return updated;
+  }
+
+  RuntimeNotice? _publishWaitingDeadline(
+    RuntimeNotice notice,
+    DateTime deadline,
+  ) => publishWaitingDeadline(
+    notice.sessionId,
+    deadline,
+    runId: notice.runId,
+    requestId: notice.requestId,
+  );
 
   /// The cancellation token for [sessionId] (used by the rate-limited adapter
   /// and by retry loops). Completing it aborts the active wait.
