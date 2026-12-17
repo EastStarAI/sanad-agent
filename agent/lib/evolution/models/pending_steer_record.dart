@@ -21,6 +21,12 @@ class PendingSteerRecord {
   final String? sendNowRequestId;
   final List<String> attachmentIds;
 
+  /// Public, path-free staged attachment descriptors in admitted order.
+  ///
+  /// Present on pending lifecycle rows when the admission rows are still
+  /// readable; clients render the same attachment grid as delivered rows.
+  final List<Map<String, dynamic>> attachments;
+
   const PendingSteerRecord({
     required this.sessionId,
     required this.requestId,
@@ -39,6 +45,7 @@ class PendingSteerRecord {
     this.deliveryMode,
     this.sendNowRequestId,
     this.attachmentIds = const [],
+    this.attachments = const [],
   });
 
   factory PendingSteerRecord.fromRow(Map<String, Object?> row) {
@@ -63,6 +70,28 @@ class PendingSteerRecord {
     );
   }
 
+  PendingSteerRecord withAttachments(List<Map<String, dynamic>> descriptors) =>
+      PendingSteerRecord(
+        sessionId: sessionId,
+        requestId: requestId,
+        runId: runId,
+        generation: generation,
+        text: text,
+        receivedAt: receivedAt,
+        state: state,
+        revision: revision,
+        updatedAt: updatedAt,
+        messageId: messageId,
+        turnId: turnId,
+        anchorMessageId: anchorMessageId,
+        anchorToolCallId: anchorToolCallId,
+        historyRevision: historyRevision,
+        deliveryMode: deliveryMode,
+        sendNowRequestId: sendNowRequestId,
+        attachmentIds: attachmentIds,
+        attachments: descriptors,
+      );
+
   Map<String, dynamic> toPayload() => {
     'session_id': sessionId,
     'request_id': requestId,
@@ -81,6 +110,7 @@ class PendingSteerRecord {
     if (deliveryMode != null) 'delivery_mode': deliveryMode,
     if (sendNowRequestId != null) 'send_now_request_id': sendNowRequestId,
     if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+    if (attachments.isNotEmpty) 'attachments': attachments,
   };
 
   static List<String> _decodeAttachmentIds(Object? raw) {

@@ -35,14 +35,15 @@ void main() {
     String admissionId,
     String name, {
     String? createdAt,
+    List<int>? bytes,
   }) async {
-    final bytes = List<int>.generate(8, (i) => i + name.length);
+    final content = bytes ?? List<int>.generate(8, (i) => i + name.length);
     final upload = await attachments.create(
       fileName: name,
-      expectedSize: bytes.length,
-      expectedSha256: sha256.convert(bytes).toString(),
+      expectedSize: content.length,
+      expectedSha256: sha256.convert(content).toString(),
     );
-    await attachments.write(upload, bytes);
+    await attachments.write(upload, content);
     final attachment = await attachments.commit(
       upload,
       sessionId: sessionId,
@@ -853,6 +854,86 @@ void main() {
       expect(recovered.attachmentIds, ['attachment-c']);
       expect(outcomes, hasLength(1));
       expect(outcomes.single.items.single.requestId, 'request-attachment-2');
+    },
+  );
+
+  test(
+    'pending attachment descriptors stay ordered and public on pending and delivered snapshots',
+    () async {
+      seedSession('session-attachment-descriptors');
+      final imageId = await stageAttachment(
+        'session-attachment-descriptors',
+        'request-descriptors',
+        'sketch.png',
+        bytes: const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      );
+      final fileId = await stageAttachment(
+        'session-attachment-descriptors',
+        'request-descriptors',
+        'notes.pdf',
+        bytes: const [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34],
+      );
+      final inserted = runtime.pendingInputs.insertPending(
+        sessionId: 'session-attachment-descriptors',
+        requestId: 'request-descriptors',
+        runId: 'run-1',
+        generation: 1,
+        text: 'inspect the files',
+        receivedAt: DateTime.utc(2026, 12, 17, 10),
+        attachmentIds: [imageId, fileId],
+      );
+      final descriptors = (inserted.toPayload()['attachments'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(descriptors.map((row) => row['id']), [imageId, fileId]);
+      expect(descriptors.map((row) => row['kind']), ['image', 'file']);
+      expect(descriptors.map((row) => row['mimeType']), [
+        'image/png',
+        'application/pdf',
+      ]);
+      expect(descriptors.map((row) => row['safeName']), [
+        'sketch.png',
+        'notes.pdf',
+      ]);
+      expect(descriptors.every((row) => row['status'] == 'available'), isTrue);
+      expect(
+        descriptors.every(
+          (row) =>
+              !row.containsKey('agentLocalReference') &&
+              !row.containsKey('relative_path'),
+        ),
+        isTrue,
+      );
+      expect(
+        runtime.pendingInputs
+            .find('session-attachment-descriptors', 'request-descriptors')!
+            .toPayload()['attachments'],
+        descriptors,
+      );
+      expect(
+        runtime.pendingInputs
+            .findForSession('session-attachment-descriptors')
+            .single
+            .toPayload()['attachments'],
+        descriptors,
+      );
+
+      runtime.pendingInputs.reserve(
+        sessionId: 'session-attachment-descriptors',
+        requestId: 'request-descriptors',
+        runId: 'run-1',
+        generation: 1,
+      );
+      final delivered = runtime.pendingInputs.markDelivered(
+        sessionId: 'session-attachment-descriptors',
+        requestId: 'request-descriptors',
+        runId: 'run-1',
+        generation: 1,
+        messageId: 'message-descriptors',
+        turnId: 'turn-1',
+        historyRevision: 2,
+        deliveryMode: 'user_row',
+      )!;
+      expect(delivered.toPayload()['attachments'], descriptors);
     },
   );
 }

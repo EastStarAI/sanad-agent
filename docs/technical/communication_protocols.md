@@ -861,7 +861,8 @@ actual classification from the live execution owner at admission time.
 The daemon persists a pending steer before confirmation and publishes
 `session.pending_steer_changed` with `session_id`, raw `request_id`, `run_id`,
 `generation`, `state`, `revision`, `text`, additive ordered `attachment_ids`
-when present, and `received_at`. A delivered event also carries durable
+and public `attachments` descriptors when staged rows are readable, and
+`received_at`. A delivered event also carries durable
 `message_id`, `turn_id`, `history_revision`, and the causal
 `anchor_message_id` and/or `anchor_tool_call_id`. Revisions increase only for
 real transitions and clients ignore older or duplicate revisions.
@@ -874,7 +875,13 @@ durable work-item payload. Delivery validates the persisted root row against the
 durable reserved list and claims those staged `user_attachments` rows into the
 delivered first-class root user row in the same transaction; a mismatch rolls
 back the whole commit, keeps the steer pending, and lets the active turn finish.
-A text-only steer keeps its unchanged semantics.
+A text-only steer keeps its unchanged semantics. Active pending-steer snapshots
+and lifecycle rows project additive ordered `attachments` descriptors at read
+time from the exact session/admission staged rows (`UserAttachmentPolicy`
+public shape only, never paths or bytes), so a pending bubble renders the same
+ordered image/file grid as its delivered root row. The authenticated media
+route resolves still-staged rows by exact session and media identity with the
+same private/no-store, `nosniff`, and digest verification rules.
 
 The lifecycle is monotonic:
 
@@ -1072,10 +1079,13 @@ classification is legacy-only and those rows remain non-replayable; no history
 rewrite or backfill occurs.
 
 Reconnect/history hydration returns durable pending steers with their latest
-revision alongside delivered history. A stale run or generation cannot deliver,
-cancel, or resurrect a steer owned by a newer run. An older Client safely
-ignores the additive result event; every Client reconciles promoted rows from
-the authoritative pending lifecycle and canonical user-row events.
+revision and ordered public attachment descriptors alongside delivered history.
+Equal-revision hydration refreshes and reconciles the local pending projection
+(the latest payload wins), while an older revision cannot override a newer
+state. A stale run or generation cannot deliver, cancel, or resurrect a steer
+owned by a newer run. An older Client safely ignores additive fields and result
+events; every Client reconciles promoted rows from the authoritative pending
+lifecycle and canonical user-row events without duplicating attachments.
 
 ### 4.5. Stop draft recovery
 

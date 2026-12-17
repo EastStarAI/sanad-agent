@@ -136,6 +136,7 @@ class PendingSteerProjection {
           if (record.anchorMessageId != null) 'anchor_message_id': record.anchorMessageId,
           if (record.anchorToolCallId != null) 'anchor_tool_call_id': record.anchorToolCallId,
           if (record.historyRevision != null) 'history_revision': record.historyRevision,
+          if (record.attachments.isNotEmpty) 'attachments': record.attachments,
           'input_kind': 'steer',
           'replay_eligible': false,
           ...metadataOverrides,
@@ -206,7 +207,21 @@ class PendingSteerProjection {
       if (existing.isEmpty) _pendingSteersBySessionId.remove(sessionId);
     }
     for (final record in incoming) {
-      applyPendingSteer(record);
+      final key = (record.sessionId, record.requestId);
+      if (_stopRecoveredPendingSteerKeys.contains(key) &&
+          (record.state == PendingSteerState.pending ||
+              record.state == PendingSteerState.delivering)) {
+        continue;
+      }
+      final current = _pendingSteersBySessionId[sessionId]?[record.requestId];
+      if (current != null && record.revision < current.revision) continue;
+      _pendingSteersBySessionId.putIfAbsent(sessionId, () => {})[record.requestId] = record;
+    }
+    final currentRecords = _pendingSteersBySessionId[sessionId];
+    if (sessionId == getCurrentSessionId() && currentRecords != null) {
+      for (final record in currentRecords.values) {
+        _reconcilePendingSteerProjection(record);
+      }
     }
     emitMessages();
   }

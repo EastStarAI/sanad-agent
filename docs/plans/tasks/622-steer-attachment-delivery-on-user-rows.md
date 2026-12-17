@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in_progress
+status: done
 current_gate: G6
-remaining: "G6"
+remaining: ""
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -104,9 +104,11 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G6 — Owner live finding: pending steer row shows its attachments
 
-- [ ] Red-first client widget/projection coverage: a pending steer row with an image and a file renders the same ordered attachment grid before acceptance, keeps it through hydration/reconnect, shows it once after delivery, and Delete attachment return behavior stays unchanged; include relative pending-state descriptor coverage if the snapshot lacks them.
-- [ ] Carry public, path-free staged attachment descriptors on the pending steer snapshot/payload and Client projection, render the pending user row with the shared attachment UI, and keep delivery/hydration deduplicated without an agent-side change unless the snapshot lacks descriptors.
-- [ ] Focused client/agent tests, analyzers, and file-size ratchet guards green; update owning docs; tick and commit/push.
+- [x] Red-first client widget/projection coverage: a pending steer row with an image and a file renders the same ordered attachment grid before acceptance, keeps it through hydration/reconnect, shows it once after delivery, and Delete attachment return behavior stays unchanged; include relative pending-state descriptor coverage if the snapshot lacks them.
+  - Red-before: `client/test/widget/pending_steer_attachments_test.dart:51/186` missing `user_attachment_grid`/image cards; `agent/test/evolution/pending_input_repository_test.dart:885` Null `attachments` cast (both exit 1).
+- [x] Carry public, path-free staged attachment descriptors on the pending steer snapshot/payload and Client projection, render the pending user row with the shared attachment UI, and keep delivery/hydration deduplicated without an agent-side change unless the snapshot lacks descriptors.
+- [x] Focused client/agent tests, analyzers, and file-size ratchet guards green; update owning docs; tick and commit/push.
+  - Green: agent `pending_input_repository_test.dart` 14 passed; `pending_steer_send_now_test.dart` 30 passed; `pending_steer_send_now_coordinator_test.dart` 13 passed; `hosted_binary_relay_test.dart` 7 passed; `local_gateway_transport_test.dart` 26 passed; client `pending_steer_attachments_test.dart` 4 passed; `pending_steer_projection_test.dart` 4 passed; `device_conversation_event_handler_test.dart` 45 passed; `fvm dart analyze` and `fvm flutter analyze` clean; schema snapshot test 11 passed; agent and client file-size ratchet guards 4 and 3 passed with no bound raised. No graph is present in this worktree, so graph maintenance was not applicable; all generated pending descriptors are path-free public projections derived at read time, and staged preview media resolves only exact session/media scope.
 
 ## Acceptance Criteria
 
@@ -140,4 +142,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-progress** — G6 (owner live finding: pending steer row shows its attachments) open; G0–G5 remain closed, including the Finding 4 re-check real-adapter outbound HTTP oracle. PR #624 remains Draft.
+Status: **done** — G0–G6 closed, including the G6 owner live finding (pending steer rows render ordered image/file attachments before acceptance, preserve them through hydration/reconnect, and deduplicate them once after delivery while Delete recovery stays text-only draft return). PR #624 remains Draft for coordinator-owned review and merge; PR #538 remains open separately.

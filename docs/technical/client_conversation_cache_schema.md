@@ -279,6 +279,12 @@ This reconciliation runs after initial history replacement, cache restoration,
 older/newer page merges, navigation, and live delivery without duplicates or
 cross-session movement.
 
+Pending-steer records preserve the daemon's additive ordered public
+`attachments` descriptors. The pending bubble renders them with the ordinary
+user attachment grid before acceptance, equal-revision hydration refreshes and
+reconciles that projection, and delivery deduplicates into the durable root
+row's own attachment grid. Those descriptors never enter an editable draft.
+
 History hydration is authoritative for the session's pending set: every
 hydration replaces the session's local pending-steer records, dropping any
 record absent from the daemon's `pending_steers` payload from both the map and
@@ -286,7 +292,7 @@ the timeline in whatever lifecycle state it was last seen, so a later reconcile
 cannot resurrect a stale row after a conversation switch or missed delivery. A
 local transient row exists only between pressing send and the daemon's first
 pending-steer event; records still listed by the snapshot keep increasing
-lifecycle-revision ordering.
+lifecycle-revision ordering, and an equal revision adopts the latest payload.
 
 This projection is deliberately separate from `ConversationCacheStore` draft
 ownership. A pending steer is not editable draft text and cannot be copied into

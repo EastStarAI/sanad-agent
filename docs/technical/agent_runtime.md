@@ -407,6 +407,15 @@ in admitted order, and history projection returns `attachments` through the
 existing user-row branch. The Send-now anchor work item also carries
 `attachment_ids` in its `eventMetadata.payload`.
 
+Active pending-steer records expose additive ordered public `attachments`
+descriptors projected from their staged `user_attachments` rows without adding
+a column or storing paths; snapshots, live lifecycle events, and history
+hydration carry them so Clients render the pending bubble with the same
+attachment grid before acceptance. The authenticated local and hosted media
+routes resolve exact-session still-staged attachments by media id through
+`AttachmentStore.findStagedAttachmentByMediaId` under existing scope and
+digest checks.
+
 The gateway refuses an explicit attachment-bearing steer once before
 translation through `CanonicalToAgent.isAttachmentBearingSteer` and
 `buildSteerAttachmentRefusal` in `protocol/steer_attachment_refusal.dart`:

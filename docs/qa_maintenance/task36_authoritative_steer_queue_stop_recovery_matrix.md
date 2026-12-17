@@ -36,6 +36,8 @@ metadata.
 | Scenario | Expected result |
 |---|---|
 | Admit a new steer | The durable `pending` record is saved before confirmation and carries session, raw request, run, generation, receipt time, revision, and any ordered `attachment_ids`. |
+| Receive a pending steer snapshot or lifecycle with staged files | The record carries additive ordered public `attachments` descriptors projected from exact session/admission staged rows with no paths or bytes; the pending bubble renders the same ordered image/file grid as the delivered row before acceptance. |
+| Reconnect or hydrate the same pending revision | Equal-revision hydration refreshes and reconciles the pending record and descriptor grid; older revisions do not replace newer state, the temporary row is not duplicated, and delivery deduplicates into the durable root row's attachments once. |
 | Repeated admission | No second record, buffer entry, or timeline bubble is created and revision does not advance. |
 | Deliver an attachment-bearing steer at the post-tool boundary | `user_attachments` rows become `attached` with the delivered `message_id`, the first-class `role: user`, `input_kind: root_turn`, `replay_eligible: true` row carries the attachments in admitted order, no `staged` row remains for that admission, and history projection returns `attachments`. |
 | Claim mismatch for an attachment-bearing steer | The whole delivery transaction rolls back, the steer stays pending with its ids, staged rows stay intact, and the active turn still answers. Text-only steer behavior stays unchanged. |
@@ -116,7 +118,7 @@ metadata.
 | The winning client restarts between claim and recovered payload | Its draft-persisted claim id still matches `claimed_by`, so it applies the outcome once and acknowledges it. |
 | A delivering steer is already present in durable history at daemon restart | Reconciliation marks it delivered instead of returning the same text to a draft. |
 | Stop after send-now promotion contains promoted batch roots | Stop excludes already-promoted batch roots from recovered draft items while still cancelling their non-terminal promoted work and clearing `root_precommitted`; roots remain visible ordinary history, and only genuinely pending steers and ordinary queued work return to the initiating composer. |
-| Stop, pending-delete, or restart recovery includes an input with staged files | Each recovered item carries additive `attachments` descriptors (`attachment_id`, `safe_name`, `mime_type`, `kind`, `byte_size`) for `staged` rows only, ordered by `created_at` then `attachment_id`; attached rows are never offered, text-only items omit the field, and recovered pending rows keep `attachment_ids`. Recovery never claims staged rows or resends input; one-use recovery grants and composer restored-file previews remain follow-up scope. |
+| Stop, pending-delete, or restart recovery includes an input with staged files | Each recovered item carries additive `attachments` descriptors (`attachment_id`, `safe_name`, `mime_type`, `kind`, `byte_size`) for `staged` rows only, ordered by `created_at` then `attachment_id`; attached rows are never offered, text-only items omit the field, and recovered pending rows keep `attachment_ids`. Recovery never claims staged rows or resends input, the pending bubble disappears, and Delete returns its text to the target draft without copying pending/recovery attachment descriptors into the draft; one-use recovery grants and composer restored-file previews remain follow-up scope. |
 | Recovery acknowledgement succeeds | The daemon timestamps the outcome and clears stored item text; repeating the acknowledgement is harmless. |
 
 ## Presentation and accessibility
@@ -125,7 +127,7 @@ metadata.
 |---|---|
 | Press Enter or click Send during running/resuming | Both send `auto`; the tooltip reads `Press Enter to steer`. After the matching pending-steer lifecycle accepts the request, the sent text is cleared from the composer while any newer edit remains intact. |
 | Press Control+Enter or Command+Enter | The composer sends `queue`; no newline is inserted. |
-| Render pending steer | `Delete pending message` remains available. With `pending_steer_send_now_v1` the waiting label is the pressable localized `sendNow` action (`Send now`), disabled only while that target is in flight; without the capability the non-interactive `Pending` label remains. Cancellation progress disables only the cancellation action, and new tool activity stays above the unresolved projection. |
+| Render pending steer | Image and file cards appear before text in admitted order through the shared user attachment grid, and authenticated loopback/hosted media lookups resolve exact-session staged rows without exposing paths. `Delete pending message` remains available. With `pending_steer_send_now_v1` the waiting label is the pressable localized `sendNow` action (`Send now`), disabled only while that target is in flight; without the capability the non-interactive `Pending` label remains. Cancellation progress disables only the cancellation action, and new tool activity stays above the unresolved projection. |
 | Deliver a steer after later live activity | The delivered identity/revision replaces the temporary row once and moves it directly after its causal tool/message anchor; duplicate lifecycle and reconnect history preserve that order. |
 | A pending steer changes state after the user opens another session | Its session-scoped lifecycle is retained, but neither the lifecycle nor its cancellation outcome inserts a bubble into the currently visible session. |
 | Render a queued row | Steer and Delete are independently focusable and keep the row visible while awaiting daemon confirmation. |
@@ -158,13 +160,16 @@ metadata.
   text-only Steer action and a Send-now two-root file batch (including an
   attachment-only root) serialize decoded file parts once each, in order, on
   their own wire user rows with one batch request and no earlier disclosure;
-  recovery attachment metadata; and Client refused-send draft retention with
-  localized feedback
+  recovery attachment metadata; pending snapshot public descriptors and exact
+  staged media resolution; and Client pending attachment grid, hydration,
+  duplicate-free delivery, text-only Delete draft return, and refused-send
+  draft retention with localized feedback
   (`attachment_store_test.dart`, `steer_coordinator_test.dart`,
   `pending_steer_send_now_coordinator_test.dart`, `pending_input_repository_test.dart`,
   `sanad_bridge_test.dart`, `server_sanad_gateway_platform_security_test.dart`,
-  `local_gateway_transport_test.dart`, `pending_steer_send_now_test.dart`,
-  `conversation_input_cubit_test.dart`).
+  `local_gateway_transport_test.dart`, `hosted_binary_relay_test.dart`,
+  `pending_steer_send_now_test.dart`, `conversation_input_cubit_test.dart`,
+  `pending_steer_attachments_test.dart`).
 - Agent orchestration coverage owns send-now command routing and atomic runtime
   behavior (`session_pending_steer_send_now_command_handler_test.dart`,
   `pending_steer_send_now_test.dart`, `task36_protocol_test.dart`,

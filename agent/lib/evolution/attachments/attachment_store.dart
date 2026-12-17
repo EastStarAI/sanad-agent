@@ -254,6 +254,31 @@ final class AttachmentStore {
     return p.isWithin(_root.path, canonical) ? canonical : null;
   }
 
+  /// Resolves one still-staged attachment for authenticated media retrieval.
+  ///
+  /// Pending steer rows are not history messages yet, so their previews must
+  /// resolve by exact session and media identity without exposing local paths.
+  UserAttachment? findStagedAttachmentByMediaId({
+    required String sessionId,
+    required String mediaId,
+  }) {
+    if (sessionId.trim().isEmpty || mediaId.trim().isEmpty) return null;
+    final rows = _state.db.select(
+      '''
+      SELECT * FROM user_attachments
+      WHERE session_id = ? AND media_id = ? AND status = 'staged'
+      LIMIT 1
+      ''',
+      [sessionId, mediaId],
+    );
+    if (rows.length != 1) return null;
+    try {
+      return _attachmentFromRow(rows.single);
+    } on Object {
+      return null;
+    }
+  }
+
   /// Resolves a durable private reference inside this store and revalidates
   /// its immutable size and digest before any authenticated media transport.
   Future<Uint8List?> readVerifiedAttachment(

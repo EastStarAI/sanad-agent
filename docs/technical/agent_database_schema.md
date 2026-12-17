@@ -710,6 +710,12 @@ does not weaken the one-active-work-item invariant.
 | `send_now_request_id` | `TEXT` | Nullable | Plan 566 additive: command `request_id` of the atomic send-now promotion that delivered this row; null for normal steer delivery |
 | `attachment_ids` | `TEXT` | Nullable | Plan 622 additive: JSON array of ordered admitted `user_attachments` ids linked by this request id (also the attachment admission id); null for text-only and legacy rows; preserved across state transitions including `recovered` |
 
+No column stores rendered pending attachment metadata: `PendingInputRepository`
+projects additive ordered public `attachments` descriptors at read time from
+`user_attachments` rows matched by the exact session and admission request id,
+while never exposing `relative_path` or bytes. Staged rows remain resolvable
+by exact `(session_id, media_id)` until delivery claims them.
+
 The composite primary key `(session_id, request_id)` makes repeated admission
 idempotent, and the additive index `idx_session_pending_steers_message` on
 `(session_id, message_id)` addresses the canonical target of send-now. State

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../attachments/recovery_attachments.dart';
+import '../../../core/models/user_attachment.dart';
 import '../../models/pending_steer_record.dart';
 import '../../models/pending_steer_send_now.dart';
 import '../../models/stop_recovery_outcome.dart';
@@ -68,7 +69,11 @@ class PendingInputRepository {
          WHERE session_id = ? AND request_id = ? LIMIT 1''',
       [sessionId, requestId],
     );
-    return rows.isEmpty ? null : PendingSteerRecord.fromRow(rows.first);
+    if (rows.isEmpty) return null;
+    return _withAttachmentDescriptors(
+      PendingSteerRecord.fromRow(rows.first),
+      transaction,
+    );
   }
 
   /// Finds the pending-steer row addressed by its canonical `message_id`.
@@ -83,7 +88,11 @@ class PendingInputRepository {
          ORDER BY received_at ASC, request_id ASC LIMIT 1''',
       [sessionId, messageId],
     );
-    return rows.isEmpty ? null : PendingSteerRecord.fromRow(rows.first);
+    if (rows.isEmpty) return null;
+    return _withAttachmentDescriptors(
+      PendingSteerRecord.fromRow(rows.first),
+      transaction,
+    );
   }
 
   List<PendingSteerRecord> findForSession(
@@ -100,7 +109,46 @@ class PendingInputRepository {
          ORDER BY received_at ASC, request_id ASC''',
       [sessionId],
     );
-    return rows.map(PendingSteerRecord.fromRow).toList();
+    return rows
+        .map(PendingSteerRecord.fromRow)
+        .map((record) => _withAttachmentDescriptors(record, transaction))
+        .toList();
+  }
+
+  /// Projects the staged/admitted rows for [record.attachmentIds] through the
+  /// public attachment shape without ever exposing store-local paths.
+  PendingSteerRecord _withAttachmentDescriptors(
+    PendingSteerRecord record,
+    AgentStateTransaction? transaction,
+  ) {
+    if (record.attachmentIds.isEmpty) return record;
+    final rows = (transaction?.db ?? _state.db).select(
+      '''SELECT attachment_id, media_id, safe_name, mime_type, byte_size,
+                sha256, kind, relative_path
+         FROM user_attachments
+         WHERE session_id = ? AND admission_id = ?''',
+      [record.sessionId, record.requestId],
+    );
+    final byId = <String, Map<String, dynamic>>{
+      for (final row in rows)
+        row['attachment_id'] as String: UserAttachment(
+          id: row['attachment_id'] as String,
+          safeName: row['safe_name'] as String,
+          mimeType: row['mime_type'] as String,
+          sizeBytes: row['byte_size'] as int,
+          sha256: row['sha256'] as String,
+          kind: row['kind'] == 'image'
+              ? UserAttachmentKind.image
+              : UserAttachmentKind.file,
+          agentLocalReference: row['relative_path'] as String,
+          mediaId: row['media_id'] as String,
+        ).toPublicJson(),
+    };
+    final descriptors = <Map<String, dynamic>>[
+      for (final id in record.attachmentIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+    return record.withAttachments(List<Map<String, dynamic>>.unmodifiable(descriptors));
   }
 
   PendingSteerMutation<PendingSteerReserveOutcome> reserve({

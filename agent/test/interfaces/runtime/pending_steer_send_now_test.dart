@@ -1639,6 +1639,7 @@ model_capabilities:
         'req-attach-steer',
       )!;
       expect(pending.attachmentIds, [attachment.id]);
+      expect(pending.toPayload()['attachments'], [attachment.toPublicJson()]);
       final pendingChange = canonical('session.pending_steer_changed')
           .firstWhere(
             (change) =>
@@ -1646,6 +1647,11 @@ model_capabilities:
                 change['attachment_ids'] != null,
           );
       expect(pendingChange['attachment_ids'], [attachment.id]);
+      expect(pendingChange['attachments'], [attachment.toPublicJson()]);
+      expect(
+        (pendingChange['attachments'] as List).single as Map,
+        isNot(contains('agentLocalReference')),
+      );
 
       gateTool.release.complete();
       await rootTurn.timeout(const Duration(seconds: 5));
