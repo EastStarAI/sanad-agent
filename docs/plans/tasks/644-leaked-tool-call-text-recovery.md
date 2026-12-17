@@ -1,0 +1,70 @@
+---
+id: 644
+title: Leaked tool-call text recovery for chat and Codex routes
+status: in_progress
+gate: G1
+created: 2026-12-17
+parent_task: none (Issue #644)
+depends_on: []
+delivery: commits on fix/644-leaked-tool-call-text, push, PR
+---
+
+# Task 644 — Leaked Tool-Call Text Recovery
+
+## Goal
+
+A no-tool assistant response containing leaked execution-shaped tool markup must not be published, persisted, replayed, or completed as an answer. Chat completions and Codex Responses use one classifier and one bounded continuation decision. Re-elicit structured calls once per turn; on a further leak, fail with a typed, retryable reason. Only structured wire calls may execute.
+
+## Locked Decisions and Scope
+
+- One adapter owner owns the Codex and recorded DSML syntax, quote rules, and stream staging; both routes consume it without route-local pattern copies.
+- Keep the existing unquoted Codex fixture's cleared-content/incomplete result and ordinary clean streaming behavior.
+- Fenced, inline, and clearly quoted/explanatory markup passes unchanged. A lone marker is not a leak.
+- The shared continuation budget is one leak re-request per top-level turn, independent of the existing three ordinary incomplete continuations.
+- A second leak in the same turn fails through the existing typed `turn_failed` path with a plain cause and manual retry guidance (e.g. "The provider returned tool markup instead of a structured call. Retry the turn."); no new UI and no extra automatic retry.
+- The rejected assistant attempt is discarded as a unit, including its provider state, before history, plugins, and replay.
+- With genuine wire calls, the no-tool leak rule does not override them.
+- No leaked-text-to-tool parser; no reference-project names in tracked files.
+- Reasoning fields and unobserved markup variants are out of scope.
+
+## Gates
+
+### G1 — Track plan and behavioral red-first fixture
+- [ ] Commit `docs/plans/tasks/644-leaked-tool-call-text-recovery.md`, push the branch, and open the Draft PR.
+- [ ] Store a sanitized incident fixture with provenance and actual fullwidth delimiters; if the full capture is unavailable, identify the issue-excerpt reconstruction honestly.
+- [ ] First reproduce the bug through existing public adapter/runner seams with `stop` and no wire calls. Record the behavioral red, not a missing-helper compile failure.
+
+### G2 — Both routes through the shared owner
+- [ ] Keep the existing Codex syntax recognizer; add only the incident's DSML shape and a shared quote rule.
+- [ ] Stage ambiguous visible stream text before emission (including split markers/quotes); finalize classification after stream end and the final wire call list, or after decoding the non-stream response.
+- [ ] Publish non-leaks unchanged; suppress leaked text and report a terminal incomplete with a shared typed leak cause. No candidate text may escape while ambiguous; previously published clean prose is not retractable.
+- [ ] Keep existing Codex normalization and add a Codex streaming regression.
+
+### G3 — Bounded continuation decision and typed failure
+- [ ] After terminal classification, both runner paths consume the same continuation decision before assistant persistence, plugins, steering/incomplete fallthrough, and success commit.
+- [ ] Discard the rejected assistant attempt and its replay state; re-request once from clean history with an outbound-only structured-call instruction.
+- [ ] On any further leak in the turn, take the existing typed turn-failure path with a cause and manual retry guidance, no raw markup, and no transport recovery or extra automatic retry.
+
+### G4 — Contracts, docs, verification
+- [ ] Update the owning provider-protocol paragraph and the nearest contracts only where a durable invariant changes.
+- [ ] Run `fvm dart analyze` and focused tests with bounded output, preserving exit statuses; refresh the graph with `graphify update .`.
+- [ ] Commit implementation, fixture, tests, and docs.
+
+### G5 — Delivery
+- [ ] Merge latest `origin/main` (never rebase), resolve conflicts, and rerun changed test files one per process plus ratchets and `fvm dart analyze`.
+- [ ] Push and mark the PR ready.
+
+## Acceptance Criteria
+
+- [ ] Incident fixture with no wire calls and `stop`: chat stream/non-stream both report leak-incomplete; no leaked bytes in deltas or final answer, no text-derived tool. Split the candidate across SSE deltas and include a clean lead-in to prove it is not published as the recovered final answer.
+- [ ] Fenced (including split fences), inline, and explanatory/quoted versions pass unchanged without retry. A late real wire call does not trigger leak re-elicitation or cause speculative text loss.
+- [ ] First leak → exactly one clean re-request with an outbound-only structured-call instruction → only the actual wire call executes. An inspected request and subsequent history replay contain no rejected assistant turn or replay state.
+- [ ] Two leaks → typed cause, no leaked markup, and `sanad run` result `failed` / exit 1 via the existing terminal mapping, not `completed` / exit 0. Check the turn-wide bound across an intervening tool result and keep ordinary incomplete behavior unchanged.
+- [ ] Existing Codex unquoted fixture stays cleared/incomplete; streamed Codex leak is neither emitted nor replayed; ordinary Codex stream coverage stays green. Focused analyzer/tests and owning docs cover the resulting behavior.
+
+## Definition of Done
+
+- [ ] `fvm dart analyze` clean for touched packages.
+- [ ] Focused tests pass and are recorded with commands and results in the PR.
+- [ ] Owning contracts and provider-protocol docs updated in the same change; `graphify update .` run.
+- [ ] Changes committed on `fix/644-leaked-tool-call-text`, pushed, latest `origin/main` merged, and PR marked ready.
