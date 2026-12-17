@@ -3,7 +3,9 @@ import 'dart:collection';
 
 import 'package:crypto/crypto.dart';
 
+import '../../capabilities/image/image_policy.dart';
 import '../../capabilities/models/tool_schema.dart';
+import '../../core/media/canonical_base64.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
@@ -194,6 +196,22 @@ class CodexResponsesCodec {
     );
     if (promptCacheKey != null) body['prompt_cache_key'] = promptCacheKey;
     return _preflight(body, allowStream: stream);
+  }
+
+  static const List<String> _imageDataUriPrefixes = [
+    'data:image/png;base64,',
+    'data:image/jpeg;base64,',
+    'data:image/webp;base64,',
+  ];
+
+  static bool _isValidImageDataUri(String value) {
+    for (final prefix in _imageDataUriPrefixes) {
+      if (!value.startsWith(prefix)) continue;
+      final bodyStart = prefix.length;
+      if (value.length - bodyStart > ImagePolicy.maxBase64Chars) return false;
+      return CanonicalBase64.isCanonicalRange(value, bodyStart, value.length);
+    }
+    return false;
   }
 
   static bool hasEncryptedReasoningReplay(Map<String, dynamic> body) {
@@ -814,9 +832,7 @@ class CodexResponsesCodec {
           final imageUrl = part['image_url'];
           final detail = part['detail'];
           if (imageUrl is! String ||
-              !RegExp(
-                r'^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$',
-              ).hasMatch(imageUrl) ||
+              !_isValidImageDataUri(imageUrl) ||
               !const {'low', 'auto', 'high'}.contains(detail)) {
             throw FormatException(
               'Function output[$index][$partIndex] has invalid image data.',
