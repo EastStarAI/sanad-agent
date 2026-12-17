@@ -50,13 +50,13 @@ Owner confirmed all five decisions on 12-17 (no longer pending); G3 and G4 imple
 - [x] Recorded Owner decisions 12-17 (all confirmed): local indeterminate, manual Retry re-dispatch, thin hosted-only percent progress, unchanged clear timing, image-only Enter/Send fix.
 
 ### G1 — Commit the task plan
-- [ ] Commit `docs/plans/tasks/649-image-upload-send-feedback.md` on `fix/649-image-upload-feedback`, push, and open a DRAFT PR (`Closes #649`).
+- [x] Commit `docs/plans/tasks/649-image-upload-send-feedback.md` on `fix/649-image-upload-feedback`, push, and open a DRAFT PR (`Closes #649`). (PR #650, commit 8b87657d)
 
 ### G2 — Failing-first tests
-- [ ] Add failing cubit tests in `client/test/unit/bloc/conversation_input_cubit_test.dart`: image stays visible as `uploading` while admission is pending; progress updates; success removes only submitted ids; new-conversation mid-upload scope keeps the image; admission failure marks failed and retains draft without auto-resend; manual Retry; Enter/Send blocked while failed; image-only send dispatches; steer auto-intent image send; post-dispatch refusal settles state (no stuck spinner/`uploading`).
-- [ ] Add failing widget tests (focused panel/composer test): immediate `send_message_acceptance_indicator` after Enter, retained rail tile with progress, snapshot/rebind during upload keeps indicator and blocks duplicate Enter, failed tile with working Retry, image-only Enter/Send dispatch.
-- [ ] Add failing relay/service tests in `client/test/unit/services/hosted_media_relay_client_test.dart` (and gateway forwarding): chunk-derived progress fractions `(fileIndex, progress)`, completion, `chunkCount 0` edge, no progress after error/cancel.
-- [ ] Run the new tests and record the failing evidence.
+- [x] Add failing cubit tests in `client/test/unit/bloc/conversation_input_cubit_test.dart`: image stays visible as `uploading` while admission is pending; progress updates; success removes only submitted ids; new-conversation mid-upload scope keeps the image; admission failure marks failed and retains draft without auto-resend; manual Retry; Enter/Send blocked while failed; image-only send dispatches; steer auto-intent image send; post-dispatch refusal settles state (no stuck spinner/`uploading`).
+- [x] Add failing widget tests (focused panel/composer test): immediate `send_message_acceptance_indicator` after Enter, retained rail tile with progress, snapshot/rebind during upload keeps indicator and blocks duplicate Enter, failed tile with working Retry, image-only Enter/Send dispatch.
+- [x] Add failing relay/service tests in `client/test/unit/services/sanad_socket_service_test.dart` (hosted progress; gateway forwarding covered by the cubit callback capture): chunk-derived progress fractions `(fileIndex, progress)`, completion, `chunkCount 0` edge, no progress after error/cancel.
+- [x] Run the new tests and record the failing evidence. (red runs: cubit/widget missing `isSubmittingMessage`/`uploadProgress`; service missing `onProgress`; all executed before implementation).
 
 ### G3 — Implementation
 - [ ] **Draft model** (`conversation_input_state.dart`): add transient `double? uploadProgress` to `DraftAttachment` (null = indeterminate) and use existing `uploading`/`failed` statuses; no cache/persistence change. Also add cubit-owned transient `isSubmittingMessage` (see sending-state owner below) and `isSendingMessage`/slice projection.

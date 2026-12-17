@@ -89,6 +89,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<Map<String, String?>> sentMessageRequests = [];
   final List<List<Map<String, dynamic>>> sentAttachmentRequests = [];
   bool failAttachmentAdmission = false;
+  void Function(int fileIndex, double progress)? lastAttachmentUploadProgress;
 
   /// Awaited before attachment admission resolves, to order it against other
   /// client work in tests.
@@ -371,8 +372,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     sentAttachmentRequests.add(attachments);
+    lastAttachmentUploadProgress = onAttachmentUploadProgress;
     await beforeAttachmentAdmission?.call();
     if (failAttachmentAdmission) {
       throw StateError('Attachment admission failed.');
