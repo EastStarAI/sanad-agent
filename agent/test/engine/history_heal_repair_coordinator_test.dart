@@ -173,6 +173,100 @@ void main() {
     expect(result.conflict, isTrue);
   });
 
+  test('late owner loss before the write check discards the repair', () {
+    messages.replaceMessages(sessionId, [orphanAssistant()]);
+    final beforeRevision = revisions.read(sessionId)!.value;
+    var checks = 0;
+    final result = repair(
+      owner: () {
+        checks++;
+        return checks == 1;
+      },
+    );
+
+    expect(checks, greaterThanOrEqualTo(2));
+    expect(result.applied, isFalse);
+    expect(result.conflict, isTrue);
+    expect(revisions.read(sessionId)!.value, beforeRevision);
+    expect(
+      messages.getPersistedMessages(sessionId).single.message.toolCalls,
+      hasLength(1),
+    );
+  });
+
+  test('executing and deferred tools are refreshed as protection inside the transaction', () {
+    messages.replaceMessages(sessionId, [orphanAssistant()]);
+    final beforeRevision = revisions.read(sessionId)!.value;
+    persistedState.transitionWorkItemState(
+      workItemId: workItemId,
+      fromState: SessionWorkState.running,
+      toState: SessionWorkState.running,
+      continuationMetadata: {
+        'owner_run_id': runId,
+        'owner_generation': generation,
+        'currently_executing_tools': ['orphan'],
+      },
+    );
+    final active = repair(expectedRevision: beforeRevision);
+    expect(active.applied, isFalse);
+    expect(active.conflict, isFalse);
+    expect(revisions.read(sessionId)!.value, beforeRevision);
+    expect(
+      messages.getPersistedMessages(sessionId).single.message.toolCalls,
+      hasLength(1),
+    );
+
+    persistedState.transitionWorkItemState(
+      workItemId: workItemId,
+      fromState: SessionWorkState.running,
+      toState: SessionWorkState.running,
+      continuationMetadata: {
+        'owner_run_id': runId,
+        'owner_generation': generation,
+        'currently_executing_tools': <String>[],
+        'deferred_tool_results': {
+          'orphan': {
+            'kind': 'sanad_dev_switch',
+            'transaction_id': 'switch-1',
+            'manifest_path': '/tmp/runtime-switch.json',
+            'requester_session_id': sessionId,
+            'requester_tool_call_id': 'orphan',
+          },
+        },
+      },
+    );
+    final deferred = repair(expectedRevision: beforeRevision);
+    expect(deferred.applied, isFalse);
+    expect(deferred.conflict, isFalse);
+    expect(revisions.read(sessionId)!.value, beforeRevision);
+  });
+
+  test('repairing one session leaves a forked sibling history untouched', () {
+    const sourceSessionId = 'source-session';
+    state.db.execute(
+      '''
+      INSERT INTO sessions (session_id, model, created_at, updated_at, history_revision)
+      VALUES (?, ?, ?, ?, ?)
+      ''',
+      [sourceSessionId, 'model', '2026-09-14', '2026-09-14', 7],
+    );
+    messages.replaceMessages(sourceSessionId, [orphanAssistant()]);
+    final sourceBefore = messages.getPersistedMessages(sourceSessionId);
+    final sourceRevision = revisions.read(sourceSessionId)!.value;
+    messages.replaceMessages(sessionId, [orphanAssistant()]);
+
+    final result = repair();
+
+    expect(result.applied, isTrue);
+    final sourceAfter = messages.getPersistedMessages(sourceSessionId);
+    expect(sourceAfter.length, sourceBefore.length);
+    expect(
+      MessageHistoryIdentity.read(sourceAfter.single.message).messageId,
+      MessageHistoryIdentity.read(sourceBefore.single.message).messageId,
+    );
+    expect(revisions.read(sourceSessionId)!.value, sourceRevision);
+  });
+
   test('clean history is a true no-op with no revision bump', () {
     messages.replaceMessages(sessionId, [
       Message(role: MessageRole.user, content: 'u1'),

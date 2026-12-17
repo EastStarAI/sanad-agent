@@ -264,6 +264,193 @@ void main() {
     expect(canonical.payload['error_code'], 'turn_failed');
   });
 
+  test(
+    'DB failure rolls back completely, leaves no phantom idle, and stays retryable',
+    () {
+      final beforeRevision = state.db
+          .select(
+            'SELECT history_revision FROM sessions WHERE session_id = ?',
+            [sessionId],
+          )
+          .first['history_revision'] as int;
+      state.db.execute('''
+        CREATE TRIGGER block_failure_answer_insert
+        BEFORE INSERT ON messages
+        WHEN json_extract(NEW.data, '\$.metadata.failure_answer') = 1
+        BEGIN
+          SELECT RAISE(ABORT, 'forced failure answer rollback');
+        END;
+      ''');
+
+      final failed = commit();
+
+      expect(failed.outcome, TurnFailureCommitOutcome.persistenceFailed);
+      expect(failed.message, isNull);
+      expect(
+        state.db
+            .select(
+              "SELECT COUNT(*) AS c FROM messages WHERE session_id = ? AND json_extract(data, '\$.role') = 'assistant'",
+              [sessionId],
+            )
+            .first['c'],
+        0,
+      );
+      expect(
+        state.db
+            .select(
+              'SELECT history_revision FROM sessions WHERE session_id = ?',
+              [sessionId],
+            )
+            .first['history_revision'],
+        beforeRevision,
+      );
+      expect(workItems.findWorkItem(workItemId)!.state, SessionWorkState.running);
+      expect(workItems.findActiveWorkItem(sessionId)?.workItemId, workItemId);
+      expect(
+        SessionExecutionSnapshotRepository(state).findPersistedSnapshot(
+          sessionId,
+        ),
+        isNull,
+      );
+
+      state.db.execute('DROP TRIGGER block_failure_answer_insert');
+      final retried = commit();
+      expect(retried.outcome, TurnFailureCommitOutcome.committed);
+      expect(
+        workItems.findWorkItem(workItemId)!.state,
+        SessionWorkState.cancelled,
+      );
+    },
+  );
+
+  test('failure first wins the Stop race and a late failure is a no-op', () {
+    final first = commit();
+    expect(first.outcome, TurnFailureCommitOutcome.committed);
+    final revisionAfterFirst = state.db
+        .select(
+          'SELECT history_revision FROM sessions WHERE session_id = ?',
+          [sessionId],
+        )
+        .first['history_revision'];
+
+    final late = commit();
+
+    expect(late.outcome, TurnFailureCommitOutcome.staleOwner);
+    expect(
+      state.db
+          .select(
+            "SELECT COUNT(*) AS c FROM messages WHERE session_id = ? AND json_extract(data, '\$.role') = 'assistant'",
+            [sessionId],
+          )
+          .first['c'],
+      1,
+    );
+    expect(
+      state.db
+          .select(
+            'SELECT history_revision FROM sessions WHERE session_id = ?',
+            [sessionId],
+          )
+          .first['history_revision'],
+      revisionAfterFirst,
+    );
+  });
+
+  test(
+    'committed failure row stays terminal across a persisted later turn and '
+    'live translation matches hydrated projection',
+    () {
+      final committed = commit();
+      expect(committed.committed, isTrue);
+      final failure = committed.message!;
+      final laterUser = MessageHistoryIdentity.persist(
+        state.db,
+        sessionId,
+        Message(
+          role: MessageRole.user,
+          content: 'next turn',
+          metadata: const {
+            'message_id': 'later-user-1',
+            'turn_id': 'later-turn-1',
+            'request_id': 'req-later',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+          },
+        ),
+      );
+      final laterAssistant = MessageHistoryIdentity.persist(
+        state.db,
+        sessionId,
+        Message(
+          role: MessageRole.assistant,
+          content: 'later answer',
+          metadata: const {
+            'message_id': 'later-assistant-1',
+            'turn_id': 'later-turn-1',
+            'run_id': 'run-later',
+            'history_status': 'active',
+          },
+        ),
+      );
+
+      final page = SessionDB.fromState(
+        state,
+      ).getPersistedMessagePage(sessionId, limit: 100);
+      expect(
+        page.messages.any(
+          (entry) =>
+              entry.message.metadata?['failure_answer'] == true,
+        ),
+        isTrue,
+      );
+      const projector = SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+      );
+      final projection = projector.project(
+        sessionId: sessionId,
+        persistedMessages: page.messages,
+        followingMessage: laterAssistant,
+        baseTime: DateTime.utc(2026, 9, 14),
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+      final projectedFailure = projection.messages.firstWhere(
+        (entry) =>
+            entry['type'] == 'final_answer' &&
+            entry['message_id'] ==
+                MessageHistoryIdentity.read(failure).messageId,
+      );
+      expect(projectedFailure['turn_id'], rootTurnId);
+      expect(projectedFailure['origin_message_id'], rootMessageId);
+      expect(projectedFailure['failure_answer'], isTrue);
+      expect(projectedFailure['error_code'], 'turn_failed');
+      expect(projectedFailure['request_id'], requestId);
+
+      final live = AgentToCanonical.translate(
+        GatewayResponse(
+          sessionId: sessionId,
+          message: failure,
+          isComplete: true,
+          runId: runId,
+          turnId: rootTurnId,
+          requestId: requestId,
+        ),
+      );
+      expect(live.type, 'final_answer');
+      for (final key in [
+        'message_id',
+        'turn_id',
+        'request_id',
+        'origin_message_id',
+        'failure_answer',
+        'error_code',
+      ]) {
+        expect(live.payload[key], projectedFailure[key], reason: key);
+      }
+      expect(laterUser.content, 'next turn');
+    },
+  );
+
   test('failure answer is excluded from model projection and summary input', () {
     final now = DateTime.utc(2026, 9, 14);
     final sessions = SessionDB.fromState(state);

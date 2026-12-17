@@ -132,6 +132,73 @@ void main() {
     expect(afterPrune.kind, RootAcceptanceClassificationKind.duplicateNoOp);
   });
 
+  test('corrupt or ambiguous evidence fails closed as expired', () {
+    insertWorkItem(workItemId: 'work-1', requestId: 'req-corrupt');
+    MessageHistoryIdentity.persist(
+      state.db,
+      sessionId,
+      root(
+        requestId: 'req-corrupt',
+        content: 'corrupt',
+        messageId: 'root-corrupt-1',
+        turnId: 'turn-corrupt-1',
+      ).copyWith(
+        metadata: {
+          ...root(
+            requestId: 'req-corrupt',
+            content: 'corrupt',
+            messageId: 'root-corrupt-1',
+            turnId: 'turn-corrupt-1',
+          ).metadata!,
+          RootAcceptanceEvidence.metadataKey: const {
+            'version': 999,
+            'source': 'ordinary',
+          },
+        },
+      ),
+    );
+    final corrupt = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-corrupt',
+      incomingDigest: 'any-digest',
+    );
+    expect(corrupt.kind, RootAcceptanceClassificationKind.expired);
+    expect(corrupt.code, 'acceptance_evidence_expired');
+
+    insertWorkItem(workItemId: 'work-2', requestId: 'req-ambiguous');
+    final first = db.appendRootUserMessage(
+      sessionId,
+      root(
+        requestId: 'req-ambiguous',
+        content: 'ambiguous',
+        messageId: 'root-ambiguous-1',
+        turnId: 'turn-ambiguous-1',
+      ),
+    );
+    MessageHistoryIdentity.persist(
+      state.db,
+      sessionId,
+      first.message.copyWith(
+        metadata: {
+          ...?first.message.metadata,
+          'message_id': 'root-ambiguous-2',
+          'turn_id': 'turn-ambiguous-2',
+        },
+      ),
+    );
+    final ambiguous = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-ambiguous',
+      incomingDigest: RootAcceptanceEvidence.tryParse(
+        first.message.metadata?[RootAcceptanceEvidence.metadataKey],
+      )!.payloadDigest,
+    );
+    expect(ambiguous.kind, RootAcceptanceClassificationKind.expired);
+    expect(ambiguous.code, 'acceptance_evidence_expired');
+  });
+
   test('legacy root without evidence is supported only while active work exists',
       () {
     insertWorkItem(workItemId: 'work-1', requestId: 'req-legacy');

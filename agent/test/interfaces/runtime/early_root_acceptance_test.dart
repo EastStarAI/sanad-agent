@@ -15,6 +15,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -23,6 +24,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/turn_acceptance_coordinator.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/root_acceptance_evidence.dart';
@@ -37,6 +39,8 @@ import 'package:test/test.dart';
 
 class _RecordingAdapter implements LLMAdapter {
   int calls = 0;
+  Completer<void>? gate;
+  void Function()? onGenerate;
 
   @override
   Future<AgentResponse> generateResponse(
@@ -46,6 +50,8 @@ class _RecordingAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     calls++;
+    onGenerate?.call();
+    if (gate != null) await gate!.future;
     return AgentResponse(
       message: Message(role: MessageRole.assistant, content: 'ok'),
     );
@@ -86,6 +92,7 @@ void main() {
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
   late RuntimeRecoveryService recovery;
+  late LocalWorkspaceRuntimeService workspace;
   late _RecordingAdapter adapter;
   late SessionRunOrchestrator orchestrator;
   late List<GatewayResponse> responses;
@@ -125,7 +132,7 @@ void main() {
       ..attachPersistedState(runtime);
     getIt.registerSingleton<RuntimeRecoveryService>(recovery);
 
-    final workspace = LocalWorkspaceRuntimeService(
+    workspace = LocalWorkspaceRuntimeService(
       sanadHomePath: tempDir.path,
       currentWorkingDirectory: tempDir.path,
     );
@@ -172,13 +179,17 @@ void main() {
     String requestId, {
     String message = 'hi',
     String? executionRoot,
+    String? workspaceId,
   }) => AgentTurnRequest(
     sessionId: sessionId,
     message: message,
     providerInstanceId: providerId,
     model: modelId,
     requestId: requestId,
-    metadata: {'execution_root': ?executionRoot},
+    metadata: {
+      'execution_root': ?executionRoot,
+      'workspace_id': ?workspaceId,
+    },
   );
 
   GatewayEvent think(
@@ -186,6 +197,7 @@ void main() {
     String requestId, {
     String message = 'hi',
     String? executionRoot,
+    String? workspaceId,
   }) => GatewayEvent(
     sessionId: sessionId,
     platformId: 'client',
@@ -196,6 +208,7 @@ void main() {
       requestId,
       message: message,
       executionRoot: executionRoot,
+      workspaceId: workspaceId,
     ),
   );
 
@@ -261,6 +274,361 @@ void main() {
     );
     expect(echoes, hasLength(1));
   });
+
+  test('Stop before acceptance prevents a late root and producer echo', () async {
+    const sessionId = 's-accept-stop-before';
+    await createSession(sessionId);
+    final runner = getIt<AgentRunner>(param1: sessionId);
+    final before = runner.history.length;
+    var echoes = 0;
+    final outcome = const TurnAcceptanceCoordinator().accept(
+      runner: runner,
+      sessionManager: sessions,
+      persistedState: runtime,
+      sessionId: sessionId,
+      runId: 'run-stop-before',
+      generation: 1,
+      workItemId: null,
+      requestId: 'req-stop-before',
+      content: 'late root',
+      attachmentIds: const [],
+      isResume: false,
+      rootPrecommitted: false,
+      isOwnerCurrent: () => false,
+      emitEcho: (_) => echoes++,
+    );
+    expect(outcome.disposition, TurnAcceptanceDisposition.stopped);
+    expect(outcome.shouldProceed, isFalse);
+    expect(echoes, 0);
+    expect(runner.history.length, before);
+    expect(
+      sessions
+          .getSession(sessionId)!
+          .messages
+          .where((m) => m.metadata?['request_id'] == 'req-stop-before'),
+      isEmpty,
+    );
+  });
+
+  test(
+    'root and one echo precede the first provider request; Stop releases the '
+    'next generation and keeps the duplicate bounded',
+    () async {
+      const sessionId = 's-accept-barrier';
+      await createSession(sessionId);
+      var rootAtProvider = false;
+      var echoesAtProvider = 0;
+      adapter.onGenerate = () {
+        rootAtProvider = sessions
+            .getSession(sessionId)!
+            .messages
+            .any(
+              (m) =>
+                  m.role == MessageRole.user &&
+                  m.metadata?['request_id'] == 'req-barrier',
+            );
+        echoesAtProvider = responses
+            .where(
+              (r) =>
+                  r.message.role == MessageRole.user &&
+                  r.message.metadata?['request_id'] == 'req-barrier',
+            )
+            .length;
+      };
+      adapter.gate = Completer<void>();
+      final firstTurn = orchestrator.handleEvent(
+        think(sessionId, 'req-barrier', message: 'held'),
+      );
+      for (var i = 0; i < 200 && adapter.calls == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(adapter.calls, 1);
+      expect(rootAtProvider, isTrue);
+      expect(echoesAtProvider, 1);
+
+      final stop = orchestrator.requestStop(sessionId);
+      await Future<void>.delayed(Duration.zero);
+      adapter.gate!.complete();
+      adapter.gate = null;
+      await Future.wait([firstTurn, stop]).timeout(
+        const Duration(seconds: 5),
+      );
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .where(
+              (m) =>
+                  m.role == MessageRole.assistant && m.content == 'ok',
+            ),
+        isEmpty,
+      );
+
+      adapter.onGenerate = null;
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-next-gen', message: 'next'),
+      );
+      final next = await terminalFor('req-next-gen');
+      expect(next.message.content, contains('ok'));
+      expect(adapter.calls, 2);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-next-gen')?.state,
+        SessionWorkState.completed,
+      );
+
+      final responseStart = responses.length;
+      final revisionBefore = sessions.getSessionRecord(sessionId)!.historyRevision;
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-barrier', message: 'held'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final duplicate = responses
+          .skip(responseStart)
+          .where((r) => r.isComplete && r.requestId == 'req-barrier')
+          .single;
+      expect(duplicate.message.metadata?['error_code'], 'duplicate_request');
+      expect(
+        sessions.getSessionRecord(sessionId)!.historyRevision,
+        revisionBefore,
+      );
+      expect(adapter.calls, 2);
+    },
+  );
+
+  test('duplicate while the original turn is still in flight is a no-op', () async {
+    const sessionId = 's-accept-inflight';
+    await createSession(sessionId);
+    adapter.gate = Completer<void>();
+    final firstTurn = orchestrator.handleEvent(
+      think(sessionId, 'req-inflight', message: 'same'),
+    );
+    for (var i = 0; i < 200 && adapter.calls == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(adapter.calls, 1);
+    final responseStart = responses.length;
+    await orchestrator.handleEvent(
+      think(sessionId, 'req-inflight', message: 'same'),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final disposition = responses
+        .skip(responseStart)
+        .where((r) => r.isComplete && r.requestId == 'req-inflight')
+        .single;
+    expect(disposition.message.metadata?['error_code'], 'duplicate_request');
+    final roots = sessions
+        .getSession(sessionId)!
+        .messages
+        .where(
+          (m) =>
+              m.role == MessageRole.user &&
+              m.metadata?['request_id'] == 'req-inflight',
+        )
+        .toList();
+    expect(roots, hasLength(1));
+    expect(
+      responses
+          .where(
+            (r) =>
+                r.message.role == MessageRole.user &&
+                r.message.metadata?['request_id'] == 'req-inflight',
+          )
+          .length,
+      1,
+    );
+    expect(
+      runtime.findAllWorkItems(sessionId).where(
+        (item) =>
+            item.requestId == 'req-inflight' &&
+            item.state == SessionWorkState.running,
+      ),
+      hasLength(1),
+    );
+    expect(adapter.calls, 1);
+
+    adapter.gate!.complete();
+    adapter.gate = null;
+    await firstTurn.timeout(const Duration(seconds: 5));
+    await terminalFor('req-inflight');
+  });
+
+  test(
+    'duplicate with a lost echo and pending heal reports one disposition '
+    'without repair, revision bump or echo',
+    () async {
+      const sessionId = 's-accept-lost-echo';
+      await createSession(sessionId);
+      runtime.enqueueWorkItem(
+        workItemId: 'work-lost-echo',
+        sessionId: sessionId,
+        requestId: 'req-lost-echo',
+        state: SessionWorkState.running,
+        payload: const {
+          'message': 'heal me',
+          'eventMetadata': {
+            'request_id': 'req-lost-echo',
+            'message_id': 'root-lost-echo',
+            'turn_id': 'turn-lost-echo',
+          },
+        },
+      );
+      final committed = sessions.appendRootUserMessage(
+        sessionId,
+        Message(
+          role: MessageRole.user,
+          content: 'heal me',
+          metadata: const {
+            'request_id': 'req-lost-echo',
+            'message_id': 'root-lost-echo',
+            'turn_id': 'turn-lost-echo',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+          },
+        ),
+      );
+      sessions.saveSessionHistory(sessionId, [
+        committed.message,
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'orphan-heal', name: 'shell_execute', arguments: const {}),
+          ],
+        ),
+      ]);
+      final revisionBefore = sessions.getSessionRecord(sessionId)!.historyRevision;
+      final responseStart = responses.length;
+
+      await orchestrator.handleEvent(
+        think(sessionId, 'req-lost-echo', message: 'heal me'),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final disposition = responses
+          .skip(responseStart)
+          .where((r) => r.isComplete && r.requestId == 'req-lost-echo')
+          .toList();
+      expect(disposition, hasLength(1));
+      expect(
+        disposition.single.message.metadata?['error_code'],
+        'duplicate_request',
+      );
+      expect(
+        sessions.getSessionRecord(sessionId)!.historyRevision,
+        revisionBefore,
+      );
+      final messages = sessions.getSession(sessionId)!.messages;
+      expect(messages, hasLength(2));
+      expect(
+        messages.any(
+          (m) =>
+              m.role == MessageRole.tool && m.toolCallId == 'orphan-heal',
+        ),
+        isFalse,
+      );
+      expect(
+        responses
+            .skip(responseStart)
+            .where(
+              (r) =>
+                  r.message.role == MessageRole.user &&
+                  r.message.metadata?['request_id'] == 'req-lost-echo',
+            ),
+        isEmpty,
+      );
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-lost-echo')?.state,
+        SessionWorkState.running,
+      );
+    },
+  );
+
+  test(
+    'missing execution root and missing workspace are pre-accept rootless '
+    'refusals with no echo or provider call',
+    () async {
+      const sessionId = 's-accept-refusals';
+      await createSession(sessionId);
+      final goneRoot = Directory('${tempDir.path}/gone-root')..createSync();
+      goneRoot.deleteSync();
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-missing-exec',
+          message: 'x',
+          executionRoot: goneRoot.path,
+        ),
+      );
+      final missingExec = await terminalFor('req-missing-exec');
+      expect(missingExec.message.metadata?['error_code'], 'turn_failed');
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .where((m) => m.metadata?['request_id'] == 'req-missing-exec'),
+        isEmpty,
+      );
+      expect(
+        responses.where(
+          (r) =>
+              r.message.role == MessageRole.user &&
+              r.message.metadata?['request_id'] == 'req-missing-exec',
+        ),
+        isEmpty,
+      );
+      expect(adapter.calls, 0);
+      expect(
+        runtime
+            .workItems
+            .findByRequestId(sessionId, 'req-missing-exec')
+            ?.state,
+        SessionWorkState.cancelled,
+      );
+
+      final goneWorkspace = Directory('${tempDir.path}/gone-ws')
+        ..createSync();
+      final created = await workspace.createWorkspace(
+        name: 'Gone Workspace',
+        path: goneWorkspace.path,
+      );
+      final workspaceId = created['id']!.toString();
+      goneWorkspace.deleteSync(recursive: true);
+      await orchestrator.handleEvent(
+        think(
+          sessionId,
+          'req-missing-ws',
+          message: 'y',
+          workspaceId: workspaceId,
+        ),
+      );
+      final missingWorkspace = await terminalFor('req-missing-ws');
+      expect(
+        missingWorkspace.message.metadata?['error_code'],
+        'turn_failed',
+      );
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .where((m) => m.metadata?['request_id'] == 'req-missing-ws'),
+        isEmpty,
+      );
+      expect(
+        responses.where(
+          (r) =>
+              r.message.role == MessageRole.user &&
+              r.message.metadata?['request_id'] == 'req-missing-ws',
+        ),
+        isEmpty,
+      );
+      expect(adapter.calls, 0);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-missing-ws')?.state,
+        SessionWorkState.cancelled,
+      );
+    },
+  );
 
   test('duplicate identical request is a bounded no-op disposition', () async {
     const sessionId = 's-accept-dup';
