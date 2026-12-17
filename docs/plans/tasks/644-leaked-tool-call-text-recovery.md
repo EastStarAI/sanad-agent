@@ -34,8 +34,8 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 
 ### G1 — Track plan and behavioral red-first fixture
 - [x] Commit `docs/plans/tasks/644-leaked-tool-call-text-recovery.md`, push the branch, and open the Draft PR.
-- [ ] Store a sanitized incident fixture with provenance and actual fullwidth delimiters; if the full capture is unavailable, identify the issue-excerpt reconstruction honestly.
-- [ ] First reproduce the bug through existing public adapter/runner seams with `stop` and no wire calls. Record the behavioral red, not a missing-helper compile failure.
+- [x] Store a sanitized incident fixture with provenance and actual fullwidth delimiters; if the full capture is unavailable, identify the issue-excerpt reconstruction honestly.
+- [x] First reproduce the bug through existing public adapter/runner seams with `stop` and no wire calls. Record the behavioral red, not a missing-helper compile failure. (Red recorded: 4 adapter cases — non-stream DSML, streamed DSML, shell-JSON lead-in, streamed Codex leak — and 4 runner cases failed behaviorally on baseline.)
 
 ### G2 — Both routes through the shared owner
 - [ ] Keep the existing Codex syntax recognizer; add the incident's DSML shape, the action-lead-in shell-JSON shape, and a shared quote/mention rule.
