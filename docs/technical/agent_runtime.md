@@ -679,7 +679,7 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (978 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (973 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
