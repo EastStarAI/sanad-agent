@@ -4,12 +4,21 @@ import 'package:sanad_client/features/conversations/presentation/widgets/event_t
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'markdown_perf_metrics.dart';
 
 /// Fixed logical timeline width used for both measurement arms.
 const double markdownBenchContentWidth = 900;
 
 /// Fixed logical timeline viewport height used for both measurement arms.
 const double markdownBenchContentHeight = 700;
+
+/// Measured mounted and viewport-visible assistant row counts.
+class MarkdownPerfRowCounts {
+  const MarkdownPerfRowCounts({required this.mounted, required this.visible});
+
+  final int mounted;
+  final int visible;
+}
 
 /// Minimal real conversation timeline host: the actual [EventTile] assistant
 /// row path inside the real [MarkdownRenderScope] and block cache.
@@ -25,6 +34,40 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
   MarkdownRenderProbe? _probe;
   CanonicalEvent? _event;
   String _eventId = 'bootstrap';
+  final GlobalKey _viewportKey = GlobalKey();
+
+  /// Measures actual mounted [EventTile] row elements and how many have layout
+  /// rectangles intersecting the fixed benchmark viewport.
+  MarkdownPerfRowCounts measureRowCounts() {
+    final rows = <Element>[];
+    void collect(Element element) {
+      if (element.widget is EventTile) rows.add(element);
+      element.visitChildElements(collect);
+    }
+
+    context.visitChildElements(collect);
+    final viewportRenderObject = _viewportKey.currentContext?.findRenderObject();
+    var visible = 0;
+    if (viewportRenderObject is RenderBox &&
+        viewportRenderObject.attached &&
+        viewportRenderObject.hasSize) {
+      final viewportRect =
+          viewportRenderObject.localToGlobal(Offset.zero) & viewportRenderObject.size;
+      final rowRects = <Rect>[];
+      for (final row in rows) {
+        final renderObject = row.renderObject;
+        if (renderObject is RenderBox &&
+            renderObject.attached &&
+            renderObject.hasSize) {
+          rowRects.add(
+            renderObject.localToGlobal(Offset.zero) & renderObject.size,
+          );
+        }
+      }
+      visible = countVisibleRowRects(rowRects, viewportRect);
+    }
+    return MarkdownPerfRowCounts(mounted: rows.length, visible: visible);
+  }
 
   /// Replaces the scope and probe, dropping retained cache entries.
   void configure({required String scopeKey, required MarkdownRenderProbe probe}) {
@@ -54,6 +97,7 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
       home: Scaffold(
         body: Center(
           child: SizedBox(
+            key: _viewportKey,
             width: markdownBenchContentWidth,
             height: markdownBenchContentHeight,
             child: MarkdownRenderScope(

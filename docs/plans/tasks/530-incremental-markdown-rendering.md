@@ -329,7 +329,7 @@ counterbalanced runs, predeclared warm-up/exclusions. G8 remains open until the
 coordinator runs the full matched measurement with the real fixture; the writer
 only smoke-proves the harness and reports no performance numbers.
 
-Harness (G9 item 16): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+Harness (G9 item 16; hardened by items 18–19): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 is the profile target and `markdown_perf_benchmark_driver.dart` is the
 `flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
 (`MaterialApp` -> `MarkdownRenderScope` -> `ListView` -> actual `EventTile`
@@ -337,23 +337,35 @@ assistant row path) in a fixed 900×700 logical content viewport, uses the real
 scope/cache and `MarkdownRenderProbe`, refuses non-profile runs, and drives each
 fixture answer through a running `EventKind.thinking` `StreamTextView` chunk
 script at its fixed `cadenceMs`, then a distinct-ID `EventKind.finalAnswer` done
-settle with the concatenated text. Each answer runs cold (fresh scope/cache) and
-warm (same scope/cache retained, new row). No Agent, provider, or network is
-started or used.
+settle with the concatenated text. Each chunk pump and the terminal settle pump
+record their own captured frame ID; the target records the monotonic delivery
+lateness of every scheduled chunk and settle deadline and measures actual
+mounted `EventTile` elements plus viewport-intersecting visible rows after the
+settle frame. Each answer runs cold (fresh scope/cache) and warm (same
+scope/cache retained, new row). No Agent, provider, or network is started or
+used.
 
 Fixture format: an absolute path passed through
 `--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`; the JSON file is a non-empty
-list of answer objects, each `{"workload": "<short non-sensitive label>",
+list of answer objects, each `{"workload": "<allowlisted id>",
 "cadenceMs": <positive integer>, "chunks": ["<chunk string>", ...]}`.
-`workload` (or `name`) is optional and defaults to `answer_<index>`; it must be
-non-sensitive because it appears in the summary. Each chunk string is appended
-in order to one running assistant event; the final answer text is the
-concatenation of all chunks. The committed synthetic fixture
+`workload` (or `name`) must be one of the allowlisted frozen ids
+`long_safe_multiblock`, `single_huge_tail`, `cross_document_fallback`, or
+`short_control`; when omitted, the canonical enum value for that answer index
+(up to four) is used. Non-string or unknown labels are rejected, and raw fixture
+labels never appear in summaries; output carries the allowlisted enum
+`workload` plus numeric `workload_index`. Before rendering, each answer's
+concatenated Markdown is checked for network-backed media: Markdown images or
+raw HTML `<img>` tags targeting `http://`, `https://`, or protocol-relative
+URLs are rejected with `FormatException`, while passive hyperlinks remain
+allowed. Each chunk string is appended in order to one running assistant event;
+the final answer text is the concatenation of all chunks. The committed
+synthetic fixture
 `client/integration_test/perf/fixtures/synthetic_markdown_benchmark.json`
 contains only generated Markdown for the four workloads
 `long_safe_multiblock`, `single_huge_tail`, `cross_document_fallback`, and
-`short_control`. Real/private fixtures must stay outside the repository and be
-supplied only through this define.
+`short_control`. Real/private fixtures must stay outside the repository, render
+offline, and be supplied only through this define.
 
 Exact commands (run from `client/`; use the matched macOS device from `-d`;
 `SANAD_MD_BENCH_SUMMARY` is required and names the per-run output JSON; the
@@ -383,20 +395,44 @@ stripping, not app Dart code, benchmark settings, or the measurement window.
     --dart-define=SANAD_MARKDOWN_ARM=locked
   ```
 
+Predeclared cadence tolerance and exclusion rule (identical for both arms):
+each pass starts its monotonic stopwatch at t=0; streaming chunk `i` has
+scheduled deadline `i * cadenceMs` and the terminal settle has deadline
+`chunks.length * cadenceMs`. Delivery lateness is
+`max(0, actualDeliveryMicros - scheduledDeadlineMicros)` in microseconds; a
+deadline is missed when lateness exceeds the matched tolerance of **5,000 µs**
+(`markdownBenchCadenceToleranceMicros`). Any pass or run with
+`missed_deadlines > 0` (`eligible=false`) is pacing-invalid and excluded from
+paired comparison; discard and repeat it under the same protocol rather than
+comparing mismatched input pacing.
+
 Per-run summary JSON (aggregates only, no content/paths/raw ids): `schema`
-(`sanad.markdown_bench.v1`), `arm` (`before|after`), `refresh_budget_us`
-(16667 for 60 Hz), `peak_memory_bytes` (`ProcessInfo.maxRss`), and `passes[]`.
-Each pass records `workload`, `cache_state` (`cold|warm`), `cadence_ms`,
-`chunk_count`, `frames` (`count`, `refresh_budget_us`, `over_budget_frames`
-where frame span exceeds the budget, and `build_us`/`raster_us`/`frame_span_us`
-aggregates `mean`/`p50`/`p95`/`max`/`total`), `probe` (in-process parse/build,
-completed/tail builds, materialization, direction/fallback/cache/promotion
-counters), and `settle_work` (the same aggregate counters for the distinct-ID
-settle step). The coordinator's full matched protocol is ≥5 paired
-counterbalanced runs per arm on one pinned SHA with one discarded warm-up run
-per arm before recorded runs, predeclared exclusions (failed/invalid summary,
-wrong arm, or non-profile run), identical window/display and fixture, and
-paired summary comparison; the writer only runs the short synthetic smoke.
+(`sanad.markdown_bench.v2`), `arm` (`before|after`), `refresh_budget_us`
+(16667 for 60 Hz), `pacing` (run aggregate across all passes using the same
+pacing fields below), `peak_memory_bytes` (`ProcessInfo.maxRss`), and
+`passes[]`. Each pass records `workload` (allowlisted enum id),
+`workload_index` (integer fixture order), `cache_state` (`cold|warm`),
+`cadence_ms`, `chunk_count`, `rows` (`mounted` actual `EventTile` elements and
+`visible` rows whose layout rect intersects the fixed viewport, measured after
+settle), separately bucketed `streaming_frames` (all chunk pump frame IDs) and
+`terminal_frame` (the distinct-ID settle frame ID), each with `count`,
+`refresh_budget_us`, `over_budget_frames` where frame span exceeds the budget,
+and `build_us`/`raster_us`/`frame_span_us` aggregates
+`mean`/`p50`/`p95`/`max`/`total`; `pacing` (`deadline_tolerance_us`,
+`total_deadlines`, `streaming_deadlines`, `streaming_lateness_us` stats,
+`streaming_missed_deadlines`, `settle_deadlines`, `settle_lateness_us` stats,
+`settle_missed_deadlines`, `missed_deadlines`, `eligible`); `probe` (in-process
+parse/build, completed/tail builds, materialization,
+direction/fallback/cache/promotion counters); and `settle_work` (the same
+aggregate counters for the distinct-ID settle step). The coordinator's full
+matched protocol is ≥5 paired counterbalanced runs per arm on one pinned SHA
+with one discarded warm-up run per arm before recorded runs, predeclared
+exclusions (failed/invalid summary, wrong arm, non-profile run, or
+pacing-ineligible pass/run), identical window/display and fixture, and paired
+summary comparison; the writer only runs the short synthetic smoke. The earlier
+G9 item 17 synthetic smoke generated `v1` summaries before items 18–19; it is
+harness smoke only, not matched evidence, and no post-hardening measurement has
+been run.
 
 - [ ] Standalone profile benchmark drives the real conversation timeline
       (actual assistant row widget path in `event_tile.dart` inside the real
@@ -644,20 +680,36 @@ paired summary comparison; the writer only runs the short synthetic smoke.
       inspected or quoted; the summaries are generated build outputs and are
       not committed; G8 stays unchecked/open.
 
-- [ ] (18, re-check 5 finding 1) Harden standalone benchmark attribution
+- [x] (18, re-check 5 finding 1) Harden standalone benchmark attribution
       without running the paired measurement: predeclare a matched cadence
-      tolerance/exclusion rule in G8; record aggregate cadence lateness and
-      missed deadlines per run; emit separate streaming-frame and terminal
-      (settle)-frame aggregates from captured frame IDs; report measured
-      mounted/visible row counts instead of inferring them from a pumped frame.
-      Add focused harness unit tests.
+      tolerance/exclusion rule in G8 (5,000 µs deadline tolerance; any missed
+      deadline makes a pass/run ineligible and excluded), record aggregate
+      cadence lateness and missed deadlines per run, emit separate
+      streaming-frame and terminal (settle)-frame aggregates from captured
+      frame IDs, and report measured mounted/visible row counts instead of
+      inferring them from a pumped frame. Evidence: harness target records
+      per-chunk/settle lateness from a monotonic stopwatch, selects captured
+      streaming and terminal frame IDs separately, and measures mounted
+      `EventTile` elements plus viewport-intersecting rows; metrics emit
+      per-pass and run-level `pacing`, separate `streaming_frames`/
+      `terminal_frame`, and `rows` under schema `sanad.markdown_bench.v2`;
+      harness unit test 6/6 (frame separation, tolerance boundary, pacing
+      eligibility, row rects), analyzer clean, ratchet 3/3, each test file in
+      its own process. No paired measurement run; G8 remains unchecked/open.
 
-- [ ] (19, re-check 5 finding 2) Harden the external-fixture boundary without
+- [x] (19, re-check 5 finding 2) Harden the external-fixture boundary without
       running the paired measurement: replace free-text workload labels in JSON
       with an allowlisted workload enum or numeric index and test that an
       arbitrary label/object never reaches the summary; enforce offline
       rendering for external fixtures by rejecting or neutralizing
-      network-backed media before rendering, with tests.
+      network-backed media before rendering, with tests. Evidence:
+      `MarkdownPerfWorkload` allowlist plus numeric `workload_index` in output;
+      unknown/non-string labels (including objects) are rejected before output
+      without echoing raw labels; inline, reference, protocol-relative, and raw
+      HTML `<img>` network media are rejected before rendering while passive
+      links remain allowed; harness unit test 6/6, analyzer clean, ratchet 3/3,
+      each test file in its own process. No paired measurement run; G8 remains
+      unchecked/open.
 
 ## Acceptance Criteria
 

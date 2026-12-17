@@ -16,21 +16,33 @@ import 'markdown_perf_timeline.dart';
 class _PassRecord {
   _PassRecord({
     required this.workload,
+    required this.workloadIndex,
     required this.cacheState,
     required this.cadenceMs,
     required this.chunkCount,
     required this.probe,
     required this.settleWork,
-    required this.frameNumbers,
+    required this.streamingFrameNumbers,
+    required this.terminalFrameNumber,
+    required this.chunkLatenessUs,
+    required this.settleLatenessUs,
+    required this.mountedRows,
+    required this.visibleRows,
   });
 
-  final String workload;
+  final MarkdownPerfWorkload workload;
+  final int workloadIndex;
   final String cacheState;
   final int cadenceMs;
   final int chunkCount;
   final MarkdownProbeSnapshot probe;
   final MarkdownProbeSnapshot settleWork;
-  final List<int> frameNumbers;
+  final List<int> streamingFrameNumbers;
+  final int terminalFrameNumber;
+  final List<int> chunkLatenessUs;
+  final int settleLatenessUs;
+  final int mountedRows;
+  final int visibleRows;
 }
 
 void main() {
@@ -97,34 +109,56 @@ void main() {
       }
 
       final neededFrameNumbers = <int>{
-        for (final record in records) ...record.frameNumbers,
+        for (final record in records) ...record.streamingFrameNumbers,
+        for (final record in records) record.terminalFrameNumber,
       };
       await _waitForFrameTimings(frameTimings, neededFrameNumbers);
       final timingsByFrameNumber = <int, ui.FrameTiming>{
         for (final timing in frameTimings) timing.frameNumber: timing,
       };
       final passes = <Map<String, Object>>[];
+      final pacingSamples = <MarkdownPerfPacingSample>[];
       for (final record in records) {
-        final selected = <ui.FrameTiming>[];
-        for (final frameNumber in record.frameNumbers) {
+        final streaming = <ui.FrameTiming>[];
+        for (final frameNumber in record.streamingFrameNumbers) {
           final timing = timingsByFrameNumber[frameNumber];
-          if (timing != null) selected.add(timing);
+          if (timing == null) {
+            throw StateError(
+              'missing streaming frame timing for '
+              '${record.workload.id}/${record.cacheState}: $frameNumber',
+            );
+          }
+          streaming.add(timing);
         }
-        if (selected.length != record.frameNumbers.length) {
+        final terminal = timingsByFrameNumber[record.terminalFrameNumber];
+        if (terminal == null) {
           throw StateError(
-            'missing frame timings for ${record.workload}/${record.cacheState}: '
-            '${selected.length}/${record.frameNumbers.length}',
+            'missing terminal frame timing for '
+            '${record.workload.id}/${record.cacheState}: '
+            '${record.terminalFrameNumber}',
           );
         }
         passes.add(
           buildMarkdownPerfPassSummary(
             workload: record.workload,
+            workloadIndex: record.workloadIndex,
             cacheState: record.cacheState,
             cadenceMs: record.cadenceMs,
             chunkCount: record.chunkCount,
+            chunkLatenessUs: record.chunkLatenessUs,
+            settleLatenessUs: record.settleLatenessUs,
+            mountedRows: record.mountedRows,
+            visibleRows: record.visibleRows,
             probe: record.probe,
             settleWork: record.settleWork,
-            frameTimings: selected,
+            streamingFrameTimings: streaming,
+            terminalFrameTiming: terminal,
+          ),
+        );
+        pacingSamples.add(
+          MarkdownPerfPacingSample(
+            chunkLatenessUs: record.chunkLatenessUs,
+            settleLatenessUs: record.settleLatenessUs,
           ),
         );
       }
@@ -132,6 +166,7 @@ void main() {
       final summary = buildMarkdownPerfSummary(
         arm: useLockedMarkdownArm ? 'before' : 'after',
         passes: passes,
+        pacingSamples: pacingSamples,
         peakMemoryBytes: ProcessInfo.maxRss,
       );
       binding.reportData = <String, dynamic>{'markdown_benchmark': summary};
@@ -150,7 +185,8 @@ Future<_PassRecord> _runPass({
   required String cacheState,
 }) async {
   final startProbe = MarkdownProbeSnapshot.fromProbe(probe);
-  final frameNumbers = <int>[];
+  final streamingFrameNumbers = <int>[];
+  final chunkLatenessUs = <int>[];
   final stopwatch = Stopwatch()..start();
   final accumulator = StreamTextAccumulator();
   final prefix = 'bench-$workloadIndex-$cacheState';
@@ -175,9 +211,11 @@ Future<_PassRecord> _runPass({
     if (remaining > 0) {
       await Future<void>.delayed(Duration(microseconds: remaining));
     }
+    final deliveredAt = stopwatch.elapsedMicroseconds;
+    chunkLatenessUs.add(deliveredAt > targetMicros ? deliveredAt - targetMicros : 0);
     accumulator.append(answer.chunks[index]);
     host.showEvent(runningEvent());
-    frameNumbers.add(await _pumpRecordedFrame(tester));
+    streamingFrameNumbers.add(await _pumpRecordedFrame(tester));
   }
 
   final settleAtMicros = answer.chunks.length * answer.cadenceMs * 1000;
@@ -185,6 +223,10 @@ Future<_PassRecord> _runPass({
   if (settleWait > 0) {
     await Future<void>.delayed(Duration(microseconds: settleWait));
   }
+  final settleDeliveredAt = stopwatch.elapsedMicroseconds;
+  final settleLatenessUs = settleDeliveredAt > settleAtMicros
+      ? settleDeliveredAt - settleAtMicros
+      : 0;
   final beforeSettle = MarkdownProbeSnapshot.fromProbe(probe);
   host.showEvent(
     CanonicalEvent(
@@ -198,17 +240,24 @@ Future<_PassRecord> _runPass({
       text: answer.chunks.join(),
     ),
   );
-  frameNumbers.add(await _pumpRecordedFrame(tester));
+  final terminalFrameNumber = await _pumpRecordedFrame(tester);
   final afterPass = MarkdownProbeSnapshot.fromProbe(probe);
+  final rowCounts = host.measureRowCounts();
 
   return _PassRecord(
     workload: answer.workload,
+    workloadIndex: workloadIndex,
     cacheState: cacheState,
     cadenceMs: answer.cadenceMs,
     chunkCount: answer.chunks.length,
     probe: afterPass.minus(startProbe),
     settleWork: afterPass.minus(beforeSettle),
-    frameNumbers: frameNumbers,
+    streamingFrameNumbers: List<int>.unmodifiable(streamingFrameNumbers),
+    terminalFrameNumber: terminalFrameNumber,
+    chunkLatenessUs: List<int>.unmodifiable(chunkLatenessUs),
+    settleLatenessUs: settleLatenessUs,
+    mountedRows: rowCounts.mounted,
+    visibleRows: rowCounts.visible,
   );
 }
 

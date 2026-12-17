@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FrameTiming, Rect;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
@@ -28,20 +28,24 @@ FrameTiming _frame({
   );
 }
 
+String _writeFixture(Directory temp, String name, Object data) {
+  final file = File('${temp.path}/$name')..writeAsStringSync(jsonEncode(data));
+  return file.path;
+}
+
 void main() {
-  test('synthetic fixture loads four labelled answers with chunks and cadence', () {
+  test('synthetic fixture loads four allowlisted workloads with chunks and cadence', () {
     final path = File(
       'integration_test/perf/fixtures/synthetic_markdown_benchmark.json',
     ).absolute.path;
     final fixture = loadMarkdownPerfFixture(path);
     expect(
       fixture.answers.map((answer) => answer.workload).toList(),
-      <String>[
-        'long_safe_multiblock',
-        'single_huge_tail',
-        'cross_document_fallback',
-        'short_control',
-      ],
+      MarkdownPerfWorkload.values,
+    );
+    expect(
+      fixture.answers.map((answer) => answer.workloadIndex).toList(),
+      <int>[0, 1, 2, 3],
     );
     for (final answer in fixture.answers) {
       expect(answer.chunks, isNotEmpty);
@@ -50,44 +54,115 @@ void main() {
     }
   });
 
-  test('fixture validation rejects empty, relative and malformed fixtures', () {
+  test('fixture validation rejects malformed and arbitrary workload labels', () {
     expect(() => loadMarkdownPerfFixture(''), throwsFormatException);
     expect(() => loadMarkdownPerfFixture('relative.json'), throwsFormatException);
     final temp = Directory.systemTemp.createTempSync('markdown_bench_fixture_');
     addTearDown(() => temp.deleteSync(recursive: true));
     final empty = File('${temp.path}/empty.json')..writeAsStringSync('[]');
     expect(() => loadMarkdownPerfFixture(empty.path), throwsFormatException);
-    final badCadence = File('${temp.path}/bad_cadence.json')
-      ..writeAsStringSync(jsonEncode(<String, Object>{
+    final badCadence = _writeFixture(temp, 'bad_cadence.json', <Map<String, Object>>[
+      <String, Object>{
         'chunks': <String>['text'],
         'cadenceMs': 0,
-      }));
-    expect(() => loadMarkdownPerfFixture(badCadence.path), throwsFormatException);
-    final badChunks = File('${temp.path}/bad_chunks.json')
-      ..writeAsStringSync(jsonEncode(<String, Object>{
+      },
+    ]);
+    expect(() => loadMarkdownPerfFixture(badCadence), throwsFormatException);
+    final badChunks = _writeFixture(temp, 'bad_chunks.json', <Map<String, Object>>[
+      <String, Object>{
         'chunks': <Object>['text', 7],
         'cadenceMs': 16,
-      }));
-    expect(() => loadMarkdownPerfFixture(badChunks.path), throwsFormatException);
+      },
+    ]);
+    expect(() => loadMarkdownPerfFixture(badChunks), throwsFormatException);
+    final arbitrary = _writeFixture(temp, 'arbitrary_label.json', <Map<String, Object>>[
+      <String, Object>{
+        'workload': '/private/secret/path',
+        'chunks': <String>['text'],
+        'cadenceMs': 16,
+      },
+    ]);
+    expect(
+      () => loadMarkdownPerfFixture(arbitrary),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          isNot(contains('/private/secret')),
+        ),
+      ),
+    );
+    final objectLabel = _writeFixture(temp, 'object_label.json', <Map<String, Object>>[
+      <String, Object>{
+        'workload': <String, Object>{'secret': 'private'},
+        'chunks': <String>['text'],
+        'cadenceMs': 16,
+      },
+    ]);
+    expect(
+      () => loadMarkdownPerfFixture(objectLabel),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          isNot(contains('private')),
+        ),
+      ),
+    );
+    final omittedLabels = _writeFixture(temp, 'omitted_labels.json', <Map<String, Object>>[
+      for (var index = 0; index < MarkdownPerfWorkload.values.length; index++)
+        <String, Object>{
+          'chunks': <String>['chunk $index'],
+          'cadenceMs': 16,
+        },
+    ]);
+    expect(
+      loadMarkdownPerfFixture(omittedLabels).answers.map((answer) => answer.workload).toList(),
+      MarkdownPerfWorkload.values,
+    );
   });
 
-  test('frame aggregates and summary expose counters only', () {
-    final timings = <FrameTiming>[
+  test('external fixtures reject network-backed media before rendering', () {
+    final temp = Directory.systemTemp.createTempSync('markdown_bench_media_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final cases = <String, List<String>>{
+      'inline_image.json': <String>['![remote](https://example.com/image.png)'],
+      'protocol_relative_image.json': <String>['![remote](//example.com/image.png)'],
+      'reference_image.json': <String>[
+        '![remote][pic]\n\n',
+        '[pic]: https://example.com/image.png\n',
+      ],
+      'html_image.json': <String>['<img src="https://example.com/image.png">'],
+    };
+    for (final entry in cases.entries) {
+      final path = _writeFixture(temp, entry.key, <Map<String, Object>>[
+        <String, Object>{
+          'workload': 'short_control',
+          'chunks': entry.value,
+          'cadenceMs': 30,
+        },
+      ]);
+      expect(() => loadMarkdownPerfFixture(path), throwsFormatException, reason: entry.key);
+    }
+    final inertLink = _writeFixture(temp, 'safe_link.json', <Map<String, Object>>[
+      <String, Object>{
+        'workload': 'short_control',
+        'chunks': <String>['[safe link](https://example.com/page)'],
+        'cadenceMs': 30,
+      },
+    ]);
+    expect(
+      loadMarkdownPerfFixture(inertLink).answers.single.chunks.single,
+      contains('safe link'),
+    );
+  });
+
+  test('frame aggregates, pacing, rows and summary are separated and aggregate-only', () {
+    final streamingTimings = <FrameTiming>[
       _frame(number: 1, buildUs: 1000, rasterUs: 2000),
       _frame(number: 2, buildUs: 5000, rasterUs: 13000),
-      _frame(number: 3, buildUs: 2000, rasterUs: 3000),
     ];
-    final frameSummary = summarizeFrameTimings(timings);
-    expect(frameSummary['count'], 3);
-    expect(frameSummary['refresh_budget_us'], markdownBenchRefreshBudgetMicros);
-    expect(frameSummary['over_budget_frames'], 1);
-    final buildStats = frameSummary['build_us'] as Map<String, Object>;
-    expect(buildStats['total'], 8000);
-    expect(buildStats['max'], 5000);
-    final rasterStats = frameSummary['raster_us'] as Map<String, Object>;
-    expect(rasterStats['total'], 18000);
-    expect(rasterStats['p50'], 3000);
-
+    final terminalTiming = _frame(number: 3, buildUs: 2000, rasterUs: 3000);
     final root = MarkdownRenderProbe();
     final before = MarkdownProbeSnapshot.fromProbe(root);
     root
@@ -99,22 +174,61 @@ void main() {
     root.recordBuild(12, tail: false);
     final settleAfter = MarkdownProbeSnapshot.fromProbe(root);
     final pass = buildMarkdownPerfPassSummary(
-      workload: 'short_control',
+      workload: MarkdownPerfWorkload.shortControl,
+      workloadIndex: 3,
       cacheState: 'cold',
       cadenceMs: 30,
       chunkCount: 2,
+      chunkLatenessUs: const <int>[1000, 2000],
+      settleLatenessUs: 3000,
+      mountedRows: 1,
+      visibleRows: 1,
       probe: after.minus(before),
       settleWork: settleAfter.minus(settleBefore),
-      frameTimings: timings,
+      streamingFrameTimings: streamingTimings,
+      terminalFrameTiming: terminalTiming,
     );
+    final streaming = pass['streaming_frames'] as Map<String, Object>;
+    expect(streaming['count'], 2);
+    expect(streaming['over_budget_frames'], 1);
+    final streamingBuild = streaming['build_us'] as Map<String, Object>;
+    expect(streamingBuild.keys, containsAll(<String>['mean', 'p50', 'p95', 'max', 'total']));
+    expect(streamingBuild['total'], 6000);
+    expect((streaming['raster_us'] as Map<String, Object>)['total'], 15000);
+    final terminal = pass['terminal_frame'] as Map<String, Object>;
+    expect(terminal['count'], 1);
+    expect(terminal['over_budget_frames'], 0);
+    expect((terminal['build_us'] as Map<String, Object>)['total'], 2000);
+    expect((terminal['raster_us'] as Map<String, Object>)['total'], 3000);
+    expect((terminal['raster_us'] as Map<String, Object>)['p95'], 3000);
+    expect(pass['rows'], <String, Object>{'mounted': 1, 'visible': 1});
+    final pacing = pass['pacing'] as Map<String, Object>;
+    expect(pacing['deadline_tolerance_us'], markdownBenchCadenceToleranceMicros);
+    expect(pacing['streaming_deadlines'], 2);
+    expect(pacing['missed_deadlines'], 0);
+    expect(pacing['eligible'], isTrue);
+    expect((pacing['streaming_lateness_us'] as Map<String, Object>)['total'], 3000);
+    expect((pacing['settle_lateness_us'] as Map<String, Object>)['total'], 3000);
+    expect(pass['workload'], 'short_control');
+    expect(pass['workload_index'], 3);
+
     final summary = buildMarkdownPerfSummary(
       arm: 'before',
       passes: <Map<String, Object>>[pass],
+      pacingSamples: const <MarkdownPerfPacingSample>[
+        MarkdownPerfPacingSample(
+          chunkLatenessUs: <int>[1000, 2000],
+          settleLatenessUs: 3000,
+        ),
+      ],
       peakMemoryBytes: 12345,
     );
-    expect(summary['schema'], 'sanad.markdown_bench.v1');
+    expect(summary['schema'], 'sanad.markdown_bench.v2');
     expect(summary['arm'], 'before');
     expect(summary['peak_memory_bytes'], 12345);
+    final topPacing = summary['pacing'] as Map<String, Object>;
+    expect(topPacing['eligible'], isTrue);
+    expect(topPacing['missed_deadlines'], 0);
     final passes = summary['passes'] as List<Map<String, Object>>;
     expect(passes, hasLength(1));
     final probe = passes.single['probe'] as Map<String, Object>;
@@ -125,10 +239,69 @@ void main() {
     final settle = passes.single['settle_work'] as Map<String, Object>;
     expect(settle['build_calls'], 1);
     expect(settle['completed_block_builds'], 1);
-    expect(() => buildMarkdownPerfSummary(
-      arm: 'other',
-      passes: <Map<String, Object>>[pass],
-      peakMemoryBytes: 1,
-    ), throwsArgumentError);
+    final encoded = jsonEncode(summary);
+    expect(encoded, contains('"workload":"short_control"'));
+    expect(encoded, contains('"workload_index":3'));
+    expect(encoded, isNot(contains('private')));
+    expect(
+      () => buildMarkdownPerfSummary(
+        arm: 'other',
+        passes: <Map<String, Object>>[pass],
+        pacingSamples: const <MarkdownPerfPacingSample>[
+          MarkdownPerfPacingSample(
+            chunkLatenessUs: <int>[1000, 2000],
+            settleLatenessUs: 3000,
+          ),
+        ],
+        peakMemoryBytes: 1,
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => buildMarkdownPerfSummary(
+        arm: 'after',
+        passes: <Map<String, Object>>[pass],
+        pacingSamples: const <MarkdownPerfPacingSample>[],
+        peakMemoryBytes: 1,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('cadence tolerance boundary marks missed deadlines ineligible', () {
+    final eligible = summarizeMarkdownPacing(const <MarkdownPerfPacingSample>[
+      MarkdownPerfPacingSample(
+        chunkLatenessUs: <int>[5000, 0],
+        settleLatenessUs: 5000,
+      ),
+    ]);
+    expect(eligible['deadline_tolerance_us'], markdownBenchCadenceToleranceMicros);
+    expect(eligible['streaming_missed_deadlines'], 0);
+    expect(eligible['settle_missed_deadlines'], 0);
+    expect(eligible['eligible'], isTrue);
+    final missed = summarizeMarkdownPacing(const <MarkdownPerfPacingSample>[
+      MarkdownPerfPacingSample(
+        chunkLatenessUs: <int>[5001, 0],
+        settleLatenessUs: 5001,
+      ),
+    ]);
+    expect(missed['streaming_missed_deadlines'], 1);
+    expect(missed['settle_missed_deadlines'], 1);
+    expect(missed['missed_deadlines'], 2);
+    expect(missed['total_deadlines'], 3);
+    expect(missed['eligible'], isFalse);
+  });
+
+  test('visible row counts require non-empty viewport intersection', () {
+    const viewport = Rect.fromLTWH(0, 0, 900, 700);
+    expect(
+      countVisibleRowRects(<Rect>[
+        const Rect.fromLTWH(0, 0, 900, 100),
+        const Rect.fromLTWH(0, 750, 900, 100),
+        const Rect.fromLTWH(0, 650, 900, 100),
+        Rect.zero,
+      ], viewport),
+      2,
+    );
   });
 }

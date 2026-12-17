@@ -1,9 +1,18 @@
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FrameTiming, Rect;
 
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'markdown_perf_fixture.dart';
 
 /// Predeclared 60 Hz refresh budget used for `over_budget_frames`.
 const int markdownBenchRefreshBudgetMicros = 16667;
+
+/// Predeclared matched cadence deadline tolerance for both arms (5 ms).
+///
+/// A streaming chunk or terminal settle delivery is a missed deadline when its
+/// non-negative lateness relative to the scheduled deadline exceeds this value.
+/// Both arms use the same tolerance; a pass or run with any missed deadline is
+/// ineligible for paired comparison and must be repeated.
+const int markdownBenchCadenceToleranceMicros = 5000;
 
 /// Aggregate snapshot of the in-process [MarkdownRenderProbe] counters.
 class MarkdownProbeSnapshot {
@@ -92,7 +101,18 @@ class MarkdownProbeSnapshot {
   }
 }
 
-/// Pure frame aggregates for one workload pass.
+/// One pass's scheduled-delivery lateness readings in microseconds.
+class MarkdownPerfPacingSample {
+  const MarkdownPerfPacingSample({
+    required this.chunkLatenessUs,
+    required this.settleLatenessUs,
+  });
+
+  final List<int> chunkLatenessUs;
+  final int settleLatenessUs;
+}
+
+/// Pure frame aggregates for one stream of captures.
 Map<String, Object> summarizeFrameTimings(Iterable<FrameTiming> timings) {
   final frames = timings.toList(growable: false);
   if (frames.isEmpty) {
@@ -112,23 +132,114 @@ Map<String, Object> summarizeFrameTimings(Iterable<FrameTiming> timings) {
   };
 }
 
-/// Builds one pass entry: frame aggregates, probe counters and settle work only.
+/// Aggregates cadence lateness and missed deadlines under the predeclared
+/// matched tolerance. Positive lateness means delivery happened after the
+/// scheduled `index * cadenceMs` (or settle) deadline.
+Map<String, Object> summarizeMarkdownPacing(
+  Iterable<MarkdownPerfPacingSample> samples,
+) {
+  final sampleList = samples.toList(growable: false);
+  if (sampleList.isEmpty) {
+    throw StateError('cannot summarize empty cadence pacing');
+  }
+  final chunkLateness = <int>[];
+  final settleLateness = <int>[];
+  for (final sample in sampleList) {
+    if (sample.chunkLatenessUs.isEmpty) {
+      throw StateError('cadence pacing requires streaming deadlines');
+    }
+    for (final lateness in sample.chunkLatenessUs) {
+      if (lateness < 0) {
+        throw ArgumentError.value(lateness, 'chunkLatenessUs', 'must be non-negative');
+      }
+      chunkLateness.add(lateness);
+    }
+    if (sample.settleLatenessUs < 0) {
+      throw ArgumentError.value(sample.settleLatenessUs, 'settleLatenessUs', 'must be non-negative');
+    }
+    settleLateness.add(sample.settleLatenessUs);
+  }
+  final streamingMissed = chunkLateness
+      .where((value) => value > markdownBenchCadenceToleranceMicros)
+      .length;
+  final settleMissed = settleLateness
+      .where((value) => value > markdownBenchCadenceToleranceMicros)
+      .length;
+  final missedDeadlines = streamingMissed + settleMissed;
+  return <String, Object>{
+    'deadline_tolerance_us': markdownBenchCadenceToleranceMicros,
+    'total_deadlines': chunkLateness.length + settleLateness.length,
+    'streaming_deadlines': chunkLateness.length,
+    'streaming_lateness_us': _stats(chunkLateness),
+    'streaming_missed_deadlines': streamingMissed,
+    'settle_deadlines': settleLateness.length,
+    'settle_lateness_us': _stats(settleLateness),
+    'settle_missed_deadlines': settleMissed,
+    'missed_deadlines': missedDeadlines,
+    'eligible': missedDeadlines == 0,
+  };
+}
+
+/// Counts non-empty row rectangles that intersect the viewport rectangle.
+int countVisibleRowRects(Iterable<Rect> rowRects, Rect viewportRect) {
+  if (viewportRect.isEmpty) return 0;
+  return rowRects.where((rect) => !rect.isEmpty && rect.overlaps(viewportRect)).length;
+}
+
+/// Builds one pass entry: separated streaming/terminal frames, cadence pacing,
+/// measured row counts, probe counters and settle work only.
 Map<String, Object> buildMarkdownPerfPassSummary({
-  required String workload,
+  required MarkdownPerfWorkload workload,
+  required int workloadIndex,
   required String cacheState,
   required int cadenceMs,
   required int chunkCount,
+  required List<int> chunkLatenessUs,
+  required int settleLatenessUs,
+  required int mountedRows,
+  required int visibleRows,
   required MarkdownProbeSnapshot probe,
   required MarkdownProbeSnapshot settleWork,
-  required Iterable<FrameTiming> frameTimings,
+  required Iterable<FrameTiming> streamingFrameTimings,
+  required FrameTiming terminalFrameTiming,
 }) {
-  final frames = summarizeFrameTimings(frameTimings);
+  if (workloadIndex < 0) {
+    throw ArgumentError.value(workloadIndex, 'workloadIndex', 'must be non-negative');
+  }
+  if (chunkLatenessUs.length != chunkCount) {
+    throw ArgumentError.value(
+      chunkLatenessUs.length,
+      'chunkLatenessUs',
+      'must match chunkCount $chunkCount',
+    );
+  }
+  if (mountedRows <= 0 || visibleRows < 0 || visibleRows > mountedRows) {
+    throw ArgumentError(
+      'row counts must have mountedRows > 0 and 0 <= visibleRows <= mountedRows',
+    );
+  }
+  final streamingFrames = streamingFrameTimings.toList(growable: false);
+  if (streamingFrames.isEmpty) {
+    throw ArgumentError.value(streamingFrames, 'streamingFrameTimings', 'must not be empty');
+  }
   return <String, Object>{
-    'workload': workload,
+    'workload': workload.id,
+    'workload_index': workloadIndex,
     'cache_state': cacheState,
     'cadence_ms': cadenceMs,
     'chunk_count': chunkCount,
-    'frames': frames,
+    'rows': <String, Object>{
+      'mounted': mountedRows,
+      'visible': visibleRows,
+    },
+    'streaming_frames': summarizeFrameTimings(streamingFrames),
+    'terminal_frame': summarizeFrameTimings(<FrameTiming>[terminalFrameTiming]),
+    'pacing': summarizeMarkdownPacing(<MarkdownPerfPacingSample>[
+      MarkdownPerfPacingSample(
+        chunkLatenessUs: chunkLatenessUs,
+        settleLatenessUs: settleLatenessUs,
+      ),
+    ]),
     'probe': probe.toJson(),
     'settle_work': settleWork.toJson(),
   };
@@ -138,6 +249,7 @@ Map<String, Object> buildMarkdownPerfPassSummary({
 Map<String, Object> buildMarkdownPerfSummary({
   required String arm,
   required List<Map<String, Object>> passes,
+  required List<MarkdownPerfPacingSample> pacingSamples,
   required int peakMemoryBytes,
 }) {
   if (arm != 'before' && arm != 'after') {
@@ -146,10 +258,18 @@ Map<String, Object> buildMarkdownPerfSummary({
   if (passes.isEmpty) {
     throw ArgumentError.value(passes, 'passes', 'must not be empty');
   }
+  if (pacingSamples.length != passes.length) {
+    throw ArgumentError.value(
+      pacingSamples.length,
+      'pacingSamples',
+      'must match passes length ${passes.length}',
+    );
+  }
   return <String, Object>{
-    'schema': 'sanad.markdown_bench.v1',
+    'schema': 'sanad.markdown_bench.v2',
     'arm': arm,
     'refresh_budget_us': markdownBenchRefreshBudgetMicros,
+    'pacing': summarizeMarkdownPacing(pacingSamples),
     'peak_memory_bytes': peakMemoryBytes,
     'passes': passes,
   };
