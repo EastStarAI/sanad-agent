@@ -443,8 +443,15 @@ Measure procedure (owner/coordinator, from `client/`): use the same exact
 commands above on the disposable #625 BEFORE arm and the #638 AFTER arm with
 identical fixture/cadence, viewport/text scale/refresh, default follow mode,
 cold/warm passes, and run order; record actual frame samples across the whole
-first-delivery→settle window. No performance values may be quoted before the
-matched series is run.
+first-delivery→settle window. The documented profile entry point mounts the
+host with `streamReveal: !useLockedMarkdownArm`, starts a
+`MarkdownSmoothnessSampler` per pass, samples actual rendered frames through
+`MarkdownPerfTimelineHostState.captureSmoothnessFrame` after each frame pump
+(including the cadence window), validates every pass through
+`buildMarkdownSmoothnessSummary`, and attaches the aggregate smoothness summary
+to the v4 run summary; the BEFORE/locked arm uses the same sampler with paced
+reveal disabled. No performance values may be quoted before the matched series
+is run.
 
 Focused verification matrix (one process per file, from `client/`):
 `fvm flutter test test/unit/models/stream_text_accumulator_test.dart`,
@@ -460,4 +467,3 @@ Focused verification matrix (one process per file, from `client/`):
 `test/unit/conversations/markdown_perf_harness_test.dart`,
 `test/widget/markdown_perf_timeline_host_test.dart`, and
 `test/guards/file_size_ratchet_guard_test.dart`.
-
