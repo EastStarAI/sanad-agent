@@ -1,6 +1,6 @@
-# Sanad 1.0.28
+# Sanad 1.0.29
 
-Sanad 1.0.28 keeps a signed-in Client signed in when its connection is
+Sanad 1.0.29 keeps a signed-in Client signed in when its connection is
 re-established, shows a restored workspace what changed while the app was
 closed, and gives the mobile composer a real camera and photo-library entry
 point. A Stable release now also publishes itself to Google Play and the App
@@ -98,9 +98,9 @@ release workflow. Verify downloads against `SHA256SUMS`, `release-manifest.json`
 and GitHub build provenance before installation.
 
 > [!WARNING]
-> **Unsigned Windows build:** Sanad Agent and Sanad Client `1.0.28` artifacts for Windows x64 intentionally do not carry Authenticode signatures. Windows Defender or SmartScreen may show an unknown-publisher warning. Download only from this official `EastStarAI/sanad-agent` release, verify the manifest, file size, SHA-256, and GitHub provenance, and do not disable platform protection. Windows release gates run on Windows 11; Windows 10 has not been validated. The Client update package remains signed separately with WinSparkle DSA; that update signature is not Authenticode and does not establish a Windows publisher.
+> **Unsigned Windows build:** Sanad Agent and Sanad Client `1.0.29` artifacts for Windows x64 intentionally do not carry Authenticode signatures. Windows Defender or SmartScreen may show an unknown-publisher warning. Download only from this official `EastStarAI/sanad-agent` release, verify the manifest, file size, SHA-256, and GitHub provenance, and do not disable platform protection. Windows release gates run on Windows 11; Windows 10 has not been validated. The Client update package remains signed separately with WinSparkle DSA; that update signature is not Authenticode and does not establish a Windows publisher.
 
 macOS and Android artifacts use their documented platform signatures. Linux and Windows artifacts are bound to the release through checksums, the immutable manifest, SBOM, and GitHub attestations.
 
 > [!NOTE]
-> **iOS:** The App Store publishes `Sanad Remote` `1.0.27` for iPhone and iPad. The iOS artifact for `1.0.28` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `28` corresponds to marketing version `1.0.28`.
+> **iOS:** The App Store publishes `Sanad Remote` `1.0.27` for iPhone and iPad. The iOS artifact for `1.0.29` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `29` corresponds to marketing version `1.0.29`.

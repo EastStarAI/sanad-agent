@@ -1,3 +1,7 @@
+## 1.0.29
+
+- TODO: summarize Agent changes included in this release.
+
 ## 1.0.28
 
 - Reported native dictation as available only when it can actually load: the availability check asks the loader and requires every library in `SttNativeTarget.requiredLibraries` for the running ABI instead of accepting one present shim file, so a directory holding a single file of the set no longer answers `ready: true` and then fails on the first press; a failed preparation now surfaces its stage and an actionable retry instead of leaving the next attempt with no effect.
