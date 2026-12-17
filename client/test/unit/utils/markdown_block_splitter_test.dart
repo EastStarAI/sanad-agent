@@ -214,6 +214,7 @@ void main() {
       'First line\nsecond line\n\nThird line',
       'Link [docs](https://example.com).\n\nNext.',
       '```\na\n```\u00a0\n```\nb\n\nc',
+      '~~~\na\n~~~\u2028\nb\n\nc',
     ];
 
     const unsafeFixtures = <String>[
@@ -293,6 +294,41 @@ void main() {
             _astSignature(_baselineNodes(source)),
             reason: 'partition "$partition" of "$fixture"',
           );
+        }
+      }
+    });
+
+    test('fence candidates accept only the pinned Unicode whitespace grammar', () {
+      final separators = <int>[
+        0x0009,
+        0x000B,
+        0x000C,
+        0x0085,
+        0x00A0,
+        0x1680,
+        for (var unit = 0x2000; unit <= 0x200A; unit++) unit,
+        0x2028,
+        0x2029,
+        0x202F,
+        0x205F,
+        0x3000,
+      ];
+      for (final unit in separators) {
+        final separator = String.fromCharCode(unit);
+        for (final fence in const <String>['```', '~~~']) {
+          for (final source in <String>[
+            '$fence\na\n$fence$separator\nb\n\nc',
+            '$fence$separator\na\n$fence\nb\n\nc',
+          ]) {
+            final splitter = MarkdownBlockSplitter();
+            final result = splitter.consume(source, append: false);
+            final reason = 'U+${unit.toRadixString(16).padLeft(4, '0')} in $source';
+            expect(
+              _incrementalSignature(result, source),
+              _astSignature(_baselineNodes(source)),
+              reason: reason,
+            );
+          }
         }
       }
     });

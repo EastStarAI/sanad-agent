@@ -398,11 +398,18 @@ parity against today's single-document renderer.
       label/order comparison against the locked renderer and Driver text.
       Oracle-only: no production divergence was found (no red-before line);
       parity 11/11 green, source-copy and link assertions preserved.
-- [ ] (7, re-check 2) Fence candidate validity must match the pinned markdown
+- [x] (7, re-check 2) Fence candidate validity must match the pinned markdown
       7.3.1 fence regex as well as its marker/trim rules (or fall back on
       unproven candidates). Add the `~~~\na\n~~~\u2028\nb\n\nc` fixture to the
       prefix oracle alongside NBSP, and scan the same class (other Unicode
-      whitespace/line separators) in one property-style test.
+      whitespace/line separators) in one property-style test. Red-before:
+      `markdown_block_splitter_test.dart:271` U+2028 prefix signature-diverged
+      (expected `b` inside `pre/code`, actual outside);
+      `markdown_block_splitter_test.dart:327` Unicode whitespace/separator
+      property oracle diverged on U+2028. Evidence: splitter 15/15 green after
+      rejecting tilde info containing `\n`, `\r`, U+2028, or U+2029 (matching
+      `codeFencePattern`'s `.*`), keeping NBSP as a valid closing fence and
+      adding both NBSP/U+2028 fixtures plus the Unicode scan.
 - [ ] (8, re-check 4) Clear the outgoing injected `_handle.cache` on scope
       replacement; test A → B across an epoch with A still externally
       referenced.

@@ -668,8 +668,16 @@ class MarkdownBlockSplitter {
     if (runLength < 3) return null;
     final character = String.fromCharCode(first);
     final info = content.substring(end);
-    if (first == 0x60 && info.contains('`')) {
-      return null;
+    if (first == 0x60) {
+      if (info.contains('`')) return null;
+    } else {
+      // markdown's codeFencePattern uses `.*` for the tilde info group; dot
+      // does not match line terminators (\n, \r, U+2028, U+2029).
+      for (final unit in info.codeUnits) {
+        if (unit == 0x0A || unit == 0x0D || unit == 0x2028 || unit == 0x2029) {
+          return null;
+        }
+      }
     }
     return _FenceOpen(character, runLength, hasInfo: info.trim().isNotEmpty);
   }
