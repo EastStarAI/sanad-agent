@@ -719,7 +719,7 @@ class RunnerRecoveryCoordinator {
         modelId: modelId,
         attempt: attempt,
         streamStarted: streamStarted,
-        failedProviderInstanceIds: const {},
+        failedProviderInstanceIds: <String>{},
         failedProviderProjection: failedProviderProjection,
         failedProviderTools: failedProviderTools,
       );

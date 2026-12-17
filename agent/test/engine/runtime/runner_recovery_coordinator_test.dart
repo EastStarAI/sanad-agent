@@ -50,6 +50,41 @@ class _Host extends Fake implements RunnerRecoveryHost {
   int? get authoritativeGeneration => 1;
 }
 
+class _FailoverRoute extends Fake implements TurnRouteState {
+  @override
+  String? get turnRequestId => 'turn-1';
+
+  String? rewrittenProvider;
+
+  @override
+  void rewriteQueuedProvider(String newProviderId) {
+    rewrittenProvider = newProviderId;
+  }
+}
+
+class _FailoverHost extends _Host {
+  final _FailoverRoute _route = _FailoverRoute();
+
+  @override
+  _FailoverRoute get turnRoute => _route;
+
+  String? updatedProvider;
+  String? resolvedProvider;
+
+  @override
+  void updateSessionProviderId(String candidateId) {
+    updatedProvider = candidateId;
+  }
+
+  @override
+  void resolveTurnCapabilityProfile({
+    required String providerInstanceId,
+    required String modelId,
+  }) {
+    resolvedProvider = providerInstanceId;
+  }
+}
+
 /// A host that behaves like the runner on the automatic-retry path: the retry
 /// wake keeps durable ownership, and nothing else is touched by the decision
 /// under test.
@@ -154,6 +189,27 @@ void main() {
       isNull,
       reason: 'a closed turn leaves no blocked notice behind',
     );
+  });
+
+  test('overflow probe follows auto-failover for a model-not-found failure', () async {
+    final host = _FailoverHost();
+    final coordinator = RunnerRecoveryCoordinator(host);
+
+    final handled = await coordinator.debugTryOverflowCompactionRecovery(
+      error: const LlmHttpException(
+        statusCode: 404,
+        body: '{"error":{"code":"model_not_found","message":"model not found"}}',
+        headers: {},
+        operation: 'chat.completions',
+      ),
+      providerInstanceId: 'provider-1',
+      modelId: 'gpt-4o',
+    );
+
+    expect(handled, isTrue, reason: 'failover continues on provider-2');
+    expect(host.updatedProvider, 'provider-2');
+    expect(host.turnRoute.rewrittenProvider, 'provider-2');
+    expect(host.resolvedProvider, 'provider-2');
   });
 
   group('automatic retry classification', () {
