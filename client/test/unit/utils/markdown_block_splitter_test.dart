@@ -213,6 +213,7 @@ void main() {
       'Bare\rCR\r\rSecond\rblock',
       'First line\nsecond line\n\nThird line',
       'Link [docs](https://example.com).\n\nNext.',
+      '```\na\n```\u00a0\n```\nb\n\nc',
     ];
 
     const unsafeFixtures = <String>[

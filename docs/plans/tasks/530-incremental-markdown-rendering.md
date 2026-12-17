@@ -346,9 +346,13 @@ parity against today's single-document renderer.
       package parse/build in the locked `MarkdownBody` arm and materialization
       counter at the canonical text read; do not run matched profile
       measurement; G8 stays open.
-- [ ] (2) Fence boundary agrees with the pinned markdown fence grammar (or
+- [x] (2) Fence boundary agrees with the pinned markdown fence grammar (or
       sticky whole-document fallback when the boundary is unproven) + NBSP
-      fixture in the oracle.
+      fixture in the oracle. Red-before: `markdown_block_splitter_test.dart:270`
+      safe-fixture oracle failed on the `\u00a0` closing-fence prefix
+      (expected `b` inside `pre/code`, actual outside). Evidence: splitter
+      14/14 green after mirroring `FencedCodeBlockSyntax` close grammar
+      (`info.trim().isEmpty`, same fence marker prefix).
 - [ ] (3) Only admitted tails are indexed, fixed-size eviction metadata,
       obsolete fallback entries disposed on replacement; tests on actual
       retained state.

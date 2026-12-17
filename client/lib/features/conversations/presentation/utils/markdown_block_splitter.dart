@@ -104,10 +104,11 @@ class _Line {
 }
 
 class _FenceOpen {
-  const _FenceOpen(this.character, this.length);
+  const _FenceOpen(this.character, this.length, {required this.hasInfo});
 
   final String character;
   final int length;
+  final bool hasInfo;
 }
 
 /// Result of one splitter revision.
@@ -670,27 +671,18 @@ class MarkdownBlockSplitter {
     if (first == 0x60 && info.contains('`')) {
       return null;
     }
-    return _FenceOpen(character, runLength);
+    return _FenceOpen(character, runLength, hasInfo: info.trim().isNotEmpty);
   }
 
   static bool _isFenceClose(String content, _FenceOpen fence) {
-    var spaces = 0;
-    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
-      spaces += 1;
-    }
-    if (spaces > 3 || spaces >= content.length) return false;
-    final charCode = fence.character.codeUnitAt(0);
-    if (content.codeUnitAt(spaces) != charCode) return false;
-    var end = spaces;
-    while (end < content.length && content.codeUnitAt(end) == charCode) {
-      end += 1;
-    }
-    if (end - spaces < fence.length) return false;
-    for (var index = end; index < content.length; index++) {
-      final unit = content.codeUnitAt(index);
-      if (unit != 0x20 && unit != 0x09) return false;
-    }
-    return true;
+    // Mirror markdown's FencedCodeBlockSyntax: a closing fence matches the
+    // same codeFencePattern, has no info after Unicode trim(), and its marker
+    // starts with the opening marker.
+    final close = _fenceOpen(content);
+    if (close == null) return false;
+    if (close.character != fence.character) return false;
+    if (close.length < fence.length) return false;
+    return !close.hasInfo;
   }
 
   static bool _isAtxHeading(String content) {
