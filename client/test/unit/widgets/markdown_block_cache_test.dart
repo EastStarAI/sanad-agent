@@ -641,6 +641,51 @@ void main() {
       );
     });
 
+    testWidgets('scope epoch replacement clears the outgoing injected cache A', (
+      tester,
+    ) async {
+      final probe = MarkdownRenderProbe();
+      final bodyKey = GlobalKey<MarkdownBlockBodyState>();
+      final cacheA = MarkdownBlockCache(probe: probe);
+      final cacheB = MarkdownBlockCache(probe: probe);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MarkdownRenderScope(
+            scopeKey: 'device-1|session-1|0|user-1:1',
+            probe: probe,
+            cache: cacheA,
+            child: MarkdownBlockBody(
+              key: bodyKey,
+              data: 'First\n\nSecond',
+              isFinal: true,
+            ),
+          ),
+        ),
+      );
+      final handleA = MarkdownRenderScope.maybeOf(bodyKey.currentContext!)!;
+      expect(handleA.cache, same(cacheA));
+      expect(cacheA.entryCount, 2);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MarkdownRenderScope(
+            scopeKey: 'device-1|session-1|0|user-1:2',
+            probe: probe,
+            cache: cacheB,
+            child: MarkdownBlockBody(
+              key: bodyKey,
+              data: 'First\n\nSecond',
+              isFinal: true,
+            ),
+          ),
+        ),
+      );
+      final handleB = MarkdownRenderScope.maybeOf(bodyKey.currentContext!)!;
+      expect(handleB.cache, same(cacheB));
+      expect(cacheA.entryCount, 0);
+      expect(cacheB.entryCount, 2);
+    });
+
     testWidgets('scope exposes its handle and clears on dispose', (tester) async {
       final probe = MarkdownRenderProbe();
       final cache = MarkdownBlockCache(probe: probe);

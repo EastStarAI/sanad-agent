@@ -410,9 +410,12 @@ parity against today's single-document renderer.
       rejecting tilde info containing `\n`, `\r`, U+2028, or U+2029 (matching
       `codeFencePattern`'s `.*`), keeping NBSP as a valid closing fence and
       adding both NBSP/U+2028 fixtures plus the Unicode scan.
-- [ ] (8, re-check 4) Clear the outgoing injected `_handle.cache` on scope
+- [x] (8, re-check 4) Clear the outgoing injected `_handle.cache` on scope
       replacement; test A → B across an epoch with A still externally
-      referenced.
+      referenced. Red-before: `markdown_block_cache_test.dart:685` expected
+      outgoing injected cache A entryCount 0 after epoch replacement with B,
+      got 2. Evidence: cache 18/18 green after clearing the outgoing
+      `_handle.cache` when the scope replaces it.
 - [ ] (9, re-check 6) Parameterize the distinct-ID settle selection/clipboard
       oracle for both LTR-first and RTL-first fixtures; keep it labelled
       oracle-only.

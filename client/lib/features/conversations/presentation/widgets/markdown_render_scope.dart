@@ -71,7 +71,8 @@ class _MarkdownRenderScopeState extends State<MarkdownRenderScope> {
     final cacheChanged = widget.cache != oldWidget.cache;
     final probeChanged = widget.probe != oldWidget.probe;
     if (!scopeChanged && !cacheChanged && !probeChanged) return;
-    if (widget.cache == null && (scopeChanged || probeChanged)) {
+    final outgoingCache = _handle.cache;
+    if (widget.cache == null && (scopeChanged || probeChanged || cacheChanged)) {
       _ownedCache?.clear();
       _ownedCache = MarkdownBlockCache(probe: widget.probe);
     } else if (cacheChanged) {
@@ -79,6 +80,9 @@ class _MarkdownRenderScopeState extends State<MarkdownRenderScope> {
       widget.cache?.clear();
     } else {
       _cache.clear();
+    }
+    if (!identical(outgoingCache, _cache)) {
+      outgoingCache.clear();
     }
     _handle = _buildHandle();
   }
