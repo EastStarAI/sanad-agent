@@ -1,11 +1,11 @@
-import 'dart:convert';
-import 'dart:typed_data';
+import '../../capabilities/image/image_preparation.dart';
 
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/user_attachment.dart';
 import '../../evolution/attachments/attachment_store.dart';
+import 'image_preparation_context.dart';
 import 'user_attachment_wire_discloser.dart';
 
 abstract final class ToolResultWireCodec {
@@ -74,7 +74,7 @@ abstract final class ToolResultWireCodec {
               parts.add({
                 'type': 'image_url',
                 'image_url': {
-                  'url': _dataUrl(block),
+                  'url': PreparedImage.fromCanonicalBlock(block).dataUri,
                   'detail': block.detail == ToolImageDetail.original
                       ? ToolImageDetail.high.name
                       : block.detail.name,
@@ -101,7 +101,7 @@ abstract final class ToolResultWireCodec {
     List<Message> history, {
     required Map<String, dynamic> Function(Message) messageToWire,
     required bool supportsImageInput,
-    Map<String, String>? verifiedAttachments,
+    Map<String, PreparedImage>? verifiedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     final output = <Map<String, dynamic>>[];
@@ -124,12 +124,12 @@ abstract final class ToolResultWireCodec {
         if (supportsImageInput && partition.hasSafeImages) {
           final userImages = <String>[];
           for (final att in partition.safeImages) {
-            final b64 = userAttachmentBase64(
+            final prepared = userAttachmentPrepared(
               att,
-              preloadedBase64: verifiedAttachments,
+              preloaded: verifiedAttachments,
             );
-            if (b64 != null) {
-              userImages.add(b64);
+            if (prepared != null) {
+              userImages.add(prepared.base64);
             }
           }
           if (userImages.isNotEmpty) {
@@ -222,7 +222,7 @@ abstract final class ToolResultWireCodec {
           var hasImagesInResult = false;
           for (final block in result.blocks) {
             if (block is ToolImageBlock) {
-              detachedImages.add(_validatedBase64(block));
+              detachedImages.add(PreparedImage.fromCanonicalBlock(block).base64);
               hasImagesInResult = true;
             }
           }
@@ -267,7 +267,7 @@ abstract final class ToolResultWireCodec {
         ToolTextBlock(:final text) => {'type': 'input_text', 'text': text},
         ToolImageBlock() => {
           'type': 'input_image',
-          'image_url': _dataUrl(block),
+          'image_url': PreparedImage.fromCanonicalBlock(block).dataUri,
           'detail': block.detail == ToolImageDetail.original
               ? ToolImageDetail.high.name
               : block.detail.name,
@@ -282,147 +282,91 @@ abstract final class ToolResultWireCodec {
           'source': {
             'type': 'base64',
             'media_type': block.mimeType,
-            'data': _validatedBase64(block),
+            'data': PreparedImage.fromCanonicalBlock(block).base64,
           },
         },
       };
 
-  static String _dataUrl(ToolImageBlock block) =>
-      'data:${block.mimeType};base64,${_validatedBase64(block)}';
-
-  static String _validatedBase64(ToolImageBlock block) {
-    if (!ToolImageBlock.supportedMimeTypes.contains(block.mimeType) ||
-        block.width <= 0 ||
-        block.height <= 0) {
-      throw const FormatException('Malformed image tool result block.');
-    }
-    try {
-      final bytes = base64.decode(block.dataBase64);
-      if (bytes.isEmpty || base64.encode(bytes) != block.dataBase64) {
-        throw const FormatException('Malformed image tool result block.');
-      }
-    } on FormatException {
-      throw const FormatException('Malformed image tool result block.');
-    }
-    return block.dataBase64;
-  }
-
   static bool _hasImage(ToolExecutionResult result) =>
       result.blocks.any((block) => block is ToolImageBlock);
 
-  static void _validateImageMagicBytes(Uint8List bytes, String mimeType) {
-    final lowerMime = mimeType.toLowerCase().trim();
-    if (lowerMime == 'image/png') {
-      if (bytes.length < 8 ||
-          bytes[0] != 0x89 ||
-          bytes[1] != 0x50 ||
-          bytes[2] != 0x4E ||
-          bytes[3] != 0x47) {
-        throw const FormatException(
-          'Attachment bytes do not match declared image/png format.',
-        );
-      }
-    } else if (lowerMime == 'image/jpeg' || lowerMime == 'image/jpg') {
-      if (bytes.length < 3 ||
-          bytes[0] != 0xFF ||
-          bytes[1] != 0xD8 ||
-          bytes[2] != 0xFF) {
-        throw const FormatException(
-          'Attachment bytes do not match declared image/jpeg format.',
-        );
-      }
-    } else if (lowerMime == 'image/gif') {
-      if (bytes.length < 6 ||
-          bytes[0] != 0x47 ||
-          bytes[1] != 0x49 ||
-          bytes[2] != 0x46 ||
-          bytes[3] != 0x38) {
-        throw const FormatException(
-          'Attachment bytes do not match declared image/gif format.',
-        );
-      }
-    } else if (lowerMime == 'image/webp') {
-      if (bytes.length < 12 ||
-          bytes[0] != 0x52 ||
-          bytes[1] != 0x49 ||
-          bytes[2] != 0x46 ||
-          bytes[3] != 0x46 ||
-          bytes[8] != 0x57 ||
-          bytes[9] != 0x45 ||
-          bytes[10] != 0x42 ||
-          bytes[11] != 0x50) {
-        throw const FormatException(
-          'Attachment bytes do not match declared image/webp format.',
-        );
-      }
-    } else {
-      throw FormatException(
-        'Unsupported image attachment MIME type: $mimeType',
-      );
-    }
-  }
-
-  /// Authoritatively reads and verifies local image bytes from the request-scoped
-  /// private attachment store. Revalidates store jail, availability, size, digest,
-  /// and magic bytes before any wire payload is assembled.
+  /// Authoritatively reads, verifies, and prepares one provider-safe user image
+  /// through the shared image preparation owner. Revalidates store jail,
+  /// availability, size, digest, and magic bytes before preparing the wire
+  /// material; fails closed when the shared policy cannot normalize it.
   static Future<String> readVerifiedUserAttachmentBase64(
     UserAttachment attachment, {
     required AttachmentStore? attachmentStore,
+    ImagePreparation? preparation,
   }) async {
     if (!UserAttachmentWireDiscloser.isProviderSafeImage(attachment)) {
       throw StateError(
         'Attachment "${attachment.safeName}" (${attachment.id}) is not a provider-safe image attachment.',
       );
     }
-
-    if (attachmentStore == null) {
-      throw StateError(
-        'No AttachmentStore provided to verify user image attachment "${attachment.safeName}" (${attachment.id}).',
+    final context = ImagePreparationContext(
+      attachmentStore: attachmentStore,
+      generation: Object(),
+      preparation: preparation,
+    );
+    try {
+      final prepared = await context.prepareVerifiedAttachment(
+        attachment,
+        attachmentStore: attachmentStore,
       );
+      return prepared.base64;
+    } finally {
+      context.dispose();
     }
-
-    final bytes = await attachmentStore.readVerifiedAttachment(attachment);
-    if (bytes == null) {
-      throw StateError(
-        'Failed to verify user image attachment "${attachment.safeName}" (${attachment.id}): '
-        'attachment is missing, unavailable, corrupted, or outside private storage.',
-      );
-    }
-
-    _validateImageMagicBytes(bytes, attachment.mimeType);
-    return base64Encode(bytes);
   }
 
-  /// Asynchronously resolves all user image attachments in [history] using the
-  /// request's verified storage path. If ANY image attachment fails verification,
-  /// this method halts actionably before HTTP with an error rather than silently skipping.
-  static Future<Map<String, String>> loadVerifiedUserAttachments(
+  /// Asynchronously resolves and prepares all user image attachments in
+  /// [history] through the runner-owned preparation context when supplied, or
+  /// a call-local context for standalone adapters. If ANY image attachment
+  /// fails verification or preparation, this method halts actionably before
+  /// HTTP rather than silently skipping.
+  static Future<Map<String, PreparedImage>> loadVerifiedUserAttachments(
     Iterable<Message> history, {
     required AttachmentStore? attachmentStore,
+    ImagePreparationContext? preparationContext,
+    ImagePreparation? preparation,
   }) async {
-    final result = <String, String>{};
-    for (final message in history) {
-      if (message.role == MessageRole.user) {
-        for (final att in message.attachments) {
-          if (UserAttachmentWireDiscloser.isProviderSafeImage(att)) {
-            result[att.id] = await readVerifiedUserAttachmentBase64(
-              att,
-              attachmentStore: attachmentStore,
-            );
+    final context =
+        preparationContext ??
+        ImagePreparationContext(
+          attachmentStore: attachmentStore,
+          generation: Object(),
+          preparation: preparation,
+        );
+    final ownsContext = preparationContext == null;
+    try {
+      final result = <String, PreparedImage>{};
+      for (final message in history) {
+        if (message.role == MessageRole.user) {
+          for (final att in message.attachments) {
+            if (UserAttachmentWireDiscloser.isProviderSafeImage(att)) {
+              result[att.id] = await context.prepareVerifiedAttachment(
+                att,
+                attachmentStore: attachmentStore,
+              );
+            }
           }
         }
       }
+      context.throwIfCancelled();
+      return result;
+    } finally {
+      if (ownsContext) context.dispose();
     }
-    return result;
   }
 
-  /// Reads preloaded verified base64 data for an attachment.
-  static String? userAttachmentBase64(
+  /// Reads preloaded prepared image material for an attachment.
+  static PreparedImage? userAttachmentPrepared(
     UserAttachment attachment, {
-    Map<String, String>? preloadedBase64,
+    Map<String, PreparedImage>? preloaded,
   }) {
-    if (preloadedBase64 != null && preloadedBase64.containsKey(attachment.id)) {
-      return preloadedBase64[attachment.id];
+    if (preloaded != null && preloaded.containsKey(attachment.id)) {
+      return preloaded[attachment.id];
     }
     return null;
   }

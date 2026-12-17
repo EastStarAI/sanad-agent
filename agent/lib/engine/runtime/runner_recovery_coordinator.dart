@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/image/image_preparation.dart';
+import '../../capabilities/image/image_worker.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
@@ -309,6 +311,34 @@ class RunnerRecoveryCoordinator {
     return true;
   }
 
+  Never handleLocalAttachmentFailure(
+    LocalAttachmentFailure error, {
+    required String? providerInstanceId,
+    required String? modelId,
+  }) {
+    final recovery = _recoveryService;
+    if (recovery == null ||
+        providerInstanceId == null ||
+        providerInstanceId.isEmpty) {
+      throw error;
+    }
+    const reason = RuntimeFailureReason.invalidRequest;
+    final displayName = recovery.providerDisplayName(providerInstanceId);
+    recovery.reportFailure(
+      sessionId: host.sessionId,
+      reason: reason,
+      title: 'Image attachment could not be prepared',
+      message: error.safeMessage,
+      providerInstanceId: providerInstanceId,
+      providerDisplayName: displayName,
+      requestId: host.turnRoute.turnRequestId,
+      retryAfter: null,
+      forceBlocked: true,
+      runId: host.authoritativeRunId,
+    );
+    throw RuntimeRecoveryRequired(host.sessionId, reason);
+  }
+
   Future<bool> handleRuntimeFailure(
     Object error, {
     required String? providerInstanceId,
@@ -320,7 +350,8 @@ class RunnerRecoveryCoordinator {
     List<ToolSchema>? failedProviderTools,
   }) async {
     if (error is RateLimitCancelled ||
-        error is ProviderRequestCancelledException) {
+        error is ProviderRequestCancelledException ||
+        error is ImageProcessingCancelled) {
       throw RuntimeRecoveryCancelled(host.sessionId);
     }
     final recovery = _recoveryService;
@@ -328,6 +359,13 @@ class RunnerRecoveryCoordinator {
         providerInstanceId == null ||
         providerInstanceId.isEmpty) {
       return false;
+    }
+    if (error is LocalAttachmentFailure) {
+      handleLocalAttachmentFailure(
+        error,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+      );
     }
     if (error is LocalImageCapabilityException) {
       const reason = RuntimeFailureReason.invalidRequest;

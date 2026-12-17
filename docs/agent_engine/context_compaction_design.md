@@ -102,6 +102,9 @@ canonical history. Stale non-null owners cannot clear newer compacting state or 
   attachment is priced by the per-image ceiling even when the route text-projects
   it instead of sending the image, so the residual error stays bounded (at most
   one ceiling per attachment) and never grows with the encoded payload.
+  The shared `ImageMediaAccounting` owner owns the image pricing constants and
+  formula; estimators delegate to it and classify encoded media with bounded
+  prefix parsing and iterative scans rather than payload regexes.
 - Automatic compaction triggers above `90%` of the full window `W` by default.
   The complete post-compaction request (intact instructions and tools, the
   summary and the retained tail) has a `10%` target over `W` (Task 118
