@@ -1,0 +1,220 @@
+---
+title: "Task 615: Edit and Retry Any Earlier User Message"
+description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
+status: "in-progress"
+current_gate: "G0 — Task plan and draft PR"
+review_remaining: "100%"
+priority: "high"
+scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
+depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
+---
+
+# Task 615: Edit and Retry Any Earlier User Message
+
+## Goal
+
+Let the user edit or retry **any** earlier user message in a conversation, not
+only the latest one (Issue #615). Editing or retrying an earlier message uses
+exactly the existing flow: the existing replay-safety warning appears, and on
+confirmation the existing soft rewind drops everything from that message
+through the active tail and dispatches the replacement turn. The only behavior
+change is lifting the latest-root-only restriction (Agent admission and Client
+controls). A user message is a user message: typed, queue, steer, Send now,
+and batch origins behave identically.
+
+## Locked decisions and scope
+
+Owner decisions from Issue #615 are binding:
+
+1. **No behavior change beyond lifting latest-only.**
+   - The existing warning (`unsafe`/`unknown` tool safety, steer-drop
+     confirmation) and the existing soft rewind run unchanged from the chosen
+     message. No new dialog, no new count, no new tool-side-effect warning, no
+     fork.
+   - Agent: `TurnReplayService.inspect` no longer rejects an earlier root with
+     `targetIsNotLatestTurn` or a pre-compaction target with
+     `targetPrecedesCompaction`.
+   - Agent: `commitSoftRewindAdmission` still compare-and-swaps
+     `history_revision`, revalidates the exact target row
+     (`message_id`/`turn_id`/`request_id`) as active and replay-eligible in the
+     transaction, and supersedes from that exact row through the active tail;
+     it never widens the boundary by shared batch `turn_id` (PR #570).
+   - Client: `BrainActivityView` sets `canReplay` from the event's own
+     replayable-root eligibility on every user row, not only the latest
+     replayable root index; anchored pages with `hasNewerHistory` remain
+     read-only.
+2. **Controls on every user message, including messages older than a context
+   compaction.** Editing or retrying such a message drops everything after it,
+   the compaction included. Both the completed compaction projection boundary
+   and its history lifecycle row disappear; older compactions that precede the
+   chosen message remain intact.
+3. **No special cases by origin.** Typed, queue, steer, Send now, and batch
+   rows are ordinary replay targets once they carry durable root identity.
+   Legacy embedded steer rows and pending steers remain non-replayable.
+4. Keep history-revision CAS, exact-row replay boundaries (PR #570), and
+   multi-client reconciliation from authoritative events intact.
+
+### Study: pre-compaction rows and the rewind
+
+Compaction is a non-destructive model-context projection, not a history
+mutation:
+
+- `CompactionBoundaryRepository.completeStarted` only completes a
+  `session_compaction_operations` row; message rows are never rewritten or
+  deleted.
+- `ModelProjectionBuilder.buildForSession` computes the model context per
+  request from active history: summary projection + retained tail + rows after
+  the boundary. History hydration returns every active message row; the
+  compaction boundary does not hide or remove pre-compaction rows.
+- Pre-compaction rows therefore remain `history_status = active` in the
+  `messages` table (original rows before the retained tail were never
+  superseded), so the rewind can restore them without inventing storage.
+- Soft rewind supersedes every active row from the target through the tail and
+  inserts the replacement as active. Rows before the target stay active. To
+  drop the compaction itself, the same rewind transaction deletes terminal
+  (`completed`/`failed`) `session_compaction_operations` rows whose
+  `tail_end_message_id` is at or after the target row id: the boundary no
+  longer drives model projection and its lifecycle tile no longer appears in
+  history. Older boundaries whose retained-tail end precedes the target stay.
+- Edge covered by this rule: a target inside the retained tail
+  (`tail_start < target <= tail_end`) previously left `tail_start` present
+  and only `tail_end` superseded, which the existing
+  "rewritten retained-tail end projects the replacement suffix" validity path
+  would keep applying. Deleting the dropped operation row closes that gap
+  without changing the structural-rewrite projection behavior.
+
+Limits kept from existing contracts:
+
+- Legacy/migrated rows without complete `message_id`, `turn_id`, or raw
+  `request_id` stay non-replayable (`identity_incomplete` /
+  `turn_boundary_not_found`); never match by text or timestamp.
+- Confirmation declines perform no Stop and no history mutation.
+- The replacement user record is the durable accepted input; provider failure
+  after acceptance does not restore superseded rows.
+- Superseded message rows remain stored in SQLite for audit and recovery and
+  are not resurrected by reconnect, cache hydration, or late live events.
+- Daemon authorization remains authoritative for direct commands.
+
+Out of scope: new dialogs/counts, fork-on-edit, history rewrite/backfill of
+legacy steer rows, markdown/event-tile rendering files owned by another
+writer, and live QA on a Test Home (tracked as a follow-up).
+
+## Gates
+
+### G0 — Task plan and draft PR
+- [ ] Write this task file with goal, locked decisions, ordered gates,
+  acceptance criteria, DoD, and follow-ups.
+- [ ] Commit the task file and push the branch.
+- [ ] Open a Draft PR with `Closes #615` and labels `type/feature`,
+  `comp/agent`, `comp/client`, `comp/protocol`, `size/*`.
+- [ ] Fix the `size/*` label once the final diff is known.
+
+### G1 — Red-first tests
+- [ ] Agent replay service tests prove the new admission: an older root turn
+  replays and supersedes the newer tail; a pre-compaction target replays and
+  drops the compaction (including a target inside the retained tail); a
+  compaction preceding the target stays; exact-row/CAS boundaries remain.
+- [ ] Agent replay command handler tests prove older and pre-compaction targets
+  are accepted after authoritative idle with no `not_latest_turn` /
+  `target_precedes_compaction` outcomes.
+- [ ] Client tests prove Edit/Retry controls render on every eligible root
+  row, including rows before a completed compaction, and stay hidden for
+  pending/legacy steer rows, superseded rows, and anchored pages with
+  `hasNewerHistory`.
+- [ ] Client projection test proves accepted replay from an earlier root hides
+  the exact tail (including later roots and the compaction event) while
+  keeping earlier rows.
+- [ ] Run each focused test file before implementation and record the red
+  evidence.
+
+### G2 — Agent implementation
+- [ ] `TurnReplayService.inspect` admits any active replay-eligible root row
+  and removes the latest-only and compaction failure paths.
+- [ ] `TurnReplayService.admitReplacement` /
+  `SessionForkCommitRepository.commitSoftRewindAdmission` revalidate the exact
+  active replayable target row under the history-revision CAS and supersede
+  from that row through the tail.
+- [ ] `CompactionBoundaryRepository` deletes terminal compaction operations at
+  or after the target row inside the soft-rewind transaction.
+- [ ] `SessionTurnReplayCommandHandler` outcome mapping matches the reduced
+  failure set.
+- [ ] Focused agent tests pass.
+
+### G3 — Client implementation
+- [ ] `BrainActivityView` exposes Edit/Retry on every replayable root user row
+  (`event.isReplayableRootTurn`) when the authoritative tail is loaded.
+- [ ] Remove the latest-replayable-root and completed-compaction cutoff logic.
+- [ ] Keep exact-row tail reconciliation and confirmation flows unchanged.
+- [ ] Focused client tests pass.
+
+### G4 — Docs, contracts, and QA matrix
+- [ ] Update `docs/technical/message_turn_replay_protocol.md` for any-root
+  replay, compaction drop, and surviving outcomes.
+- [ ] Update `docs/product/message_edit_retry_ux.md` and
+  `docs/qa_maintenance/message_edit_retry_qa.md` (QA matrix incl. earlier
+  messages, compaction, origin-neutral cases, multi-client reconciliation).
+- [ ] Update owning contracts: `agent/lib/interfaces/runtime/AGENTS.md`,
+  `agent/lib/evolution/db/AGENTS.md`,
+  `client/lib/features/conversations/AGENTS.md`, and
+  `client/lib/features/conversations/presentation/AGENTS.md`.
+- [ ] Keep client error-message compatibility mappings for older daemons.
+
+### G5 — Verification and close-out
+- [ ] Run focused analyzer checks in `agent/` and `client/`.
+- [ ] Run each focused test file to green and record bounded results.
+- [ ] Review the full diff for secrets, generated output, scope creep, and
+  File Size Ratchet compliance.
+- [ ] Tick every gate, update current status/remaining estimate, and commit +
+  push.
+
+## Acceptance Criteria
+
+- [ ] Given an older active root user turn with complete durable identity,
+  when inspected and admitted by the daemon, then it is accepted, every active
+  row from that exact row through the tail becomes superseded, and the
+  replacement row is active.
+- [ ] Given a replay target at or before a completed context compaction, when
+  admitted, then the dropped terminal compaction operation is removed, its
+  summary is not projected, its lifecycle row is absent from history, and the
+  original pre-compaction message rows before the target remain active and
+  projected.
+- [ ] Given a completed compaction that precedes the replay target, when an
+  older pre-compaction row after it is replayed, then that compaction operation
+  and its projection boundary remain.
+- [ ] Given two roots sharing a batch `turn_id`, when the earlier root is
+  replayed, then the exact-row boundary still supersedes from the chosen row
+  through the tail and no shared-`turn_id` widening occurs in client
+  reconciliation.
+- [ ] Given a stale `history_revision`, wrong target identity, missing target,
+  steer target, or declined confirmation, then no history mutation occurs.
+- [ ] In the Client, every replayable root user row (latest, older, or before
+  a completed compaction) renders Edit and Retry, while pending/legacy steer
+  rows, superseded rows, identity-incomplete rows, and anchored pages with
+  `hasNewerHistory` render none.
+- [ ] Automated focused tests in Agent and Client prove all of the above.
+
+## Definition of Done
+
+- [ ] Agent and Client focused tests green; analyzers pass for changed code.
+- [ ] Protocol, product UX, QA matrix, and owning `AGENTS.md` contracts updated
+  in the same change.
+- [ ] No schema migration added; no markdown/event-tile rendering files
+  touched; no runtime processes or Test Homes started or stopped.
+- [ ] Graphify updated (`graphify update .`) after code changes.
+- [ ] Task checkboxes/status reflect the completed gates.
+- [ ] Draft PR carries `Closes #615`, required labels, and no attribution
+  lines.
+
+## Follow-ups
+
+- Live QA verification of earlier-message edit/retry, including a
+  pre-compaction target, on a disposable Test Home.
+- Historical task plans (`460a`, `460b`) still mention latest-only failed-turn
+  retry semantics; consolidate when the failed-turn card work is reconciled.
+- Live events for a compaction dropped by replay are not tombstoned by the
+  Client; authoritative history hydration removes the tile on the next
+  hydration pass.
+
+## Current Status
+
+Gate G0 in progress; remaining work 100%.
