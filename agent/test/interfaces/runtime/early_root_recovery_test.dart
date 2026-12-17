@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -130,7 +131,9 @@ void main() {
   }
 
   Future<({List<_RestoredCall> calls, Map<String, SuspendedRun> suspended, Set<String> busy})>
-  reopenAndRestore() async {
+  reopenAndRestore({
+    List<SuspendedCheckpoint> awaitingSuspensions = const <SuspendedCheckpoint>[],
+  }) async {
     state.dispose();
     state = AgentStateDatabase.atPath(tempDir.path);
     repo = PersistedRuntimeStateRepository.fromState(state);
@@ -146,7 +149,7 @@ void main() {
       queueCoordinator: queueCoordinator,
       suspendedEvents: suspended,
       busySessions: busy,
-      listAwaitingSuspensions: () async => const <SuspendedCheckpoint>[],
+      listAwaitingSuspensions: () async => awaitingSuspensions,
       runTurnCallback:
           ({
             required event,
@@ -283,6 +286,74 @@ void main() {
 
       expect(restored.calls, isEmpty);
       expect(repo.findWorkItem('work-unsafe')!.state, SessionWorkState.blocked);
+      expect(repo.findNotice(sessionId)?.status, 'blocked');
+    },
+  );
+
+  test(
+    'unaccepted claimed running work with an in-flight provider checkpoint '
+    'blocks with a notice before any requeue or resume after reopen',
+    () async {
+      seedRunningWork(
+        workItemId: 'work-inflight-no-root',
+        requestId: 'req-inflight-no-root',
+        messageId: 'root-inflight-missing',
+        turnId: 'turn-inflight-missing',
+        continuationMetadata: const {
+          'checkpoint_kind':
+              ContinuationCheckpointCoordinator.checkpointKindModelRequestInFlight,
+          'checkpoint_before_model_request':
+              AgentRunner.checkpointKindInitialModelRequest,
+        },
+      );
+
+      final restored = await reopenAndRestore();
+
+      expect(restored.calls, isEmpty);
+      expect(
+        repo.findWorkItem('work-inflight-no-root')!.state,
+        SessionWorkState.blocked,
+      );
+      expect(repo.findNotice(sessionId)?.status, 'blocked');
+      expect(restored.suspended, contains(sessionId));
+    },
+  );
+
+  test(
+    'unaccepted claimed running interactive wait blocks instead of resuming '
+    'waiting without accepted-root evidence',
+    () async {
+      seedRunningWork(
+        workItemId: 'work-interactive-no-root',
+        requestId: 'req-interactive-no-root',
+        messageId: 'root-interactive-missing',
+        turnId: 'turn-interactive-missing',
+        continuationMetadata: const {
+          'currently_executing_tools': ['tool-ask-1'],
+        },
+      );
+      final restored = await reopenAndRestore(
+        awaitingSuspensions: [
+          SuspendedCheckpoint(
+            checkpointId: 'checkpoint-ask-1',
+            sessionId: sessionId,
+            requestId: 'req-interactive-no-root',
+            toolCallId: 'tool-ask-1',
+            toolName: 'ask_user',
+            status: 'decision_ready',
+            toolArguments: const {},
+            permissionPayload: const {},
+            createdAt: DateTime(2026, 1, 1),
+            updatedAt: DateTime(2026, 1, 1),
+          ),
+        ],
+      );
+
+      expect(restored.calls, isEmpty);
+      expect(
+        repo.findWorkItem('work-interactive-no-root')!.state,
+        SessionWorkState.blocked,
+      );
       expect(repo.findNotice(sessionId)?.status, 'blocked');
     },
   );

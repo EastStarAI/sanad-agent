@@ -139,6 +139,32 @@ class SessionRecoveryRestorer {
           .where((item) => item.state == SessionWorkState.running)
           .toList();
       for (final running in runningItems) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: running.workItemId,
+          requestId: running.requestId,
+          attempt: running.attempt,
+          payload: running.payload,
+        );
+        if (!acceptedRoot) {
+          _logger.warning(
+            'Claimed running work item ${running.workItemId} has no verified '
+            'accepted root; blocking recovery.',
+          );
+          store.transitionWorkItemState(
+            workItemId: running.workItemId,
+            fromState: SessionWorkState.running,
+            toState: SessionWorkState.blocked,
+          );
+          _persistBlockedNoticeIfMissing(
+            store,
+            sessionId: sessionId,
+            requestId: running.requestId,
+            providerInstanceId: running.providerInstanceId,
+          );
+          continue;
+        }
         final meta = running.continuationMetadata;
         final executingTools = List<String>.from(
           meta['currently_executing_tools'] as List? ?? const [],
@@ -249,32 +275,6 @@ class SessionRecoveryRestorer {
           continue;
         }
 
-        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
-          db: store.state.db,
-          sessionId: sessionId,
-          workItemId: running.workItemId,
-          requestId: running.requestId,
-          attempt: running.attempt,
-          payload: running.payload,
-        );
-        if (!acceptedRoot) {
-          _logger.warning(
-            'Claimed running work item ${running.workItemId} has no verified '
-            'accepted root; blocking recovery.',
-          );
-          store.transitionWorkItemState(
-            workItemId: running.workItemId,
-            fromState: SessionWorkState.running,
-            toState: SessionWorkState.blocked,
-          );
-          _persistBlockedNoticeIfMissing(
-            store,
-            sessionId: sessionId,
-            requestId: running.requestId,
-            providerInstanceId: running.providerInstanceId,
-          );
-          continue;
-        }
         final canResumeInterruptedTools =
             executingTools.isNotEmpty && hasRecognizedCheckpoint;
         final canRequeueWithoutToolRecovery = executingTools.isEmpty;
@@ -337,6 +337,15 @@ class SessionRecoveryRestorer {
       for (final item in updatedItems.where(
         (candidate) => candidate.state == SessionWorkState.blocked,
       )) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: item.workItemId,
+          requestId: item.requestId,
+          attempt: item.attempt,
+          payload: item.payload,
+        );
+        if (!acceptedRoot) continue;
         final executingTools = List<String>.from(
           item.continuationMetadata['currently_executing_tools'] as List? ??
               const [],
@@ -369,6 +378,32 @@ class SessionRecoveryRestorer {
       for (final item in updatedItems.where(
         (candidate) => candidate.state == SessionWorkState.resuming,
       )) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: item.workItemId,
+          requestId: item.requestId,
+          attempt: item.attempt,
+          payload: item.payload,
+        );
+        if (!acceptedRoot) {
+          _logger.warning(
+            'Claimed resuming work item ${item.workItemId} has no verified '
+            'accepted root; blocking recovery.',
+          );
+          store.transitionWorkItemState(
+            workItemId: item.workItemId,
+            fromState: SessionWorkState.resuming,
+            toState: SessionWorkState.blocked,
+          );
+          _persistBlockedNoticeIfMissing(
+            store,
+            sessionId: sessionId,
+            requestId: item.requestId,
+            providerInstanceId: item.providerInstanceId,
+          );
+          continue;
+        }
         final executingTools = List<String>.from(
           item.continuationMetadata['currently_executing_tools'] as List? ??
               const [],
@@ -409,32 +444,6 @@ class SessionRecoveryRestorer {
             workItemId: item.workItemId,
             fromState: SessionWorkState.resuming,
             toState: SessionWorkState.waiting,
-          );
-          continue;
-        }
-        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
-          db: store.state.db,
-          sessionId: sessionId,
-          workItemId: item.workItemId,
-          requestId: item.requestId,
-          attempt: item.attempt,
-          payload: item.payload,
-        );
-        if (!acceptedRoot) {
-          _logger.warning(
-            'Claimed resuming work item ${item.workItemId} has no verified '
-            'accepted root; blocking recovery.',
-          );
-          store.transitionWorkItemState(
-            workItemId: item.workItemId,
-            fromState: SessionWorkState.resuming,
-            toState: SessionWorkState.blocked,
-          );
-          _persistBlockedNoticeIfMissing(
-            store,
-            sessionId: sessionId,
-            requestId: item.requestId,
-            providerInstanceId: item.providerInstanceId,
           );
           continue;
         }
