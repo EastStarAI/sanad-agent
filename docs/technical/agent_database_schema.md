@@ -709,6 +709,13 @@ does not weaken the one-active-work-item invariant.
 | `history_revision` | `INTEGER` | Nullable | Session history revision committed with delivery |
 | `delivery_mode` | `TEXT` | Nullable | Plan 566 additive: `user_row` when delivered as a first-class separate user row; null on legacy rows |
 | `send_now_request_id` | `TEXT` | Nullable | Plan 566 additive: command `request_id` of the atomic send-now promotion that delivered this row; null for normal steer delivery |
+| `attachment_ids` | `TEXT` | Nullable | Plan 622 additive: JSON array of ordered admitted `user_attachments` ids linked by this request id (also the attachment admission id); null for text-only and legacy rows; preserved across state transitions including `recovered` |
+
+No column stores rendered pending attachment metadata: `PendingInputRepository`
+projects additive ordered public `attachments` descriptors at read time from
+`user_attachments` rows matched by the exact session and admission request id,
+while never exposing `relative_path` or bytes. Staged rows remain resolvable
+by exact `(session_id, media_id)` until delivery claims them.
 
 The composite primary key `(session_id, request_id)` makes repeated admission
 idempotent, and the additive index `idx_session_pending_steers_message` on
@@ -725,11 +732,16 @@ increments once for each successful transition and does not change for a
 duplicate command. Cancellation and delivery reservation execute inside the
 same database transaction boundary, so exactly one wins. Delivery updates the
 history rows, steer identity/anchor columns, lifecycle state, and
-`sessions.history_revision` in one aggregate transaction. Existing databases
-receive the nullable placement, delivery-mode, and send-now-request columns
-through additive migration; no history rewrite is required. User text is never
-written to logs, though it remains in `state.db` because restart and Stop draft
-recovery must not lose it.
+`sessions.history_revision` in one aggregate transaction. Delivery and atomic
+send-now promotion claim each pending row's ordered `attachment_ids` staged
+`user_attachments` rows into its first-class root user row inside that same
+transaction; a claim mismatch rolls back the whole commit and leaves the steer
+pending. Queued promotion copies the ordered ids from the durable work-item
+`eventMetadata.payload.attachment_ids`. Existing databases receive the
+nullable placement, delivery-mode, send-now-request, and attachment-id columns
+through additive migration; no history rewrite or legacy backfill is required.
+User text is never written to logs, though it remains in `state.db` because
+restart and Stop draft recovery must not lose it.
 
 Pre-existing pending rows whose `message_id` is null are intentionally not
 backfilled. They cannot be addressed directly by send-now: a blank or unknown
@@ -789,7 +801,7 @@ confirms that it persisted the recovery into the correct local draft.
 |---|---|---|---|
 | `stop_request_id` | `TEXT` | Primary Key | Identity of the accepted Stop command |
 | `session_id` | `TEXT` | Non-null, FK -> `sessions.session_id` ON DELETE CASCADE | Draft/session owner |
-| `items_json` | `TEXT` | Non-null, default `'[]'` | Ordered redacted objects containing `request_id`, `source`, `text`, and receipt order/time |
+| `items_json` | `TEXT` | Non-null, default `'[]'` | Ordered redacted objects containing `request_id`, `source`, `text`, receipt order/time, and optional additive `attachments` descriptors for still-staged files |
 | `created_at` | `TEXT` | Non-null | UTC ISO8601 barrier/capture time |
 | `acknowledged_at` | `TEXT` | Nullable | Set only after the initiating client confirms durable draft storage |
 | `recovery_reason` | `TEXT` | Non-null, default `user_stop` | `user_stop`, `daemon_restart`, or `pending_delete` |
@@ -816,6 +828,8 @@ reconnect and is returned by history hydration until acknowledged; for
 identity alone is insufficient). That token is never included in recovery events
 or history payloads. Acknowledgement sets `acknowledged_at` and clears
 `items_json` atomically, but never happens before the client flushes its draft.
+
+Each `items_json` entry may include an additive `attachments` array of the still-staged `user_attachments` rows linked by its admission id (`attachment_id`, `safe_name`, `mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`; attached rows and text-only items omit it. Stop, `pending_delete`, restart recovery, and recovered-item append populate only `status = 'staged'` rows through `recoveryAttachmentsForAdmission`; recovery never claims rows or resends input, and recovered pending-steer rows retain their `attachment_ids` column.
 
 Restart reconciliation sets `recovery_reason = daemon_restart` and
 `claim_required = 1`. Before `claimed_by` is assigned, wire serialization hides
@@ -1064,6 +1078,8 @@ PR 536 extends all four snapshots by one additive column, `sessions.displayed_hi
 Task 153 extends all four snapshots by the same two nullable columns: `session_runtime_notices.retry_attempt` and `session_runtime_notices.retry_budget`, appended after `updated_at` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures. Both are nullable so an existing row keeps its previous meaning (no counter, no known budget), and no backfill or rewrite of surviving rows is required.
 
 Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: the two nullable `session_pending_steers` columns `delivery_mode` and `send_now_request_id` (appended after `history_revision`), the `idx_session_pending_steers_message (session_id, message_id)` index, and the `session_pending_steer_send_now_receipts` table with its primary-key autoindex and session foreign key. No existing column, index, trigger, or row is rewritten; legacy pending rows keep both new columns null (and any null `message_id` is not backfilled), remain readable, and are promoted as siblings with a fresh UUID when another target promotes; direct send-now targeting of a null-id row returns `not_found` without mutation.
+
+Plan 622 extends all four snapshots by one additive nullable column in `runtime_work_schema.dart`: `session_pending_steers.attachment_ids` appended after `send_now_request_id`. No existing object, row, or snapshot field otherwise moves; text-only and legacy rows keep it null.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

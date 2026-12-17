@@ -822,6 +822,13 @@ actual classification from the live execution owner at admission time.
   session id is never created. Clients that omit the field — Sanad Client and the
   interactive REPL `/steer` — keep the admit-or-queue classification unchanged.
   Only `sanad session steer` opts in.
+- An explicit `steer`, `session.steer`, or `think` with `mode: steer` that
+  includes non-empty `attachment_ids` or an invalid attachment list is refused
+  before translation at both gateway ingresses with one correlated `error`
+  (`code: steer_attachments_unsupported`, `is_fatal: false`). Nothing is
+  admitted, queued, started, or widened into a turn. Only an ordinary admitted
+  `think` whose `attachment_ids` the daemon classifies as an auto-intent steer
+  may carry files; those files travel on the delivered root user row.
 - The daemon returns a classification confirmation correlated by the original
   raw `request_id`. The client does not infer `think`, `queued`, or
   `pending_steer` from local processing flags and does not insert an optimistic
@@ -855,10 +862,28 @@ actual classification from the live execution owner at admission time.
 
 The daemon persists a pending steer before confirmation and publishes
 `session.pending_steer_changed` with `session_id`, raw `request_id`, `run_id`,
-`generation`, `state`, `revision`, `text`, and `received_at`. A delivered event
-also carries durable `message_id`, `turn_id`, `history_revision`, and the causal
+`generation`, `state`, `revision`, `text`, additive ordered `attachment_ids`
+and public `attachments` descriptors when staged rows are readable, and
+`received_at`. A delivered event also carries durable
+`message_id`, `turn_id`, `history_revision`, and the causal
 `anchor_message_id` and/or `anchor_tool_call_id`. Revisions increase only for
 real transitions and clients ignore older or duplicate revisions.
+
+Pending-steer admission persists the ordered admitted attachment ids in
+`session_pending_steers.attachment_ids`; a same-request retry that changes that
+ordered list is rejected with one correlated `error` (`code: request_conflict`)
+and buffers only the durable ids. Queued promotion copies the ids from the
+durable work-item payload. Delivery validates the persisted root row against the
+durable reserved list and claims those staged `user_attachments` rows into the
+delivered first-class root user row in the same transaction; a mismatch rolls
+back the whole commit, keeps the steer pending, and lets the active turn finish.
+A text-only steer keeps its unchanged semantics. Active pending-steer snapshots
+and lifecycle rows project additive ordered `attachments` descriptors at read
+time from the exact session/admission staged rows (`UserAttachmentPolicy`
+public shape only, never paths or bytes), so a pending bubble renders the same
+ordered image/file grid as its delivered root row. The authenticated media
+route resolves still-staged rows by exact session and media identity with the
+same private/no-store, `nosniff`, and digest verification rules.
 
 The lifecycle is monotonic:
 
@@ -889,10 +914,11 @@ pending -> recovered
 - While pending or delivering, the temporary bubble follows the latest live
   activity. `delivered` removes the badge and delete action, deduplicates by raw
   request id, and repositions the same bubble immediately after its causal
-  anchor; a `user_row` delivery removes the transient projection once the
-  canonical user row arrives as its own event, never synthesizing over the
-  durable row. A legacy delivered event without an anchor preserves existing
-  order until authoritative history hydration.
+  anchor; a `user_row` delivery keeps the existing transient row and its
+  attachment grid, updating delivered metadata, until the canonical user row
+  arrives as its own event and replaces it by raw request id, with no blank frame
+  and never synthesizing over the durable row. A legacy delivered event without
+  an anchor preserves existing order until authoritative history hydration.
 - `session.pending_steer_cancel` carries the session and steer request ids plus
   its own command request id and, from current Clients, an additive optional
   `recovery_owner_token`. The bubble remains visible with disabled progress
@@ -905,7 +931,8 @@ pending -> recovered
   a non-empty `recovery_owner_token` persists, in the same transaction, a
   durable Stop draft-recovery outcome with `recovery_reason = pending_delete`,
   `stop_request_id` equal to the cancel command request id, and one
-  `pending_steer` item carrying the deleted text; after commit the daemon
+  `pending_steer` item carrying the deleted text and additive staged
+  `attachments` metadata; after commit the daemon
   publishes `session.pending_steer_changed`, `session.pending_steer_cancel_result`,
   and `session.stop_draft_recovery`. Non-cancelled outcomes and token-less legacy
   cancels persist no outcome and publish no recovery event. `pending_delete`
@@ -920,7 +947,9 @@ pending -> recovered
   recovery subscription: it prepends the deleted text once to the target
   session's persisted draft (deduping by request id across restart), works while
   another conversation or no conversation is selected, updates only the target
-  persisted draft, and never mutates the currently selected composer.
+  persisted draft, and never mutates the currently selected composer. Recovery
+  restores text only; additional attachment descriptors are informational and
+  never restore files to the composer or re-admit them.
 
 #### Atomic send-now promotion (Plan 566)
 
@@ -961,12 +990,16 @@ promoting, or finalizing, and performs one atomic transition:
    items, promote every pending steer to its own `role: user`,
    `input_kind: root_turn`, `replay_eligible: true` root message (reusing its
    admitted `message_id`, or allocating one, and its own raw `request_id`) with
-   one shared fresh batch `turn_id`; the first receipt-order row is the anchor
-   that owns the single matching queued work item, placed ahead of older queued
-   work using the current session route snapshot text-only. Sibling rows remain
-   durable history in the shared batch turn and never dispatch separately.
-   Recompute the execution snapshot and store the `(session_id, request_id)`
-   receipt.
+   one shared fresh batch `turn_id`. Each promoted row with `attachment_ids`
+   claims its ordered staged `user_attachments` rows and stamps them
+   `status = 'attached'` with that row's `message_id`; a mismatch rolls back the
+   entire promotion and leaves pending and staged rows intact. The first
+   receipt-order row is the anchor that owns the single matching queued work
+   item, placed ahead of older queued work using the current session route
+   snapshot text-only, and the anchor's work-item `eventMetadata.payload`
+   carries the ordered `attachment_ids`. Sibling rows remain durable history in
+   the shared batch turn and never dispatch separately. Recompute the execution
+   snapshot and store the `(session_id, request_id)` receipt.
 5. After commit, publish authoritative events in order: cancelled tool
    terminal(s), the reused `stopped` acknowledgement when an active turn or
    durable suspended recovery work was interrupted, `session.pending_steer_changed`
@@ -1039,16 +1072,25 @@ rows sharing the turn stay visible and exempt from turn/run tombstones. An
 absent or ambiguous boundary adds only a message tombstone and requests
 authoritative tail hydration.
 
+An auto-intent `think` classified as a steer may carry ordered admitted files;
+it keeps its `attachment_ids` on the pending record and delivers them on the
+same first-class root user row, whose history projection carries `attachments`
+through the ordinary user-row branch. Explicit `steer` commands never carry
+files and are refused at ingress as described in section 4.1.
+
 Legacy embedded steer markers in tool results and `steer_messages` metadata
 remain read-only compatible for old history. Their `input_kind: steer`
 classification is legacy-only and those rows remain non-replayable; no history
 rewrite or backfill occurs.
 
 Reconnect/history hydration returns durable pending steers with their latest
-revision alongside delivered history. A stale run or generation cannot deliver,
-cancel, or resurrect a steer owned by a newer run. An older Client safely
-ignores the additive result event; every Client reconciles promoted rows from
-the authoritative pending lifecycle and canonical user-row events.
+revision and ordered public attachment descriptors alongside delivered history.
+Equal-revision hydration refreshes and reconciles the local pending projection
+(the latest payload wins), while an older revision cannot override a newer
+state. A stale run or generation cannot deliver, cancel, or resurrect a steer
+owned by a newer run. An older Client safely ignores additive fields and result
+events; every Client reconciles promoted rows from the authoritative pending
+lifecycle and canonical user-row events without duplicating attachments.
 
 ### 4.5. Stop draft recovery
 
@@ -1061,6 +1103,17 @@ Already-promoted batch roots are durable history, not draft items: Stop still
 cancels their non-terminal promoted work item and releases the batch's
 `root_precommitted` markers, but excludes those roots from recovered items so
 they stay visible history rather than returning to the composer.
+
+Every recovery item may carry an additive `attachments` array describing the
+still-staged files of its admission (`attachment_id`, `safe_name`, `mime_type`,
+`kind`, `byte_size`) ordered by `created_at` then `attachment_id`; text-only
+items omit the field. Stop, `pending_delete`, and `daemon_restart` outcomes
+include those descriptors for pending and queued inputs, and recovered pending
+rows keep their `attachment_ids` across `recovered`. Recovery snapshots never
+claim staged rows, never resend input, restore text only to the owning target
+draft, and never restore attachment files to the composer; older clients safely
+ignore the additive field. One-use recovery grants and composer restored-file
+previews remain a separate follow-up.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and
@@ -1417,7 +1470,8 @@ display metadata, not the merge key, because ordinary history rows may carry
 synthetic timestamps. A terminal `completed` or `failed` transition is
 immutable for its logical `compaction_id`. A completed transition may be
 republished with the same deterministic `event_id` exactly once when
-`provider_confirmed_request_tokens_after` becomes available; status, causal
-position, ranges, estimate fields, and summary do not change. Payloads expose
-`before_measurement_kind` and keep the confirmed after-value distinct from
-`estimated_request_tokens_after`.
+`provider_confirmed_request_tokens_after` first becomes available; repeated
+identical confirmations are daemon no-ops that emit nothing and write nothing.
+Status, causal position, ranges, estimate fields, and summary do not change.
+Payloads expose `before_measurement_kind` and keep the confirmed after-value
+distinct from `estimated_request_tokens_after`.

@@ -30,6 +30,7 @@ class PendingSteerRecord extends Equatable {
   final int? historyRevision;
   final String? deliveryMode;
   final String? sendNowRequestId;
+  final List<Map<String, dynamic>> attachments;
 
   const PendingSteerRecord({
     required this.sessionId,
@@ -48,6 +49,7 @@ class PendingSteerRecord extends Equatable {
     this.historyRevision,
     this.deliveryMode,
     this.sendNowRequestId,
+    this.attachments = const [],
   });
 
   factory PendingSteerRecord.fromJson(Map<String, dynamic> json) {
@@ -79,6 +81,7 @@ class PendingSteerRecord extends Equatable {
       historyRevision: json['history_revision'] == null ? null : _integer(json['history_revision'], 'history_revision'),
       deliveryMode: _optionalId(json['delivery_mode']),
       sendNowRequestId: _optionalId(json['send_now_request_id']),
+      attachments: _attachments(json['attachments']),
     );
   }
 
@@ -89,6 +92,7 @@ class PendingSteerRecord extends Equatable {
     String? turnId,
     String? deliveryMode,
     String? sendNowRequestId,
+    List<Map<String, dynamic>>? attachments,
   }) {
     return PendingSteerRecord(
       sessionId: sessionId,
@@ -107,7 +111,18 @@ class PendingSteerRecord extends Equatable {
       historyRevision: historyRevision,
       deliveryMode: deliveryMode ?? this.deliveryMode,
       sendNowRequestId: sendNowRequestId ?? this.sendNowRequestId,
+      attachments: attachments ?? this.attachments,
     );
+  }
+
+  static List<Map<String, dynamic>> _attachments(Object? value) {
+    if (value is! List) return const [];
+    final parsed = <Map<String, dynamic>>[];
+    for (final entry in value) {
+      if (entry is! Map) continue;
+      parsed.add(Map<String, dynamic>.unmodifiable(Map<String, dynamic>.from(entry)));
+    }
+    return List<Map<String, dynamic>>.unmodifiable(parsed);
   }
 
   static String? _optionalId(Object? value) {
@@ -138,5 +153,6 @@ class PendingSteerRecord extends Equatable {
     historyRevision,
     deliveryMode,
     sendNowRequestId,
+    attachments,
   ];
 }

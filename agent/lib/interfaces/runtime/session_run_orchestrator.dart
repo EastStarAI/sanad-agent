@@ -700,6 +700,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
       final steerText = event.message.content?.trim() ?? '';
+      final steerAttachmentIds = steerFiles(
+        isQueuePromotionCommand && steerRequestId != null
+            ? persistedState?.workItems.findByRequestId(
+                event.sessionId,
+                steerRequestId,
+              )
+            : null,
+        turnRequest,
+      );
       final disposition = _inputClassifier.classify(
         controlledRestartDraining: _controlledRestartDraining,
         deliveryIntent: turnRequest.deliveryIntent,
@@ -711,7 +720,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
-        steerActionable: steerRequestId != null && steerText.isNotEmpty,
+        steerActionable:
+            steerRequestId != null &&
+            (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty),
         hasOlderWork: () =>
             _controlledRestartDraining ||
             isSessionBusy(event.sessionId) ||
@@ -733,31 +744,24 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       }
       if (disposition == SessionInputDisposition.staleQueuePromotion &&
           rawCommandRequestId != null) {
-        final targetRequestId =
-            turnRequest.requestId ?? requestIdForEvent(event) ?? '';
-        _outcomePublisher.commandOutcome(
-          sessionId: event.sessionId,
-          type: 'session.queued_message_steer_result',
-          targetRequestId: targetRequestId,
+        _steerAdmission.rejectStaleQueuePromotion(
+          event: event,
+          targetRequestId:
+              turnRequest.requestId ?? requestIdForEvent(event) ?? '',
           commandRequestId: rawCommandRequestId,
-          outcome: 'stale_owner',
-        );
-        _outcomePublisher.messageClassified(
-          event,
-          requestId: targetRequestId,
-          classification: 'queue',
         );
         return;
       }
       if (disposition == SessionInputDisposition.steer &&
           activeRun != null &&
           steerRequestId != null &&
-          steerText.isNotEmpty) {
+          (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty)) {
         _steerAdmission.admit(
           event: event,
           activeRun: activeRun,
           requestId: steerRequestId,
           text: steerText,
+          attachmentIds: steerAttachmentIds,
           isQueuePromotion: isQueuePromotionCommand,
           commandRequestId: rawCommandRequestId ?? steerRequestId,
           sessionManager: sessionManager,

@@ -71,6 +71,7 @@ import 'handlers/support/agent_event_envelope.dart' as canonical_envelope;
 import 'handlers/workspace_command_handler.dart';
 import 'protocol/canonical_command_translator.dart';
 import 'protocol/canonical_events.dart';
+import 'protocol/steer_attachment_refusal.dart';
 import 'server_sanad_gateway_platform.dart';
 
 import 'translators/agent_to_canonical.dart';
@@ -450,6 +451,11 @@ class SanadProtocolBridge {
     Map<String, dynamic> data,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
+    final steerRefusal = buildSteerAttachmentRefusal(data);
+    if (steerRefusal != null) {
+      await emitEnvelope(buildAgentEventEnvelope(steerRefusal));
+      return true;
+    }
     final event = CanonicalCommandTranslator.translate(data);
     if (event == null) {
       return false;

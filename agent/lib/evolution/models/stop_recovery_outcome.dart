@@ -1,14 +1,18 @@
+import 'stop_recovery_attachment.dart';
+
 class StopRecoveryItem {
   final String requestId;
   final String source;
   final String text;
   final DateTime receivedAt;
+  final List<StopRecoveryAttachment> attachments;
 
   const StopRecoveryItem({
     required this.requestId,
     required this.source,
     required this.text,
     required this.receivedAt,
+    this.attachments = const [],
   });
 
   factory StopRecoveryItem.fromJson(Map<String, dynamic> json) {
@@ -17,6 +21,15 @@ class StopRecoveryItem {
       source: json['source'] as String,
       text: json['text'] as String,
       receivedAt: DateTime.parse(json['received_at'] as String).toUtc(),
+      attachments: (json['attachments'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (row) => StopRecoveryAttachment.fromJson(
+              Map<String, dynamic>.from(row),
+            ),
+          )
+          .where((attachment) => attachment.id.isNotEmpty)
+          .toList(growable: false),
     );
   }
 
@@ -25,6 +38,8 @@ class StopRecoveryItem {
     'source': source,
     'text': text,
     'received_at': receivedAt.toIso8601String(),
+    if (attachments.isNotEmpty)
+      'attachments': attachments.map((item) => item.toJson()).toList(),
   };
 }
 
