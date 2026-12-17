@@ -800,6 +800,50 @@ void main() {
       expect(host.claims, 1, reason: 'claimed exactly once at the deadline');
     });
 
+    test('a trusted reset after streaming starts is terminal, not a retry',
+        () async {
+      final host = _WakeHost();
+      final future = RunnerRecoveryCoordinator(host).handleRuntimeFailure(
+        LlmHttpException(
+          statusCode: 429,
+          body: body,
+          headers: const {},
+          operation: 'codex.responses',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: true,
+        failedProviderInstanceIds: <String>{},
+      );
+      await expectLater(future, throwsA(isA<RuntimeRecoveryRequired>()));
+
+      final notice = isolatedRecovery.activeNotice('session-1');
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+      expect(notice.resumeAt, isNotNull);
+      expect(notice.isAutomaticRetryPending, isFalse);
+      expect(timers, isEmpty, reason: 'no retry timer exists for this notice');
+    });
+
+    test('the scheduled usage-window notice has no relative seconds copy',
+        () async {
+      final host = _WakeHost();
+      final future = failWithEnvelope(host);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final notice = isolatedRecovery.activeNotice('session-1');
+      expect(notice!.status, RuntimeNoticeStatus.waiting);
+      expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+      expect(
+        notice.message,
+        isNot(contains('Retrying automatically in')),
+        reason: 'a usage reset is shown as an absolute time, not a countdown',
+      );
+      isolatedRecovery.abort('session-1');
+      await expectLater(future, throwsA(isA<Object>()));
+    });
+
     test('a hold extension while waiting postpones the wake', () async {
       final host = _WakeHost();
       final future = failWithEnvelope(host);

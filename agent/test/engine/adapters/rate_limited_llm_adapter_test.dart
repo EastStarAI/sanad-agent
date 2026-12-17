@@ -96,6 +96,7 @@ void main() {
                 required String providerInstanceId,
                 required Duration retryAfter,
                 int? limit,
+                DateTime? usageHoldUntil,
               }) async {
                 notices.add((retryAfter: retryAfter, limit: limit));
               },

@@ -240,12 +240,14 @@ class AgentRuntimeService {
             required providerInstanceId,
             required retryAfter,
             int? limit,
+            DateTime? usageHoldUntil,
           }) async {
             await recovery.reportRateLimitWait(
               sessionId: sessionId,
               providerInstanceId: providerInstanceId,
               retryAfter: retryAfter,
               limit: limit,
+              usageHoldUntil: usageHoldUntil,
               requestId: requestId,
               runId: runId,
             );

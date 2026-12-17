@@ -33,17 +33,21 @@ void main() {
     waitKind: RuntimeNotice.usageResetWaitKind,
   );
 
-  /// Expected `HH:mm` in the display timezone, matching the card's formatter.
-  String expectedTime(DateTime at) {
+  /// The locale-aware time the card renders: locale time on the same local
+  /// day, locale medium date and time otherwise.
+  String expectedTime(BuildContext context, DateTime at) {
     final local = at.toLocal();
     final now = DateTime.now();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final sameDay =
         local.year == now.year &&
         local.month == now.month &&
         local.day == now.day;
-    return sameDay ? '$hh:$mm' : '${local.day}/${local.month} $hh:$mm';
+    return sameDay ? time : '${material.formatMediumDate(local)} $time';
   }
 
   testWidgets('a waiting usage window shows the absolute reset time', (
@@ -54,9 +58,12 @@ void main() {
       host(usageWindowNotice(status: 'waiting', resumeAt: resetAt)),
     );
     await tester.pump();
+    final context = tester.element(find.byType(RuntimeNoticeCard));
 
     expect(
-      find.textContaining('Retry scheduled for ${expectedTime(resetAt)}'),
+      find.textContaining(
+        'Retry scheduled for ${expectedTime(context, resetAt)}',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('Continuing automatically'), findsNothing);
@@ -70,12 +77,36 @@ void main() {
       host(usageWindowNotice(status: 'blocked', resumeAt: resetAt)),
     );
     await tester.pump();
+    final context = tester.element(find.byType(RuntimeNoticeCard));
 
     expect(
-      find.textContaining('Limit resets at ${expectedTime(resetAt)}'),
+      find.textContaining(
+        'Limit resets at ${expectedTime(context, resetAt)}',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('Continuing automatically'), findsNothing);
+  });
+
+  testWidgets('a future reset uses the locale medium date, not d/M', (
+    tester,
+  ) async {
+    final resetAt = DateTime.now().add(const Duration(days: 2, hours: 5));
+    await tester.pumpWidget(
+      host(usageWindowNotice(status: 'waiting', resumeAt: resetAt)),
+    );
+    await tester.pump();
+    final context = tester.element(find.byType(RuntimeNoticeCard));
+    final local = resetAt.toLocal();
+    final mediumDate = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(local);
+
+    expect(
+      find.textContaining('Retry scheduled for $mediumDate'),
+      findsOneWidget,
+      reason: 'the date follows the active locale, not a fixed d/M pattern',
+    );
   });
 
   testWidgets('a rejected reset renders no fabricated deadline', (tester) async {

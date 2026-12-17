@@ -652,11 +652,15 @@ class RunnerRecoveryCoordinator {
     }
 
     if (!streamStarted && budget > 0 && !exhaustedAutomaticRetries) {
-      final scheduleNote = automaticRetryScheduleNote(
-        attempt: attempt + 1,
-        budget: budget,
-        delay: retryAfter,
-      );
+      // A validated usage reset is announced by its absolute instant: relative
+      // seconds copy is never embedded for that wait kind.
+      final scheduleNote = canonicalDueAt != null
+          ? ''
+          : automaticRetryScheduleNote(
+              attempt: attempt + 1,
+              budget: budget,
+              delay: retryAfter,
+            );
       recovery.reportFailure(
         sessionId: host.sessionId,
         reason: reason,
@@ -782,7 +786,9 @@ class RunnerRecoveryCoordinator {
       message:
           '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
           '$retryNote',
-      forceBlocked: budgetExhaustedWaiting,
+      // No safe retry is scheduled on this path: a validated reset deadline
+      // that reached it is terminal, never a promised automatic retry.
+      forceBlocked: budgetExhaustedWaiting || canonicalDueAt != null,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a reader
       // sees an exhausted retry instead of guessing from prose. Counters are

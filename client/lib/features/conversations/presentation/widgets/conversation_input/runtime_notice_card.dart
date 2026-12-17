@@ -98,20 +98,27 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
     final resumeAt = widget.notice.resumeAt;
     if (resumeAt == null) return null;
     final l10n = AppLocalizations.of(context)!;
-    final time = _formatAbsoluteTime(resumeAt.toLocal(), _now);
+    final time = _formatAbsoluteTime(context, resumeAt.toLocal(), _now);
     return widget.notice.status == 'blocked'
         ? l10n.runtimeLimitResetsAt(time)
         : l10n.runtimeRetryScheduledAt(time);
   }
 
-  /// `HH:mm` on the same local day, `d/M HH:mm` otherwise.
-  static String _formatAbsoluteTime(DateTime at, DateTime now) {
-    final hh = at.hour.toString().padLeft(2, '0');
-    final mm = at.minute.toString().padLeft(2, '0');
+  /// Locale time on the same local day, locale medium date and time otherwise.
+  static String _formatAbsoluteTime(
+    BuildContext context,
+    DateTime at,
+    DateTime now,
+  ) {
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final sameDay =
         at.year == now.year && at.month == now.month && at.day == now.day;
-    if (sameDay) return '$hh:$mm';
-    return '${at.day}/${at.month} $hh:$mm';
+    if (sameDay) return time;
+    return '${material.formatMediumDate(at)} $time';
   }
 
   DateTime? _deriveRetryDeadline() {

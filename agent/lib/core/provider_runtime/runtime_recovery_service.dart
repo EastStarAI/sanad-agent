@@ -311,6 +311,7 @@ class RuntimeRecoveryService {
     required String providerInstanceId,
     required Duration retryAfter,
     int? limit,
+    DateTime? usageHoldUntil,
     String? requestId,
     String? runId,
   }) async {
@@ -318,8 +319,11 @@ class RuntimeRecoveryService {
     if (runId != null) _currentRunIds[sessionId] = runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
-    final now = DateTime.now();
-    final resumeAt = now.add(retryAfter);
+    final now = _now().toUtc();
+    // A turn admitted behind a validated provider hold carries that absolute
+    // deadline: the notice names one instant and never a relative countdown.
+    final holdUntil = usageHoldUntil?.toUtc();
+    final resumeAt = holdUntil ?? now.add(retryAfter);
     final notice = RuntimeNotice(
       sessionId: sessionId,
       requestId: requestId,
@@ -328,12 +332,17 @@ class RuntimeRecoveryService {
       reason: RuntimeFailureReason.rateLimit,
       severity: RuntimeNoticeSeverity.warning,
       title: '$name rate limit reached',
-      message:
-          'Continuing automatically in ${(retryAfter.inMilliseconds / 1000).round()}s.',
+      message: holdUntil != null
+          ? 'Waiting for the $name usage window to reset.'
+          : 'Continuing automatically in '
+                '${(retryAfter.inMilliseconds / 1000).round()}s.',
       providerInstanceId: providerInstanceId,
       providerDisplayName: name,
       resumeAt: resumeAt,
       limit: limit,
+      waitKind: holdUntil != null
+          ? RuntimeNotice.waitKindUsageWindowReset
+          : null,
       actions: const [
         RuntimeNoticeAction.stop,
         RuntimeNoticeAction.changeProvider,

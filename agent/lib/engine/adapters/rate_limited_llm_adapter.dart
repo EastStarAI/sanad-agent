@@ -18,6 +18,7 @@ typedef RuntimeNoticeEmitter =
       required String providerInstanceId,
       required Duration retryAfter,
       int? limit,
+      DateTime? usageHoldUntil,
     });
 
 /// A transparent [LLMAdapter] wrapper that enforces a per-instance rate limit
@@ -135,8 +136,12 @@ class RateLimitedLLMAdapter
         providerInstanceId: providerInstanceId,
         retryAfter: probe.retryAfter,
         // A hold describes the provider's own window, so no local
-        // requests-per-minute limit is claimed for it.
+        // requests-per-minute limit is claimed for it, and its typed deadline
+        // is carried through so admission never shows a relative countdown.
         limit: hold == null ? requestsPerMinute : null,
+        usageHoldUntil: hold == null
+            ? null
+            : limiter.usageHoldUntil(providerInstanceId),
       );
     }
     final scopeCancel = scope?.whenCancelled;

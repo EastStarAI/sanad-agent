@@ -901,6 +901,39 @@ void main() {
     );
 
     test(
+      'a usage-window admission notice carries the typed hold deadline',
+      () async {
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(now: () => clock);
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+        );
+        final held = base.add(const Duration(seconds: 6593));
+        limiter.recordUsageHoldUntil('prov-window', held);
+
+        await service.reportRateLimitWait(
+          sessionId: 's-admit',
+          providerInstanceId: 'prov-window',
+          retryAfter: const Duration(seconds: 6593),
+          usageHoldUntil: held,
+          requestId: 'req-admit',
+          runId: 'run-admit',
+        );
+
+        final notice = service.activeNotice('s-admit')!;
+        expect(notice.status, RuntimeNoticeStatus.waiting);
+        expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+        expect(notice.resumeAt!.toUtc(), held);
+        expect(notice.message, isNot(contains('Continuing automatically in')));
+        expect(notice.limit, isNull);
+      },
+    );
+
+    test(
       'a restored usage-window wait adopts the absolute hold instant',
       () {
         final persisted = PersistedRuntimeStateRepository(state.db);
