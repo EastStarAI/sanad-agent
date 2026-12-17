@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/llm_request_dumper.dart';
 
 import '../models/compaction_operation_codec.dart';
 import '../models/compaction_operation_record.dart';
+import '../models/compaction_usage_reconciliation.dart';
 import 'agent_state_database.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
@@ -272,27 +273,9 @@ class CompactionBoundaryRepository {
     });
   }
 
-  /// Target outcome of the first confirmed post-boundary input (Task 118
-  /// Stage3A): met when the complete request fits the target recorded over
-  /// the full window `W`. Operations recorded under the earlier usable-budget
-  /// tail-only scope, or without a target, stay `unknown`.
-  static TargetOutcome _targetOutcomeFor(
-    CompactionOperationRecord operation,
-    int inputTokens,
-  ) {
-    final snapshot = operation.diagnostics?.decisionSnapshot;
-    final target = snapshot?['target_request_tokens'];
-    if (snapshot?['target_scope'] != 'context_window' ||
-        target is! num ||
-        target <= 0) {
-      return TargetOutcome.unknown;
-    }
-    return inputTokens <= target ? TargetOutcome.met : TargetOutcome.notMet;
-  }
-
   /// Records the exact post-boundary provider confirmation, binding to the
   /// specific first request that used the compaction boundary and route.
-  CompactionOperationRecord? reconcilePostBoundaryUsage({
+  CompactionUsageReconciliation? reconcilePostBoundaryUsage({
     required String compactionId,
     required String requestId,
     required DateTime observedAt,
@@ -323,7 +306,7 @@ class CompactionBoundaryRepository {
         final matchesRequest =
             postStatus == null || postStatus.requestId == requestId;
         if (matchesRequest && confirmed == inputTokens) {
-          return existing;
+          return CompactionUsageReconciliation.unchanged(existing);
         }
         return null;
       }
@@ -344,7 +327,7 @@ class CompactionBoundaryRepository {
 
       final w = existing.metrics!.contextWindowTokens;
       final double? postInputRatio = w > 0 ? inputTokens / w : null;
-      final targetOutcome = _targetOutcomeFor(existing, inputTokens);
+      final targetOutcome = postBoundaryTargetOutcome(existing, inputTokens);
 
       final updatedPostStatus = CompactionPostBoundaryStatus(
         status: 'confirmed',
@@ -380,7 +363,10 @@ class CompactionBoundaryRepository {
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
         [compactionId],
       );
-      return updated.isEmpty ? null : CompactionOperationCodec.fromRow(updated);
+      if (updated.isEmpty) return null;
+      return CompactionUsageReconciliation.confirmed(
+        CompactionOperationCodec.fromRow(updated),
+      );
     });
   }
 
@@ -527,7 +513,7 @@ class CompactionBoundaryRepository {
 
   /// Records the first provider-confirmed input usage after a completed
   /// compaction without changing its canonical boundary or estimate.
-  CompactionOperationRecord? reconcileProviderUsage({
+  CompactionUsageReconciliation? reconcileProviderUsage({
     required String compactionId,
     required int inputTokens,
   }) {
@@ -545,7 +531,9 @@ class CompactionBoundaryRepository {
       }
       final confirmed = existing.metrics!.providerConfirmedRequestTokensAfter;
       if (confirmed != null) {
-        return confirmed == inputTokens ? existing : null;
+        return confirmed == inputTokens
+            ? CompactionUsageReconciliation.unchanged(existing)
+            : null;
       }
       // Fail closed for legacy rows without diagnostics (provenance is unknown)
       if (existing.diagnostics == null) {
@@ -553,7 +541,7 @@ class CompactionBoundaryRepository {
       }
       final w = existing.metrics!.contextWindowTokens;
       final double? postInputRatio = w > 0 ? inputTokens / w : null;
-      final targetOutcome = _targetOutcomeFor(existing, inputTokens);
+      final targetOutcome = postBoundaryTargetOutcome(existing, inputTokens);
       final updatedPostStatus = CompactionPostBoundaryStatus(
         status: 'confirmed',
         observedAt: DateTime.now().toUtc(),
@@ -587,7 +575,9 @@ class CompactionBoundaryRepository {
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
         [compactionId],
       );
-      return CompactionOperationCodec.fromRow(updated);
+      return CompactionUsageReconciliation.confirmed(
+        CompactionOperationCodec.fromRow(updated),
+      );
     });
   }
 
