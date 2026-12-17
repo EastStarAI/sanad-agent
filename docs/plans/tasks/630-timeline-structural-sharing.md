@@ -75,6 +75,16 @@ Independent review at `c385405b` = REQUEST-CHANGES. All findings accepted as wri
 - [x] F6: No prefix repack on append, no hot-path old-ID set rebuild, running state from proven spans, instrument real copy/scan/allocation sites, fix the 64-row boundary copy. Red-first: editor boundary elementCopyEntries 65 vs 1; open-tail prefix chunk identity false; hot-path previousIdSetRebuilt true. Verified: parity 20, snapshot contract 7, store/cubit/view stream test 2 (boundary + shared tool tail + visible fallback reason), transitions 5, immutability 3, ingress 2, pruning 5, queued 1, analyze green, view 1387 lines.
 - [x] F7: Benchmark drives the real device store → cubit stream → view with offline fakes, stable-ID running deltas + history page + replay fixture, verified retained windows, genuine BEFORE arm that fails closed, real work counters + sampled peak memory + frame aggregates; fix QA doc contradiction; remove two trailing spaces. Measurement stays coordinator-run. Red-first: fixture ops set was `['append']` (missing `history`/`update`/`replay`); metrics JSON lacked `ownerWork`/`operations`. Verified: fixture/arm/metrics test 4 green (including legacy define run), analyze green, git diff --check clean; benchmark measurement NOT run.
 
+
+### Re-check 1 fixes (re-check review-631 at `a3eb96d8`)
+
+Independent re-check at `a3eb96d8` confirmed F1–F5 fixed and = REQUEST-CHANGES for accounting, full-list-copy proof, BEFORE baseline, and fixture placement. Fix each finding red-first, then commit + push.
+
+- [ ] R1 F6 accounting: Persist the event/item lookups on the owned snapshot/revision so one publication's lookup is reused as the next publication's previous lookup (no per-append rebuild; `previousIdSetRebuilt` false on plain appends); report actual `snapshotDirectoryCopies` (never a constant 0, including full-projection fallback). Test zero event/item index builds across consecutive real store→cubit→view publications.
+- [ ] R2 Zero full-list copies: Assert message publication identity and snapshot/chunk copy counters through store→cubit→view for a plain stream delta. Message-path criterion is store/cubit/view message publications only; queued-messages `List.unmodifiable` is outside this criterion and unchanged unless trivially owned.
+- [ ] R3 BEFORE arm: BEFORE runs from the pinned base SHA with the same fixture/driver (standalone profile benchmark, matched BEFORE/AFTER). The compile-time legacy flag remains only as a labelled in-AFTER projection-fallback probe (`legacyPath`), not a BEFORE baseline. Update the QA page accordingly.
+- [ ] R4 Fixture placement: Committed coverage stays synthetic; the coordinator's real-data fixture stays local and is passed by an absolute `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>` (like #530 G8). Harness accepts it and the QA page says so.
+
 ## Acceptance Criteria
 
 - [x] Reading `state.events`, `state.timeline`, store `currentMessages`, and published store messages returns the owned immutable snapshot without per-read copies; `identical` holds for repeated reads and for listener values at publication time; mutators throw `UnsupportedError`.
