@@ -14,6 +14,30 @@ const int markdownBenchRefreshBudgetMicros = 16667;
 /// ineligible for paired comparison and must be repeated.
 const int markdownBenchCadenceToleranceMicros = 5000;
 
+/// Harness scroll behavior mode. Follow-tail is the default/primary G8 mode;
+/// static mode is opt-in for secondary comparison.
+enum MarkdownPerfScrollMode {
+  followTail('follow'),
+  staticView('static');
+
+  const MarkdownPerfScrollMode(this.id);
+
+  final String id;
+
+  static MarkdownPerfScrollMode parse(String raw) {
+    switch (raw) {
+      case 'follow':
+        return MarkdownPerfScrollMode.followTail;
+      case 'static':
+        return MarkdownPerfScrollMode.staticView;
+      default:
+        throw FormatException(
+          'SANAD_MD_BENCH_SCROLL_MODE must be "follow" or "static", got "$raw"',
+        );
+    }
+  }
+}
+
 /// Aggregate snapshot of the in-process [MarkdownRenderProbe] counters.
 class MarkdownProbeSnapshot {
   const MarkdownProbeSnapshot({
@@ -198,10 +222,12 @@ Map<String, Object> buildMarkdownPerfPassSummary({
   required int settleLatenessUs,
   required int mountedRows,
   required int visibleRows,
+  required MarkdownPerfScrollMode scrollMode,
+  required int scrollJumps,
   required MarkdownProbeSnapshot probe,
   required MarkdownProbeSnapshot settleWork,
   required Iterable<FrameTiming> streamingFrameTimings,
-  required FrameTiming terminalFrameTiming,
+  required Iterable<FrameTiming> terminalFrameTimings,
 }) {
   if (workloadIndex < 0) {
     throw ArgumentError.value(workloadIndex, 'workloadIndex', 'must be non-negative');
@@ -218,9 +244,23 @@ Map<String, Object> buildMarkdownPerfPassSummary({
       'row counts must have mountedRows > 0 and 0 <= visibleRows <= mountedRows',
     );
   }
+  if (scrollJumps < 0) {
+    throw ArgumentError.value(scrollJumps, 'scrollJumps', 'must be non-negative');
+  }
+  if (scrollMode == MarkdownPerfScrollMode.staticView && scrollJumps != 0) {
+    throw ArgumentError.value(
+      scrollJumps,
+      'scrollJumps',
+      'must be zero in static scroll mode',
+    );
+  }
   final streamingFrames = streamingFrameTimings.toList(growable: false);
   if (streamingFrames.isEmpty) {
     throw ArgumentError.value(streamingFrames, 'streamingFrameTimings', 'must not be empty');
+  }
+  final terminalFrames = terminalFrameTimings.toList(growable: false);
+  if (terminalFrames.isEmpty) {
+    throw ArgumentError.value(terminalFrames, 'terminalFrameTimings', 'must not be empty');
   }
   return <String, Object>{
     'workload': workload.id,
@@ -232,8 +272,12 @@ Map<String, Object> buildMarkdownPerfPassSummary({
       'mounted': mountedRows,
       'visible': visibleRows,
     },
+    'scroll_work': <String, Object>{
+      'mode': scrollMode.id,
+      'jumps': scrollJumps,
+    },
     'streaming_frames': summarizeFrameTimings(streamingFrames),
-    'terminal_frame': summarizeFrameTimings(<FrameTiming>[terminalFrameTiming]),
+    'terminal_frame': summarizeFrameTimings(terminalFrames),
     'pacing': summarizeMarkdownPacing(<MarkdownPerfPacingSample>[
       MarkdownPerfPacingSample(
         chunkLatenessUs: chunkLatenessUs,
@@ -248,6 +292,7 @@ Map<String, Object> buildMarkdownPerfPassSummary({
 /// Builds the per-run aggregate JSON summary (no content, paths or raw ids).
 Map<String, Object> buildMarkdownPerfSummary({
   required String arm,
+  required MarkdownPerfScrollMode scrollMode,
   required List<Map<String, Object>> passes,
   required List<MarkdownPerfPacingSample> pacingSamples,
   required int peakMemoryBytes,
@@ -265,9 +310,20 @@ Map<String, Object> buildMarkdownPerfSummary({
       'must match passes length ${passes.length}',
     );
   }
+  for (final pass in passes) {
+    final scrollWork = pass['scroll_work'];
+    if (scrollWork is! Map<String, Object> ||
+        scrollWork['mode'] != scrollMode.id ||
+        scrollWork['jumps'] is! int) {
+      throw ArgumentError(
+        'every pass must carry scroll_work for summary mode ${scrollMode.id}',
+      );
+    }
+  }
   return <String, Object>{
-    'schema': 'sanad.markdown_bench.v2',
+    'schema': 'sanad.markdown_bench.v3',
     'arm': arm,
+    'scroll_mode': scrollMode.id,
     'refresh_budget_us': markdownBenchRefreshBudgetMicros,
     'pacing': summarizeMarkdownPacing(pacingSamples),
     'peak_memory_bytes': peakMemoryBytes,

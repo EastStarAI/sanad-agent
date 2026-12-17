@@ -208,10 +208,12 @@ void main() {
       settleLatenessUs: 3000,
       mountedRows: 1,
       visibleRows: 1,
+      scrollMode: MarkdownPerfScrollMode.followTail,
+      scrollJumps: 2,
       probe: after.minus(before),
       settleWork: settleAfter.minus(settleBefore),
       streamingFrameTimings: streamingTimings,
-      terminalFrameTiming: terminalTiming,
+      terminalFrameTimings: <FrameTiming>[terminalTiming],
     );
     final streaming = pass['streaming_frames'] as Map<String, Object>;
     expect(streaming['count'], 2);
@@ -227,6 +229,10 @@ void main() {
     expect((terminal['raster_us'] as Map<String, Object>)['total'], 3000);
     expect((terminal['raster_us'] as Map<String, Object>)['p95'], 3000);
     expect(pass['rows'], <String, Object>{'mounted': 1, 'visible': 1});
+    expect(
+      pass['scroll_work'],
+      <String, Object>{'mode': 'follow', 'jumps': 2},
+    );
     final pacing = pass['pacing'] as Map<String, Object>;
     expect(pacing['deadline_tolerance_us'], markdownBenchCadenceToleranceMicros);
     expect(pacing['streaming_deadlines'], 2);
@@ -239,6 +245,7 @@ void main() {
 
     final summary = buildMarkdownPerfSummary(
       arm: 'before',
+      scrollMode: MarkdownPerfScrollMode.followTail,
       passes: <Map<String, Object>>[pass],
       pacingSamples: const <MarkdownPerfPacingSample>[
         MarkdownPerfPacingSample(
@@ -248,8 +255,9 @@ void main() {
       ],
       peakMemoryBytes: 12345,
     );
-    expect(summary['schema'], 'sanad.markdown_bench.v2');
+    expect(summary['schema'], 'sanad.markdown_bench.v3');
     expect(summary['arm'], 'before');
+    expect(summary['scroll_mode'], 'follow');
     expect(summary['peak_memory_bytes'], 12345);
     final topPacing = summary['pacing'] as Map<String, Object>;
     expect(topPacing['eligible'], isTrue);
@@ -271,6 +279,7 @@ void main() {
     expect(
       () => buildMarkdownPerfSummary(
         arm: 'other',
+        scrollMode: MarkdownPerfScrollMode.followTail,
         passes: <Map<String, Object>>[pass],
         pacingSamples: const <MarkdownPerfPacingSample>[
           MarkdownPerfPacingSample(
@@ -285,12 +294,54 @@ void main() {
     expect(
       () => buildMarkdownPerfSummary(
         arm: 'after',
+        scrollMode: MarkdownPerfScrollMode.followTail,
         passes: <Map<String, Object>>[pass],
         pacingSamples: const <MarkdownPerfPacingSample>[],
         peakMemoryBytes: 1,
       ),
       throwsArgumentError,
     );
+    expect(
+      () => buildMarkdownPerfSummary(
+        arm: 'after',
+        scrollMode: MarkdownPerfScrollMode.staticView,
+        passes: <Map<String, Object>>[pass],
+        pacingSamples: const <MarkdownPerfPacingSample>[
+          MarkdownPerfPacingSample(
+            chunkLatenessUs: <int>[1000, 2000],
+            settleLatenessUs: 3000,
+          ),
+        ],
+        peakMemoryBytes: 1,
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => buildMarkdownPerfPassSummary(
+        workload: MarkdownPerfWorkload.shortControl,
+        workloadIndex: 3,
+        cacheState: 'cold',
+        cadenceMs: 30,
+        chunkCount: 2,
+        chunkLatenessUs: const <int>[1000, 2000],
+        settleLatenessUs: 3000,
+        mountedRows: 1,
+        visibleRows: 1,
+        scrollMode: MarkdownPerfScrollMode.staticView,
+        scrollJumps: 1,
+        probe: after.minus(before),
+        settleWork: settleAfter.minus(settleBefore),
+        streamingFrameTimings: streamingTimings,
+        terminalFrameTimings: <FrameTiming>[terminalTiming],
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('scroll mode defaults to follow and accepts static explicitly', () {
+    expect(MarkdownPerfScrollMode.parse('follow'), MarkdownPerfScrollMode.followTail);
+    expect(MarkdownPerfScrollMode.parse('static'), MarkdownPerfScrollMode.staticView);
+    expect(() => MarkdownPerfScrollMode.parse('other'), throwsFormatException);
   });
 
   test('cadence tolerance boundary marks missed deadlines ineligible', () {

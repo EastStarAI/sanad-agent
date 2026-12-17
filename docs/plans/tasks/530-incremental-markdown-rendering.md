@@ -67,8 +67,11 @@ parity against today's single-document renderer.
   `markdown: 7.3.1` dependency to a direct dependency with a
   classification-only manifest/lock diff. No `remend`-style synthetic display.
 - File Size Ratchet: all new presentation files stay below 1000 lines;
-  `event_tile.dart` (862 lines), `home_screen.dart` (971 lines) stay below the
-  cap; `brain_activity_view.dart` is not edited; no allowlist number is raised.
+  `event_tile.dart` and `home_screen.dart` stay below the cap;
+  `brain_activity_view.dart` keeps the existing 1426-line allowlist entry
+  (never raised; D10's cohesive follow/geometry extraction shrinks it to 1424
+  lines), with shared logic moved into `ConversationTailFollow` and
+  `ConversationTimelineGeometry`.
 - Owner decision D9 (2026-12-17, locked): **G8 = a standalone Flutter
   profile-mode benchmark that drives the real conversation timeline (the actual
   assistant row widget path in `event_tile.dart`, inside the real scope/cache)
@@ -350,21 +353,47 @@ identically on both arms. Static mode is retained only as a secondary mode
 selected by `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`; the default
 (omitted define) is follow-tail.
 
-Harness (G9 item 16; hardened by items 18–19 and 21): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+Harness (G9 item 16; hardened by items 18–19 and 21/D10): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 is the profile target and `markdown_perf_benchmark_driver.dart` is the
 `flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
-(`MaterialApp` -> `MarkdownRenderScope` -> `ListView` -> actual `EventTile`
-assistant row path) in a fixed 900×700 logical content viewport, uses the real
+(`MaterialApp` with the real default app theme -> `MarkdownRenderScope` ->
+`CustomScrollView` -> actual `EventTile` assistant row path), uses the real
 scope/cache and `MarkdownRenderProbe`, refuses non-profile runs, and drives each
 fixture answer through a running `EventKind.thinking` `StreamTextView` chunk
 script at its fixed `cadenceMs`, then a distinct-ID `EventKind.finalAnswer` done
-settle with the concatenated text. Each chunk pump and the terminal settle pump
-record their own captured frame ID; the target records the monotonic delivery
-lateness of every scheduled chunk and settle deadline and measures actual
-mounted `EventTile` elements plus viewport-intersecting visible rows after the
-settle frame. Each answer runs cold (fresh scope/cache) and warm (same
-scope/cache retained, new row). No Agent, provider, or network is started or
-used.
+settle with the concatenated text.
+
+Real conversation geometry and styling (chosen fixed values, owned by
+`ConversationTimelineGeometry` and shared by `BrainActivityView`): the host
+models the default macOS 1400×900 window minus the pinned 300 px desktop
+sidebar (`SidebarBreakpoints.desktopWidth`) and 10 px resize handle, giving a
+1090×900 logical conversation pane; the conversation column is centered with
+max width 780 (`SidebarBreakpoints.maxConversationWidth`) and uses the live
+view's 8 px outer horizontal padding plus 8 px sliver horizontal padding, 48 px
+top content inset (macOS host `MediaQuery.padding.top` is 0 + 48), and 152 px
+bottom content inset (default composer height 140 + 12 gutter), so the visible
+content area is 700 px high inside a 780 px column. Text styling uses default
+`AppearanceState` (`AppThemeStyle.dark`, `AppPrimaryColor.blue`,
+`AppFontFamily.cairo`) through `AppThemes.themeForStyle`, the default
+`AppFontSizeScale.normal` factor via `MediaQuery` `TextScaler.linear(1.0)`, and
+English locale; `EventTile` retains its own real padding. The previous ad-hoc
+900×700 `ListView` with 16 px padding is gone.
+
+Scroll modes: FOLLOW-TAIL is the default and primary mode
+(`SANAD_MD_BENCH_SCROLL_MODE` omitted or `follow`); static mode is opt-in only
+via `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`. Follow-tail reuses the
+shared `ConversationTailFollow` extracted from `BrainActivityView` (same 1 px
+bottom-follow threshold, 0.5 px edge/reveal tolerance, boundary activation,
+minimal reveal jump, and jump-count reset per pass). After every streamed
+update frame, a reveal jump pumps and captures its scrolled frame in
+`streaming_frames`; the terminal settle captures the distinct-ID settle frame
+and any follow-scroll frame in `terminal_frame`. Each chunk and settle deadline
+records monotonic delivery lateness; after settle the host measures actual
+mounted `EventTile` elements plus rows intersecting the visible content area
+(viewport minus top/bottom insets). Each answer runs cold (fresh scope/cache)
+and warm (same scope/cache retained, new row). Both arms use the identical
+scroll mode, geometry, theme, text scale, and helper; there is no arm-specific
+scroll branch. No Agent, provider, or network is started or used.
 
 Fixture format: an absolute path passed through
 `--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`; the JSON file is a non-empty
@@ -418,6 +447,10 @@ stripping, not app Dart code, benchmark settings, or the measurement window.
     --dart-define=SANAD_MARKDOWN_ARM=locked
   ```
 
+The commands above use the default FOLLOW-TAIL mode; for the secondary static
+comparison only, add
+`--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static` to either command.
+
 Predeclared cadence tolerance and exclusion rule (identical for both arms):
 each pass starts its monotonic stopwatch at t=0; streaming chunk `i` has
 scheduled deadline `i * cadenceMs` and the terminal settle has deadline
@@ -433,15 +466,19 @@ runs for each arm with the accepted runs, so renderer-induced deadline misses
 cannot be hidden by repeating a run until it passes.
 
 Per-run summary JSON (aggregates only, no content/paths/raw ids): `schema`
-(`sanad.markdown_bench.v2`), `arm` (`before|after`), `refresh_budget_us`
-(16667 for 60 Hz), `pacing` (run aggregate across all passes using the same
-pacing fields below), `peak_memory_bytes` (`ProcessInfo.maxRss`), and
-`passes[]`. Each pass records `workload` (allowlisted enum id),
-`workload_index` (integer fixture order), `cache_state` (`cold|warm`),
-`cadence_ms`, `chunk_count`, `rows` (`mounted` actual `EventTile` elements and
-`visible` rows whose layout rect intersects the fixed viewport, measured after
-settle), separately bucketed `streaming_frames` (all chunk pump frame IDs) and
-`terminal_frame` (the distinct-ID settle frame ID), each with `count`,
+(`sanad.markdown_bench.v3`), `arm` (`before|after`), `scroll_mode`
+(`follow|static`), `refresh_budget_us` (16667 for 60 Hz), `pacing` (run
+aggregate across all passes using the same pacing fields below),
+`peak_memory_bytes` (`ProcessInfo.maxRss`), and `passes[]`. Each pass records
+`workload` (allowlisted enum id), `workload_index` (integer fixture order),
+`cache_state` (`cold|warm`), `cadence_ms`, `chunk_count`, `rows` (`mounted`
+actual `EventTile` elements and `visible` rows whose layout rect intersects the
+visible content area, measured after settle), `scroll_work` (`mode` and
+`jumps`, the direct scroll jumps performed by the shared follow helper during
+that pass; both arms identical, zero in static mode), separately bucketed
+`streaming_frames` (all chunk update pump frame IDs plus any follow-scroll
+frame IDs) and `terminal_frame` (the distinct-ID settle frame ID plus any
+follow-scroll frame ID), each with `count`,
 `refresh_budget_us`, `over_budget_frames` where frame span exceeds the budget,
 and `build_us`/`raster_us`/`frame_span_us` aggregates
 `mean`/`p50`/`p95`/`max`/`total`; `pacing` (`deadline_tolerance_us`,
@@ -455,9 +492,14 @@ matched protocol is ≥5 paired counterbalanced runs per arm on one pinned SHA
 with one discarded warm-up run per arm before recorded runs, predeclared
 exclusions (failed/invalid summary, wrong arm, non-profile run, or
 pacing-ineligible pass/run), identical window/display and fixture, and paired
-summary comparison; the writer only runs the short synthetic smoke. The earlier
-G9 item 17 synthetic smoke generated `v1` summaries before items 18–19; it is
-harness smoke only, not matched evidence, and no post-hardening measurement has
+summary comparison; the writer only runs the short synthetic smoke. The G9 item
+17 synthetic smoke generated `v1` summaries before items 18–19; the D10/item 21
+short synthetic smoke ran once per arm on macOS in default follow-tail mode and
+wrote valid `v3` summaries under the ignored `client/build/markdown-bench/`
+directory (`after-1.json`, `before-1.json`; both `arm` matching `after`/`before`,
+`schema: sanad.markdown_bench.v3`, `scroll_mode: follow`, all passes carrying
+`scroll_work`). Both are harness smoke only, not matched evidence; no
+performance numbers were inspected or quoted and no full paired measurement has
 been run.
 
 - [ ] Standalone profile benchmark drives the real conversation timeline
@@ -718,7 +760,8 @@ been run.
       streaming and terminal frame IDs separately, and measures mounted
       `EventTile` elements plus viewport-intersecting rows; metrics emit
       per-pass and run-level `pacing`, separate `streaming_frames`/
-      `terminal_frame`, and `rows` under schema `sanad.markdown_bench.v2`;
+      `terminal_frame`, and `rows` under schema `sanad.markdown_bench.v2`
+      (bumped to v3 with scroll work by item 21);
       harness unit test 6/6 (frame separation, tolerance boundary, pacing
       eligibility, row rects), analyzer clean, ratchet 3/3, each test file in
       its own process. No paired measurement run; G8 remains unchecked/open.
@@ -751,7 +794,7 @@ been run.
       3/3, each test file in its own process. No paired measurement run; G8
       stays unchecked/open.
 
-- [ ] (21, owner observation D10 follow-tail + real conversation geometry)
+- [x] (21, owner observation D10 follow-tail + real conversation geometry)
       Make follow-tail the default and primary G8 harness mode by reusing an
       extracted shared app follow helper (same threshold/eligibility/reveal
       scroll mechanism as `BrainActivityView`) rather than duplicated logic;
@@ -761,7 +804,18 @@ been run.
       chosen values in G8). Report per-pass scroll work (jumps per pass)
       identically on both arms. Smoke one short run per arm on macOS in default
       follow-tail mode with the synthetic fixture and quote no performance
-      numbers.
+      numbers. Evidence: `ConversationTailFollow` (144 lines) now owns follow
+      state/tolerances/boundary activation/reveal/jump count and is used by both
+      `BrainActivityView` and the benchmark host; `ConversationTimelineGeometry`
+      (37 lines) owns shared width/padding/composer inset; `BrainActivityView`
+      shrank to 1424 lines inside its unchanged 1426 allowlist; host defaults
+      to follow-tail, renders default theme/text scale and the documented real
+      pane/column geometry; v3 summaries carry top-level `scroll_mode` and
+      per-pass `scroll_work`; harness unit 8/8, host widget 2/2,
+      `brain_activity_view_scroll_test.dart` 37/37, analyzer clean, ratchet 3/3
+      (one test file per process); one short macOS smoke per arm in default
+      follow-tail mode wrote valid ignored `after-1.json`/`before-1.json` v3
+      summaries with no performance numbers quoted; G8 remains unchecked/open.
 
 ## Acceptance Criteria
 

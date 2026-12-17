@@ -165,11 +165,15 @@ Tests were committed and run against the pre-fix base before implementation:
   exact selection/clipboard parity (LTR-first/RTL-first, completed/tail and
   distinct-ID settle), separate semantics label/order parity, locked-arm probe
   parse/build counts, and canonical-read materialization accounting.
-- `test/unit/conversations/markdown_perf_harness_test.dart`: 7/7 (standalone
+- `test/unit/conversations/markdown_perf_harness_test.dart`: 8/8 (standalone
   profile harness fixture validation, allowlisted workload labels, offline
   network-media rejection on every rendered chunk prefix including prefix-only
   reference images, separate frame aggregates, cadence tolerance/pacing
-  eligibility, row rect visibility, and v2 summary schema coverage).
+  eligibility, row rect visibility, scroll mode parsing, per-pass `scroll_work`
+  validation, and v3 summary schema coverage).
+- `test/widget/markdown_perf_timeline_host_test.dart`: 2/2 (host follow-tail
+  activation/reveal jumps over overflowing streamed updates using the shared
+  `ConversationTailFollow`; static mode keeps offset and jump count at zero).
 - Regression files (one file per process): `markdown_code_direction_test.dart`
   10/10, `message_body_inspection_test.dart` 3/3,
   `user_message_tile_test.dart` 27/27, `pending_steer_event_tile_test.dart`
@@ -187,8 +191,10 @@ Tests were committed and run against the pre-fix base before implementation:
 - File sizes: `home_screen.dart` 987, `event_tile.dart` 914,
   `incremental_markdown_body.dart` 692, `markdown_block_cache.dart` 514,
   `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 218,
-  `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 81;
-  `brain_activity_view.dart` untouched (1426/1426 allowlisted, never raised).
+  `markdown_render_scope.dart` 118, `markdown_render_probe.dart` 81,
+  `conversation_tail_follow.dart` 144, `conversation_timeline_geometry.dart`
+  37; `brain_activity_view.dart` 1424 lines after D10's cohesive follow/geometry
+  extraction, inside its unchanged 1426 allowlist entry (never raised).
 
 ## Fallback and Work Accounting
 
@@ -212,27 +218,46 @@ raster time per frame, frames over refresh budget, frame span, completed-block
 parse/build counts, settle work, peak memory; ≥5 paired counterbalanced runs with
 predeclared warm-up/exclusions. The in-app finished-row trace instrumentation was
 removed by Re-check 4 item 15. Harness attribution and external-fixture
-safeguards were hardened under G9 items 18–19 (schema `sanad.markdown_bench.v2`):
-measured mounted/visible rows, separate streaming and terminal settle frame
-aggregates, run-level cadence pacing/missed deadlines under a predeclared
-5,000 µs tolerance, allowlisted workload enum output, and offline rejection of
-network-backed media before rendering. The earlier harness smoke was run once
-per arm on macOS before that hardening (v1 summaries; no performance numbers
-inspected or quoted), and no post-hardening measurement has been run. G8 remains
-open/unchecked until the coordinator runs the full matched measurement with the
-real fixture.
+safeguards were hardened under G9 items 18–19 (schema v2) and D10/item 21
+(schema `sanad.markdown_bench.v3`): measured mounted/visible rows within the
+visible content area, separate streaming and terminal settle frame aggregates,
+run-level cadence pacing/missed deadlines under a predeclared 5,000 µs
+tolerance, allowlisted workload enum output, offline rejection of network-backed
+media before rendering, follow-tail as the default/primary mode using the
+shared `ConversationTailFollow` helper (static opt-in only), real conversation
+geometry/theme/default text scale, and per-pass `scroll_work` (`mode`, `jumps`).
+A short synthetic smoke ran once per arm on macOS after D10 in default
+follow-tail mode (valid v3 summaries under the ignored build output; no
+performance numbers inspected or quoted), and no full paired measurement has
+been run. G8 remains open/unchecked until the coordinator runs the full matched
+measurement with the real fixture.
 
 Harness: `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 (profile target) + `markdown_perf_benchmark_driver.dart` (`flutter drive`
-driver) mount the real `MarkdownPerfTimelineHost` (`MaterialApp` ->
-`MarkdownRenderScope` -> `ListView` -> actual `EventTile` assistant path) at a
-fixed 900×700 logical content viewport, drive each fixture answer through
-running `EventKind.thinking` `StreamTextView` chunks at `cadenceMs` and then a
-distinct-ID `EventKind.finalAnswer` done settle, capture separate streaming and
-terminal frame IDs, record per-deadline lateness, measure actual mounted and
-viewport-visible row counts, and run each answer cold (fresh scope/cache) and
-warm (same scope/cache retained, new row). No Agent, provider, or network is
-used.
+driver) mount the real `MarkdownPerfTimelineHost` (`MaterialApp` with the real
+default theme -> `MarkdownRenderScope` -> `CustomScrollView` -> actual
+`EventTile` assistant path) in the real conversation pane/column geometry:
+default macOS 1400×900 window minus pinned 300 px sidebar and 10 px resize
+handle = 1090×900 pane, centered 780 px column
+(`SidebarBreakpoints.maxConversationWidth` via `ConversationTimelineGeometry`),
+8 px outer + 8 px
+sliver horizontal padding, 48 px top inset, and 152 px bottom inset (default
+140 px composer + 12 px gap), giving a 700 px-high visible content area; theme
+is default `AppearanceState` dark/Cairo/blue via `AppThemes.themeForStyle`,
+text scale is default `AppFontSizeScale.normal` (`TextScaler.linear(1.0)`), and
+`EventTile` keeps its real padding. Default/primary scroll mode is FOLLOW-TAIL
+reusing `ConversationTailFollow` extracted from `BrainActivityView` (same
+threshold/boundary activation/minimal reveal jump and per-pass jump count);
+static mode is selectable only via
+`--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static`. The harness drives each
+fixture answer through running `EventKind.thinking` `StreamTextView` chunks at
+`cadenceMs` and then a distinct-ID `EventKind.finalAnswer` done settle, captures
+each update frame plus any follow-scroll frame in `streaming_frames`, captures
+the settle frame plus any follow-scroll frame in `terminal_frame`, records
+per-deadline lateness, measures actual mounted rows and rows intersecting the
+visible content area, reports per-pass `scroll_work` (`mode`, `jumps`), and runs
+each answer cold (fresh scope/cache) and warm (same scope/cache retained, new
+row). No Agent, provider, or network is used.
 
 Fixture format: absolute JSON path via
 `--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`; a non-empty list of answer
@@ -269,13 +294,19 @@ Rust proc-macro dylibs that dyld rejects (`mis-aligned LINKEDIT string pool`):
 - BEFORE/locked arm: same command with
   `SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/before-1.json"` and
   `--dart-define=SANAD_MARKDOWN_ARM=locked` added.
+- Static secondary mode: append
+  `--dart-define=SANAD_MD_BENCH_SCROLL_MODE=static` to either command; omitted
+  define means default follow-tail.
 
-The driver writes aggregates-only JSON (`schema` `sanad.markdown_bench.v2`,
-`arm`, `refresh_budget_us`, top-level `pacing`, `peak_memory_bytes`, and per
-cold/warm pass `workload` enum, `workload_index`, `cache_state`, `cadence_ms`,
-`chunk_count`, `rows` `{mounted, visible}`, separate `streaming_frames` and
-`terminal_frame` aggregates with `over_budget_frames`, `pacing` fields, `probe`
-counters, and `settle_work` counters); no content, paths, or raw ids. Pacing
+The driver writes aggregates-only JSON (`schema` `sanad.markdown_bench.v3`,
+`arm`, `scroll_mode`, `refresh_budget_us`, top-level `pacing`,
+`peak_memory_bytes`, and per cold/warm pass `workload` enum, `workload_index`,
+`cache_state`, `cadence_ms`, `chunk_count`, `rows` `{mounted, visible}` where
+visible intersects the visible content area, `scroll_work` `{mode, jumps}`,
+separate `streaming_frames` and `terminal_frame` aggregates with
+`over_budget_frames`, `pacing` fields, `probe` counters, and `settle_work`
+counters); no content, paths, or raw ids. Both arms use the identical helper,
+geometry, theme, text scale, and scroll mode. Pacing
 rule (identical both arms): streaming chunk `i` deadline is `i * cadenceMs`,
 settle deadline is `chunks.length * cadenceMs`, lateness is non-negative
 delivery delay in microseconds, and a deadline is missed when lateness exceeds
@@ -287,7 +318,10 @@ hidden by repetition. Coordinator protocol: one discarded warm-up per arm, ≥5
 paired counterbalanced runs per arm on one SHA with identical window/fixture
 and predeclared exclusions (failed/invalid summary, wrong arm, non-profile,
 pacing-ineligible); writer runs only the synthetic smoke, not the matched
-series. Smoke record: the pre-hardening G9 item 17 run
-produced `v1` summaries under `client/build/markdown-bench/`; no post-hardening
-measurement has been run, G8 stays unchecked, and no performance values are
-quoted.
+series. Smoke record: the pre-hardening G9 item 17 run produced `v1` summaries
+under `client/build/markdown-bench/`; the D10/item 21 short synthetic smoke ran
+once per arm on macOS after hardening in default follow-tail mode and wrote
+valid `v3` summaries (`after-1.json`, `before-1.json`, schema
+`sanad.markdown_bench.v3`, `scroll_mode: follow`, per-pass `scroll_work`),
+with no performance values inspected or quoted. No full matched measurement has
+been run; G8 stays unchecked.

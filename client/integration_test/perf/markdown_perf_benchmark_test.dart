@@ -22,8 +22,9 @@ class _PassRecord {
     required this.chunkCount,
     required this.probe,
     required this.settleWork,
+    required this.scrollJumps,
     required this.streamingFrameNumbers,
-    required this.terminalFrameNumber,
+    required this.terminalFrameNumbers,
     required this.chunkLatenessUs,
     required this.settleLatenessUs,
     required this.mountedRows,
@@ -37,8 +38,9 @@ class _PassRecord {
   final int chunkCount;
   final MarkdownProbeSnapshot probe;
   final MarkdownProbeSnapshot settleWork;
+  final int scrollJumps;
   final List<int> streamingFrameNumbers;
-  final int terminalFrameNumber;
+  final List<int> terminalFrameNumbers;
   final List<int> chunkLatenessUs;
   final int settleLatenessUs;
   final int mountedRows;
@@ -54,6 +56,12 @@ void main() {
     }
     binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
 
+    final scrollMode = MarkdownPerfScrollMode.parse(
+      const String.fromEnvironment(
+        'SANAD_MD_BENCH_SCROLL_MODE',
+        defaultValue: 'follow',
+      ),
+    );
     final fixture = loadMarkdownPerfFixture(
       const String.fromEnvironment('SANAD_MD_BENCH_FIXTURE'),
     );
@@ -65,7 +73,9 @@ void main() {
     binding.addTimingsCallback(collectTimings);
     try {
       final hostKey = GlobalKey<MarkdownPerfTimelineHostState>();
-      await tester.pumpWidget(MarkdownPerfTimelineHost(key: hostKey));
+      await tester.pumpWidget(
+        MarkdownPerfTimelineHost(key: hostKey, scrollMode: scrollMode),
+      );
       final host = hostKey.currentState;
       if (host == null) {
         throw StateError('benchmark timeline host did not mount');
@@ -80,6 +90,7 @@ void main() {
           probe: probe,
         );
         await _pumpRecordedFrame(tester);
+        host.preparePass();
 
         records.add(
           await _runPass(
@@ -94,6 +105,7 @@ void main() {
 
         host.showEvent(null);
         await _pumpRecordedFrame(tester);
+        host.preparePass();
         records.add(
           await _runPass(
             tester: tester,
@@ -110,7 +122,7 @@ void main() {
 
       final neededFrameNumbers = <int>{
         for (final record in records) ...record.streamingFrameNumbers,
-        for (final record in records) record.terminalFrameNumber,
+        for (final record in records) ...record.terminalFrameNumbers,
       };
       await _waitForFrameTimings(frameTimings, neededFrameNumbers);
       final timingsByFrameNumber = <int, ui.FrameTiming>{
@@ -130,13 +142,16 @@ void main() {
           }
           streaming.add(timing);
         }
-        final terminal = timingsByFrameNumber[record.terminalFrameNumber];
-        if (terminal == null) {
-          throw StateError(
-            'missing terminal frame timing for '
-            '${record.workload.id}/${record.cacheState}: '
-            '${record.terminalFrameNumber}',
-          );
+        final terminal = <ui.FrameTiming>[];
+        for (final frameNumber in record.terminalFrameNumbers) {
+          final timing = timingsByFrameNumber[frameNumber];
+          if (timing == null) {
+            throw StateError(
+              'missing terminal frame timing for '
+              '${record.workload.id}/${record.cacheState}: $frameNumber',
+            );
+          }
+          terminal.add(timing);
         }
         passes.add(
           buildMarkdownPerfPassSummary(
@@ -149,10 +164,12 @@ void main() {
             settleLatenessUs: record.settleLatenessUs,
             mountedRows: record.mountedRows,
             visibleRows: record.visibleRows,
+            scrollMode: scrollMode,
+            scrollJumps: record.scrollJumps,
             probe: record.probe,
             settleWork: record.settleWork,
             streamingFrameTimings: streaming,
-            terminalFrameTiming: terminal,
+            terminalFrameTimings: terminal,
           ),
         );
         pacingSamples.add(
@@ -165,6 +182,7 @@ void main() {
 
       final summary = buildMarkdownPerfSummary(
         arm: useLockedMarkdownArm ? 'before' : 'after',
+        scrollMode: scrollMode,
         passes: passes,
         pacingSamples: pacingSamples,
         peakMemoryBytes: ProcessInfo.maxRss,
@@ -216,6 +234,9 @@ Future<_PassRecord> _runPass({
     accumulator.append(answer.chunks[index]);
     host.showEvent(runningEvent());
     streamingFrameNumbers.add(await _pumpRecordedFrame(tester));
+    if (host.followTailAfterFrame()) {
+      streamingFrameNumbers.add(await _pumpRecordedFrame(tester));
+    }
   }
 
   final settleAtMicros = answer.chunks.length * answer.cadenceMs * 1000;
@@ -240,7 +261,10 @@ Future<_PassRecord> _runPass({
       text: answer.chunks.join(),
     ),
   );
-  final terminalFrameNumber = await _pumpRecordedFrame(tester);
+  final terminalFrameNumbers = <int>[await _pumpRecordedFrame(tester)];
+  if (host.followTailAfterFrame()) {
+    terminalFrameNumbers.add(await _pumpRecordedFrame(tester));
+  }
   final afterPass = MarkdownProbeSnapshot.fromProbe(probe);
   final rowCounts = host.measureRowCounts();
 
@@ -252,8 +276,9 @@ Future<_PassRecord> _runPass({
     chunkCount: answer.chunks.length,
     probe: afterPass.minus(startProbe),
     settleWork: afterPass.minus(beforeSettle),
+    scrollJumps: host.scrollJumps,
     streamingFrameNumbers: List<int>.unmodifiable(streamingFrameNumbers),
-    terminalFrameNumber: terminalFrameNumber,
+    terminalFrameNumbers: List<int>.unmodifiable(terminalFrameNumbers),
     chunkLatenessUs: List<int>.unmodifiable(chunkLatenessUs),
     settleLatenessUs: settleLatenessUs,
     mountedRows: rowCounts.mounted,

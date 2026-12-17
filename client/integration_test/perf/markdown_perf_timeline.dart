@@ -1,18 +1,31 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'markdown_perf_metrics.dart';
 
-/// Fixed logical timeline width used for both measurement arms.
-const double markdownBenchContentWidth = 900;
+/// Default macOS window geometry and the real conversation pane it produces:
+/// 1400×900 window minus the pinned 300 px desktop sidebar and 10 px resize
+/// handle.
+const double markdownBenchWindowWidth = 1400;
+const double markdownBenchWindowHeight = 900;
+const double markdownBenchSidebarWidth = SidebarBreakpoints.desktopWidth;
+const double markdownBenchResizeHandleWidth = 10;
+const double markdownBenchViewportWidth =
+    markdownBenchWindowWidth - markdownBenchSidebarWidth - markdownBenchResizeHandleWidth;
+const double markdownBenchViewportHeight = markdownBenchWindowHeight;
 
-/// Fixed logical timeline viewport height used for both measurement arms.
-const double markdownBenchContentHeight = 700;
+/// Default appearance used by the client when no saved choice overrides it.
+const AppearanceState markdownBenchAppearance = AppearanceState();
 
-/// Measured mounted and viewport-visible assistant row counts.
+/// Measured mounted and visible assistant row counts.
 class MarkdownPerfRowCounts {
   const MarkdownPerfRowCounts({required this.mounted, required this.visible});
 
@@ -21,9 +34,15 @@ class MarkdownPerfRowCounts {
 }
 
 /// Minimal real conversation timeline host: the actual [EventTile] assistant
-/// row path inside the real [MarkdownRenderScope] and block cache.
+/// row path inside the real [MarkdownRenderScope] and block cache, rendered
+/// with the conversation column geometry, theme, and default text scale.
 class MarkdownPerfTimelineHost extends StatefulWidget {
-  const MarkdownPerfTimelineHost({super.key});
+  const MarkdownPerfTimelineHost({
+    super.key,
+    required this.scrollMode,
+  });
+
+  final MarkdownPerfScrollMode scrollMode;
 
   @override
   State<MarkdownPerfTimelineHost> createState() => MarkdownPerfTimelineHostState();
@@ -35,9 +54,66 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
   CanonicalEvent? _event;
   String _eventId = 'bootstrap';
   final GlobalKey _viewportKey = GlobalKey();
+  final GlobalKey _eventViewportKey = GlobalKey();
+  final ScrollController _scrollController = ScrollController(
+    keepScrollOffset: false,
+  );
+  late final ConversationTailFollow _tailFollow = ConversationTailFollow(
+    _scrollController,
+  );
+  double _visibleContentTopInset = 0;
+  double _visibleContentBottomInset = 0;
 
-  /// Measures actual mounted [EventTile] row elements and how many have layout
-  /// rectangles intersecting the fixed benchmark viewport.
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Direct scroll jumps performed by the shared follow helper in this pass.
+  int get scrollJumps => _tailFollow.jumpCount;
+
+  /// Resets scroll offset and follow state between cold/warm passes.
+  void preparePass() {
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    _tailFollow.resetForPass();
+  }
+
+  /// Applies the app's streamed-growth follow rule after a laid-out update.
+  /// Returns true when a direct reveal jump was performed, so the caller can
+  /// pump the scrolled frame.
+  bool followTailAfterFrame() {
+    if (widget.scrollMode != MarkdownPerfScrollMode.followTail || _event == null) {
+      return false;
+    }
+    final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final eventBox = _eventViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null ||
+        !viewport.attached ||
+        !viewport.hasSize ||
+        eventBox == null ||
+        !eventBox.attached ||
+        !eventBox.hasSize) {
+      return false;
+    }
+    final viewportOrigin = viewport.localToGlobal(Offset.zero);
+    final visibleTop = viewportOrigin.dy + _visibleContentTopInset;
+    final visibleBottom = viewportOrigin.dy + viewport.size.height - _visibleContentBottomInset;
+    final eventOrigin = eventBox.localToGlobal(Offset.zero);
+    final eventTop = eventOrigin.dy;
+    final eventBottom = eventTop + eventBox.size.height;
+    return _tailFollow.followStreamedUpdate(
+      eventTop: eventTop,
+      eventBottom: eventBottom,
+      visibleTop: visibleTop,
+      visibleBottom: visibleBottom,
+    );
+  }
+
+  /// Measures actual mounted [EventTile] row elements and how many intersect
+  /// the visible conversation content area (viewport minus top/bottom insets).
   MarkdownPerfRowCounts measureRowCounts() {
     final rows = <Element>[];
     void collect(Element element) {
@@ -53,6 +129,12 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
         viewportRenderObject.hasSize) {
       final viewportRect =
           viewportRenderObject.localToGlobal(Offset.zero) & viewportRenderObject.size;
+      final visibleRect = Rect.fromLTRB(
+        viewportRect.left,
+        viewportRect.top + _visibleContentTopInset,
+        viewportRect.right,
+        viewportRect.bottom - _visibleContentBottomInset,
+      );
       final rowRects = <Rect>[];
       for (final row in rows) {
         final renderObject = row.renderObject;
@@ -64,7 +146,7 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
           );
         }
       }
-      visible = countVisibleRowRects(rowRects, viewportRect);
+      visible = countVisibleRowRects(rowRects, visibleRect);
     }
     return MarkdownPerfRowCounts(mounted: rows.length, visible: visible);
   }
@@ -89,30 +171,84 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
 
   @override
   Widget build(BuildContext context) {
+    final appearance = markdownBenchAppearance;
+    final activeTheme = AppThemes.themeForStyle(
+      appearance.themeStyle,
+      fontFamily: appearance.fontFamily,
+      primaryColor: appearance.primaryColor,
+    );
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: ThemeData.dark(),
+      theme: activeTheme,
+      darkTheme: activeTheme,
+      themeMode: appearance.themeStyle.themeMode,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(appearance.fontSizeScale.factor),
+        ),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            key: _viewportKey,
-            width: markdownBenchContentWidth,
-            height: markdownBenchContentHeight,
-            child: MarkdownRenderScope(
-              key: ValueKey<String>(_scopeKey),
-              scopeKey: _scopeKey,
-              probe: _probe,
-              child: ListView(
-                primary: false,
-                padding: const EdgeInsets.all(16),
-                children: <Widget>[
-                  if (_event != null) EventTile(key: ValueKey<String>(_eventId), event: _event!),
-                ],
+        body: Builder(
+          builder: (context) {
+            final topPadding = ConversationTimelineGeometry.topContentInset(
+              MediaQuery.paddingOf(context).top,
+            );
+            final bottomPadding = ConversationTimelineGeometry.bottomContentInset(
+              ConversationTimelineGeometry.defaultComposerHeight,
+            );
+            _visibleContentTopInset = topPadding;
+            _visibleContentBottomInset = bottomPadding;
+            return Center(
+              child: SizedBox(
+                key: _viewportKey,
+                width: markdownBenchViewportWidth,
+                height: markdownBenchViewportHeight,
+                child: MarkdownRenderScope(
+                  key: ValueKey<String>(_scopeKey),
+                  scopeKey: _scopeKey,
+                  probe: _probe,
+                  child: Container(
+                    color: Colors.transparent,
+                    padding: ConversationTimelineGeometry.outerPadding,
+                    child: CustomScrollView(
+                      key: const Key('markdown_benchmark_timeline_scroll'),
+                      controller: _scrollController,
+                      slivers: <Widget>[
+                        SliverPadding(
+                          padding: ConversationTimelineGeometry.sliverPadding(
+                            top: topPadding,
+                            bottom: bottomPadding,
+                          ),
+                          sliver: SliverList.builder(
+                            itemCount: _event == null ? 0 : 1,
+                            itemBuilder: (context, index) => Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                                ),
+                                child: SizedBox(
+                                  key: _eventViewportKey,
+                                  width: double.infinity,
+                                  child: EventTile(
+                                    key: ValueKey<String>(_eventId),
+                                    event: _event!,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
