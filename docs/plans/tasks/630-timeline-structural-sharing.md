@@ -85,6 +85,13 @@ Independent re-check at `a3eb96d8` confirmed F1–F5 fixed and = REQUEST-CHANGES
 - [x] R3 BEFORE arm: BEFORE runs from the pinned base SHA with the same fixture/driver (standalone profile benchmark, matched BEFORE/AFTER). The compile-time legacy flag remains only as a labelled in-AFTER projection-fallback probe (`legacyPath`), not a BEFORE baseline. Updated the QA page and split the probe seam (`timeline_bench_work.dart`, `timeline_bench_view_probe.dart`, portable `pinned_base_probe.dart.template`); the harness invokes view delivery through a host callback and reports absent pinned-base owner-work instrumentation instead of zeros. Red-first: legacy flag requested as AFTER was `blocked-arm-mismatch` (`isBlocked Expected false Actual true`). Verified: harness tests 7 green, analyze green; pinned-base run remains coordinator-only.
 - [x] R4 Fixture placement: Committed coverage stays synthetic; the coordinator's real-data fixture stays local and is passed by an absolute `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>` (like #530 G8). Harness accepts it and the QA page says so. Verified: absolute temp local fixture loads via `loadTimelineBenchFixture` without being committed; QA page and B4 law reconciled.
 
+### Re-check 2 fixes (re-check review-631 at `f765baea`)
+
+Independent re-check 2 at `f765baea` = APPROVE-WITH-CHANGES for composite lookup chain traversal/accounting and trailing diff whitespace, plus the G5 coordinator handoff. Fix each with evidence, then commit + push.
+
+- [ ] R5 Composite lookup chains: Flatten `_SnapshotEventIndex`/`_ItemIndexView` revisions periodically at a bounded depth; count flattening as real index/directory work (builds/scans/entries/allocation) and test the bound plus lookup correctness across flattening so G5 owner-work counters stay exact.
+- [ ] R6 Diff hygiene + G5 coordinator handoff: Remove the trailing blank line at `client/lib/features/conversations/presentation/utils/timeline_snapshot_lookup.dart:309` so `git diff --check` is clean. In G5 state exact commands for both arms (pinned-base BEFORE checkout + AFTER) and the full fixture JSON schema expected from a local absolute-path real-data fixture.
+
 ## Acceptance Criteria
 
 - [x] Reading `state.events`, `state.timeline`, store `currentMessages`, and published store messages returns the owned immutable snapshot without per-read copies; `identical` holds for repeated reads and for listener values at publication time; mutators throw `UnsupportedError`.
