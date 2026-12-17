@@ -79,6 +79,15 @@ TurnFailureDelivery deliverTurnFailureAnswer({
     case TurnFailureCommitOutcome.committed:
       sessionManager.invalidateHistorySnapshot(sessionId);
       sessionManager.clearInFlightSnapshot(sessionId);
+      final executionChange = result.executionChange;
+      if (executionChange != null) {
+        try {
+          repo.executionState.publishCommittedChange(executionChange);
+        } catch (_) {
+          // Durable commit already succeeded; publish failure never causes a
+          // second commit or a second terminal outcome.
+        }
+      }
       return TurnFailureDelivery(
         TurnFailureDeliveryOutcome.committed,
         committedMessage: result.message,

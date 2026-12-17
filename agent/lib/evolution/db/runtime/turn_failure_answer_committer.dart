@@ -51,8 +51,10 @@ class TurnFailureCommitResult {
 /// Owns the one-transaction, owner-CAS durable failure answer.
 ///
 /// Cancels only the exact owned work item, persists the failure answer with
-/// its own stable canonical identity, recomputes the execution snapshot in the
-/// same transaction, and publishes only after the commit returns. Persistence
+/// its own stable canonical identity, and recomputes the execution snapshot in
+/// the same transaction. It returns the committed execution change without
+/// publishing it so the delivery owner can invalidate history cache and clear
+/// the in-flight snapshot before synchronous idle publication. Persistence
 /// failure leaves no row, no cache update, no idle publication and no success
 /// terminal.
 class TurnFailureAnswerCommitter {
@@ -60,7 +62,6 @@ class TurnFailureAnswerCommitter {
   final SessionWorkItemRepository _workItems;
   final SessionExecutionSnapshotChange Function(String, AgentStateTransaction)
   _recomputeInTransaction;
-  final void Function(SessionExecutionSnapshotChange) _publish;
 
   TurnFailureAnswerCommitter({
     required AgentStateDatabase state,
@@ -70,11 +71,9 @@ class TurnFailureAnswerCommitter {
       AgentStateTransaction transaction,
     )
     recomputeInTransaction,
-    required void Function(SessionExecutionSnapshotChange) publish,
   }) : _state = state,
        _workItems = workItems,
-       _recomputeInTransaction = recomputeInTransaction,
-       _publish = publish;
+       _recomputeInTransaction = recomputeInTransaction;
 
   TurnFailureCommitResult commit({
     required String sessionId,
@@ -140,14 +139,6 @@ class TurnFailureAnswerCommitter {
       );
     }
     final committedChange = change;
-    if (committedChange != null) {
-      try {
-        _publish(committedChange);
-      } catch (_) {
-        // Durable commit already succeeded; publish failure never causes a
-        // second commit or a second terminal outcome.
-      }
-    }
     return TurnFailureCommitResult(
       outcome: outcome,
       message: committedMessage,

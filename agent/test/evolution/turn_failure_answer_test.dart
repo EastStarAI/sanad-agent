@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/context/compaction_tail_selector.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
@@ -7,6 +8,7 @@ import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
@@ -17,6 +19,7 @@ import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_failure_delivery.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
 import 'package:test/test.dart';
@@ -30,17 +33,18 @@ void main() {
   const rootMessageId = 'root-msg-1';
   const rootTurnId = 'turn-root-1';
   late AgentStateDatabase state;
+  late PersistedRuntimeStateRepository repo;
   late SessionWorkItemRepository workItems;
   late SessionExecutionStateCoordinator coordinator;
 
   setUp(() {
     state = AgentStateDatabase.inMemory();
-    workItems = SessionWorkItemRepository(state);
-    coordinator = SessionExecutionStateCoordinator(
-      state: state,
-      workItems: workItems,
-      snapshots: SessionExecutionSnapshotRepository(state),
-    );
+    getIt.allowReassignment = true;
+    getIt.registerSingleton<AgentStateDatabase>(state);
+    SessionManager.resetForTesting();
+    repo = PersistedRuntimeStateRepository.fromState(state);
+    workItems = repo.workItems;
+    coordinator = repo.executionState;
     state.db.execute(
       '''
       INSERT INTO sessions (session_id, model, created_at, updated_at)
@@ -83,7 +87,11 @@ void main() {
     );
   });
 
-  tearDown(() => state.dispose());
+  tearDown(() {
+    SessionManager.resetForTesting();
+    getIt.reset();
+    state.dispose();
+  });
 
   TurnFailureCommitResult commit() => coordinator.commitTurnFailureAnswer(
     sessionId: sessionId,
@@ -355,6 +363,70 @@ void main() {
       revisionAfterFirst,
     );
   });
+
+  test(
+    'failure delivery invalidates cache and clears in-flight before synchronous '
+    'idle publication',
+    () {
+      final sessions = SessionManager();
+      sessions.getSession(sessionId);
+      coordinator.normalizeAfterRestart(sessionId);
+      sessions.saveInFlightSnapshot(sessionId, {
+        'run_id': runId,
+        'turn_id': rootTurnId,
+        'model_step_id': 'step-running',
+        'type': 'thought_stream',
+        'content': 'partial',
+      });
+      final observed = <({bool hasInFlight, bool hasFailureRow})>[];
+      final subscription = coordinator.changes.listen((snapshot) {
+        final history = sessions.getSession(sessionId)?.messages ?? const [];
+        observed.add((
+          hasInFlight: sessions.hasInFlightSnapshot(sessionId),
+          hasFailureRow: history.any(
+            (message) => message.metadata?['failure_answer'] == true,
+          ),
+        ));
+      });
+
+      final delivery = deliverTurnFailureAnswer(
+        repo: repo,
+        sessionManager: sessions,
+        sessionId: sessionId,
+        runId: runId,
+        generation: generation,
+        workItemId: workItemId,
+        committedRoot: Message(
+          role: MessageRole.user,
+          content: 'hello',
+          metadata: const {
+            'request_id': requestId,
+            'message_id': rootMessageId,
+            'turn_id': rootTurnId,
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+          },
+        ),
+        errorCode: 'turn_failed',
+        content: 'Error: turn_failed: safe failure',
+        requestId: requestId,
+      );
+      subscription.cancel();
+
+      expect(delivery.outcome, TurnFailureDeliveryOutcome.committed);
+      expect(observed, hasLength(1));
+      expect(
+        observed.single.hasInFlight,
+        isFalse,
+        reason: 'in-flight projection must be cleared before idle publication',
+      );
+      expect(
+        observed.single.hasFailureRow,
+        isTrue,
+        reason: 'synchronous listener must read the committed failure row',
+      );
+    },
+  );
 
   test(
     'committed failure row stays terminal across a persisted later turn and '

@@ -63,11 +63,6 @@ class SessionExecutionStateCoordinator {
       state: state,
       workItems: workItems,
       recomputeInTransaction: _recomputeInTransaction,
-      publish: (change) {
-        try {
-          _publish(change);
-        } catch (_) {}
-      },
     );
   }
   /// Exposes the extracted checked cancelled-tool-terminal owner.
@@ -746,7 +741,9 @@ class SessionExecutionStateCoordinator {
 
   /// Persists one durable typed failure answer in the same owner-CAS
   /// transaction as cancellation of the exact owned work item and execution
-  /// snapshot recomputation. Publication happens only after commit returns.
+  /// snapshot recomputation. Returns the committed execution change without
+  /// publishing it; the delivery owner invalidates history cache and clears
+  /// the in-flight snapshot before calling [publishCommittedChange].
   TurnFailureCommitResult commitTurnFailureAnswer({
     required String sessionId,
     required String workItemId,
