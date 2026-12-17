@@ -34,6 +34,7 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/turn_replay_error_message.dart';
 
@@ -124,7 +125,8 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   State<BrainActivityView> createState() => _BrainActivityViewState();
 }
 
-class _BrainActivityViewState extends State<BrainActivityView> with CompletionPaintObserver<BrainActivityView> {
+class _BrainActivityViewState extends State<BrainActivityView>
+    with CompletionPaintObserver<BrainActivityView>, WidgetsBindingObserver {
   static const int _maxAutomaticHistoryFillPages = 3;
   static const int _maxHistoryRetryAttempts = 3;
 
@@ -179,6 +181,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _inlineEditor = InlineTurnEditController(
       l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
       attachmentCapability: () => widget.attachmentCapability?.call(),
@@ -205,13 +208,66 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reveal.updateReducedMotion(notify: false);
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    super.didChangeAccessibilityFeatures();
+    if (mounted) _reveal.updateReducedMotion(notify: true);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
     unawaited(_messagesSubscription?.cancel());
     _inlineEditor.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  late final StreamRevealTimelineController _reveal = StreamRevealTimelineController(
+    scrollController: _scrollController,
+    tailFollow: _tailFollow,
+    isMounted: () => mounted,
+    messages: () => _messages,
+    activityEligible: () => widget.activityEligible,
+    sessionId: () => widget.sessionId,
+    composerSessionId: () => widget.composerSessionId,
+    readReducedMotion: () =>
+        MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion,
+    autoFollowEligible: () => _autoFollowEligible,
+    isFollowingTail: () => _isFollowingTail,
+    hasTimelineItems: () => _timelineItems.isNotEmpty,
+    canActivateTailFollow: () => !(_openAtTail && !_hasResolvedOpeningTailAlignment),
+    viewportBox: () =>
+        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
+    latestEventBox: () {
+      if (_timelineItems.isEmpty) return null;
+      return _eventViewportKeys[_timelineItems.last.id]?.currentContext
+          ?.findRenderObject() as RenderBox?;
+    },
+    visibleContentBottomInset: () => _visibleContentBottomInset,
+    onActivateAtBoundary: () {
+      if (_reveal.usesContinuousAssistantFollow) {
+        _reveal.advanceFollowFrame();
+      } else if (_timelineItems.isNotEmpty) {
+        _revealFollowedEvent(_timelineItems.last.id);
+      }
+    },
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  void _handleStopRequested() {
+    _reveal.admitStop();
+    widget.onStop?.call();
   }
 
   void _updateComposerHeight() {
@@ -229,7 +285,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
     if (!isFirstMeasurement && _isFollowingTail) {
-      _scrollToBottom();
+      _reveal.scrollToBottom();
     }
   }
 
@@ -362,6 +418,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       _newerHistoryRequestPending = false;
       _preferOlderAutoFill = true;
       _forkPendingEventId = null;
+      _reveal.clearBypassedRuns();
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -567,14 +624,18 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       return;
     }
 
-    // In-place stream growth never performs an unconditional tail jump. It may
-    // minimally reveal the followed row, or activate follow only when eligible
-    // growth first reaches the composer boundary.
+    // In-place stream growth never performs an unconditional tail jump. A
+    // paced assistant row drives continuous pixel follow through its committed
+    // layout callback; non-paced growth keeps the minimum direct reveal.
     if (!containsNewAgentEvent) {
       if (wasFollowingTail) {
-        _revealFollowedEvent(_timelineItems.last.id);
+        if (_reveal.usesContinuousAssistantFollow) {
+          _reveal.scheduleFollowAfterFrame();
+        } else {
+          _revealFollowedEvent(_timelineItems.last.id);
+        }
       } else if (_autoFollowEligible) {
-        _activateTailFollowAtBoundary();
+        _reveal.activateTailFollowAtBoundary();
       } else {
         _scrollGeneration++;
       }
@@ -582,11 +643,17 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
 
     if (wasFollowingTail) {
-      _animateToBottomForNewAgentEvent();
+      final newPacedAssistant = appendedNewEvents.any((event) => _reveal.isRunningAssistant(event)) &&
+          _reveal.usesContinuousAssistantFollow;
+      if (newPacedAssistant) {
+        _reveal.scheduleFollowAfterFrame();
+      } else {
+        _reveal.animateToBottomForNewAgentEvent();
+      }
       return;
     }
     if (_autoFollowEligible) {
-      _activateTailFollowAtBoundary();
+      _reveal.activateTailFollowAtBoundary();
     }
   }
 
@@ -695,8 +762,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     });
   }
 
-  bool get _isAtBottom => _tailFollow.isAtBottom;
-
   void _requestOlderHistory() {
     if (!widget.hasOlderHistory ||
         widget.isOlderHistoryLoading ||
@@ -748,12 +813,14 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (notification is ScrollMetricsNotification) {
       if (!AppPlatform.isMobile) return false;
       final shouldPin = notification.depth == 0 && _recordScrollMetrics(notification.metrics);
-      if (shouldPin) _scrollToBottom();
+      if (shouldPin) _reveal.scrollToBottom();
       return false;
     }
     if (notification is! ScrollNotification) return false;
     if (notification.depth == 0) _recordScrollMetrics(notification.metrics);
-    if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) {
+    if (notification is UserScrollNotification &&
+        notification.depth == 0 &&
+        notification.direction != ScrollDirection.idle) {
       _hasPendingManualScrollAnchor = true;
       _prefetchNearEdge(
         notification.metrics,
@@ -776,13 +843,15 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _requestNewerHistory();
       }
     }
-    if (notification is ScrollEndNotification && _hasPendingManualScrollAnchor) {
+    if (notification is ScrollEndNotification &&
+        notification.depth == 0 &&
+        _hasPendingManualScrollAnchor) {
       _hasPendingManualScrollAnchor = false;
-      final returnedToTail = _isAtBottom;
+      final returnedToTail = _tailFollow.isWithinManualReturnTolerance();
       _autoFollowEligible = returnedToTail;
       _isFollowingTail = false;
       if (returnedToTail) {
-        _activateTailFollowAtBoundary();
+        _reveal.activateTailFollowAtBoundary();
       }
       WidgetsBinding.instance.addPostFrameCallback((_) => _persistTopVisibleEvent());
     }
@@ -842,9 +911,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   void _handleConversationActivityDisplayed(String eventId) {
     if (!mounted) return;
     if (_isFollowingTail) {
-      _revealFollowedEvent(eventId);
+      if (_reveal.usesContinuousAssistantFollow) {
+        _reveal.advanceFollowFrame();
+      } else {
+        _revealFollowedEvent(eventId);
+      }
     } else if (_autoFollowEligible) {
-      _activateTailFollowAtBoundary();
+      _reveal.activateTailFollowAtBoundary();
     }
   }
 
@@ -900,90 +973,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         probedForLayout: probedForLayout,
       );
     });
-  }
-
-  void _animateToBottomForNewAgentEvent() {
-    if (!mounted || _timelineItems.isEmpty) return;
-    final generation = ++_scrollGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
-        return;
-      }
-      final target = _scrollController.position.maxScrollExtent;
-      if ((target - _scrollController.offset).abs() <= 0.5) return;
-      unawaited(_runNewAgentFollowScroll(generation, target));
-    });
-  }
-
-  Future<void> _runNewAgentFollowScroll(int generation, double target) async {
-    await _tailFollow.animateToBottom(target);
-    if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
-      return;
-    }
-    _jumpToBottomNow();
-  }
-
-  void _scrollToBottom({int remainingFrames = 3}) {
-    if (!mounted || _timelineItems.isEmpty) return;
-    final generation = ++_scrollGeneration;
-    _scheduleBottomSettle(generation, remainingFrames);
-  }
-
-  void _scheduleBottomSettle(int generation, int remainingFrames) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (generation != _scrollGeneration) return;
-      if (!mounted || !_scrollController.hasClients) return;
-      _jumpToBottomNow();
-      if (remainingFrames > 1) {
-        _scheduleBottomSettle(generation, remainingFrames - 1);
-      }
-    });
-    WidgetsBinding.instance.scheduleFrame();
-  }
-
-  void _jumpToBottomNow() {
-    _tailFollow.jumpToBottom();
-  }
-
-  void _activateTailFollowAtBoundary({int remainingFrames = 2}) {
-    if (!mounted ||
-        !_autoFollowEligible ||
-        _isFollowingTail ||
-        (_openAtTail && !_hasResolvedOpeningTailAlignment) ||
-        _timelineItems.isEmpty) {
-      return;
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_autoFollowEligible || _isFollowingTail) return;
-      final reachedBoundary = _latestContentReachedComposerBoundary();
-      if (reachedBoundary == null && remainingFrames > 1) {
-        _activateTailFollowAtBoundary(remainingFrames: remainingFrames - 1);
-        return;
-      }
-      if (!_tailFollow.activateAtBoundary(reachedBoundary: reachedBoundary == true)) return;
-      _revealFollowedEvent(_timelineItems.last.id);
-    });
-  }
-
-  bool? _latestContentReachedComposerBoundary() {
-    if (_timelineItems.isEmpty) return false;
-    final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewport == null || !viewport.attached) return null;
-
-    final latestBox = _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
-    if (latestBox != null && latestBox.attached) {
-      final viewportBottom = viewport.localToGlobal(Offset.zero).dy + viewport.size.height - _visibleContentBottomInset;
-      final latestBottom = latestBox.localToGlobal(Offset.zero).dy + latestBox.size.height;
-      return _tailFollow.reachedComposerBoundary(
-        latestContentBottom: latestBottom,
-        visibleContentBottom: viewportBottom,
-      );
-    }
-
-    if (!_scrollController.hasClients) return null;
-    final position = _scrollController.position;
-    return position.maxScrollExtent - position.pixels > 0.5;
   }
 
   Future<void> _replayTurn(
@@ -1282,7 +1271,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               ),
                             ConversationInputPanel(
                               onSendMessage: _handleSendMessage,
-                              onStop: widget.onStop,
+                              onStop: widget.onStop == null ? null : _handleStopRequested,
                               sessionId: widget.composerSessionId ?? widget.sessionId,
                             ),
                           ],
@@ -1359,6 +1348,8 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       builder: (context, pendingToolName) => EventTile(
         key: ValueKey(event.id),
         event: event,
+        streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
+        onStreamedRevealLayout: _reveal.handleStreamedRevealLayout,
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 
 import '../../integration_test/perf/markdown_perf_metrics.dart';
 import '../../integration_test/perf/markdown_perf_timeline.dart';
@@ -104,5 +105,70 @@ void main() {
       find.byKey(const Key('markdown_benchmark_timeline_scroll')),
     );
     expect(scrollView.controller!.offset, 0);
+  });
+
+
+  testWidgets('host drives real reveal path and records rendered-frame smoothness samples', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final hostKey = GlobalKey<MarkdownPerfTimelineHostState>();
+    await tester.pumpWidget(
+      MarkdownPerfTimelineHost(
+        key: hostKey,
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        streamReveal: true,
+      ),
+    );
+    await tester.pump();
+    final host = hostKey.currentState!;
+    host.configure(scopeKey: 'host|smoothness|0|user', probe: MarkdownRenderProbe());
+    await tester.pump();
+    host.preparePass();
+    final sampler = MarkdownSmoothnessSampler();
+    host.startSmoothnessCapture(sampler);
+
+    final accumulator = StreamTextAccumulator()..append('Short opening text.');
+    host.showEvent(_thinkingEvent(accumulator));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(StreamedMarkdownReveal), findsOneWidget);
+    host.recordSmoothnessFrame(
+      elapsed: const Duration(milliseconds: 16),
+      renderedPrefixCommits: 1,
+      backlogUnits: 17,
+      structuralReleases: 0,
+      terminal: false,
+      visibleTextUnits: 2,
+      canonicalTextUnits: 19,
+      firstTerminalParity: false,
+      arrivalToVisibleUs: 16000,
+    );
+
+    accumulator.append('\n\n${_overflowText()}');
+    host.showEvent(_thinkingEvent(accumulator));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    host.recordSmoothnessFrame(
+      elapsed: const Duration(milliseconds: 48),
+      renderedPrefixCommits: 1,
+      backlogUnits: 900,
+      structuralReleases: 0,
+      terminal: false,
+      visibleTextUnits: 24,
+      canonicalTextUnits: 900,
+      firstTerminalParity: false,
+      arrivalToVisibleUs: 16000,
+    );
+    expect(sampler.frames, hasLength(2));
+    final residualBefore = host.tailResidualPx;
+    host.followTailPixelStep();
+    expect(host.tailResidualPx, greaterThanOrEqualTo(0));
+    expect(host.tailResidualPx, lessThanOrEqualTo(residualBefore + 0.01));
+    expect(host.followFrameCount, greaterThanOrEqualTo(0));
   });
 }

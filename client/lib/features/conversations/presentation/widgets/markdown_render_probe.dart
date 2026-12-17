@@ -1,3 +1,5 @@
+import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
+
 /// Symmetric work probe for assistant Markdown rendering.
 ///
 /// Counts work at the parse and builder execution sites owned by the client
@@ -12,6 +14,8 @@ class MarkdownRenderProbe {
   int builtSourceUnits = 0;
   int materializationReads = 0;
   int materializedSourceUnits = 0;
+  int prefixMaterializationReads = 0;
+  int prefixMaterializedSourceUnits = 0;
   int directionScans = 0;
   int fallbackRevisions = 0;
   int cacheHits = 0;
@@ -55,6 +59,13 @@ class MarkdownRenderProbe {
     materializedSourceUnits += sourceUnits;
   }
 
+  /// Counts a reveal prefix materialization separately from the canonical
+  /// event text read so both costs stay attributable.
+  void recordPrefixMaterialization(int sourceUnits) {
+    prefixMaterializationReads += 1;
+    prefixMaterializedSourceUnits += sourceUnits;
+  }
+
   void recordFallbackRevision({required String reason}) {
     fallbackRevisions += 1;
     fallbackReasons[reason] = (fallbackReasons[reason] ?? 0) + 1;
@@ -71,6 +82,8 @@ class MarkdownRenderProbe {
     builtSourceUnits = 0;
     materializationReads = 0;
     materializedSourceUnits = 0;
+    prefixMaterializationReads = 0;
+    prefixMaterializedSourceUnits = 0;
     directionScans = 0;
     fallbackRevisions = 0;
     cacheHits = 0;
@@ -80,5 +93,47 @@ class MarkdownRenderProbe {
     tailBuilds = 0;
     missReasons.clear();
     fallbackReasons.clear();
+  }
+}
+
+
+/// Attributes canonical assistant-text materialization reads to the probe.
+///
+/// It keeps the last canonical view/text identity and records one
+/// materialization read per changed canonical revision, never per rebuild.
+class AssistantMarkdownMaterializationTracker {
+  String? _text;
+  StreamTextView? _view;
+  bool _hasRead = false;
+
+  void record({
+    required String text,
+    required StreamTextView? view,
+    required MarkdownRenderProbe? probe,
+  }) {
+    if (probe == null) return;
+    var revisionChanged = false;
+    if (!_hasRead) {
+      revisionChanged = true;
+    } else if (view != null) {
+      final previous = _view;
+      if (previous != null &&
+          view.isBuffered &&
+          previous.isBuffered &&
+          identical(view.buffer, previous.buffer)) {
+        revisionChanged = view.end != previous.end;
+      } else if (!identical(view, previous)) {
+        revisionChanged = true;
+      }
+    } else {
+      final previousText = _text;
+      revisionChanged =
+          _view != null || !(identical(text, previousText) || text == previousText);
+    }
+    if (!revisionChanged) return;
+    probe.recordMaterialization(text.length);
+    _hasRead = true;
+    _view = view;
+    _text = view == null ? text : null;
   }
 }

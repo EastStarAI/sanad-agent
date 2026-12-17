@@ -45,7 +45,6 @@ class StreamRevealBuffer {
   int _countedClusterStart = 0;
   double _credit = 0;
   int _structuralReleases = 0;
-  bool _flushed = false;
   final _StructuralScan _scan = _StructuralScan();
 
   int get revealedUtf16 => _revealedUtf16;
@@ -74,7 +73,6 @@ class StreamRevealBuffer {
       _targetGraphemes = 0;
       _countedUtf16 = 0;
       _countedClusterStart = 0;
-      _flushed = false;
       _scan.reset(0);
     } else {
       _source = source;
@@ -144,7 +142,6 @@ class StreamRevealBuffer {
       _revealedGraphemes = _targetGraphemes;
     }
     _credit = 0;
-    _flushed = true;
     _scan.reset(_revealedUtf16);
   }
 
@@ -156,7 +153,6 @@ class StreamRevealBuffer {
     _countedUtf16 = 0;
     _countedClusterStart = 0;
     _credit = 0;
-    _flushed = false;
     _scan.reset(0);
   }
 
@@ -230,7 +226,7 @@ class StreamRevealBuffer {
     final length = source.length;
     if (start >= length) return length;
     var pos = start;
-    var rune = _runeAt(source, pos);
+    final rune = _runeAt(source, pos);
     pos += _runeLength(source, pos);
     if (_isRegionalIndicator(rune)) {
       if (pos < length) {
@@ -302,7 +298,6 @@ class _StructuralScan {
   int? confirmedSpanEnd;
   int? incompletePlainRevealLimit;
   _ScanMode _mode = _ScanMode.normal;
-  int _candidateStart = 0;
   int _nextScanOffset = 0;
   MarkdownFenceOpen? _fence;
   int _headerEnd = 0;
@@ -313,7 +308,6 @@ class _StructuralScan {
     confirmedSpanEnd = null;
     incompletePlainRevealLimit = null;
     _mode = _ScanMode.normal;
-    _candidateStart = offset;
     _nextScanOffset = offset;
     _fence = null;
     _headerEnd = 0;
@@ -325,7 +319,6 @@ class _StructuralScan {
     confirmedSpanEnd = null;
     incompletePlainRevealLimit = null;
     _mode = _ScanMode.normal;
-    _candidateStart = spanEnd;
     _nextScanOffset = spanEnd;
     _fence = null;
   }
@@ -355,14 +348,12 @@ class _StructuralScan {
           incompletePlainRevealLimit = null;
           final fence = MarkdownLineSafety.fenceOpen(line.content);
           if (fence != null) {
-            _candidateStart = line.start;
             _fence = fence;
             _nextScanOffset = line.end;
             _mode = _ScanMode.fenceAwaitClose;
             continue;
           }
           if (MarkdownLineSafety.containsTablePipe(line.content)) {
-            _candidateStart = line.start;
             _headerEnd = line.end;
             _headerColumns = MarkdownLineSafety.tableRowColumnCount(line.content);
             _mode = _ScanMode.tableAwaitDelimiter;
