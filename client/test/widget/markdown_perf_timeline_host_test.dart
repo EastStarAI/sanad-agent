@@ -108,6 +108,75 @@ void main() {
   });
 
 
+  testWidgets('host captures actual rendered smoothness frames for the profile entry point', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final hostKey = GlobalKey<MarkdownPerfTimelineHostState>();
+    await tester.pumpWidget(
+      MarkdownPerfTimelineHost(
+        key: hostKey,
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        streamReveal: true,
+      ),
+    );
+    await tester.pump();
+    final host = hostKey.currentState!;
+    host.configure(scopeKey: 'host|capture|0|user', probe: MarkdownRenderProbe());
+    await tester.pump();
+    host.preparePass();
+    final sampler = MarkdownSmoothnessSampler();
+    host.startSmoothnessCapture(sampler);
+
+    final accumulator = StreamTextAccumulator()..append('Short opening text.\n');
+    host.showEvent(_thinkingEvent(accumulator));
+    await tester.pump();
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      host.captureSmoothnessFrame(terminal: false);
+      if (sampler.frames.isNotEmpty) break;
+    }
+    expect(sampler.frames, isNotEmpty);
+    final first = sampler.frames.first;
+    expect(first.canonicalTextUnits, greaterThan(0));
+    expect(first.visibleTextUnits, greaterThan(0));
+    expect(first.renderedPrefixCommits, 1);
+    expect(first.terminal, isFalse);
+
+    accumulator.append('\nSecond streamed line with more words.\n');
+    host.showEvent(_thinkingEvent(accumulator));
+    await tester.pump();
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      host.captureSmoothnessFrame(terminal: false);
+      if (sampler.frames.last.visibleTextUnits > first.visibleTextUnits) break;
+    }
+    expect(sampler.frames.last.visibleTextUnits, greaterThan(first.visibleTextUnits));
+    expect(sampler.frames.last.arrivalToVisibleUs, isNotNull);
+
+    host.showEvent(
+      CanonicalEvent(
+        id: 'answer-host-test',
+        kind: EventKind.finalAnswer,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 1, 1),
+        sessionId: 'bench-session',
+        runId: 'bench-run',
+        modelStepId: 'bench-step',
+        text: accumulator.materialize(),
+      ),
+    );
+    await tester.pump();
+    host.captureSmoothnessFrame(terminal: true);
+    final terminal = sampler.frames.last;
+    expect(terminal.terminal, isTrue);
+    expect(terminal.firstTerminalParity, isTrue);
+  });
+
   testWidgets('host drives real reveal path and records rendered-frame smoothness samples', (
     tester,
   ) async {

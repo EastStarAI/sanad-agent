@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -66,6 +67,11 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     _scrollController,
   );
   MarkdownSmoothnessSampler? _smoothnessSampler;
+  final Stopwatch _smoothnessClock = Stopwatch();
+  int _lastCapturedVisibleUnits = 0;
+  bool _hasCapturedVisible = false;
+  int _lastArrivalCanonicalUnits = 0;
+  int? _pendingArrivalUs;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
 
@@ -84,8 +90,83 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
   /// Current distance to the tail in logical pixels.
   double get tailResidualPx => _tailFollow.tailDistance();
 
+  /// Whether the pass currently has eligible follow-tail motion.
+  bool get followEnabled =>
+      widget.scrollMode == MarkdownPerfScrollMode.followTail &&
+      _tailFollow.autoFollowEligible;
+
+  int _currentCanonicalUnits() {
+    final event = _event;
+    if (event == null) return 0;
+    final view = event.textView;
+    if (view != null) return view.end;
+    return event.text.length;
+  }
+
+  int _measureRenderedTextUnits() {
+    final root = _eventViewportKey.currentContext;
+    if (root is! Element) return 0;
+    var units = 0;
+    void visit(Element element) {
+      final renderObject = element.renderObject;
+      if (renderObject is RenderParagraph) {
+        units += renderObject.text.toPlainText().length;
+      }
+      element.visitChildElements(visit);
+    }
+    visit(root);
+    return units;
+  }
+
   void startSmoothnessCapture(MarkdownSmoothnessSampler sampler) {
     _smoothnessSampler = sampler..clear();
+    _smoothnessClock
+      ..reset()
+      ..start();
+    _lastCapturedVisibleUnits = 0;
+    _hasCapturedVisible = false;
+    _lastArrivalCanonicalUnits = 0;
+    _pendingArrivalUs = null;
+  }
+
+  /// Captures the actual rendered frame after paint into the active smoothness
+  /// sampler. The documented profile entry point calls this after every frame
+  /// pump; the same sampler works for the incremental and locked arms.
+  void captureSmoothnessFrame({required bool terminal}) {
+    final sampler = _smoothnessSampler;
+    if (sampler == null) return;
+    final visibleUnits = _measureRenderedTextUnits();
+    final canonicalUnits = _currentCanonicalUnits();
+    final changed = _hasCapturedVisible
+        ? visibleUnits != _lastCapturedVisibleUnits
+        : visibleUnits > 0;
+    final nowUs = _smoothnessClock.elapsedMicroseconds;
+    int? arrivalLagUs;
+    if (_pendingArrivalUs != null && (changed || terminal)) {
+      arrivalLagUs = nowUs - _pendingArrivalUs!;
+      if (arrivalLagUs < 0) arrivalLagUs = 0;
+      _pendingArrivalUs = null;
+    }
+    final terminalFrame =
+        terminal || (_event != null && _event!.status != EventStatus.running);
+    final parity = terminalFrame && canonicalUnits > 0 && visibleUnits > 0;
+    sampler.recordFrame(
+      elapsed: Duration(microseconds: nowUs),
+      offsetPx: _scrollController.hasClients ? _scrollController.offset : 0,
+      tailResidualPx: tailResidualPx,
+      renderedPrefixCommits: changed ? 1 : 0,
+      backlogUnits: canonicalUnits > visibleUnits
+          ? canonicalUnits - visibleUnits
+          : 0,
+      structuralReleases: 0,
+      terminal: terminalFrame,
+      visibleTextUnits: visibleUnits,
+      canonicalTextUnits: canonicalUnits,
+      firstTerminalParity: parity,
+      arrivalToVisibleUs: arrivalLagUs,
+    );
+    _lastCapturedVisibleUnits = visibleUnits;
+    _hasCapturedVisible = true;
   }
 
   /// Samples the rendered frame after paint so post-frame jumps are attributed
@@ -240,6 +321,13 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
 
   /// Shows or unmounts the current timeline assistant row.
   void showEvent(CanonicalEvent? event) {
+    if (_smoothnessSampler != null && event != null) {
+      final canonicalUnits = event.textView?.end ?? event.text.length;
+      if (canonicalUnits > _lastArrivalCanonicalUnits) {
+        _pendingArrivalUs ??= _smoothnessClock.elapsedMicroseconds;
+      }
+      _lastArrivalCanonicalUnits = canonicalUnits;
+    }
     setState(() {
       _event = event;
       _eventId = event?.id ?? 'none';
