@@ -36,7 +36,9 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_row_measurement.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
@@ -246,6 +248,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   String? _skippedDeviceId;
   StreamSubscription<DeletedSessionIdentity>? _deletedSessionSubscription;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final _markdownMeasurementProbe = createMarkdownHomeProbe();
 
   @override
   void initState() {
@@ -584,9 +587,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 final deviceContent = widget.deviceContent;
                 final content = isDesktop
                     ? ConversationWorkspaceLayout(
-                        child: deviceContent ?? const _MainContent(isMobile: false),
+                        child: deviceContent ?? _MainContent(isMobile: false, markdownProbe: _markdownMeasurementProbe),
                       )
-                    : (deviceContent ?? const _MainContent(isMobile: true));
+                    : (deviceContent ?? _MainContent(isMobile: true, markdownProbe: _markdownMeasurementProbe));
                 return SchedulesChromeScope(
                   child: HomeKeyboardDismissHost(
                     hasDeviceContent: deviceContent != null,
@@ -719,10 +722,9 @@ class _ProviderSetupGate extends StatelessWidget {
 
 class _MainContent extends StatelessWidget {
   final bool isMobile;
+  final MarkdownRenderProbe? markdownProbe;
 
-  const _MainContent({
-    required this.isMobile,
-  });
+  const _MainContent({required this.isMobile, required this.markdownProbe});
 
   @override
   Widget build(BuildContext context) {
@@ -875,6 +877,7 @@ class _MainContent extends StatelessWidget {
 
     return MarkdownRenderScope(
       scopeKey: markdownScopeKey,
+      probe: markdownProbe,
       child: BrainActivityView(
         key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
         messagesStream: null,

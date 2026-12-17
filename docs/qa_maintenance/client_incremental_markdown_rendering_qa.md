@@ -61,7 +61,11 @@ callers do not attach the probe.
   probe. The locked builder consumes the row-owned
   `containsRtl ?? TextUtils.containsRtl(data)` predicate so the BEFORE arm
   performs no uncounted extra direction scan while static callers retain the
-  `TextUtils.containsRtl(data)` fallback.
+  `TextUtils.containsRtl(data)` fallback. Under the compile-time T1 trace opt-in
+  (`SANAD_LATENCY_TRACE=true`, default off, release-forced-off) the stock Home
+  `MarkdownRenderScope` owns one stable `MarkdownRenderProbe` shared by both
+  arms; each finished assistant `EventTile` row emits one bounded aggregate
+  counters/timing line through the `ConversationLatency` channel.
 - **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
   exact whole-message direction/RTL predicate in the owning row. Direction/RTL
   is a render invalidation, not a parse invalidation: a late Arabic tail flips
@@ -86,7 +90,17 @@ builder calls, completed-block builds, tail builds, canonical `EventTile`
 text-read materialization reads, direction scans, fallback revisions,
 promotions, cache hits and misses with reasons, and per-occurrence builds are
 counter-only; no production bypass exists for tests and no matched profile
-measurement has been run.
+measurement has been run. Collection is attached only by Home's
+`MarkdownRenderScope` when the established T1 trace opt-in
+`--dart-define=SANAD_LATENCY_TRACE=true` is compiled into a non-release build
+(`markdownRowProbeCollectionEnabled = !kReleaseMode && ...`; compile-time
+default-off, release-forced-off). `MarkdownRowMeasurement` creates a row-local
+probe that forwards every counter to that single scope probe and emits one
+`marker=markdown.row` INFO line per finished assistant row after the terminal
+frame or row disposal, carrying only `arm=before|after`, `elapsed_ms`, and the
+aggregate counter fields (`parse`, `parse_u`, `build`, `built_u`, `mat`,
+`mat_u`, `dir`, `fallback`, `hits`, `misses`, `promo`, `completed`, `tail`);
+streaming revisions and static Markdown rows emit nothing.
 
 ## Red-Before Evidence (G1)
 
@@ -136,6 +150,13 @@ Tests were committed and run against the pre-fix base before implementation:
   `containsRtl: true` expected no inline-code chip (`find.text('code')`
   findsNothing), found 1 because the locked builder rescanned
   `TextUtils.containsRtl(data)`.
+- Re-check 2 item 2/measurement collection:
+  `markdown_measurement_probe_test.dart:107` finished assistant row expected one
+  `marker=markdown.row` aggregate line, got none; `:182` streaming row expected
+  one aggregate line after finish/unmount, got none;
+  `home_keyboard_dismiss_wiring_test.dart:314` with
+  `--dart-define=SANAD_LATENCY_TRACE=true` expected a non-null Home
+  `MarkdownRenderScope.probe`, got null.
 
 ## Focused Verification
 
@@ -143,9 +164,15 @@ Tests were committed and run against the pre-fix base before implementation:
 - `test/unit/widgets/markdown_block_cache_test.dart`: 18/18.
 - `test/unit/bloc/auth_cubit_flow_test.dart`: 6/6.
 - `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
-- `test/widget/incremental_markdown_work_test.dart`: 15/15; locked arm check
+- `test/widget/incremental_markdown_work_test.dart`: 16/16; locked arm check
   with `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
+- `test/widget/markdown_measurement_probe_test.dart`: 6/6 default; 6/6 with
+  `--dart-define=SANAD_MARKDOWN_ARM=locked` and with
+  `--dart-define=SANAD_LATENCY_TRACE=true`.
+- `test/widget/home_keyboard_dismiss_wiring_test.dart`: 8/8 default; Home probe
+  test green with `--dart-define=SANAD_LATENCY_TRACE=true` (and with
+  `SANAD_MARKDOWN_ARM=locked`).
 - `test/widget/markdown_timeline_replay_test.dart`: 6/6.
 - `test/widget/reasoning_event_tile_test.dart`: 6/6.
 - G9 review-fix oracles cover NBSP fence closing, admitted tail/fallback
@@ -168,11 +195,11 @@ Tests were committed and run against the pre-fix base before implementation:
   `home_keyboard_dismiss_wiring_test.dart` 7/7.
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
-- File sizes: `home_screen.dart` 989, `event_tile.dart` 914,
-  `incremental_markdown_body.dart` 692, `markdown_block_cache.dart` 514,
-  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 211,
-  `markdown_render_scope.dart` 114; `brain_activity_view.dart` untouched
-  (1426/1426 allowlisted, never raised).
+- File sizes: `home_screen.dart` 992, `event_tile.dart` 952,
+  `incremental_markdown_body.dart` 696, `markdown_block_cache.dart` 514,
+  `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 225,
+  `markdown_render_scope.dart` 114, `markdown_row_measurement.dart` 76;
+  `brain_activity_view.dart` untouched (1426/1426 allowlisted, never raised).
 
 ## Fallback and Work Accounting
 
@@ -189,19 +216,28 @@ here: the measurement merge gate below is not yet run.
 Status: **BLOCKED in the writer environment** — no operator-supplied read-only
 DB copy, profile BEFORE/AFTER arms, or Test Home could be run here. This gate
 remains unchecked and blocks merge until an operator supplies evidence. The
-compile-time arm selector and assistant-only probe attribution are implemented;
-no matched profile arm was run.
+compile-time arm selector, assistant-only probe attribution, Home-scope probe
+collection, and aggregate row trace emission are implemented; no matched
+profile arm was run.
 
-Arm commands (not run here):
+Arm commands (not run here; run from `client/`; replace `-d macos` with the
+matched target device when needed):
 
-- AFTER/incremental arm (default): run the profile client build/launch without
-  setting `SANAD_MARKDOWN_ARM`; assistant rows use `MarkdownBlockBody`.
-- BEFORE/locked arm: run the same profile command with
-  `--dart-define=SANAD_MARKDOWN_ARM=locked`; the same `EventTile` assistant call
-  site uses the locked `MarkdownBody` with the same scope probe and
-  materialization/direction witnesses.
-- Never set `SANAD_MARKDOWN_ARM` in release builds; release builds force the
-  incremental arm. Probe attribution excludes static Markdown callers.
+- AFTER/incremental arm (default):
+  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true -d macos`
+- BEFORE/locked arm:
+  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true --dart-define=SANAD_MARKDOWN_ARM=locked -d macos`
+- `SANAD_LATENCY_TRACE=true` is the established T1 trace opt-in (compile-time,
+  default off, release-forced-off for Markdown collection) that makes the Home
+  `MarkdownRenderScope` attach the same `MarkdownRenderProbe` in both arms.
+- Aggregates appear as one INFO line per finished assistant row in the client
+  output (filter `marker=markdown.row`), containing only
+  `arm=before|after`, `elapsed_ms`, and aggregate counters (`parse`, `parse_u`,
+  `build`, `built_u`, `mat`, `mat_u`, `dir`, `fallback`, `hits`, `misses`,
+  `promo`, `completed`, `tail`); no content, raw ids, or per-revision lines.
+- Never set `SANAD_MARKDOWN_ARM` or the probe opt-in in release builds; release
+  builds force the incremental arm and off Markdown probe collection. Probes
+  exclude static Markdown callers.
 
 Required protocol:
 

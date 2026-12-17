@@ -6,6 +6,12 @@
 /// only; static Markdown callers do not attach the probe. It stores only
 /// counters and bounded reason keys, never message content or identifiers.
 class MarkdownRenderProbe {
+  MarkdownRenderProbe({MarkdownRenderProbe? sink}) : _sink = sink;
+
+  /// Optional parent probe that receives the same aggregate increments. A
+  /// row-local probe forwards here while preserving the shared scope counters.
+  final MarkdownRenderProbe? _sink;
+
   int parseCalls = 0;
   int parsedSourceUnits = 0;
   int buildCalls = 0;
@@ -24,6 +30,7 @@ class MarkdownRenderProbe {
   void recordParse(int sourceUnits) {
     parseCalls += 1;
     parsedSourceUnits += sourceUnits;
+    _sink?.recordParse(sourceUnits);
   }
 
   void recordBuild(int sourceUnits, {required bool tail}) {
@@ -34,32 +41,39 @@ class MarkdownRenderProbe {
     } else {
       completedBlockBuilds += 1;
     }
+    _sink?.recordBuild(sourceUnits, tail: tail);
   }
 
   void recordMiss(String reason) {
     cacheMisses += 1;
     missReasons[reason] = (missReasons[reason] ?? 0) + 1;
+    _sink?.recordMiss(reason);
   }
 
   void recordHit() {
     cacheHits += 1;
+    _sink?.recordHit();
   }
 
   void recordDirectionScan() {
     directionScans += 1;
+    _sink?.recordDirectionScan();
   }
 
   void recordMaterialization(int sourceUnits) {
     materializationReads += 1;
     materializedSourceUnits += sourceUnits;
+    _sink?.recordMaterialization(sourceUnits);
   }
 
   void recordFallbackRevision() {
     fallbackRevisions += 1;
+    _sink?.recordFallbackRevision();
   }
 
   void recordPromotion() {
     promotions += 1;
+    _sink?.recordPromotion();
   }
 
   void reset() {

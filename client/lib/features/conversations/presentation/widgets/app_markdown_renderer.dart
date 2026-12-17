@@ -31,6 +31,10 @@ class AppMarkdownRenderer extends StatelessWidget {
   /// keep the locked renderer without attaching the measurement probe.
   final bool assistantProbe;
 
+  /// Optional row-owned probe override. When present, this probe receives the
+  /// row's parse/build counters and forwards them to the shared scope probe.
+  final MarkdownRenderProbe? probe;
+
   const AppMarkdownRenderer({
     super.key,
     required this.data,
@@ -41,6 +45,7 @@ class AppMarkdownRenderer extends StatelessWidget {
     this.textView,
     this.containsRtl,
     this.assistantProbe = false,
+    this.probe,
   });
 
   @override
@@ -53,15 +58,17 @@ class AppMarkdownRenderer extends StatelessWidget {
         onTapLink: onTapLink,
         builders: builders,
         containsRtl: containsRtl,
+        probe: probe,
       );
     }
     final markdownStyle = MarkdownStyleHelper.getStyleSheet(
       context,
       isFinal: isFinal,
     );
-    final probe = assistantProbe
+    final scopeProbe = assistantProbe
         ? MarkdownRenderScope.maybeOf(context)?.probe
         : null;
+    final resolvedProbe = probe ?? scopeProbe;
     return LayoutBuilder(
       builder: (layoutContext, constraints) {
         final effectiveBuilders =
@@ -73,7 +80,7 @@ class AppMarkdownRenderer extends StatelessWidget {
                 maxWidth: constraints.maxWidth,
               ),
             };
-        if (probe == null) {
+        if (resolvedProbe == null) {
           return MarkdownBody(
             data: data,
             styleSheet: markdownStyle,
@@ -86,7 +93,7 @@ class AppMarkdownRenderer extends StatelessWidget {
           styleSheet: markdownStyle,
           onTapLink: onTapLink,
           builders: effectiveBuilders,
-          probe: probe,
+          probe: resolvedProbe,
         );
       },
     );

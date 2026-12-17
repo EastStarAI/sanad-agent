@@ -314,17 +314,28 @@ parity against today's single-document renderer.
 - [x] Leave G8 unchecked and report it as the open merge gate.
 
 ### G8 — Measurement merge gate (blocked in writer environment)
-Arm commands (selector implemented in G9 item 10; **not run** here and G8 stays
-open):
-- AFTER/incremental arm (default): run the profile client build/launch with
-  no `SANAD_MARKDOWN_ARM` define; assistant rows render `MarkdownBlockBody`.
-- BEFORE/locked arm: use the same profile command and add
-  `--dart-define=SANAD_MARKDOWN_ARM=locked`; the same `EventTile` assistant
-  call site renders the locked `MarkdownBody` with the same scope probe,
-  materialization, and direction witnesses.
-- Never set `SANAD_MARKDOWN_ARM` in release builds; release builds force the
-  incremental arm. Probe counts are attributed to assistant rows only; static
-  Markdown callers are excluded.
+Arm commands and collection (selector + probe collection implemented in G9
+items 10/12; **not run** here and G8 stays open):
+- AFTER/incremental arm (default): from `client/` run
+  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true -d macos`.
+- BEFORE/locked arm: from `client/` run
+  `fvm flutter run --profile --dart-define-from-file=config/prod.json --dart-define=SANAD_LATENCY_TRACE=true --dart-define=SANAD_MARKDOWN_ARM=locked -d macos`.
+- `-d macos` selects the desktop target; use the matched workstation device
+  for another platform. `SANAD_LATENCY_TRACE=true` reuses the established T1
+  trace opt-in (compile-time, default off, release builds force Markdown probe
+  collection off) so the Home `MarkdownRenderScope` attaches the same stable
+  `MarkdownRenderProbe` in both arms, and emits only aggregate counters/timings
+  per finished assistant row through the `ConversationLatency` logger.
+- Aggregates appear as one INFO line per finished assistant row in the
+  `flutter run` console client output (and bounded client log view for a
+  launcher-owned runtime), filtered by `marker=markdown.row`:
+  `marker=markdown.row arm=before|after elapsed_ms=... parse=... parse_u=...
+  build=... built_u=... mat=... mat_u=... dir=... fallback=... hits=...
+  misses=... promo=... completed=... tail=...`. No content, raw ids, or
+  per-revision logs are emitted; static Markdown callers are excluded.
+- Never set `SANAD_MARKDOWN_ARM` or the probe opt-in in release builds; release
+  builds force the incremental arm and off probe collection. Never run the
+  matched profile measurement from this writer environment.
 
 - [ ] Operator-supplied consistent read-only real DB copy isolated from
       Primary (`mode=ro&immutable=1`), immutable, hashed before/after; isolated
@@ -463,13 +474,28 @@ open):
       `TextUtils.containsRtl(data)`. Evidence: work 16/16 and parity 11/11 green
       after honoring `containsRtl ?? TextUtils.containsRtl(data)` in the locked
       builder, preserving the static fallback.
-- [ ] (12, re-check 2 item 2) Make measurement collection real from the stock
+- [x] (12, re-check 2 item 2) Make measurement collection real from the stock
       Home scope: add one compile-time, default-off, release-forced-off probe
       define (or reuse the established T1 `SANAD_LATENCY_TRACE` channel) so the
       Home `MarkdownRenderScope` attaches the SAME probe in both arms and emits
       ONLY aggregate counters/timings per finished assistant row through that
       trace channel. Document exact BEFORE/AFTER build/run commands and where
       aggregates appear in G8. Do not run the measurement; G8 remains open.
+      Red-before: `markdown_measurement_probe_test.dart:107` finished assistant
+      row expected one `marker=markdown.row` aggregate line, got none;
+      `markdown_measurement_probe_test.dart:182` streaming row expected one
+      aggregate line after finish/unmount, got none;
+      `home_keyboard_dismiss_wiring_test.dart:314` with
+      `--dart-define=SANAD_LATENCY_TRACE=true` expected a non-null Home
+      `MarkdownRenderScope.probe`, got null. Evidence: measurement 6/6, Home
+      wiring 8/8 (including trace-define probe check), work 16/16, parity 11/11,
+      analyzer clean. `MarkdownRowMeasurement` creates a row-local probe that
+      forwards to the single Home-scope probe and emits one bounded
+      `marker=markdown.row` trace line (`arm=before|after`, `elapsed_ms`, and all
+      probe counters) after the terminal frame or row disposal; static rows and
+      per-revision streaming updates emit nothing. Exact G8 profile commands and
+      aggregate location are documented above; no measurement was run and G8
+      remains unchecked.
 
 ## Acceptance Criteria
 

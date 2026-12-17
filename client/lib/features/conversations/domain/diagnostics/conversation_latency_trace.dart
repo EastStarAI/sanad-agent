@@ -352,6 +352,41 @@ class ConversationLatencyTrace {
     );
   }
 
+  /// Logs one bounded aggregate counters/timings line for a finished assistant
+  /// Markdown row. Carries only counters and elapsed milliseconds; never
+  /// message content, attachment payloads, paths, or raw identifiers.
+  void recordMarkdownRowFinished({
+    required String arm,
+    required int elapsedMs,
+    required int parseCalls,
+    required int parsedSourceUnits,
+    required int buildCalls,
+    required int builtSourceUnits,
+    required int materializationReads,
+    required int materializedSourceUnits,
+    required int directionScans,
+    required int fallbackRevisions,
+    required int cacheHits,
+    required int cacheMisses,
+    required int promotions,
+    required int completedBlockBuilds,
+    required int tailBuilds,
+  }) {
+    if (!enabled) return;
+    _logger.info(
+      _singleLine(
+        'marker=markdown.row arm=${_safeField(arm)} '
+        'elapsed_ms=$elapsedMs '
+        'parse=$parseCalls parse_u=$parsedSourceUnits '
+        'build=$buildCalls built_u=$builtSourceUnits '
+        'mat=$materializationReads mat_u=$materializedSourceUnits '
+        'dir=$directionScans fallback=$fallbackRevisions '
+        'hits=$cacheHits misses=$cacheMisses promo=$promotions '
+        'completed=$completedBlockBuilds tail=$tailBuilds',
+      ),
+    );
+  }
+
   /// Replaces the monotonic clock for isolated widget tests.
   void setMonotonicClockForTesting(MonotonicMicros monotonicMicros) {
     _monotonicMicros = monotonicMicros;
