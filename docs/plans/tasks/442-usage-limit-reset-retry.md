@@ -159,16 +159,19 @@ can last ~2 hours.
 - [x] Red-first tests: session A learns the reset, session B at RPM 0 cannot
       dispatch before it (including after stopping A and reconstructing the
       runtime), a different instance can, B dispatches at/after expiry, with a
-      counting upstream adapter and a fake clock.
+      counting upstream adapter and a fake clock; the V2 review re-check widened
+      this to the real turn dispatch path described below.
 - [x] Wired-boundary lifecycle evidence in
       `agent/test/engine/runtime/usage_window_lifecycle_test.dart`, driving the
       production `AgentRuntimeService.adapterForTurn` -> `RateLimitedLLMAdapter`
       path over the durable hold repository, recovery service and coordinator.
-      Baseline failures recorded at the reviewed head `432e7ea8` (with only a
-      read accessor and the test seam added): the scheduled message still
-      carried relative seconds and the streaming terminal notice was `waiting`.
-      After the fix all 6 lifecycle tests pass, including reset-minus-one-tick
-      with zero upstream calls and one eligible call at reset.
+      The original turn's first attempt fails through that dispatch path and is
+      handed to the coordinator; reset-minus-one-tick dispatch from another
+      session on the same instance makes zero upstream calls; at reset the
+      waiting turn's own retry is the one upstream call, with one wake claim and
+      no second claim. Baseline failures recorded at the reviewed head
+      `432e7ea8`: the scheduled message still carried relative seconds and the
+      streaming terminal notice was `waiting`. (6 wired lifecycle tests green.)
 
 ### G5 — One deadline: cancelable retry wait, ownership on wake, Send semantics
 - [x] The notice, the dispatch hold, and the persisted retry share one UTC due
@@ -183,23 +186,35 @@ can last ~2 hours.
       replay is unsafe; fallback time is never labelled as a provider reset.
 - [x] Wired-boundary tests in
       `agent/test/engine/runtime/usage_window_lifecycle_test.dart` with an
-      injected UTC clock, recorded timers and persisted state: one upstream call
-      through reset minus one tick with zero calls, exactly one eligible call
-      and one wake claim at reset, matching persisted/active/hold due time, Stop
-      before the deadline with no stale wake, daemon restart restoring the
-      absolute wait and a route switch leaving no wake, same-provider Send
-      queued behind the wait with no second wake, explicit switch still waking,
-      and a terminal blocked notice after streaming started with no timer.
+      injected UTC clock, recorded timers and persisted state, and an extended
+      deadline published and persisted for the owning wait:
+      - the waiting turn's first attempt fails through production dispatch and
+        its retry is the upstream call at reset (reset-minus-one-tick dispatch
+        stays at zero calls; one wake claim and one eligible call at reset);
+      - matching persisted, active and hold due times, including after another
+        session extends the hold (visible and persisted `resume_at` move to the
+        extended instant for both the live wait and restored callbacks);
+      - Stop before the deadline and a daemon restart restored from durable
+        state: another run's durable ownership refuses the wake at the deadline,
+        the owner claims once, the restarted runtime dispatches the waiting
+        turn's retry once, and no stale or second claim occurs;
+      - a real `SessionQueueCoordinator.enqueue` of a same-provider automatic
+        Send queues exactly one request and schedules no wake, while a real
+        `SessionRecoverySendRouter.routeSend` explicit switch rewrites the
+        session route, wakes the waiting turn once, and runs the resumed retry
+        on the new provider only;
+      - a terminal blocked notice after streaming started with no timer.
       (6 wired lifecycle tests green; baseline failures recorded at `432e7ea8`.)
-- [x] Unit-boundary coverage that the wired suite complements: the restored
-      ownership race (a stale callback bound to a replaced run never claims;
-      an overdue wait is claimed once by its durable owner) in
-      `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
-      the same-provider / explicit-switch Send predicate in
+- [x] Unit-boundary coverage that the wired suite complements: restored
+      callback binding (a stale callback bound to a replaced run never claims;
+      an overdue wait is claimed once by its durable owner) and hold-extension
+      publication in `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
+      the Send predicate matrix in
       `agent/test/interfaces/runtime/session_recovery_send_router_test.dart`,
-      and parser skew/sub-resolution/overflow/conflicting-header fixtures in
+      and parser skew/sub-resolution/overflow/conflicting-header plus
+      status-scoped envelope fixtures in
       `agent/test/engine/adapters/llm_http_exception_test.dart`.
-      (16 coordinator + 35 recovery-service + 4 recovery-send-router + 23 parser
+      (17 coordinator + 36 recovery-service + 4 recovery-send-router + 24 parser
       tests green. The recovery-Send routing moved out of
       `session_run_orchestrator` into `session_recovery_send_router.dart`,
       which is the Send guard's owner.)
