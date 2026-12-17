@@ -112,6 +112,40 @@ void main() {
     when(mockAgentRunner.requestStop()).thenReturn(null);
     when(mockAgentRunner.beginAuthoritativeRun(any)).thenReturn(null);
     when(mockAgentRunner.endAuthoritativeRun(any)).thenReturn(null);
+    when(mockAgentRunner.configureRootMessageCommitted(any)).thenReturn(null);
+    when(
+      mockAgentRunner.admitCapabilityBeforeAcceptance(),
+    ).thenAnswer((_) async {});
+    when(mockAgentRunner.applyTurnSwitchBeforeAcceptance()).thenReturn(null);
+    when(mockAgentRunner.markAttachmentsPreparedForTurn()).thenReturn(null);
+    when(mockAgentRunner.configureUserAttachments(any)).thenReturn(null);
+    when(
+      mockAgentRunner.commitRootForAcceptance(
+        userContent: anyNamed('userContent'),
+        requestId: anyNamed('requestId'),
+        receivedAt: anyNamed('receivedAt'),
+      ),
+    ).thenAnswer((invocation) {
+      final requestId = invocation.namedArguments[#requestId]?.toString();
+      return Message(
+        role: MessageRole.user,
+        content: invocation.namedArguments[#userContent]?.toString(),
+        metadata: {
+          'request_id': ?requestId,
+          'message_id': 'message-${requestId ?? 'legacy'}',
+          'turn_id': 'turn-${requestId ?? 'legacy'}',
+          'input_kind': 'root_turn',
+          'history_status': 'active',
+          'replay_eligible': requestId != null,
+        },
+      );
+    });
+    when(
+      mockAgentRunner.emitRootCommittedForAcceptedRoot(any),
+    ).thenReturn(null);
+    when(mockAgentRunner.attachmentsPreparedForTurn).thenReturn(true);
+    when(mockAgentRunner.preparedUserAttachments).thenReturn(const []);
+    when(mockAgentRunner.notifyAcceptedRootIfNeeded()).thenAnswer((_) async {});
     when(
       mockAgentRunner.attachCancellationScope(
         argThat(isA<RunCancellationScope>()),
@@ -124,8 +158,10 @@ void main() {
     ).thenReturn(null);
     when(mockAgentRunner.canPublishRunEvents).thenReturn(true);
 
+    final stateDb = AgentStateDatabase.inMemory();
     final mockSessionDb = MockSessionDB();
     when(mockSessionManager.db).thenReturn(mockSessionDb);
+    when(mockSessionDb.state).thenReturn(stateDb);
     when(mockSessionDb.saveSession(any)).thenReturn(null);
     when(mockSessionDb.getStoredWorkspaces()).thenReturn(const []);
     when(mockSessionManager.getSession(any)).thenAnswer((inv) {
@@ -209,7 +245,6 @@ void main() {
       ),
     );
     getIt.registerSingleton<SessionRunOrchestrator>(SessionRunOrchestrator());
-    final stateDb = AgentStateDatabase.inMemory();
     final repo = ProviderInstanceRepository.fromDatabase(stateDb.db);
     getIt.registerSingleton<AgentStateDatabase>(stateDb);
     getIt.registerSingleton<ProviderInstanceRepository>(repo);
