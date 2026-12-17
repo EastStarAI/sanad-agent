@@ -66,6 +66,24 @@ result. The repair is persisted as `initial_model_request` with an audit marker.
 Every other missing or unknown checkpoint remains ambiguous and controllably
 blocked. A failed resume publishes no `final_answer`.
 
+A terminal provider failure or deterministic local runner failure
+(`RuntimeTurnFailed`) is never an ambiguous checkpoint and never parks a
+blocked notice. `FailedTurnCloser` validates the exact work/run ownership,
+closes interrupted or unrecorded tools with neutral unknown-outcome terminal
+results through the shared `InterruptedToolResolver`, and commits through
+`FailedTurnCommitRepository` in one SQLite transaction: transition the work
+item to `cancelled`, delete that session's recovery-notice row, persist one
+display-only assistant `failed_turn` row
+(`metadata.display_kind = failed_turn`), and recompute the execution snapshot.
+Publication order is notice cleared, authoritative idle execution snapshot,
+canonical `failed_turn`, then FIFO drain. The closed turn registers no
+suspended run and emits no `final_answer`. A new message is admitted
+immediately before and after daemon restart; Retry is a new turn through
+latest-root `session.turn_replay`. The display-only row is stripped from
+provider history, compaction, terminal classification, fork terminality,
+search, and replay-root selection, and soft rewind supersedes it with the
+replaced tail.
+
 ## Controlled Daemon Restart
 
 Controlled restart establishes a global drain across every active session.

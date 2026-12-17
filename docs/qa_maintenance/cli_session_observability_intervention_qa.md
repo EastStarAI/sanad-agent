@@ -236,6 +236,15 @@ restart), all daemon-free.
 
 ---
 
+### 9.1 Failed-turn closure and terminal surfaces (460a)
+
+| Scenario | CLI Command | Expected Output / State | Exit Code |
+|---|---|---|---|
+| Show a closed failed session | `sanad session show <session-id> --json` | `latest_failed_turn` carries the bounded descriptor (`message`, optional sanitized `provider_message`, `title`, `retryable`, `actions`, provider/model/reason, root identity) and `summary.failed_turns` counts it; text mode prints the bounded failed-turn summary/descriptor without exposing provider secrets or full content. | 0 |
+| Run a scripted terminal provider or local failure | `sanad run "<prompt>"` | Exits 1 immediately with one bounded `Error:` line preferring the provider message over the daemon message; no timeout wait, no blocked notice, and no final answer. | 1 |
+| Retry a closed failed turn from CLI | `sanad session retry <failed-session-id>` | Refused as not blocked; the CLI does not resume or resend a closed failed turn. Client Retry uses latest-root `session.turn_replay` as a new turn. | 3 |
+| Waiting or ambiguous blocked session retry | `sanad session retry <waiting-or-blocked-id>` | Existing waiting/ambiguous blocked recovery behavior remains unchanged and continues to dispatch `session.runtime_retry`. | 0 |
+
 ## 10. Automated One-Shot Intervention Readiness (In-Process Coverage)
 
 `agent/test/cli/run_delegation_test.dart` locks the Section 4 policy without a daemon. Turn events are emitted only after the run dispatched the turn (`await client.turnDispatched.future`), because the initial `running` artifact is recorded before the runner subscribes to the client's event streams. The readiness contract is owned by Section 8.1 of `docs/technical/sanad_cli_architecture.md`.

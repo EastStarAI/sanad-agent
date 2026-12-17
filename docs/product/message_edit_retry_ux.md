@@ -59,6 +59,21 @@ Retry reuses the latest root user turn text. Edit Send uses the edited text.
 Both use the provider instance, model, and thinking selection currently
 displayed when the final replay request is submitted.
 
+## Failed turns
+
+A terminal provider or deterministic local failure closes the turn as a durable
+`failed_turn` card, not a blocked recovery notice. The daemon's message is the
+primary card text; an optional provider message appears as secondary labeled
+text and is never translated. Retry appears only when the descriptor is
+retryable and its root is the latest active root, and it replays the prompt as
+a new turn through `session.turn_replay` instead of resuming a suspended run.
+Change model/provider appears only when the descriptor actions include
+`change_provider` on that latest root; it updates the session route and then
+replays with the selected provider instance and model, while cancelling
+changes nothing. Older failed cards stay read-only with the localized
+unavailable label/tooltip. Accepted replay soft-rewinds the failed card with
+the replaced tail.
+
 ## Tool side-effect confirmation
 
 The daemon classifies the target root turn as `safe`, `unsafe`, or `unknown`

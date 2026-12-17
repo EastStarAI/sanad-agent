@@ -133,6 +133,15 @@ duplication.
 - Live events, history hydration, navigation, reconnect, and restart converge on
   one queue/pending projection per raw request id.
 
+## Failed-turn closure alongside steer/queue (460a)
+
+| Scenario | Expected |
+|---|---|
+| Terminal provider failure or deterministic local failure with queued input waiting | The owned turn closes as `cancelled` without a blocked notice, no suspended run is registered, interrupted tools receive neutral unknown-outcome results, one display-only `failed_turn` row commits atomically with notice deletion, and the next queued FIFO item drains after notice clear → snapshot → `failed_turn`. The failed row never reaches the provider request. |
+| New message after failed turn, before and after daemon restart | The new message is admitted as a new turn immediately, never queued behind the closed failure; a duplicate request id produces one turn; the failed card remains durable only in history. |
+| Retry or Change model/provider from the failed card | Retry targets the latest active root via `session.turn_replay` with committed root identity and expected revision; Change model/provider updates the session route then replays with the selected provider/model; cancelling changes nothing. Older failed cards expose no actions. |
+| Pending steer or queued work coexists with a terminal failure | Plan 566 steer and queue ownership is unchanged: the failed turn closes its own owned work only, pending/queued classification remains daemon-authoritative, and no failed accomplishment is reported as a final answer. |
+
 ## Automated coverage ownership
 
 - Agent persistence coverage owns lifecycle transitions, revision ordering,

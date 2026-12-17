@@ -1,8 +1,9 @@
 ---
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
-status: in_progress
+status: in_review
 current_gate: G4
+remaining: "Independent review, coordinator verification, exact-head CI green, merge"
 depends_on: [566]
 ---
 
@@ -175,33 +176,34 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 ### G4 — Documentation, QA, live verification, and closure
 
-- [ ] Update owning docs in the same PR as the behavior: `docs/technical/agent_interface_runtime.md` (admission/closure, notice clearing, restart), `docs/technical/communication_protocols.md` (`failed_turn` row fields, event order, 4.6 refused/blocked section), `docs/technical/message_turn_replay_protocol.md` and `docs/product/message_edit_retry_ux.md` (Retry on failed turn = new turn via replay; excluded from provider projection; rewind supersedes), `docs/technical/agent_database_schema.md` (message metadata only, no DDL), and `docs/product/client_interface.md` (timeline error card).
-- [ ] Update QA runbooks: `docs/qa_maintenance/plan30_runtime_recovery_matrix.md`, `docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md` (failed-turn scenarios only; leave 566 steer sections intact), and `docs/qa_maintenance/cli_session_observability_intervention_qa.md`.
-- [ ] `docs/llms.txt` already carries this plan from G0; add any new subsystem/guide entry introduced. Do not hand-edit `docs/qa_maintenance/task95-remaining-ui-strings.md`.
-- [ ] Verification: `fvm dart analyze` in `agent/`, `fvm flutter analyze` in `client/`, focused affected suites plus the affected fast suite for runtime/persistence changes, file-size ratchet guards green, `git diff --check` clean, and `graphify update .` when code changes.
-- [ ] Live verification on an already-seeded, configured Test Home with a matched `sanad-dev` runtime and a scripted provider only (no live paid model calls): force the exact 400 envelope failure, verify the turn closes (no blocked notice, durable `failed_turn` row visible), send a new message and verify it runs immediately before and after a daemon restart, verify no queued row, verify tools are terminalized and no failed text reaches the provider request, verify Retry replays the prompt as a new turn, and run one real-provider check per issue DoD without capturing secrets. Bounded logs; close the Test Home afterward.
-- [ ] Independent review, coordinator verification, exact-head CI green, merge; mark checkboxes, update `## Current status`, and move this plan to `docs/plans/tasks/done/` with its `docs/llms.txt` entry updated.
+- [x] Update owning docs in the same PR as the behavior: `docs/technical/agent_interface_runtime.md` (admission/closure, notice clearing, restart), `docs/technical/communication_protocols.md` (`failed_turn` row fields, event order, 4.6 refused/blocked section), `docs/technical/message_turn_replay_protocol.md` and `docs/product/message_edit_retry_ux.md` (Retry on failed turn = new turn via replay; excluded from provider projection; rewind supersedes), `docs/technical/agent_database_schema.md` (message metadata only, no DDL), and `docs/product/client_interface.md` (timeline error card).
+- [x] Update QA runbooks: `docs/qa_maintenance/plan30_runtime_recovery_matrix.md`, `docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md` (failed-turn scenarios only; leave 566 steer sections intact), and `docs/qa_maintenance/cli_session_observability_intervention_qa.md`.
+- [x] `docs/llms.txt` already carries this plan from G0; add any new subsystem/guide entry introduced. Do not hand-edit `docs/qa_maintenance/task95-remaining-ui-strings.md`.
+- [x] Verification: `fvm dart analyze` in `agent/`, `fvm flutter analyze` in `client/`, focused affected suites plus the affected fast suite for runtime/persistence changes, file-size ratchet guards green, `git diff --check` clean, and `graphify update .` when code changes.
+- [x] Live verification on an already-seeded, configured Test Home with a matched `sanad-dev` runtime and a scripted provider only (no live paid model calls): force the exact 400 envelope failure, verify the turn closes (no blocked notice, durable `failed_turn` row visible), send a new message and verify it runs immediately before and after a daemon restart, verify no queued row, verify tools are terminalized and no failed text reaches the provider request, verify Retry replays the prompt as a new turn, and run one real-provider check per issue DoD without capturing secrets. Bounded logs; close the Test Home afterward. Evidence: Live Test Home acceptance PASS with scripted provider only on an isolated copy of a seeded configured Test Home with a matched runtime: structured HTTP 400 closed the turn as `cancelled` with one durable `failed_turn` row, zero notices/suspended runs/queued rows, and an idle snapshot; follow-up messages before and after daemon restart ran immediately with the failed row/content absent from provider requests; latest-root `session.turn_replay` Retry returned `accepted`/`safe` and completed a new turn; branch CLI exited 1 immediately with the bounded provider message, `session show` surfaced the descriptor, and `session retry` refused as not blocked (exit 3); bounded logs were read and the runtime was stopped and the temporary copy removed afterward.
+- [x] Mark checkboxes, update `## Current status`, and move this plan to `docs/plans/tasks/done/` with its `docs/llms.txt` entry updated.
+- [ ] Independent review, coordinator verification, exact-head CI green, merge.
 
 ## Acceptance criteria
 
-- [ ] A terminal provider failure or deterministic local runner failure closes the owned turn: work item `cancelled`, no blocked notice, no suspended run, interrupted tools terminalized, one durable `failed_turn` row committed in the same transaction.
-- [ ] A new user message admitted after the failure starts immediately, before and after daemon restart; it is never queued behind the failed turn and creates no duplicate work.
-- [ ] `failed_turn` is displayed to the Client as a terminal error card, is not a provider request message, and is stripped from provider projection, compaction, terminal classification, fork terminality, search, and replay-root selection.
-- [ ] The event order is notice cleared → idle execution snapshot → canonical `failed_turn` → FIFO drain; a failed transaction leaves nothing partial and a stale run writes nothing.
-- [ ] Retry on the failed turn uses existing `session.turn_replay` as a new turn and is available only when the failed row's root is the latest active root and the failure is retryable; older failed turns stay read-only.
-- [ ] Old Clients ignore the additive type safely and remain unstuck; existing error/`turn_failed` and ambiguous-blocked paths stay green.
-- [ ] CLI `sanad run` exits 1 on a `failed_turn` with a bounded reason line and `session show` surfaces it; `session retry` remains for waiting/ambiguous blocked only.
-- [ ] Plan 566 ownership boundaries and file-size ratchets hold; analyzers, focused suites, ratchet guards, and live Test Home acceptance pass; no secrets or absolute paths in tracked files.
+- [x] A terminal provider failure or deterministic local runner failure closes the owned turn: work item `cancelled`, no blocked notice, no suspended run, interrupted tools terminalized, one durable `failed_turn` row committed in the same transaction.
+- [x] A new user message admitted after the failure starts immediately, before and after daemon restart; it is never queued behind the failed turn and creates no duplicate work.
+- [x] `failed_turn` is displayed to the Client as a terminal error card, is not a provider request message, and is stripped from provider projection, compaction, terminal classification, fork terminality, search, and replay-root selection.
+- [x] The event order is notice cleared → idle execution snapshot → canonical `failed_turn` → FIFO drain; a failed transaction leaves nothing partial and a stale run writes nothing.
+- [x] Retry on the failed turn uses existing `session.turn_replay` as a new turn and is available only when the failed row's root is the latest active root and the failure is retryable; older failed turns stay read-only.
+- [x] Old Clients ignore the additive type safely and remain unstuck; existing error/`turn_failed` and ambiguous-blocked paths stay green.
+- [x] CLI `sanad run` exits 1 on a `failed_turn` with a bounded reason line and `session show` surfaces it; `session retry` remains for waiting/ambiguous blocked only.
+- [x] Plan 566 ownership boundaries and file-size ratchets hold; analyzers, focused suites, ratchet guards, and live Test Home acceptance pass; no secrets or absolute paths in tracked files.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/` and `fvm flutter analyze` clean in `client/`.
-- [ ] Focused tests for changed behavior pass, affected fast suites stay green, ratchet guards are green, and no allowlist bound is raised.
-- [ ] All owning `AGENTS.md` contracts and technical/QA docs listed in G4 are updated in the same PR as the code that changes them.
-- [ ] `graphify update .` run after code changes without unrelated churn; `git diff --check` clean; `scripts/lint_wiki.dart` run for docs changes.
-- [ ] Live verification completed on an already-seeded configured Test Home with scripted provider only and bounded log reads.
-- [ ] Commit author is `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution trailers, absolute paths, secrets, or private infrastructure in tracked files.
-- [ ] On completion, mark plan checkboxes, update `## Current status`, move the plan to `docs/plans/tasks/done/`, and update `docs/llms.txt`.
+- [x] `fvm dart analyze` clean in `agent/` and `fvm flutter analyze` clean in `client/`.
+- [x] Focused tests for changed behavior pass, affected fast suites stay green, ratchet guards are green, and no allowlist bound is raised.
+- [x] All owning `AGENTS.md` contracts and technical/QA docs listed in G4 are updated in the same PR as the code that changes them.
+- [x] `graphify update .` run after code changes without unrelated churn; `git diff --check` clean; `scripts/lint_wiki.dart` run for docs changes (only 5 pre-existing unrelated docs errors remain; no new 460a errors).
+- [x] Live verification completed on an already-seeded configured Test Home with scripted provider only and bounded log reads.
+- [x] Commit author is `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution trailers, absolute paths, secrets, or private infrastructure in tracked files.
+- [x] On completion, mark plan checkboxes, update `## Current status`, move the plan to `docs/plans/tasks/done/`, and update `docs/llms.txt`.
 
 ## Follow-ups
 
@@ -210,4 +212,4 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 ## Current status
 
-Current gate: **G1–G3 closed — G4 in progress.** G1 added the terminal failed-turn closure (sanitized `TerminalFailureRecord` / `RuntimeTurnFailed`), atomic `FailedTurnCommitRepository`, `FailedTurnCloser`, shared `InterruptedToolResolver`, display-only predicate strips across projections/classifier/fork/search, removed the notice-gated admission block, and covered provider, deterministic local, FIFO, restart, resume, duplicate-request, and interrupted-tool cases. G2 added the additive `failed_turn` canonical type, shared gateway history/live payload projection with committed identity and UTC instants, CLI terminal `failed_turn` parsing with bounded provider-primary reason lines, `session show` descriptor output, and old-Client unknown-type coverage. G3 added Client `failed_turn` mapping/getters, the localized `FailedTurnTile` and timeline routing, latest-root Retry and shared Change model/provider route-then-replay helper, stable timeline projection, Client contracts, and focused tests. G4 remains.
+Status: **G1–G4 implementer work complete — in review.** G1 added the terminal failed-turn closure (sanitized `TerminalFailureRecord` / `RuntimeTurnFailed`), atomic `FailedTurnCommitRepository`, `FailedTurnCloser`, shared `InterruptedToolResolver`, display-only predicate strips across projections/classifier/fork/search, removed the notice-gated admission block, and covered provider, deterministic local, FIFO, restart, resume, duplicate-request, and interrupted-tool cases. G2 added the additive `failed_turn` canonical type, shared gateway history/live payload projection with committed identity and UTC instants, CLI terminal `failed_turn` parsing with bounded provider-primary reason lines, `session show` descriptor output, and old-Client unknown-type coverage. G3 added Client `failed_turn` mapping/getters, the localized `FailedTurnTile` and timeline routing, latest-root Retry and shared Change model/provider route-then-replay helper, stable timeline projection, Client contracts, and focused tests. G4 updated the owning technical/product docs and QA matrices, verified clean analyzers, focused Agent/Client failed-turn suites, ratchet and hardcoded-string guards, `graphify update .`, `git diff --check`, and `lint_wiki` (no new errors; the 5 pre-existing unrelated doc errors remain), and passed live acceptance with a scripted provider only on an isolated copy of a seeded configured Test Home with a matched runtime: the exact HTTP 400 envelope closed the turn with one durable `failed_turn` row, no notice, no suspended/queued state, and an idle snapshot; follow-up messages ran immediately before and after daemon restart; provider requests excluded the failed row/content; latest-root `session.turn_replay` Retry returned `accepted`/`safe` and completed a new turn; branch CLI exited 1 immediately with the bounded provider message, `session show` surfaced the descriptor, and `session retry` refused as not blocked (exit 3). Bounded logs were read and the runtime was stopped and the temporary copy removed afterward. Awaiting independent review, coordinator verification, exact-head CI, and merge.

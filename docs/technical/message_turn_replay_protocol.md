@@ -9,7 +9,15 @@ description: "Technical specification for latest-root-turn replay with stable id
 
 Historical edit/retry is a daemon-authoritative latest-root-turn replay
 operation. It is distinct from `session.runtime_retry`, which resumes a
-suspended provider request.
+suspended provider request. A display-only `failed_turn` assistant row is never
+a replay target or root, is stripped from provider projection, compaction,
+terminal classification, fork terminality, search, and replay-root selection,
+and is superseded by soft rewind. Retry on a failed turn is a new turn:
+latest-root `session.turn_replay` uses the root user row's committed identity
+(`request_id`, `replies_to_message_id` as `target_message_id`, `turn_id` and
+`expected_history_revision`); Change model/provider updates the session route
+first and then replays with the selected `provider_instance_id`/`model_id`,
+while cancelling changes nothing.
 
 The durable target is the latest **active** user message whose
 `input_kind` is `root_turn`. First-class send-now promoted and normal steered
