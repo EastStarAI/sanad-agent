@@ -664,6 +664,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return;
     }
 
+    if (!await _turnExecutor.retryPendingFailedTurnCloseBeforeAdmission(event)) {
+      return;
+    }
+
     final sessionManager = getIt<SessionManager>();
     final existingSessionRecord = sessionManager.getSessionRecord(
       event.sessionId,
@@ -1200,28 +1204,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         ),
       );
     }
-    final restorer = SessionRecoveryRestorer(
-      getPersistedState: () => persistedState,
-      queueCoordinator: _queueCoordinator,
-      suspendedEvents: _suspendedEvents,
-      busySessions: _busySessions,
-      listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
-          ? _listAwaitingSuspensions
-          : _listRecoverableSuspensions,
-      runTurnCallback:
-          ({
-            required GatewayEvent event,
-            required AgentTurnRequest turnRequest,
-            required AgentRunner agentRunner,
-            required bool isResume,
-          }) => _runRestoredTurn(
-            event: event,
-            turnRequest: turnRequest,
-            agentRunner: agentRunner,
-            isResume: isResume,
-          ),
-      resumeSuspendedCallback: _resumeRestoredSuspended,
-    );
+    final restorer = _createRecoveryRestorer();
     await restorer.restorePersistedState();
     final decisionResumer = _resumePersistedSuspendedDecision;
     if (decisionResumer != null) {
@@ -1262,30 +1245,31 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// persisted work in an unknown silent state. Instead, convert each
   /// affected session into a controllable blocked notice so the client can
   /// retry, change provider, or stop explicitly.
+  SessionRecoveryRestorer _createRecoveryRestorer() => SessionRecoveryRestorer(
+    getPersistedState: () => persistedState,
+    queueCoordinator: _queueCoordinator,
+    suspendedEvents: _suspendedEvents,
+    busySessions: _busySessions,
+    listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
+        ? _listAwaitingSuspensions
+        : _listRecoverableSuspensions,
+    runTurnCallback:
+        ({
+          required GatewayEvent event,
+          required AgentTurnRequest turnRequest,
+          required AgentRunner agentRunner,
+          required bool isResume,
+        }) => _runRestoredTurn(
+          event: event,
+          turnRequest: turnRequest,
+          agentRunner: agentRunner,
+          isResume: isResume,
+        ),
+    resumeSuspendedCallback: _resumeRestoredSuspended,
+  );
+
   void markRestoreFailureAsBlocked({Object? error}) {
-    final restorer = SessionRecoveryRestorer(
-      getPersistedState: () => persistedState,
-      queueCoordinator: _queueCoordinator,
-      suspendedEvents: _suspendedEvents,
-      busySessions: _busySessions,
-      listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
-          ? _listAwaitingSuspensions
-          : _listRecoverableSuspensions,
-      runTurnCallback:
-          ({
-            required GatewayEvent event,
-            required AgentTurnRequest turnRequest,
-            required AgentRunner agentRunner,
-            required bool isResume,
-          }) => _runRestoredTurn(
-            event: event,
-            turnRequest: turnRequest,
-            agentRunner: agentRunner,
-            isResume: isResume,
-          ),
-      resumeSuspendedCallback: _resumeRestoredSuspended,
-    );
-    restorer.markRestoreFailureAsBlocked(error: error);
+    _createRecoveryRestorer().markRestoreFailureAsBlocked(error: error);
   }
 
   Future<List<SuspendedCheckpoint>> _listAwaitingSuspensions() {

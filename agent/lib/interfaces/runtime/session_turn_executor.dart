@@ -26,7 +26,7 @@ import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
-import 'package:sanad_agent/interfaces/runtime/failed_turn_closer.dart';
+import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
 
 class ActiveRun {
   final String sessionId;
@@ -143,6 +143,20 @@ class SessionTurnExecutor {
   final Map<String, int> _sessionGenerations = {};
   final void Function(GatewayResponse) emitResponse;
   final PersistedRuntimeStateRepository? Function() getPersistedState;
+
+  late final FailedTurnPendingCloseCoordinator _pendingCloseCoordinator =
+      FailedTurnPendingCloseCoordinator(
+        getPersistedState: getPersistedState,
+        getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        emitResponse: emitResponse,
+      );
+
+  /// Retries any rolled-back failed-turn close against its durable owner before
+  /// admission decides to run or queue the next inbound event.
+  Future<bool> retryPendingFailedTurnCloseBeforeAdmission(GatewayEvent event) =>
+      _pendingCloseCoordinator.retryBeforeAdmission(event);
 
   /// Publishes this turn's live events — tool lifecycle, thought and reasoning
   /// deltas, the in-flight snapshot, and the completed pre-steer segment —
@@ -664,14 +678,7 @@ class SessionTurnExecutor {
         return;
       }
       final target = activeRun;
-      final closer = FailedTurnCloser(
-        getPersistedState: getPersistedState,
-        getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
-            ? getIt<RuntimeRecoveryService>()
-            : null,
-        emitResponse: emitResponse,
-      );
-      final outcome = await closer.close(
+      await _pendingCloseCoordinator.closeTurn(
         sessionId: event.sessionId,
         platformId: event.platformId,
         runId: target.runId,
@@ -687,28 +694,15 @@ class SessionTurnExecutor {
         modelStepId: agentRunner.currentModelStepId,
         usage: agentRunner.lastUsage,
         runtimeMs: agentRunner.runtimeMs,
-        onClosed: () async {
+        invalidateRun: () {
           target.invalidated = true;
           final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
           if (snapshotRunId == null || snapshotRunId == target.runId) {
             sessionManager.clearInFlightSnapshot(event.sessionId);
           }
-          await onTurnClosed?.call();
         },
+        onTurnClosed: onTurnClosed,
       );
-      if (outcome != FailedTurnCloseOutcome.committed) {
-        target.invalidated = true;
-        final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
-        if (snapshotRunId == null || snapshotRunId == target.runId) {
-          sessionManager.clearInFlightSnapshot(event.sessionId);
-        }
-        if (outcome == FailedTurnCloseOutcome.persistenceFailed) {
-          _logger.severe(
-            'Failed to persist closed failed turn for session '
-            '${event.sessionId}, run ${target.runId}.',
-          );
-        }
-      }
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
         return;

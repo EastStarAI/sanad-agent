@@ -1187,7 +1187,15 @@ before and after restart; manual Retry is always available for every failure
 class and replays the latest root through `session.turn_replay` as a new turn.
 Change model/provider follows each class's existing `uiActions` behavior and
 updates the session route first and then replays with the selected
-`provider_instance_id`/`model_id` (cancelling changes nothing).
+`provider_instance_id`/`model_id` (cancelling changes nothing). If the closure
+transaction cannot persist, SQLite rolls back completely and no `failed_turn`
+row or event is produced; the runtime emits an assistant error response with
+`error_code: failed_turn_pending_close`, `pending_close: true`, and
+`storage_full: true` when the failure is a full disk, retains the pending close,
+and retries the owner-checked close before admitting or queuing the next send
+(rejecting that send with the same error while storage remains unavailable
+rather than queueing behind a dead turn). The untouched durable owner remains
+available to normal restart recovery.
 
 ### 4.6.1. When a refusal names no request
 

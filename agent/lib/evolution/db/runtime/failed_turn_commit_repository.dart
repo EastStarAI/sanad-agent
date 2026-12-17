@@ -14,6 +14,7 @@ class FailedTurnCommitResult {
   final Message? message;
   final bool hadNotice;
   final SessionExecutionSnapshotChange? executionChange;
+  final Object? error;
 
   const FailedTurnCommitResult({
     required this.outcome,
@@ -21,14 +22,18 @@ class FailedTurnCommitResult {
     this.message,
     this.hadNotice = false,
     this.executionChange,
+    this.error,
   });
 
   static const stale = FailedTurnCommitResult(
     outcome: FailedTurnCommitOutcome.staleOwner,
   );
-  static const failed = FailedTurnCommitResult(
-    outcome: FailedTurnCommitOutcome.persistenceFailed,
-  );
+
+  static FailedTurnCommitResult failed(Object error) =>
+      FailedTurnCommitResult(
+        outcome: FailedTurnCommitOutcome.persistenceFailed,
+        error: error,
+      );
 }
 
 /// Owns the single SQLite transaction that closes a turn on a terminal
@@ -186,8 +191,8 @@ class FailedTurnCommitRepository {
           executionChange: executionChange,
         );
       });
-    } catch (_) {
-      return FailedTurnCommitResult.failed;
+    } catch (error) {
+      return FailedTurnCommitResult.failed(error);
     }
   }
 }

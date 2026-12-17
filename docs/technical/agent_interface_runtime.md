@@ -99,6 +99,21 @@ provider history, compaction, terminal classification, fork terminality,
 search, and replay-root selection, and soft rewind supersedes it with the
 replaced tail.
 
+If the failed-turn closure transaction itself fails, SQLite rolls back every
+row (tool terminals, notice deletion, history row, work state, snapshot). The
+runtime never pretends the `failed_turn` marker committed: it emits a complete
+assistant error response with metadata `error_code = failed_turn_pending_close`,
+`pending_close = true`, and `storage_full = true` when the SQLite/OS failure is
+a full disk, while retaining the consumed failure and exact owner in memory.
+Before admitting or queuing any later send, the orchestrator retries the
+owner-checked close against the still-intact durable owner. If storage is still
+unavailable it rejects the new send with the same typed error and queues
+nothing; once storage recovers the close commits (published in the normal
+notice-cleared, snapshot, `failed_turn`, FIFO order), and the new send proceeds.
+Because rollback leaves the durable owner and settled checkpoint untouched, a
+daemon restart recovers that intact owner through normal startup recovery
+instead of inventing a committed failure row.
+
 ## Controlled Daemon Restart
 
 Controlled restart establishes a global drain across every active session.

@@ -8,7 +8,16 @@ import 'package:sanad_agent/evolution/db/runtime/failed_turn_commit_repository.d
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/interrupted_tool_resolver.dart';
 
-enum FailedTurnCloseOutcome { committed, staleOwner, persistenceFailed }
+enum FailedTurnCloseOutcome { committed, staleOwner, pendingClose }
+
+class FailedTurnCloseResult {
+  final FailedTurnCloseOutcome outcome;
+  final Object? persistenceError;
+
+  const FailedTurnCloseResult(this.outcome, {this.persistenceError});
+
+  bool get committed => outcome == FailedTurnCloseOutcome.committed;
+}
 
 /// Closes a turn that reached a terminal failure.
 ///
@@ -32,7 +41,7 @@ class FailedTurnCloser {
        _emitResponse = emitResponse,
        _toolResolver = toolResolver;
 
-  Future<FailedTurnCloseOutcome> close({
+  Future<FailedTurnCloseResult> close({
     required String sessionId,
     required String platformId,
     required String runId,
@@ -71,7 +80,7 @@ class FailedTurnCloser {
         ),
       );
       await onClosed();
-      return FailedTurnCloseOutcome.committed;
+      return const FailedTurnCloseResult(FailedTurnCloseOutcome.committed);
     }
 
     final activeItem = workItemId == null
@@ -84,7 +93,7 @@ class FailedTurnCloser {
             activeItem.state != SessionWorkState.waiting) ||
         activeItem.continuationMetadata['owner_run_id'] != runId ||
         activeItem.continuationMetadata['owner_generation'] != generation) {
-      return FailedTurnCloseOutcome.staleOwner;
+      return const FailedTurnCloseResult(FailedTurnCloseOutcome.staleOwner);
     }
 
     final prepared = await _toolResolver.prepare(
@@ -108,9 +117,14 @@ class FailedTurnCloser {
     );
     switch (result.outcome) {
       case FailedTurnCommitOutcome.staleOwner:
-        return FailedTurnCloseOutcome.staleOwner;
+        return const FailedTurnCloseResult(
+          FailedTurnCloseOutcome.staleOwner,
+        );
       case FailedTurnCommitOutcome.persistenceFailed:
-        return FailedTurnCloseOutcome.persistenceFailed;
+        return FailedTurnCloseResult(
+          FailedTurnCloseOutcome.pendingClose,
+          persistenceError: result.error,
+        );
       case FailedTurnCommitOutcome.committed:
         break;
     }
@@ -142,6 +156,6 @@ class FailedTurnCloser {
       ),
     );
     await onClosed();
-    return FailedTurnCloseOutcome.committed;
+    return const FailedTurnCloseResult(FailedTurnCloseOutcome.committed);
   }
 }
