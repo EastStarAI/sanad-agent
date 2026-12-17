@@ -292,7 +292,10 @@ class _StructuralScan {
             _nextScanOffset = line.start;
             final content = line.content;
             if (MarkdownLineSafety.startsLikeFencePrefix(content) ||
-                MarkdownLineSafety.containsTablePipe(content)) {
+                MarkdownLineSafety.containsTablePipe(content) ||
+                content.characters.length > 1) {
+              // Any multi-grapheme unterminated line could still become a
+              // pipe-table header when the next chunk starts with a pipe.
               incompletePlainRevealLimit = null;
               return;
             }

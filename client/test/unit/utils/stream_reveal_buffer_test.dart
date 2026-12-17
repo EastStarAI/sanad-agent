@@ -19,7 +19,7 @@ void main() {
   group('StreamRevealBuffer pacing', () {
     test('carries fractional grapheme credit at 60 Hz', () {
       const slowCatchUp = StreamRevealPacing(catchUpTimeConstant: Duration(seconds: 100));
-      final buffer = StreamRevealBuffer(pacing: slowCatchUp)..updateTarget('abcdefghij');
+      final buffer = StreamRevealBuffer(pacing: slowCatchUp)..updateTarget('abcdefghij\n');
       final offsets = <int>[];
       for (var i = 0; i < 8; i += 1) {
         buffer.advance(const Duration(milliseconds: 16));
@@ -30,11 +30,11 @@ void main() {
       expect(offsets.first, 0);
       expect(offsets.last, greaterThanOrEqualTo(2));
       expect(offsets, isNot(isEmpty));
-      expect(buffer.revealedUtf16, lessThanOrEqualTo(10));
+      expect(buffer.revealedUtf16, lessThanOrEqualTo(11));
     });
 
     test('clamps a long dt to the configured maximum frame budget', () {
-      final buffer = StreamRevealBuffer()..updateTarget('a' * 400);
+      final buffer = StreamRevealBuffer()..updateTarget('${'a' * 400}\n');
 
       buffer.advance(const Duration(seconds: 10));
 
@@ -47,23 +47,23 @@ void main() {
     });
 
     test('catches up deterministically after a pause without passing the target', () {
-      final buffer = StreamRevealBuffer()..updateTarget('b' * 400);
+      final buffer = StreamRevealBuffer()..updateTarget('${'b' * 400}\n');
 
       final first = _advanceUntilIdle(buffer, maxFrames: 400);
-      expect(buffer.revealedUtf16, 400);
+      expect(buffer.revealedUtf16, 401);
       expect(buffer.hasBacklog, isFalse);
-      expect(first.last, 400);
+      expect(first.last, 401);
       expect(first, orderedEquals(List<int>.from(first)..sort()));
 
       // Paused frames never pass the target and do not bank credit.
       for (var i = 0; i < 30; i += 1) {
         buffer.advance(const Duration(milliseconds: 100));
       }
-      expect(buffer.revealedUtf16, 400);
+      expect(buffer.revealedUtf16, 401);
 
-      buffer.updateTarget('${'b' * 400}c', append: true);
+      buffer.updateTarget('${'b' * 400}\nc', append: true);
       buffer.advance(const Duration(milliseconds: 16));
-      expect(buffer.revealedUtf16, 400, reason: 'idle frames must not bank credit');
+      expect(buffer.revealedUtf16, 401, reason: 'idle frames must not bank credit');
     });
 
     test('does not bank credit while idle', () {
@@ -79,26 +79,31 @@ void main() {
 
     test('a replacement target resets the lineage cursor', () {
       final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 4000))
-        ..updateTarget('first line of text');
+        ..updateTarget('first line of text\n');
       _advanceUntilIdle(buffer);
-      expect(buffer.revealedUtf16, 'first line of text'.length);
+      expect(buffer.revealedUtf16, 'first line of text\n'.length);
 
-      buffer.updateTarget('new');
+      buffer.updateTarget('new\n');
       expect(buffer.revealedUtf16, 0);
       _advanceUntilIdle(buffer);
-      expect(buffer.revealedUtf16, 3);
+      expect(buffer.revealedUtf16, 'new\n'.length);
     });
 
     test('fixed-fixture sub-cap arrivals stay inside the declared lag bound', () {
       final buffer = StreamRevealBuffer();
-      const total = 240;
-      const chunkSize = 6;
+      const chunk = 'xxxx\n';
+      const totalChunks = 40;
+      const total = totalChunks * chunk.length;
+      var deliveredChunks = 0;
       var delivered = 0;
+      var source = '';
       var maxLag = 0;
       for (var frame = 0; frame < 240; frame += 1) {
-        if (frame % 3 == 0 && delivered < total) {
-          delivered = (delivered + chunkSize).clamp(0, total);
-          buffer.updateTarget('x' * delivered);
+        if (frame % 3 == 0 && deliveredChunks < totalChunks) {
+          deliveredChunks += 1;
+          source += chunk;
+          delivered = source.length;
+          buffer.updateTarget(source, append: delivered > chunk.length);
         }
         buffer.advance(_frame);
         final lag = delivered - buffer.revealedUtf16;
@@ -246,6 +251,31 @@ void main() {
         reason: 'must not reveal inside a confirmed table',
       );
       expect(buffer.structuralReleases, 1);
+    });
+
+    test('split before the first pipe keeps the table header uncommitted', () {
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget('Name');
+      final beforePipe = _advanceUntilIdle(buffer);
+      expect(beforePipe.every((offset) => offset == 0), isTrue);
+      expect(buffer.revealedUtf16, 0, reason: 'a pipe-less header prefix may become a table');
+
+      buffer.updateTarget(
+        'Name | Value\n--- | ---\nA | B\n\n',
+        append: true,
+      );
+      final offsets = _advanceUntilIdle(buffer);
+      const tableEnd = 'Name | Value\n--- | ---\nA | B\n'.length;
+      expect(offsets.contains(tableEnd), isTrue);
+      expect(offsets.any((offset) => offset > 0 && offset < tableEnd), isFalse);
+
+      final flushing = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget('Name');
+      flushing.updateTarget('Name | Value\n--- | ---\nA | B', append: true);
+      flushing.flush();
+      expect(flushing.revealedUtf16, 'Name | Value\n--- | ---\nA | B'.length);
     });
 
     test('prepares large structural span counts before the release tick', () {

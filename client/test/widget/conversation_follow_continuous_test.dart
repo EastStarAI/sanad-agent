@@ -141,7 +141,7 @@ void main() {
     final seed = List.generate(
       12,
       (index) => 'wrapped paragraph line ${index + 1} with enough words to wrap across several visual lines',
-    ).join(' ');
+    ).join('\n');
     accumulator.append(seed);
     final busy = _event(
       'streaming-row',
@@ -184,7 +184,7 @@ void main() {
     // Grow the stream across many frames without adding any new message rows.
     for (var frame = 0; frame < 90; frame += 1) {
       if (frame % 4 == 0 && frame < 48) {
-        accumulator.append(' appended chunk ${frame ~/ 4} with several words to grow the tail');
+        accumulator.append(' appended chunk ${frame ~/ 4} with several words to grow the tail\n');
         final next = [
           ...initial.sublist(0, initial.length - 1),
           busy.copyWith(textView: accumulator.view),
@@ -267,7 +267,7 @@ void main() {
     expect(controller.position.isScrollingNotifier.value, isTrue);
 
     // Paced assistant growth takes over while the animation is in flight.
-    final accumulator = StreamTextAccumulator()..append('paced takeover text that keeps growing across frames');
+    final accumulator = StreamTextAccumulator()..append('paced takeover text that keeps growing across frames\n');
     final paced = _event(
       'paced-takeover',
       EventKind.thinking, '',
@@ -284,7 +284,7 @@ void main() {
     var previous = takeoverOffset;
     for (var frame = 0; frame < 120; frame += 1) {
       if (frame < 24 && frame % 6 == 0) {
-        accumulator.append(' more takeover content for bounded motion');
+        accumulator.append(' more takeover content for bounded motion\n');
         messagesController.add([...initial, structural, paced.copyWith(textView: accumulator.view)]);
       }
       await tester.pump(const Duration(milliseconds: 16));
@@ -336,7 +336,7 @@ void main() {
     await tester.dragFrom(edgePoint, const Offset(0, 180));
     await tester.pumpAndSettle();
     final releasedOffset = controller.offset;
-    accumulator.append(' after release');
+    accumulator.append(' after release\n');
     messagesController.add([...initial.sublist(0, initial.length - 1), busy.copyWith(textView: accumulator.view)]);
     await tester.pump();
     for (var i = 0; i < 12; i += 1) {
@@ -353,7 +353,7 @@ void main() {
     expect(controller.offset, isNonNegative);
     // Follow rearmed on the manual release: subsequent growth advances offset.
     final rearmedOffset = controller.offset;
-    accumulator.append(' after rearm with more content to extend the tail');
+    accumulator.append(' after rearm with more content to extend the tail\n');
     messagesController.add([...initial.sublist(0, initial.length - 1), busy.copyWith(textView: accumulator.view)]);
     await tester.pump();
     for (var i = 0; i < 140; i += 1) {
