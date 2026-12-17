@@ -13,6 +13,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'session_acceptance_guard.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -609,7 +610,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   void _emitResponse(GatewayResponse response) {
     _responseController.add(response);
   }
-
   void _beginCompaction(String sessionId, String compactionId) {
     _compactingSessionOwners[sessionId] = compactionId;
   }
@@ -678,6 +678,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         event,
         requestedWorkspaceId: requestedWorkspaceId,
       );
+      if (const SessionAcceptanceGuard().disposeIfNeeded(event, turnRequest, persistedState, _outcomePublisher)) return;
       final rawCommandRequestId =
           (event.metadata['payload'] as Map?)?['command_request_id']
               ?.toString()

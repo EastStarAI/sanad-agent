@@ -250,6 +250,36 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+
+  /// Emits one bounded, request-correlated acceptance disposition (duplicate,
+  /// conflict or expired) on the existing typed `final_answer` refusal path:
+  /// no durable row, work item, provider call or live user echo is created.
+  void acceptanceDisposition({
+    required String sessionId,
+    required String requestId,
+    required String code,
+    String? targetMessageId,
+    String? targetTurnId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: Message(
+          role: MessageRole.system,
+          content: 'Request rejected: $code',
+          metadata: {
+            'error_code': code,
+            'request_id': requestId,
+            'origin_message_id': ?targetMessageId,
+          },
+        ),
+        isComplete: true,
+        requestId: requestId,
+        turnId: targetTurnId,
+      ),
+    );
+  }
+
   static String wireName(String value) {
     return value.replaceAllMapped(
       RegExp(r'[A-Z]'),

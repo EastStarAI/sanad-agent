@@ -24,6 +24,7 @@ import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_acceptance_stage.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_failure_delivery.dart';
@@ -382,6 +383,17 @@ class SessionTurnExecutor {
         });
       }
 
+      if (!isResume && !rootPrecommitted) {
+        final proceed = await const TurnAcceptanceStage().admit(
+          event: event, turnRequest: turnRequest, agentRunner: agentRunner,
+          sessionManager: sessionManager, runtimeOrchestrator: runtimeOrchestrator,
+          persistedState: persistedState, runId: runId, generation: generation,
+          workItemId: activeRun.workItemId, isResume: isResume,
+          rootPrecommitted: rootPrecommitted,
+          isOwnerCurrent: () => ownsRun(owner), emitResponse: emitResponse,
+        );
+        if (!proceed) return;
+      }
       Future<void> onToolEvent({
         required String toolName,
         String? input,
@@ -660,6 +672,10 @@ class SessionTurnExecutor {
         }
       }
     } on ThinkingSelectionException catch (e) {
+      _logger.info(
+        'Thinking selection rejected before dispatch for session '
+        '${event.sessionId}: ${e.code}',
+      );
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
       }
@@ -914,11 +930,14 @@ class SessionTurnExecutor {
         if (wasOwner) {
           await onTurnComplete();
         }
+        agentRunner.detachCancellationScope(activeRun.cancellationScope);
+        agentRunner.endAuthoritativeRun(activeRun.runId);
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
         }
-        agentRunner.detachCancellationScope(activeRun.cancellationScope);
-        agentRunner.endAuthoritativeRun(activeRun.runId);
+        if (!activeRuns.containsKey(event.sessionId)) {
+          agentRunner.clearClosedTurnMarkers();
+        }
         if (getIt.isRegistered<RuntimeRecoveryService>()) {
           getIt<RuntimeRecoveryService>().endRun(
             event.sessionId,

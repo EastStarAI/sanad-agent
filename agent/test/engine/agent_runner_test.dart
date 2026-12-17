@@ -2838,7 +2838,7 @@ void main() {
     );
 
     test(
-      'should heal history with unanswered tool calls on construction',
+      'computes unanswered tool healing on construction without persisting until guarded repair',
       () async {
         final adapter = MockAdapter([]);
         final session = sessionManager.createSession('mock/gpt-3.5-turbo');
@@ -2863,24 +2863,17 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        // Verify history is healed
-        expect(runner.history.length, 3);
+        // Construction computes a read-only heal plan; neither memory nor
+        // durable history mutates until owner+revision guarded repair.
+        expect(runner.history.length, 2);
         expect(runner.history[0].role, MessageRole.user);
         expect(runner.history[1].role, MessageRole.assistant);
         expect(runner.history[1].toolCalls!.first.id, 'call_healing_1');
-
-        expect(runner.history[2].role, MessageRole.tool);
-        expect(runner.history[2].toolCallId, 'call_healing_1');
-        expect(runner.history[2].content, contains('interrupted'));
-        expect(runner.history[2].content, isNot(contains('cancelled by user')));
-
-        // Verify the healed history was saved to database
         final savedHistory = sessionManager
             .getSession(session.sessionId)!
             .messages;
-        expect(savedHistory.length, 3);
-        expect(savedHistory[2].role, MessageRole.tool);
-        expect(savedHistory[2].toolCallId, 'call_healing_1');
+        expect(savedHistory.length, 2);
+        expect(savedHistory[1].role, MessageRole.assistant);
       },
     );
 

@@ -446,6 +446,32 @@ class RootAcceptanceStore {
     return MessageHistoryIdentity.isRootUser(message);
   }
 
+  /// Validates [workItem] using message/turn identity carried in its payload
+  /// or event metadata when present, and its exact attempt binding.
+  static bool verifyForWorkItemPayload({
+    required Database db,
+    required String sessionId,
+    required String workItemId,
+    required String? requestId,
+    required int attempt,
+    required Map<String, dynamic> payload,
+  }) {
+    final metadata = payload['eventMetadata'];
+    final messageId = payload['message_id']?.toString() ??
+        (metadata is Map ? metadata['message_id']?.toString() : null);
+    final turnId = payload['turn_id']?.toString() ??
+        (metadata is Map ? metadata['turn_id']?.toString() : null);
+    return verifyForWorkItem(
+      db: db,
+      sessionId: sessionId,
+      workItemId: workItemId,
+      requestId: requestId,
+      messageId: messageId,
+      turnId: turnId,
+      attempt: attempt,
+    );
+  }
+
   /// Validates the accepted-root evidence against the claimed work item and
   /// its original attempt binding. Missing/corrupt evidence or a mismatched
   /// binding fails closed; legacy rows without evidence are supported only

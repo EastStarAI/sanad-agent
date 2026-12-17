@@ -19,7 +19,8 @@ import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
 import '../evolution/session_manager.dart';
 import '../evolution/db/persisted_runtime_state_repository.dart';
-import '../evolution/db/root_acceptance_evidence.dart';
+import 'runtime/prepared_root_handoff.dart';
+import 'runtime/root_message_commit_owner.dart';
 import '../evolution/models/pending_steer_record.dart';
 import '../evolution/memory/file_memory_store.dart';
 import '../plugins/plugin_manager.dart';
@@ -63,7 +64,6 @@ import 'runtime/runner_admission_gate.dart';
 import 'runtime/runner_context_projector.dart';
 import 'runtime/runner_construction_trace.dart';
 import 'runtime/runner_stream_coordinator.dart';
-import 'runtime/precommitted_root_dispatch.dart';
 
 /// Legacy re-exports so existing imports of the steer constants from
 /// `agent_runner.dart` continue to work without touching call sites.
@@ -104,6 +104,7 @@ class AgentRunner
   late final FileMemoryStore memoryStore;
   @override
   late final String sessionId;
+  late final RootMessageCommitOwner _rootCommitOwner;
 
   late final RunnerAdmissionGate _admissionGate = RunnerAdmissionGate();
   late final RunnerRecoveryCoordinator _recoveryCoordinator =
@@ -265,6 +266,7 @@ class AgentRunner
         );
 
   Future<void> _admitTurnCapabilityProfile() async {
+    if (_turnCapabilityProfileAdmitted) return;
     final trace = TurnStageTrace.current;
     final capabilityWatch = trace?.begin();
     _turnCapabilityProfileAdmitted = true;
@@ -305,6 +307,14 @@ class AgentRunner
 
   @override
   Future<void> admitTurnCapabilityProfile() => _admitTurnCapabilityProfile();
+
+  /// Admits capability once before early acceptance so a thinking/capability
+  /// refusal leaves no root behind.
+  Future<void> admitCapabilityBeforeAcceptance() =>
+      _admitTurnCapabilityProfile();
+
+  void applyTurnSwitchBeforeAcceptance() =>
+      _turnRoute.applyTurnSwitchIfNeeded();
 
   @visibleForTesting
   void debugSetConfirmedInputUsageBaseline(
@@ -529,6 +539,7 @@ class AgentRunner
       sessionId = newSession.sessionId;
     }
 
+    _rootCommitOwner = RootMessageCommitOwner(this);
     _initCollaborators();
     _initPlugins();
     _initMemory();
@@ -594,133 +605,58 @@ class AgentRunner
   @override
   void pruneProcessedHistoryImages() => _pruneProcessedHistoryImages();
 
-  void _reloadPersistedHistory() {
-    final session = loadSessionWithReloadTrace(sessionManager, sessionId);
-    if (session != null) history = session.messages.toList();
-  }
-
-  int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
-    final existingIndex = _persistedUserMessageIndex(requestId);
-    if (existingIndex != -1) return existingIndex;
-    history.add(userMessage);
-    return history.length - 1;
-  }
-
-  int _persistedUserMessageIndex(String? requestId) {
-    if (requestId == null || requestId.isEmpty || history.isEmpty) return -1;
-    for (var index = history.length - 1; index >= 0; index--) {
-      final message = history[index];
-      if (message.role == MessageRole.user &&
-          message.metadata?['request_id']?.toString() == requestId) {
-        return index;
-      }
-    }
-    return -1;
-  }
-
-  /// Commits one root user input before any live event exposes it to clients.
-  /// Re-entry with the same request id reuses the durable row without notifying
-  /// plugins or mutating history a second time.
-  List<UserAttachment> _pendingUserAttachments = const [];
-
-  void configureUserAttachments(List<UserAttachment> attachments) {
-    _pendingUserAttachments = List<UserAttachment>.unmodifiable(attachments);
-  }
-
   @override
   Future<Message> commitUserMessage(
     String? userContent, {
     String? requestId,
     DateTime? receivedAt,
-  }) async {
-    final trace = TurnStageTrace.current;
-    final attachments = _pendingUserAttachments;
-    _pendingUserAttachments = const [];
-    _reloadPersistedHistory();
-    releaseOrphanedPrecommittedRoots();
-    var index = _persistedUserMessageIndex(requestId);
-    if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
-    if (index == -1) {
-      final candidate = Message(
-        role: MessageRole.user,
-        content: userContent ?? '',
-        attachments: attachments,
-        metadata: {
-          if (requestId != null && requestId.isNotEmpty)
-            'request_id': requestId,
-          'received_at': (receivedAt ?? DateTime.now())
-              .toUtc()
-              .toIso8601String(),
-        },
-      );
-      if (attachments.isNotEmpty) {
-        if (requestId == null || requestId.isEmpty) {
-          throw StateError('Attachment admission requires a request identity.');
-        }
-        final appendWatch = trace?.begin();
-        index = _appendOrReuseUserMessage(candidate, requestId);
-        final attachmentStore = getIt<AttachmentStore>();
-        history = attachmentStore.claimAdmissionAndPersist(
-          sessionId: sessionId,
-          admissionId: requestId,
-          attachmentIds: attachments
-              .map((attachment) => attachment.id)
-              .toList(),
-          persist: (transaction, admitted) {
-            history[index] = RootAcceptanceEvidence.ensureAttached(
-              transaction.db,
-              sessionId,
-              history[index].copyWith(attachments: admitted),
-              source: RootAcceptanceSource.attachment,
-            );
-            return sessionManager.saveSessionHistoryInTransaction(
-              sessionId,
-              history,
-              transaction,
-            );
-          },
-        );
-        recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
-        _reloadPersistedHistory();
-        index = _persistedUserMessageIndex(requestId);
-        if (index >= 0 && index < history.length) {
-          final notifyWatch = trace?.begin();
-          await pluginManager.notifyMessage(history[index]);
-          recordNotifyMessageTrace(trace, notifyWatch);
-        }
-      } else {
-        final appendWatch = trace?.begin();
-        final commit = sessionManager.appendRootUserMessage(
-          sessionId,
-          candidate,
-        );
-        recordAppendRootTrace(trace, appendWatch, inserted: commit.inserted);
-        if (commit.inserted) {
-          history.add(commit.message);
-          index = history.length - 1;
-          final notifyWatch = trace?.begin();
-          await pluginManager.notifyMessage(commit.message);
-          recordNotifyMessageTrace(trace, notifyWatch);
-        } else {
-          _reloadPersistedHistory();
-          index = _persistedUserMessageIndex(requestId);
-        }
-      }
-    }
-    if (index != -1 &&
-        attachments.isNotEmpty &&
-        history[index].attachments.isEmpty) {
-      history[index] = history[index].copyWith(attachments: attachments);
-      sessionManager.saveSessionHistory(sessionId, history);
-    }
-    if (index < 0 || index >= history.length) {
-      throw StateError(
-        'Committed user message is missing from session history.',
-      );
-    }
-    _currentTurnStartIndex = index;
-    return history[index];
-  }
+  }) => _rootCommitOwner.commitUserMessage(
+    userContent,
+    requestId: requestId,
+    receivedAt: receivedAt,
+  );
+
+  /// Persists the root synchronously for early acceptance without awaiting
+  /// notify, discovery or provider work.
+  Message commitRootForAcceptance({
+    String? userContent,
+    String? requestId,
+    DateTime? receivedAt,
+  }) => _rootCommitOwner.commitRootForAcceptance(
+    userContent: userContent,
+    requestId: requestId,
+    receivedAt: receivedAt,
+  );
+
+  @override
+  bool get rootEchoAlreadyDeliveredForTurn =>
+      _rootCommitOwner.rootEchoAlreadyDeliveredForTurn;
+
+  void stagePreparedRoot(PreparedRootHandoff handoff) =>
+      _rootCommitOwner.stagePreparedRoot(handoff);
+
+  FutureOr<void>? emitRootCommittedForAcceptedRoot(Message message) =>
+      _onRootMessageCommitted?.call(message);
+
+  Future<void> notifyAcceptedRootIfNeeded() =>
+      _rootCommitOwner.notifyAcceptedRootIfNeeded();
+
+  void preparePrecommittedRootForAcceptance(String? requestId) =>
+      _rootCommitOwner.preparePrecommittedRootForAcceptance(requestId);
+
+  bool get attachmentsPreparedForTurn =>
+      _rootCommitOwner.attachmentsPreparedForTurn;
+
+  List<UserAttachment> get preparedUserAttachments =>
+      _rootCommitOwner.preparedUserAttachments;
+
+  void configureUserAttachments(List<UserAttachment> attachments) =>
+      _rootCommitOwner.configureUserAttachments(attachments);
+
+  void markAttachmentsPreparedForTurn() =>
+      _rootCommitOwner.markAttachmentsPreparedForTurn();
+
+  void clearClosedTurnMarkers() => _rootCommitOwner.clearClosedTurnMarkers();
 
   HistoryHealReport? _healHistory() {
     return HistoryHealer.healForSession(
@@ -820,6 +756,7 @@ class AgentRunner
     } finally {
       _turnRoute.setTurnRequestId(null);
       _turnCapabilityProfileAdmitted = false;
+      clearClosedTurnMarkers();
     }
   }
 
@@ -832,6 +769,20 @@ class AgentRunner
   /// turn configuration and is cleared when the turn completes.
   void setTurnRequestId(String? requestId) {
     _turnRoute.setTurnRequestId(requestId);
+  }
+
+  void configureTurnRouteForAcceptance({
+    String? providerId,
+    String? model,
+    String? thinkingMode,
+    String? requestId,
+  }) {
+    _turnRoute.configureTurn(
+      providerId: providerId,
+      model: model,
+      thinkingMode: thinkingMode,
+      requestId: requestId,
+    );
   }
 
   /// Overwrites the active turn's provider/model route mid-flight so that the
@@ -1952,3 +1903,4 @@ class _RunnerToolCallbacks
   RouteImageSupport currentImageSupport() =>
       _runner._turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
 }
+
