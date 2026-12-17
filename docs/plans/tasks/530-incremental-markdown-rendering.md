@@ -128,7 +128,7 @@ parity against today's single-document renderer.
 - [x] Commit and push the red test gate.
 
 ### G2 — Splitter and parser identity
-- [ ] Implement
+- [x] Implement
       `client/lib/features/conversations/presentation/utils/markdown_block_splitter.dart`:
       finalized-line scanner matching `LineSplitter` LF/CRLF/bare-CR semantics
       (held trailing `\r`, unfinished line carried across chunks without
@@ -137,23 +137,24 @@ parity against today's single-document renderer.
       blocks with finalized closing fence), verbatim source slices and
       separators, exact stripped-terminator parse source so tail promotion
       keeps a stable parse key.
-- [ ] First-unsafe-revision sticky whole-document fallback for lists, quotes,
+- [x] First-unsafe-revision sticky whole-document fallback for lists, quotes,
       indented code (space 4+ or tab in leading indent), HTML/`<`, thematic
       breaks, setext/table delimiters and pipes, reference/footnote forms
       (`[label][id]`, `[label][]`, shortcut `[label]`, `[^...]`, definitions),
       and any unproven construct; never plain text. Inline code spans are
       ignored by inline unsafe checks; complete same-line inline links and
       images are allowed.
-- [ ] Parser configuration fingerprint (`extensionSetId`, `encodeHtml`,
+- [x] Parser configuration fingerprint (`extensionSetId`, `encodeHtml`,
       `softLineBreak`, custom syntax ids) and locked parse helper using the
       same `Document.parseLines(LineSplitter().convert(source))` options as
       the package (`ExtensionSet.gitHubFlavored`, `encodeHtml: false`).
-- [ ] Splitter unit tests green: promotion boundaries (partial line, CRLF
+- [x] Splitter unit tests green: promotion boundaries (partial line, CRLF
       split, bare CR, tab-indented code, unclosed/mismatched/indented closing
       fence, setext/table ambiguity), bounded differential suite (every prefix
       via single-unit appends, every single split point where size permits, and
       fixed seeded multi-splits — not every partition), late reference/footnote
       fallback on the first unsafe revision, parser-config identity.
+      Evidence: `markdown_block_splitter_test.dart` 14/14.
 
 ### G3 — Bounded parse cache, render scope, settle handoff
 - [ ] Implement

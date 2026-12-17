@@ -13,9 +13,7 @@ String _astSignature(List<md.Node> nodes) {
       return;
     }
     if (node is md.Element) {
-      final attributes = node.attributes.entries
-          .map((entry) => '${entry.key}=${entry.value}')
-          .join(',');
+      final attributes = node.attributes.entries.map((entry) => '${entry.key}=${entry.value}').join(',');
       buffer.write('E:${node.tag}[$attributes](');
       final children = node.children;
       if (children != null) {
@@ -101,9 +99,7 @@ void main() {
       expect(result.blocks.single.parseSource, 'Line one');
       expect(result.blocks.single.separatorAfter, '\r\n');
       expect(
-        result.blocks.single.source +
-            result.blocks.single.separatorAfter +
-            result.tailSource,
+        result.blocks.single.source + result.blocks.single.separatorAfter + result.tailSource,
         'Line one\r\n\r\n',
       );
     });
@@ -237,7 +233,7 @@ void main() {
       '\ttab code',
     ];
 
-    List<String> _boundedPartitions(String source) {
+    List<String> boundedPartitions(String source) {
       final partitions = <String>[];
       // Single-unit appends exercise every prefix.
       partitions.add(source);
@@ -279,10 +275,10 @@ void main() {
         }
         expect(previousSource, fixture);
 
-        for (final partition in _boundedPartitions(fixture)) {
+        for (final partition in boundedPartitions(fixture)) {
           final splitter = MarkdownBlockSplitter();
           final parts = partition.split('|');
-          var accumulated = StringBuffer();
+          final accumulated = StringBuffer();
           MarkdownSplitResult? last;
           for (var i = 0; i < parts.length; i++) {
             accumulated.write(parts[i]);
@@ -349,8 +345,7 @@ void main() {
         'Use [label][] here.': 'Use [label][]',
         'Use [label] here.': 'Use [label] ',
         'See [^1].': 'See [^1]',
-        'See [x][late].\n\n[late]: https://example.com':
-            '[late]: https://example.com',
+        'See [x][late].\n\n[late]: https://example.com': '[late]: https://example.com',
       };
       for (final entry in cases.entries) {
         final splitter = MarkdownBlockSplitter();
