@@ -655,42 +655,12 @@ model_capabilities:
     );
   }
 
-  const validPngBytes = [
-    0x89,
-    0x50,
-    0x4E,
-    0x47,
-    0x0D,
-    0x0A,
-    0x1A,
-    0x0A,
-    0x00,
-    0x00,
-    0x00,
-    0x0D,
-    0x49,
-    0x48,
-    0x44,
-    0x52,
-  ];
-  const validJpegBytes = [
-    0xFF,
-    0xD8,
-    0xFF,
-    0xE0,
-    0x00,
-    0x10,
-    0x4A,
-    0x46,
-    0x49,
-    0x46,
-    0x00,
-    0x01,
-    0x01,
-    0x01,
-    0x00,
-    0x60,
-  ];
+  final validPngBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  );
+  final validJpegBytes = base64Decode(
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==',
+  );
   final validPngBase64 = base64Encode(validPngBytes);
   final validJpegBase64 = base64Encode(validJpegBytes);
 
@@ -1989,6 +1959,8 @@ class _TestImageWorker extends ImageWorker {
   Future<ImagePolicyResult> process(
     Uint8List bytes, {
     required ToolImageDetail detail,
+    ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async =>
       ImagePolicySuccess(
         bytes: Uint8List.fromList(imageBytes),
