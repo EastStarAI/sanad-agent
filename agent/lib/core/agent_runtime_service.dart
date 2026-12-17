@@ -106,6 +106,10 @@ class AgentRuntimeService {
   final ProviderRateLimiter? _rateLimiter;
   final RuntimeRecoveryService? _recoveryService;
 
+  /// Optional adapter factory. Tests that prove provider admission wiring
+  /// supply a counting adapter here instead of building a real HTTP client.
+  final LLMAdapter Function(RouteSignature signature)? adapterFactory;
+
   AgentRuntimeService(
     this._config,
     this._instanceRepo, {
@@ -114,6 +118,7 @@ class AgentRuntimeService {
     ProviderCredentialService? credService,
     ProviderRateLimiter? rateLimiter,
     RuntimeRecoveryService? recoveryService,
+    this.adapterFactory,
   }) : _modelsDevService = modelsDevService,
        _credentialResolver = credentialResolver,
        _credService = credService,
@@ -198,10 +203,11 @@ class AgentRuntimeService {
   }
 
   /// Plan 30: returns a turn-scoped adapter that wraps the cached adapter with
-  /// a [RateLimitedLLMAdapter] when the instance has a rate limit > 0. The
-  /// wrapper is wired to the [RuntimeRecoveryService] so a rate-limit wait
-  /// broadcasts a `session.runtime_notice`, and to the session's cancel token
-  /// so `session.runtime_stop` / provider change aborts the wait.
+  /// a [RateLimitedLLMAdapter] whenever admission is wired, at any configured
+  /// rate limit (including 0). The wrapper is wired to the
+  /// [RuntimeRecoveryService] so a rate-limit wait broadcasts a
+  /// `session.runtime_notice`, and to the session's cancel token so
+  /// `session.runtime_stop` / provider change aborts the wait.
   ///
   /// When no rate limiter or recovery service is configured (e.g. isolated
   /// unit tests), this returns the raw cached adapter unchanged.
@@ -217,12 +223,12 @@ class AgentRuntimeService {
     if (limiter == null || recovery == null) {
       return inner;
     }
-    // Resolve the instance to read its configured rate limit.
+    // Resolve the instance to read its configured rate limit. The wrapper is
+    // retained even at RPM 0: a durable provider usage-window hold is enforced
+    // at admission regardless of local throughput, and the no-hold unlimited
+    // fast path lives inside the wrapper.
     final instance = _instanceRepo.findById(signature.providerInstanceId);
     final rpm = instance?.requestsPerMinute ?? 0;
-    if (rpm <= 0) {
-      return inner;
-    }
     return RateLimitedLLMAdapter(
       inner,
       providerInstanceId: signature.providerInstanceId,
@@ -253,8 +259,10 @@ class AgentRuntimeService {
   ///
   /// It deliberately carries neither the turn's cancellation token nor its
   /// runtime-notice callback: a title must not be cancelled by the turn it runs
-  /// beside, and must not publish rate-limit notices for it. Without a limiter
-  /// or an rpm ceiling this returns the raw cached adapter.
+  /// beside, and must not publish rate-limit notices for it. It is still
+  /// admitted through the limiter at RPM 0 so a durable provider usage hold
+  /// also stops a title request. Without a limiter this returns the raw cached
+  /// adapter.
   LLMAdapter titleAdapterFor(RouteSignature signature) {
     final inner = adapterFor(signature);
     final limiter = _rateLimiter;
@@ -264,7 +272,6 @@ class AgentRuntimeService {
             .findById(signature.providerInstanceId)
             ?.requestsPerMinute ??
         0;
-    if (rpm <= 0) return inner;
     return RateLimitedLLMAdapter(
       inner,
       providerInstanceId: signature.providerInstanceId,
@@ -311,6 +318,8 @@ class AgentRuntimeService {
   }
 
   LLMAdapter _buildAdapter(RouteSignature signature) {
+    final factory = adapterFactory;
+    if (factory != null) return factory(signature);
     String? resolvedApiKey;
     if (_credService != null &&
         !signature.providerInstanceId.startsWith('fallback-')) {
