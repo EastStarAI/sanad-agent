@@ -536,9 +536,11 @@ void main() {
       compactionId: 'cmp-reconcile',
       inputTokens: 18_750,
     );
-    expect(reconciled?.metrics?.providerConfirmedRequestTokensAfter, 18_750);
-    expect(reconciled?.sourceRange, _sourceRange());
-    expect(reconciled?.retainedTailRange, _tailRange());
+    expect(reconciled, isNotNull);
+    expect(reconciled!.changed, isTrue);
+    expect(reconciled.record.metrics?.providerConfirmedRequestTokensAfter, 18_750);
+    expect(reconciled.record.sourceRange, _sourceRange());
+    expect(reconciled.record.retainedTailRange, _tailRange());
 
     expect(
       boundaries.reconcileProviderUsage(
@@ -622,8 +624,9 @@ void main() {
     );
 
     expect(reconciled, isNotNull);
-    expect(reconciled!.metrics?.providerConfirmedRequestTokensAfter, 12_000);
-    final post = reconciled.diagnostics!.postBoundary;
+    expect(reconciled!.changed, isTrue);
+    expect(reconciled.record.metrics?.providerConfirmedRequestTokensAfter, 12_000);
+    final post = reconciled.record.diagnostics!.postBoundary;
     expect(post.status, 'confirmed');
     expect(post.requestId, 'req-first-turn');
     expect(post.observedAt, observedAt);
@@ -709,8 +712,9 @@ void main() {
       routeSignature: _route(),
     );
     expect(confirmed, isNotNull);
-    expect(confirmed!.diagnostics?.postBoundary.status, 'confirmed');
-    expect(confirmed.metrics?.providerConfirmedRequestTokensAfter, 14_500);
+    expect(confirmed!.changed, isTrue);
+    expect(confirmed.record.diagnostics?.postBoundary.status, 'confirmed');
+    expect(confirmed.record.metrics?.providerConfirmedRequestTokensAfter, 14_500);
   });
 
   test('reconcilePostBoundaryUsage rejects later grown request when first call is marked missing', () {
@@ -942,7 +946,8 @@ void main() {
     );
 
     expect(reconciled, isNotNull);
-    final post = reconciled!.diagnostics!.postBoundary;
+    expect(reconciled!.changed, isTrue);
+    final post = reconciled.record.diagnostics!.postBoundary;
     expect(post.status, 'confirmed');
     expect(post.targetOutcome, TargetOutcome.unknown);
     expect(post.postInputRatio, closeTo(10_000 / 128_000, 0.0001));
@@ -997,7 +1002,8 @@ void main() {
           routeSignature: _route(),
         );
 
-        final post = reconciled!.diagnostics!.postBoundary;
+        expect(reconciled!.changed, isTrue);
+        final post = reconciled.record.diagnostics!.postBoundary;
         expect(post.targetOutcome, expected);
         expect(post.postInputRatio, closeTo(inputTokens / 258_000, 0.000001));
       },
@@ -1460,9 +1466,10 @@ void main() {
       routeSignature: _route(),
     );
     expect(rec1, isNotNull);
-    expect(rec1!.metrics?.providerConfirmedRequestTokensAfter, 8_000);
-    expect(rec1.diagnostics?.postBoundary.status, 'confirmed');
-    expect(rec1.diagnostics?.postBoundary.requestId, 'req-multi-1');
+    expect(rec1!.changed, isTrue);
+    expect(rec1.record.metrics?.providerConfirmedRequestTokensAfter, 8_000);
+    expect(rec1.record.diagnostics?.postBoundary.status, 'confirmed');
+    expect(rec1.record.diagnostics?.postBoundary.requestId, 'req-multi-1');
 
     // cmp-multi-2 MUST remain pending and unaffected
     final rec2Before = boundaries.findById('cmp-multi-2');
@@ -1486,9 +1493,10 @@ void main() {
       routeSignature: _route(),
     );
     expect(rec2, isNotNull);
-    expect(rec2!.metrics?.providerConfirmedRequestTokensAfter, 9_500);
-    expect(rec2.diagnostics?.postBoundary.status, 'confirmed');
-    expect(rec2.diagnostics?.postBoundary.requestId, 'req-multi-2');
+    expect(rec2!.changed, isTrue);
+    expect(rec2.record.metrics?.providerConfirmedRequestTokensAfter, 9_500);
+    expect(rec2.record.diagnostics?.postBoundary.status, 'confirmed');
+    expect(rec2.record.diagnostics?.postBoundary.requestId, 'req-multi-2');
 
     // cmp-multi-1 remains untouched
     final rec1After = boundaries.findById('cmp-multi-1');
@@ -1536,7 +1544,8 @@ void main() {
     );
 
     expect(reconciled, isNotNull);
-    final post = reconciled!.diagnostics!.postBoundary;
+    expect(reconciled!.changed, isTrue);
+    final post = reconciled.record.diagnostics!.postBoundary;
     expect(post.status, 'confirmed');
     expect(post.targetOutcome, TargetOutcome.unknown);
     expect(post.postInputRatio, closeTo(5000 / 128000, 0.0001));
@@ -1820,7 +1829,8 @@ void main() {
         routeSignature: _route(),
       );
       expect(duplicateReconcile, isNotNull);
-      expect(duplicateReconcile!.metrics?.providerConfirmedRequestTokensAfter, 19182);
+      expect(duplicateReconcile!.changed, isFalse);
+      expect(duplicateReconcile.record.metrics?.providerConfirmedRequestTokensAfter, 19182);
 
       // Later growth (e.g. 35_000 tokens) fails closed and does not overwrite 19182
       final overwriteAttempt = boundaries.reconcilePostBoundaryUsage(
@@ -1894,11 +1904,12 @@ void main() {
         routeSignature: _route(),
       );
       expect(reconciled, isNotNull);
-      expect(reconciled!.diagnostics?.postBoundary.status, 'confirmed');
-      expect(reconciled.diagnostics?.postBoundary.requestId, 'turn-1:step-1');
-      expect(reconciled.diagnostics?.postBoundary.inputTokens, 14_500);
-      expect(reconciled.diagnostics?.postBoundary.cachedTokens, 3_000);
-      expect(reconciled.metrics?.providerConfirmedRequestTokensAfter, 14_500);
+      expect(reconciled!.changed, isTrue);
+      expect(reconciled.record.diagnostics?.postBoundary.status, 'confirmed');
+      expect(reconciled.record.diagnostics?.postBoundary.requestId, 'turn-1:step-1');
+      expect(reconciled.record.diagnostics?.postBoundary.inputTokens, 14_500);
+      expect(reconciled.record.diagnostics?.postBoundary.cachedTokens, 3_000);
+      expect(reconciled.record.metrics?.providerConfirmedRequestTokensAfter, 14_500);
 
       // 3. Later growth (different step or turn) cannot overwrite confirmed first call
       final laterGrowth = boundaries.reconcilePostBoundaryUsage(
@@ -2454,6 +2465,113 @@ void main() {
         );
         expect(preCall['reason'], CompactionPreCallReason.routeChanged);
       },
+    );
+  });
+
+  test('reconciliation transition flag distinguishes fresh confirmation from a write-free repeat', () {
+    int totalChanges() =>
+        state.db.select('SELECT total_changes() AS c').first['c'] as int;
+    final startedAt = DateTime.utc(2026, 8, 29, 1);
+    final claim = boundaries.tryClaim(
+      compactionId: 'cmp-transition-1',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.auto,
+      sourceRange: _sourceRange(),
+      retainedTailRange: _tailRange(),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+    boundaries.completeStarted(
+      candidate: _candidate(
+        compactionId: 'cmp-transition-1',
+        sessionId: 'session-1',
+        revision: claim.record!.sourceHistoryRevision,
+      ),
+      startedAt: startedAt,
+      completedAt: DateTime.utc(2026, 8, 29, 2),
+    );
+    boundaries.reservePostBoundaryDispatch(
+      compactionId: 'cmp-transition-1',
+      requestId: 'turn-1:step-1',
+      routeSignature: _route(),
+      dispatchedAt: DateTime.utc(2026, 8, 29, 2, 1),
+    );
+
+    final fresh = boundaries.reconcilePostBoundaryUsage(
+      compactionId: 'cmp-transition-1',
+      requestId: 'turn-1:step-1',
+      observedAt: DateTime.utc(2026, 8, 29, 2, 2),
+      inputTokens: 12_000,
+      routeSignature: _route(),
+    );
+    expect(fresh, isNotNull);
+    expect(fresh!.changed, isTrue);
+    expect(fresh.record.metrics?.providerConfirmedRequestTokensAfter, 12_000);
+
+    final beforeRepeat = boundaries.findById('cmp-transition-1');
+    final changesBeforeRepeat = totalChanges();
+    final repeat = boundaries.reconcilePostBoundaryUsage(
+      compactionId: 'cmp-transition-1',
+      requestId: 'turn-1:step-1',
+      observedAt: DateTime.utc(2026, 8, 29, 2, 3),
+      inputTokens: 12_000,
+      routeSignature: _route(),
+    );
+    expect(repeat, isNotNull);
+    expect(repeat!.changed, isFalse);
+    expect(repeat.record.metrics?.providerConfirmedRequestTokensAfter, 12_000);
+    expect(repeat.record.diagnostics?.postBoundary.status, 'confirmed');
+    expect(totalChanges(), changesBeforeRepeat);
+    final afterRepeat = boundaries.findById('cmp-transition-1');
+    expect(
+      afterRepeat?.metrics?.providerConfirmedRequestTokensAfter,
+      beforeRepeat?.metrics?.providerConfirmedRequestTokensAfter,
+    );
+    expect(
+      afterRepeat?.diagnostics?.toJson(),
+      beforeRepeat?.diagnostics?.toJson(),
+    );
+
+    // The legacy method shares the same confirmed field: fresh transition then
+    // an idempotent repeat that also performs no UPDATE.
+    final claim2 = boundaries.tryClaim(
+      compactionId: 'cmp-transition-2',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.auto,
+      sourceRange: _sourceRange(),
+      retainedTailRange: _tailRange(),
+      routeSignature: _route(),
+      startedAt: DateTime.utc(2026, 8, 29, 3),
+    );
+    boundaries.completeStarted(
+      candidate: _candidate(
+        compactionId: 'cmp-transition-2',
+        sessionId: 'session-1',
+        revision: claim2.record!.sourceHistoryRevision,
+      ),
+      startedAt: DateTime.utc(2026, 8, 29, 3),
+      completedAt: DateTime.utc(2026, 8, 29, 4),
+    );
+    final legacyFresh = boundaries.reconcileProviderUsage(
+      compactionId: 'cmp-transition-2',
+      inputTokens: 9_000,
+    );
+    expect(legacyFresh, isNotNull);
+    expect(legacyFresh!.changed, isTrue);
+    expect(legacyFresh.record.metrics?.providerConfirmedRequestTokensAfter, 9_000);
+    final beforeLegacyRepeat = boundaries.findById('cmp-transition-2');
+    final changesBeforeLegacyRepeat = totalChanges();
+    final legacyRepeat = boundaries.reconcileProviderUsage(
+      compactionId: 'cmp-transition-2',
+      inputTokens: 9_000,
+    );
+    expect(legacyRepeat, isNotNull);
+    expect(legacyRepeat!.changed, isFalse);
+    expect(legacyRepeat.record.metrics?.providerConfirmedRequestTokensAfter, 9_000);
+    expect(totalChanges(), changesBeforeLegacyRepeat);
+    expect(
+      boundaries.findById('cmp-transition-2')?.metrics?.providerConfirmedRequestTokensAfter,
+      beforeLegacyRepeat?.metrics?.providerConfirmedRequestTokensAfter,
     );
   });
 }
