@@ -595,10 +595,14 @@ unknown/unsupported or leaves a live socket unanswered until the bounded status
 probe timeout, the client falls back once per process to `get_session_history`.
 Real transport failures are not masked by that fallback. One CLI probe shares a
 single budget from process entry (`min(connectTimeout + requestTimeout, 19s)`):
-status detection may consume only what remains after reserving the legacy
-history request allowance, and when no detection allowance remains the client
-skips status and sends history directly. A silent old daemon therefore cannot
-consume the history read's allowance or the supervisor's 20s probe cap.
+status detection consumes only what remains after reserving the legacy history
+request allowance, and while the outer budget is live an unknown daemon always
+gets a small positive status window so a responsive current daemon stays on the
+status path after slow startup. Fallback to history happens only on the existing
+unsupported/no-response signals using the remaining budget; if the outer budget
+is already spent the CLI returns a timeout instead of forcing history. A silent
+old daemon therefore cannot consume the history read's allowance or the
+supervisor's 20s probe cap.
 
 Local gateway probe logging is quiet: an anonymous ephemeral socket logs socket
 accept, `register_success`, disconnect, the read-only probe commands

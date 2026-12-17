@@ -1084,7 +1084,7 @@ void main() {
       );
 
       test(
-        'skips status detection when startup leaves only the history allowance',
+        'queries status with zero history on a responsive current daemon after slow startup',
         () async {
           final client = createClient(
             connectTimeout: const Duration(milliseconds: 400),
@@ -1098,44 +1098,74 @@ void main() {
           );
 
           final future = client.getSessionStatus(
-            sessionId: 'sess-budget-exhausted',
+            sessionId: 'sess-slow-current',
           );
           unawaited(future.then((_) {}, onError: (_) {}));
           try {
-            final historyRequest = await waitForCommand(
-              'get_session_history',
+            final statusRequest = await waitForCommand(
+              'get_session_status',
               timeout: const Duration(milliseconds: 200),
             );
-            expect(historyRequest, isNotNull);
-            expect(sentCommands().map((c) => c['command']).toList(), [
-              'get_session_history',
-            ]);
-
-            final historyReply = Timer(const Duration(milliseconds: 300), () {
-              mockSocket.emitFromServer(
-                jsonEncode({
-                  'type': 'device_event',
-                  'request_id': historyRequest!['request_id'],
-                  'payload': {
-                    'session_id': 'sess-budget-exhausted',
-                    'title': 'Budget fallback history',
-                    'created_at': '2026-09-22T00:00:00.000Z',
-                    'messages': [],
-                  },
-                }),
-              );
-            });
-            addTearDown(historyReply.cancel);
+            expect(
+              statusRequest,
+              isNotNull,
+              reason:
+                  'slow startup must still let a responsive current daemon answer status',
+            );
+            if (statusRequest == null) return;
+            mockSocket.emitFromServer(
+              jsonEncode({
+                'type': 'device_event',
+                'request_id': statusRequest['request_id'],
+                'payload': {
+                  'session_id': 'sess-slow-current',
+                  'title': 'Slow current daemon status',
+                  'created_at': '2026-09-22T00:00:00.000Z',
+                  'message_count': 0,
+                },
+              }),
+            );
             final result = await future.timeout(
-              const Duration(milliseconds: 800),
+              const Duration(milliseconds: 500),
             );
             expect(
               (result['payload'] as Map)['title'],
-              'Budget fallback history',
+              'Slow current daemon status',
             );
+            expect(sentCommands().map((c) => c['command']).toList(), [
+              'get_session_status',
+            ]);
           } finally {
             await client.dispose();
           }
+        },
+      );
+
+      test(
+        'returns a timeout instead of forcing history when the probe budget is spent',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 1500),
+          );
+
+          await expectLater(
+            client.getSessionStatus(sessionId: 'sess-budget-spent'),
+            throwsA(
+              isA<CliClientException>().having(
+                (e) => e.code,
+                'code',
+                'query_timeout',
+              ),
+            ),
+          );
+          await settle();
+          expect(sentCommands(), isEmpty);
+          await client.dispose();
         },
       );
 
