@@ -441,17 +441,14 @@ class RuntimeRecoveryService {
         forceBlocked && baseStatus == RuntimeNoticeStatus.waiting;
     final effectiveStatus = waitingForAutomaticRetry
         ? RuntimeNoticeStatus.waiting
-        : (forceBlockedWaiting
-              ? RuntimeNoticeStatus.blocked
-              : baseStatus);
+        : (forceBlockedWaiting ? RuntimeNoticeStatus.blocked : baseStatus);
     final effectiveSeverity = waitingForAutomaticRetry
         ? RuntimeNoticeSeverity.warning
         : (forceBlockedWaiting
               ? RuntimeNoticeSeverity.error
               : effectiveDecision.severity);
     final List<RuntimeNoticeAction> baseActions;
-    if (waitingForAutomaticRetry &&
-        baseStatus == RuntimeNoticeStatus.blocked) {
+    if (waitingForAutomaticRetry && baseStatus == RuntimeNoticeStatus.blocked) {
       // The next attempt is already scheduled, so the actionable choices are
       // Stop and Change Provider: a manual Retry would target a request that is
       // about to run again on its own.
@@ -479,7 +476,7 @@ class RuntimeRecoveryService {
       status: effectiveStatus,
       reason: reason,
       severity: effectiveSeverity,
-      title: title ?? _defaultTitle(reason, resolvedProviderDisplayName),
+      title: title ?? defaultTitle(reason, resolvedProviderDisplayName),
       message: message ?? _defaultMessage(reason, resolvedProviderDisplayName),
       providerInstanceId: providerInstanceId,
       providerDisplayName: resolvedProviderDisplayName,
@@ -754,7 +751,7 @@ class RuntimeRecoveryService {
   String? providerDisplayName(String? providerInstanceId) =>
       _providerDisplayName(providerInstanceId);
 
-  String _defaultTitle(RuntimeFailureReason reason, String? provider) {
+  String defaultTitle(RuntimeFailureReason reason, String? provider) {
     final p = provider == null ? '' : '$provider ';
     switch (reason) {
       case RuntimeFailureReason.auth:

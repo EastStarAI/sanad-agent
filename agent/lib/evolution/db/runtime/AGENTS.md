@@ -21,10 +21,11 @@ This contract applies to `agent/lib/evolution/db/runtime/`.
 - `SessionExecutionStateCoordinator` owns atomic running-or-queued admission and terminal commit.
 - Admission reads active durable work and inserts the next work item in one transaction.
 - Terminal commit validates session, work item, run id, generation, and expected running/resuming state before assistant persistence and completion.
-- Cancelled tool terminalization validates the same owner and commits checkpoint output plus history message in one transaction; a completed tool or repeated/stale writer is a no-op.
+- Cancelled tool terminalization validates the same owner and commits checkpoint output plus history message in one transaction; a completed tool or repeated/stale writer is a no-op. Failed-turn closure composes the same checked commit for resolved interrupted/unrecorded tool ids inside its single transaction.
 - Rich-result promotion validates session/work/run/generation/tool identity and exact typed-result equality, then persists one canonical tool message, bumps history revision, removes the suspended checkpoint, and removes only that `completed_tool_results_v2` entry in one transaction. A retry succeeds idempotently only when the same typed result is already durable; stale owners, missing snapshots, or divergent results do not mutate history.
 - Stop commits work cancellation before its acknowledgement, but may defer publishing the resulting idle/queued snapshot until cancelled tool terminals and `stopped` have been delivered.
 - Suspended Ask User or permission decisions, their durable payload, and waiting/blocked-to-resuming ownership transition commit in one transaction. Startup may reclaim a `decision_ready` checkpoint exactly once under the same work owner.
+- `FailedTurnCommitRepository` owns the one atomic terminal-failure transaction: validate the exact active owner (work item, run id, generation, running/resuming/waiting), compose checked interrupted-tool terminalization, delete the session recovery-notice row, persist one display-only `failed_turn` history row keyed by the root request id, transition the work item to `cancelled`, and recompute the execution snapshot. Snapshot publication is deferred to the caller so notice-cleared precedes it; a stale owner writes nothing and a persistence failure rolls the entire transaction back.
 - Stale claims and stale terminal commits are no-ops.
 
 ## Queue, Steer, and Recovery

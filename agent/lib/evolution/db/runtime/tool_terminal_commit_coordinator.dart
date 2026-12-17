@@ -57,6 +57,7 @@ class ToolTerminalCommitCoordinator {
     required int generation,
     required Map<String, Map<String, dynamic>> checkpointOutputs,
     required Map<String, Message> historyMessages,
+    Set<String> additionalToolCallIds = const {},
   }) {
     final active = _findActiveWorkItemInTransaction(tx, sessionId);
     if (active == null ||
@@ -113,7 +114,8 @@ class ToolTerminalCommitCoordinator {
     for (final entry in checkpointOutputs.entries) {
       final toolCallId = entry.key;
       final output = Map<String, dynamic>.from(entry.value);
-      if (!executing.contains(toolCallId) ||
+      if ((!executing.contains(toolCallId) &&
+              !additionalToolCallIds.contains(toolCallId)) ||
           completedResults.containsKey(toolCallId) ||
           completedOutputs.containsKey(toolCallId) ||
           persistedToolIds.contains(toolCallId) ||

@@ -57,10 +57,11 @@ class SuspendedRun {
   });
 }
 
-typedef PersistedSuspendedDecisionResumer = Future<bool> Function({
-  required SuspendedCheckpoint checkpoint,
-  required Future<void> Function(GatewayResponse response) emitResponse,
-});
+typedef PersistedSuspendedDecisionResumer =
+    Future<bool> Function({
+      required SuspendedCheckpoint checkpoint,
+      required Future<void> Function(GatewayResponse response) emitResponse,
+    });
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // Restart and stop timeouts are owned by the restart checkpoint manager and
@@ -157,7 +158,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       logger: _logger,
     );
     _pendingSteerCommands = SessionPendingSteerCommandCoordinator(
-      getPersistedState: () => persistedState, turnExecutor: _turnExecutor,
+      getPersistedState: () => persistedState,
+      turnExecutor: _turnExecutor,
       queueCoordinator: _queueCoordinator,
       stopCoordinator: _stopCoordinator,
       outcomePublisher: _outcomePublisher,
@@ -540,15 +542,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     String? recoveryOwnerToken,
     String? stopRunId,
     bool preserveInteractiveWait = false,
-  }) =>
-      _stopCoordinator.requestStop(
-        sessionId,
-        forceEmitStopped: forceEmitStopped,
-        stopRequestId: stopRequestId,
-        recoveryOwnerToken: recoveryOwnerToken,
-        stopRunId: stopRunId,
-        preserveInteractiveWait: preserveInteractiveWait,
-      );
+  }) => _stopCoordinator.requestStop(
+    sessionId,
+    forceEmitStopped: forceEmitStopped,
+    stopRequestId: stopRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+    stopRunId: stopRunId,
+    preserveInteractiveWait: preserveInteractiveWait,
+  );
 
   /// Cancels provider streams that exhausted the controlled-restart timeout
   /// without terminally stopping or replaying their durable work.
@@ -830,99 +831,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           );
         }
 
-        // Plan 30 Phase H §4: Check if the session is in recovery (waiting or blocked)
-        final recovery = getIt.isRegistered<RuntimeRecoveryService>()
-            ? getIt<RuntimeRecoveryService>()
-            : null;
-        if (turnRequest.deliveryIntent == MessageDeliveryIntent.auto &&
-            recovery != null &&
-            recovery.hasActiveNotice(event.sessionId)) {
-          final newProvider = turnRequest.effectiveProviderInstanceId;
-          final newModel = turnRequest.model;
-
-          // 1. Update suspended run in memory
-          final suspended = _suspendedEvents[event.sessionId];
-          if (suspended != null) {
-            _suspendedEvents[event.sessionId] = SuspendedRun(
-              event: suspended.event,
-              request: overrideTurnRoute(
-                suspended.request,
-                providerInstanceId: newProvider,
-                modelId: newModel,
-                defaultModelForProvider: defaultModelForProvider,
-              ),
-              agentRunner: suspended.agentRunner,
-              workItemId: suspended.workItemId,
-            );
-          }
-
-          // 2. Update queue
-          _queueCoordinator.rewriteQueuedRoute(
-            event.sessionId,
-            providerInstanceId: newProvider,
-            modelId: newModel,
-            persist: !getIt.isRegistered<SessionRouteMutationCoordinator>(),
-          );
-
-          // 3. Update session preferences
-          final currentSession = sessionManager.getSessionRecord(
-            event.sessionId,
-          );
-          final resolvedProvider = newProvider ?? currentSession?.providerId;
-          final resolvedModel = newModel ?? currentSession?.model;
-          if (resolvedProvider != null &&
-              resolvedModel != null &&
-              getIt.isRegistered<SessionRouteMutationCoordinator>()) {
-            getIt<SessionRouteMutationCoordinator>().mutate(
-              sessionId: event.sessionId,
-              providerInstanceId: resolvedProvider,
-              model: resolvedModel,
-              source: SessionRouteSource.recovery,
-              reason: 'recovery_message_route',
-              requestId: turnRequest.requestId,
-              publish: true,
-            );
-          } else {
-            sessionManager.updateSessionModeling(
-              event.sessionId,
-              providerId: newProvider,
-              model: newModel,
-            );
-          }
-
-          // 4. Update the active AgentRunner's route so the retry loop uses the
-          // new provider/model as soon as the wait is aborted (P1 fix).
-          _turnExecutor
-              .getActiveRun(event.sessionId)
-              ?.agentRunner
-              .updateTurnRoute(providerId: newProvider, modelId: newModel);
-
-          // 5. Abort the active wait or block
-          recovery.abort(event.sessionId);
-
-          // 6. If it was suspended/blocked, resume execution. If it was waiting,
-          // aborting the wait above resumes the retry loop in the AgentRunner.
-          if (suspended != null) {
-            Future.microtask(
-              () => resumeSuspended(
-                event.sessionId,
-                providerInstanceId: newProvider,
-                modelId: newModel,
-                recoveryReason: 'new_message',
-                recoveryMessage: 'Resuming last request with the new route.',
-              ),
-            );
-          } else {
-            recovery.emitResuming(
-              sessionId: event.sessionId,
-              reason: 'new_message',
-              requestId: requestId,
-              providerInstanceId: newProvider,
-              message: 'Resuming last request with the new route.',
-            );
-          }
-        }
-
         return;
       }
       if (turnRequest.requestId != null) {
@@ -991,9 +899,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
               selectionId:
                   turnRequest.thinkingMode ?? existingSession.thinkingMode,
             );
-        turnRequest = turnRequest.copyWith(
-          thinkingMode: corrected.selectionId,
-        );
+        turnRequest = turnRequest.copyWith(thinkingMode: corrected.selectionId);
       }
     }
 
@@ -1052,6 +958,27 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
+    final duplicateRequestId = liveTurnRequest.requestId;
+    final existingDuplicate =
+        duplicateRequestId == null || duplicateRequestId.isEmpty
+        ? null
+        : persistedState?.workItems.findByRequestId(
+            event.sessionId,
+            duplicateRequestId,
+          );
+    if (existingDuplicate != null) {
+      _outcomePublisher.messageClassified(
+        event,
+        requestId: duplicateRequestId!,
+        classification: existingDuplicate.state == SessionWorkState.queued
+            ? 'queue'
+            : 'think',
+      );
+      if (!isSessionBusy(event.sessionId)) {
+        _drainNextQueuedEvent(event.sessionId);
+      }
+      return;
+    }
     final enqueueWatch = trace?.begin();
     final liveWorkItem = _queueCoordinator.enqueue(
       event.sessionId,
@@ -1124,6 +1051,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         if (!_suspendedEvents.containsKey(event.sessionId)) {
           _drainNextQueuedEvent(event.sessionId);
         }
+      },
+      onTurnClosed: () {
+        _suspendedEvents.remove(event.sessionId);
+        _busySessions.remove(event.sessionId);
+        _drainNextQueuedEvent(event.sessionId);
       },
     );
   }
@@ -1235,14 +1167,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   Future<Map<String, dynamic>> _buildWorkspaceSessionMetadata(
     String? workspaceId,
-  ) =>
-      _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
+  ) => _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
 
   String? _workspaceIdFromMetadata(
     Map<String, dynamic> metadata, {
     String? fallback,
-  }) =>
-      _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
+  }) => _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
 
   /// Rebuilds in-memory suspended runs, queued messages, and runtime notices
   /// from SQLite after a daemon restart. Called once during startup after DI
@@ -1424,7 +1354,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         sessionId: sessionId,
         reason: RuntimeFailureReason.unknown,
         title: 'Saved recovery work is unavailable',
-        message: 'The daemon could not claim the restored request. Retry, change provider, or stop the session.',
+        message:
+            'The daemon could not claim the restored request. Retry, change provider, or stop the session.',
         forceBlocked: true,
       );
     }
@@ -1436,8 +1367,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _responseController.close();
   }
 }
-
-
 
 enum ResumeSuspendedResult {
   claimed,

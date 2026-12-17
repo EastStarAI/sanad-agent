@@ -2,7 +2,7 @@
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
 status: in_progress
-current_gate: G1
+current_gate: G2
 depends_on: [566]
 ---
 
@@ -132,19 +132,19 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 **File caps:** `agent/lib/interfaces/runtime/session_run_orchestrator.dart` is allowlisted at **1547** and must not grow (deleting `:921-1011` should shrink it); `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart` is allowlisted at **1227** and must not grow; `agent/lib/engine/agent_runner.dart` is allowlisted at **2025** and must not be touched; `session_turn_executor.dart` is **964/1000** and must stay within 1000 lines.
 
-- [ ] Add `agent/lib/core/provider_runtime/terminal_failure_record.dart`: sanitized typed descriptor (reason, provider id/display, model, request/run ids, root target identities, title, message, optional provider message, retryable permission, filtered actions, timestamps), bounded and redacted; reusable by 460b.
-- [ ] Update `agent/lib/core/provider_runtime/runtime_recovery_exception.dart`: add `RuntimeTurnFailed` carrying the record; keep `RuntimeRecoveryRequired` and `RuntimeRecoveryCancelled`.
-- [ ] Update `agent/lib/engine/runtime/runner_recovery_coordinator.dart:686-712`: terminal failures throw `RuntimeTurnFailed` instead of `reportFailure(forceBlocked: true)` plus `RuntimeRecoveryRequired`; leave retry/failover decisions, budgets, copy, and actions unchanged.
-- [ ] Route deterministic local terminal failures (image-capability rejection, `ProviderHistoryProjectionException`, thinking-wire rejection, `storageFull`) through the same `RuntimeTurnFailed` path; retain the ambiguous resume-checkpoint `blocked` path at `session_turn_executor.dart:696-733`.
-- [ ] Add `agent/lib/interfaces/runtime/interrupted_tool_resolver.dart`, extracting/sharing unknown-outcome and interrupted shell resolution with `agent/lib/interfaces/runtime/session_recovery_restorer.dart:820-901` and `runner_resume_coordinator.dart`; record paired terminal tool results with neutral unknown outcome before closing.
-- [ ] Add `agent/lib/evolution/db/runtime/failed_turn_commit_repository.dart` for the one atomic transaction described above; do not grow `session_execution_state_coordinator.dart`.
-- [ ] Add `agent/lib/interfaces/runtime/failed_turn_closer.dart`: ownership validation, resolver invocation, commit call, in-memory suspended/busy cleanup, ordered publication, FIFO drain.
-- [ ] Update `agent/lib/interfaces/runtime/session_turn_executor.dart:619-638`, `:738-795` to catch `RuntimeTurnFailed` before the generic catch for both fresh and resumed turns; clear the in-flight snapshot; never register `_suspendedEvents` or emit `final_answer` for this closure; preserve existing `turn_failed` refusal behavior.
-- [ ] Update `agent/lib/interfaces/runtime/session_run_orchestrator.dart:921-1011`: delete the notice-gated new-message resume block; keep `_handleRecoveryRequired` only for ambiguous recovery; ensure close clears `_suspendedEvents`/`_busySessions` and drains queued work.
-- [ ] Update `agent/lib/evolution/db/message_history_identity.dart:44-108` with `isDisplayOnlyFailedTurn`; exclude the row from root detection and identity classification.
-- [ ] Update `agent/lib/evolution/db/terminal_assistant_classifier.dart:18-81` (Dart and SQL exclusions), `agent/lib/engine/runtime/runner_context_projector.dart:214-236`, and `agent/lib/evolution/compaction/model_projection_builder.dart:45-96` to strip display-only rows from every provider/compaction projection.
-- [ ] Agent tests (scripted/fake provider, no live model calls): new `agent/test/interfaces/runtime/failed_turn_admission_test.dart` (terminal failure closes turn, work item `cancelled`, no notice row, durable row; new `auto` message immediately runs; failed row absent from provider request; interrupted tools closed; duplicate request id one turn; restart remains idle and admits; resumed-turn failure closes); update `agent/test/engine/runtime/runner_recovery_coordinator_test.dart` terminal assertions; update `agent/test/interfaces/runtime/turn_replay_service_test.dart` (row not a root, replay soft-rewinds/supersedes it); add storage-full/thinking-wire/local-failure closure cases.
-- [ ] Owning Agent contracts updated in this gate where laws change (`agent/AGENTS.md`, `agent/lib/interfaces/runtime/AGENTS.md`, `agent/lib/engine/runtime/AGENTS.md`, `agent/lib/evolution/db/AGENTS.md`, `agent/lib/evolution/db/runtime/AGENTS.md`).
+- [x] Add `agent/lib/core/provider_runtime/terminal_failure_record.dart`: sanitized typed descriptor (reason, provider id/display, model, request/run ids, root target identities, title, message, optional provider message, retryable permission, filtered actions, timestamps), bounded and redacted; reusable by 460b.
+- [x] Update `agent/lib/core/provider_runtime/runtime_recovery_exception.dart`: add `RuntimeTurnFailed` carrying the record; keep `RuntimeRecoveryRequired` and `RuntimeRecoveryCancelled`.
+- [x] Update `agent/lib/engine/runtime/runner_recovery_coordinator.dart:686-712`: terminal failures throw `RuntimeTurnFailed` instead of `reportFailure(forceBlocked: true)` plus `RuntimeRecoveryRequired`; leave retry/failover decisions, budgets, copy, and actions unchanged.
+- [x] Route deterministic local terminal failures (image-capability rejection, `ProviderHistoryProjectionException`, thinking-wire rejection, `storageFull`) through the same `RuntimeTurnFailed` path; retain the ambiguous resume-checkpoint `blocked` path at `session_turn_executor.dart:696-733`.
+- [x] Add `agent/lib/interfaces/runtime/interrupted_tool_resolver.dart`, extracting/sharing unknown-outcome and interrupted shell resolution with `agent/lib/interfaces/runtime/session_recovery_restorer.dart:820-901` and `runner_resume_coordinator.dart`; record paired terminal tool results with neutral unknown outcome before closing.
+- [x] Add `agent/lib/evolution/db/runtime/failed_turn_commit_repository.dart` for the one atomic transaction described above; do not grow `session_execution_state_coordinator.dart`.
+- [x] Add `agent/lib/interfaces/runtime/failed_turn_closer.dart`: ownership validation, resolver invocation, commit call, in-memory suspended/busy cleanup, ordered publication, FIFO drain.
+- [x] Update `agent/lib/interfaces/runtime/session_turn_executor.dart:619-638`, `:738-795` to catch `RuntimeTurnFailed` before the generic catch for both fresh and resumed turns; clear the in-flight snapshot; never register `_suspendedEvents` or emit `final_answer` for this closure; preserve existing `turn_failed` refusal behavior.
+- [x] Update `agent/lib/interfaces/runtime/session_run_orchestrator.dart:921-1011`: delete the notice-gated new-message resume block; keep `_handleRecoveryRequired` only for ambiguous recovery; ensure close clears `_suspendedEvents`/`_busySessions` and drains queued work.
+- [x] Update `agent/lib/evolution/db/message_history_identity.dart:44-108` with `isDisplayOnlyFailedTurn`; exclude the row from root detection and identity classification.
+- [x] Update `agent/lib/evolution/db/terminal_assistant_classifier.dart:18-81` (Dart and SQL exclusions), `agent/lib/engine/runtime/runner_context_projector.dart:214-236`, and `agent/lib/evolution/compaction/model_projection_builder.dart:45-96` to strip display-only rows from every provider/compaction projection.
+- [x] Agent tests (scripted/fake provider, no live model calls): new `agent/test/interfaces/runtime/failed_turn_admission_test.dart` (terminal failure closes turn, work item `cancelled`, no notice row, durable row; new `auto` message immediately runs; failed row absent from provider request; interrupted tools closed; duplicate request id one turn; restart remains idle and admits; resumed-turn failure closes); update `agent/test/engine/runtime/runner_recovery_coordinator_test.dart` terminal assertions; update `agent/test/interfaces/runtime/turn_replay_service_test.dart` (row not a root, replay soft-rewinds/supersedes it); add storage-full/thinking-wire/local-failure closure cases.
+- [x] Owning Agent contracts updated in this gate where laws change (`agent/AGENTS.md`, `agent/lib/interfaces/runtime/AGENTS.md`, `agent/lib/engine/runtime/AGENTS.md`, `agent/lib/evolution/db/AGENTS.md`, `agent/lib/evolution/db/runtime/AGENTS.md`).
 
 ### G2 — Gateway history/live projection and CLI terminal surface
 
@@ -210,4 +210,4 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 ## Current status
 
-Current gate: **G0 closed — G1 in progress.** G0 re-pinned anchors on `main` `b553b972` after Plan 566; implementation gates G1–G4 remain (agent closure, gateway/CLI projection, Client card, docs/QA).
+Current gate: **G1 closed — G2 in progress.** G1 added the terminal failed-turn closure (sanitized `TerminalFailureRecord` / `RuntimeTurnFailed`), atomic `FailedTurnCommitRepository`, `FailedTurnCloser`, shared `InterruptedToolResolver`, display-only predicate strips across projections/classifier/fork/search, removed the notice-gated admission block, and covered provider, deterministic local, FIFO, restart, resume, duplicate-request, and interrupted-tool cases. G2–G4 remain.

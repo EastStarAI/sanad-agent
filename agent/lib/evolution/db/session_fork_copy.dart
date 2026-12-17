@@ -24,6 +24,7 @@ class SessionForkCopy {
 
   static bool isForkableFinalAnswer(Message message) {
     if (message.role != MessageRole.assistant) return false;
+    if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message)) return false;
     final identity = MessageHistoryIdentity.read(message);
     if (identity.historyStatus != MessageHistoryIdentity.active) return false;
     if (identity.messageId.isEmpty || identity.turnId.isEmpty) return false;
