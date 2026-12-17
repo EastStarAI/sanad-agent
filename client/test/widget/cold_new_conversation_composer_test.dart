@@ -376,7 +376,7 @@ void main() {
       local.dispose();
       cloud.dispose();
       cubitSocket.dispose();
-      conversationRepository.dispose();
+      unawaited(conversationRepository.dispose());
       agentRepository.dispose();
     });
 
@@ -422,7 +422,7 @@ void main() {
       local.dispose();
       cloud.dispose();
       cubitSocket.dispose();
-      conversationRepository.dispose();
+      unawaited(conversationRepository.dispose());
       agentRepository.dispose();
     });
 
@@ -502,7 +502,7 @@ void main() {
       local.dispose();
       cloud.dispose();
       cubitSocket.dispose();
-      conversationRepository.dispose();
+      unawaited(conversationRepository.dispose());
       agentRepository.dispose();
     });
 
@@ -561,7 +561,7 @@ void main() {
       local.dispose();
       cloud.dispose();
       cubitSocket.dispose();
-      conversationRepository.dispose();
+      unawaited(conversationRepository.dispose());
       agentRepository.dispose();
     });
 
@@ -589,7 +589,7 @@ void main() {
       local.dispose();
       cloud.dispose();
       cubitSocket.dispose();
-      conversationRepository.dispose();
+      unawaited(conversationRepository.dispose());
       agentRepository.dispose();
     });
 
@@ -613,6 +613,10 @@ void main() {
     if (!sessionCubit.isClosed) unawaited(sessionCubit.close());
     if (!agentCubit.isClosed) unawaited(agentCubit.close());
     capabilitiesStore.dispose();
-    if (getIt.isRegistered<ProviderUsageCubit>()) getIt.unregister<ProviderUsageCubit>();
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      unawaited(Future<void>.sync(() async {
+        await getIt.unregister<ProviderUsageCubit>();
+      }));
+    }
   });
 }
