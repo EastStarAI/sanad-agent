@@ -175,11 +175,15 @@ class ComposerOutbox {
   ).where((entry) => entry.state == ComposerOutboxState.sending).toList(growable: false);
 
   /// Journals a proven pre-accept refusal: the entry survives as `failed` only
-  /// while the draft holds the text.
-  ComposerOutboxEntry? markFailed(String requestId) {
+  /// while the draft holds the text. Scoped by device and session when given;
+  /// an unscoped call is kept only for whole-store tests.
+  ComposerOutboxEntry? markFailed(String requestId, {String? deviceId, String? sessionId}) {
     for (final entry in _entries.entries.toList()) {
-      if (entry.value.requestId != requestId) continue;
-      final failed = entry.value.copyWith(state: ComposerOutboxState.failed);
+      final value = entry.value;
+      if (value.requestId != requestId) continue;
+      if (deviceId != null && value.deviceId != deviceId) continue;
+      if (sessionId != null && value.sessionId != sessionId) continue;
+      final failed = value.copyWith(state: ComposerOutboxState.failed);
       _entries[entry.key] = failed;
       _notify(failed);
       return failed;
@@ -187,9 +191,21 @@ class ComposerOutbox {
     return null;
   }
 
-  /// Marks the turn confirmed and drops the entry.
-  void retire({required String requestId, ComposerOutboxState finalState = ComposerOutboxState.sent}) {
-    final matches = _entries.entries.where((entry) => entry.value.requestId == requestId).toList();
+  /// Marks the turn confirmed and drops the entry. Scoped by device and
+  /// session when given so a same request id in another scope is untouched.
+  void retire({
+    required String requestId,
+    String? deviceId,
+    String? sessionId,
+    ComposerOutboxState finalState = ComposerOutboxState.sent,
+  }) {
+    final matches = _entries.entries.where((entry) {
+      final value = entry.value;
+      if (value.requestId != requestId) return false;
+      if (deviceId != null && value.deviceId != deviceId) return false;
+      if (sessionId != null && value.sessionId != sessionId) return false;
+      return true;
+    }).toList();
     if (matches.isEmpty) return;
     final last = matches.last.value.copyWith(state: finalState);
     for (final match in matches) {
@@ -253,15 +269,15 @@ class ComposerOutbox {
       final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
       if (entry == null || entry.state != ComposerOutboxState.sending) return null;
       if (OptimisticUserRow.isOrdinaryRoot(event)) {
-        retire(requestId: entry.requestId);
+        retire(requestId: entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
         return null;
       }
       if (event.kind == EventKind.userMessage) {
-        retire(requestId: entry.requestId);
+        retire(requestId: entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
         return entry.requestId;
       }
       if (isProvenPreAcceptRefusal(event)) {
-        markFailed(entry.requestId);
+        markFailed(entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
         return entry.requestId;
       }
       return null;
@@ -277,7 +293,7 @@ class ComposerOutbox {
         .toList(growable: false);
     if (candidates.length != 1) return null;
     final sole = candidates.single;
-    markFailed(sole.requestId);
+    markFailed(sole.requestId, deviceId: sole.deviceId, sessionId: sole.sessionId);
     return sole.requestId;
   }
 
@@ -305,7 +321,7 @@ class ComposerOutbox {
     if (requestId == null) return null;
     final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
     if (entry == null || entry.state != ComposerOutboxState.sending) return null;
-    markFailed(entry.requestId);
+    markFailed(entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
     return entry.requestId;
   }
 
@@ -314,7 +330,7 @@ class ComposerOutbox {
   String? settlePendingSteer({required String deviceId, required String sessionId, required String requestId}) {
     final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
     if (entry == null || entry.state != ComposerOutboxState.sending) return null;
-    retire(requestId: entry.requestId);
+    retire(requestId: entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
     return entry.requestId;
   }
 
@@ -329,7 +345,7 @@ class ComposerOutbox {
         sessionId: recovery.sessionId,
       );
       if (entry == null || entry.state != ComposerOutboxState.sending) continue;
-      markFailed(entry.requestId);
+      markFailed(entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
       withDrawn.add(entry.requestId);
     }
     return withDrawn;
@@ -370,13 +386,13 @@ class ComposerOutbox {
       final matching = durable.where((event) => event.requestId == entry.requestId).toList(growable: false);
       if (matching.isNotEmpty) {
         final ordinaryRoot = matching.any(OptimisticUserRow.isOrdinaryRoot);
-        retire(requestId: entry.requestId);
+        retire(requestId: entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
         if (!ordinaryRoot) withdrawn.add(entry.requestId);
         continue;
       }
       if (hasMore || hasNewer || oldest == null) continue;
       if (!oldest.isBefore(entry.shownAt.subtract(completenessSkewMargin))) continue;
-      markFailed(entry.requestId);
+      markFailed(entry.requestId, deviceId: entry.deviceId, sessionId: entry.sessionId);
       withdrawn.add(entry.requestId);
     }
     return withdrawn;

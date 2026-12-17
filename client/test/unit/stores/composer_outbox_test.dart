@@ -216,4 +216,17 @@ void main() {
       expect(outbox.entryFor('r1')!.state, ComposerOutboxState.sending);
     });
   });
+
+  test('retire and markFailed touch only the scoped device and session', () async {
+    outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'one', now: now);
+    outbox.beginLocalSend(deviceId: 'd2', sessionId: 's2', requestId: 'r1', text: 'two', now: now);
+
+    outbox.markFailed('r1', deviceId: 'd1', sessionId: 's1');
+    expect(outbox.entriesForSession('d1', 's1').single.state, ComposerOutboxState.failed);
+    expect(outbox.entriesForSession('d2', 's2').single.state, ComposerOutboxState.sending);
+
+    outbox.retire(requestId: 'r1', deviceId: 'd1', sessionId: 's1');
+    expect(outbox.entriesForSession('d1', 's1'), isEmpty);
+    expect(outbox.entriesForSession('d2', 's2').single.state, ComposerOutboxState.sending);
+  });
 }
