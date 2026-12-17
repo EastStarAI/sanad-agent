@@ -183,6 +183,8 @@ void main() {
         'The serialized form was "<｜DSML｜ invoke name=\\"shell_command\\" string=\\"true\\">".',
         '> to=functions.read_file\n> <｜DSML｜ invoke name="shell_command" string="true">',
         '  > “ to=functions.read_file ”',
+        '<｜DSML｜ invoke is an opening marker; attributes such as name= '
+            'are documented separately.',
         'The payload is {"cmd": "ls -la", "description": "List workspace"}.',
       ];
       for (final content in cases) {

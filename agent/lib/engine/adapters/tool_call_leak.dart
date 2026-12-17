@@ -50,8 +50,8 @@ class ToolCallLeak {
   );
 
   static final RegExp _dsmlLeakPattern = RegExp(
-    '<｜DSML｜\\s*(?:function_)?(?:invoke|calls|call)\\b[\\s\\S]*?'
-    '(?:name\\s*=|</｜DSML｜\\s*(?:invoke|calls|call|parameter)>)',
+    "<｜DSML｜\\s*invoke\\b[^<>\\n]*\\bname\\s*=\\s*"
+    "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s<>]+)[^<>\\n]*>",
     caseSensitive: false,
   );
 

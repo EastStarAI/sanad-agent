@@ -539,7 +539,8 @@ Leaked textual tool-call markup in a no-tool assistant response is classified
 as incomplete by one shared adapter owner used by both Responses and Chat
 routes. The conservative patterns are the Codex/Harmony
 `to=functions.<name>` boundary form, a Codex-CLI shell-JSON call only after an
-action lead-in line, and the recorded DeepSeek DSML `invoke`/`calls` shape;
+action lead-in line, and the recorded DeepSeek DSML complete `invoke` opening
+tag with a `name` attribute (a lone or prose-only opener is not a leak);
 fenced, inline, smart-quoted, straight-quoted, and Markdown blockquoted
 mentions remain ordinary content. Streamed
 content is staged from the first ambiguous candidate derived from the same
