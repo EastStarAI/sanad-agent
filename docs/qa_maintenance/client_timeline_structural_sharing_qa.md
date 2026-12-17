@@ -23,6 +23,9 @@ description: "Regression matrix for owned immutable timeline snapshots, exact el
 | Apply-plan parity | Unchanged, same-id tail/interior, hidden reasoning, append answer/user, tool-group join/member replace/split, interior insert, removal, id change, duplicates, multi-span, ask-user boundary, anchor remap/newly available/clamp, running count, replayable root | Fast-path/fallback items, group flags, summaries, anchors, counts, and fallback reasons match full projection; fallback always records a reason | `client/test/unit/presentation/timeline_apply_plan_parity_test.dart` |
 | State transitions | Promoted root + 240 deltas, pending-steer tail suffix, scoped replay with held snapshots and blocked late events, no-op applies | Stable suffix item identities, lexical order equals hydrated history, held snapshots unchanged, rejected applies return identical snapshot | `client/test/unit/stores/timeline_state_transitions_test.dart` |
 | Queued emission parity | Non-queued request id with empty queue; queued add/replace/remove, settled-id clearing, mutation outcome, remove | No queued notification when the queue is unchanged; queued rows/outcome update and publish exactly | `client/test/unit/services/queued_emission_parity_test.dart` |
+| Store→cubit→view stream path | Real store emits tool append/update through cubit stream into view | Prefix item chunks shared; staging vs logical directory entries separated; fallback reason visible; boundary append copies one element | `client/test/widget/timeline_store_cubit_view_test.dart` |
+| Apply-plan owner work | Open tool tail, same-id replacement, full fallback | No prefix repack; cached event/item indexes measured; running derived without scans; member/summary copies counted | `client/test/unit/presentation/timeline_apply_plan_parity_test.dart` |
+| Benchmark fixture, arms, metrics | Scripted fixture expansion, arm validation, owner work JSON | Stable-ID running deltas, history page, replay match retained expectations; unsupported arms fail closed; metrics expose owner work | `client/test/unit/presentation/timeline_bench_harness_test.dart` |
 | File-size ratchet | Allowlist entries and changed files | `brain_activity_view.dart` lowered 1426 -> 1387; no raised entry | `client/test/guards/file_size_ratchet_guard_test.dart` |
 
 ## Failing-first evidence (red-before lines)
@@ -37,22 +40,29 @@ Observed before wiring the production paths:
 - `empty pending cancellation keeps set identity`: `identical(retained, pending)` was false and pruning still scanned messages.
 - `empty send-now keeps zero work`: empty in-flight set identity was false and messages were visited.
 
+- `editor append at an exact chunk boundary copies only the new element`: `elementCopyEntries` was 65 instead of 1.
+- `append after an open tool tail shares prefix chunks without repacking`: prefix chunk identity was false after the tail was replaced.
+- `append hot path reuses snapshot id index without rescanning running state`: `previousIdSetRebuilt` was true on the hot path.
+- `committed fixture covers stable-id deltas, history page, and replay`: fixture operations were only `append` (missing `history`, `update`, `replay`).
+- `metrics expose owning-boundary work and retained window verification`: JSON lacked `ownerWork` and `operations` verification.
+
 ## Standalone profile benchmark (G5, coordinator-run)
 
 Measurement is **coordinator-run** and is not executed by the feature writer. The live-runtime sealed-Home procedure is replaced by a standalone Flutter profile-mode benchmark.
 
 ### Procedure
 
-1. From `client/`, run the driver on the same machine with fixed engine flags and no other Flutter workload:
-   `fvm flutter drive --profile --driver=test_driver/perf_driver.dart --target=integration_test/perf/timeline_structural_benchmark_test.dart -d macos --dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path> --dart-define=SANAD_TIMELINE_BENCH_OUT=<absolute path>`.
-   Harness files: `integration_test/perf/timeline_bench_fixture.dart`, `integration_test/perf/timeline_bench_metrics.dart`, `integration_test/perf/timeline_structural_benchmark_test.dart`; committed seed fixture `integration_test/perf/fixtures/synthetic_timeline_bench.json` (template `repeat: 40` -> 400 events; copy outside the repository and change `repeat` for 100/>400 windows).
-2. Supply the fixture via `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>`. Only a synthetic fixture is committed under the repository; do not point at real user data. The driver runs the real `ConversationState` + real `BrainActivityView`; it emits `TIMELINE_BENCH_JSON:` aggregates and writes the same JSON to `SANAD_TIMELINE_BENCH_OUT` when supplied. If the define is missing, it emits a `blocked-*` JSON status instead of timing anything.
+1. From `client/`, run the AFTER arm on the same machine with fixed engine flags and no other Flutter workload:
+   `fvm flutter drive --profile --driver=test_driver/perf_driver.dart --target=integration_test/perf/timeline_structural_benchmark_test.dart -d macos --dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path> --dart-define=SANAD_TIMELINE_BENCH_ARM=after --dart-define=SANAD_TIMELINE_BENCH_OUT=<absolute path>`.
+   Harness files: `integration_test/perf/timeline_bench_arm.dart`, `integration_test/perf/timeline_bench_fixture.dart`, `integration_test/perf/timeline_bench_metrics.dart`, `integration_test/perf/timeline_structural_benchmark_test.dart`. Committed seed fixture `integration_test/perf/fixtures/synthetic_timeline_bench.json` expands to 40 initial history rows, 90 repeated stable-ID append/update blocks (400 retained rows before replay), and one replay action (396 retained rows after replay; 632 scripted operations). Copy it outside the repository and change the phase `repeat` for 100/>400 retained-event windows; `postOperations` targets the last repeat automatically.
+2. Supply the fixture via `--dart-define=SANAD_TIMELINE_BENCH_FIXTURE=<absolute path>`. Only a synthetic fixture is committed; never point at real user data. The harness uses the real `DeviceConversationStore` with offline repository fakes, forwards the store publication through `SessionMessagesCubit` (`currentMessages`/`watchMessages`) into `BrainActivityView`, and verifies every operation's delivery and retained-window expectation before emitting `TIMELINE_BENCH_JSON:` aggregates (and writing the same JSON to `SANAD_TIMELINE_BENCH_OUT` when supplied). Missing or invalid fixtures, or delivery/retained-window mismatches, emit a `blocked-*` JSON status and never report `completed`.
 3. Run both arms with the same harness and fixture:
-   - AFTER: base + #528.
-   - BEFORE: the pinned base commit (without #528) measured with the same harness, or a compile-time arm define where available. The arm define is default-off, forced-off in release builds, and should be paired with a pinned-base run when an exact legacy compare is needed.
-4. Scripted fixed-cadence event sequences cover 100–400 and >400 retained events: streaming appends, history page, replay, pending steer, and short vs long text.
-5. The harness drives the real timeline path (store -> cubit -> view) with no live Agent, provider, or network. Emit JSON aggregates only: per-frame UI build/raster, over-budget frames, copy/allocation counters from study §2.4, and peak memory.
-6. Record the base SHA, AFTER SHA, fixture hash, device, Flutter/Dart versions, and run command with the JSON output. Report blocked or UNMEASURED where a run cannot be proven valid; never substitute idle-paint numbers.
+   - AFTER: run with `--dart-define=SANAD_TIMELINE_BENCH_ARM=after` (the default). The output reports `legacyPath: false`.
+   - BEFORE: run a non-release profile build with both `--dart-define=SANAD_TIMELINE_BENCH_ARM=before --dart-define=SANAD_TIMELINE_BENCH_LEGACY=true`. `kTimelineLegacyBenchmarkArm` is a compile-time default-off, release-forced-off path in `timeline_apply_plan.dart` that forces every publication through the full projection fallback; the output reports `legacyPath: true`. No other BEFORE mechanism is supported.
+   - Fail-closed arm validation: unknown arm names, the retired `SANAD_TIMELINE_BENCH_BEFORE` flag, a BEFORE request without the non-release compile-time legacy define, a legacy request in release mode (forced off), or a legacy build requested as AFTER emit `blocked-unsupported-arm` or `blocked-arm-mismatch` and measure nothing.
+4. The scripted fixture covers stable-ID running-to-done final-answer updates, hidden reasoning updates, tool-group join/update, a history page, and a scoped replay, with 100–400 and >400 retained windows selectable by fixture repeat.
+5. The harness records real owning-boundary work in `ownerWork` and `copyCounters`: view apply-plan fast paths and fallback reasons, event/item index builds/scans/reuses, previous-ID-set/map rebuild flags, snapshot/copy/staging/allocation counters, member copies, tool-summary visits, running/replay/anchor scan visits, and store publication/queued/retention/prune counters. List identity between successive publications is not used as a copy metric. It also emits per-frame UI build/raster durations, over-budget frames, sampled peak RSS, and operation/retained-window verification.
+6. Record the base SHA, BEFORE SHA, AFTER SHA, fixture hash, device, Flutter/Dart versions, and run command with the JSON output. Report blocked or UNMEASURED where a run cannot be proven valid; never substitute idle-paint numbers.
 
 ### Result slot
 

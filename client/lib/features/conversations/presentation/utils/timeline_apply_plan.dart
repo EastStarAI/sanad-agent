@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
@@ -26,7 +27,15 @@ class TimelineFallbackReason {
   static const String hiddenAskUserBoundary = 'hiddenAskUserBoundary';
   static const String unprovenGrouping = 'unprovenGrouping';
   static const String ambiguousIds = 'ambiguousIds';
+  static const String legacyArm = 'legacyArm';
 }
+
+/// Compile-time benchmark-only legacy path. Default off and forced off in
+/// release builds; when enabled, every publication takes the full projection
+/// fallback instead of proof-gated fast paths.
+const bool kTimelineLegacyBenchmarkArm =
+    !kReleaseMode &&
+    bool.fromEnvironment('SANAD_TIMELINE_BENCH_LEGACY');
 
 /// Real work recorded by one apply-plan computation.
 class TimelineApplyWork {
@@ -171,8 +180,9 @@ TimelineApplyPlan buildTimelineApplyPlan({
   final anchorBecameAvailable =
       savedAnchorEventId != null && !anchorPresentBefore && anchorPresentAfter;
 
+  final legacyArm = kTimelineLegacyBenchmarkArm;
   // Unchanged content: reuse previous items by identity, no scans or copies.
-  if (spans.isEmpty && previousEvents.length == nextEvents.length) {
+  if (!legacyArm && spans.isEmpty && previousEvents.length == nextEvents.length) {
     work.fastPath = TimelineFastPath.unchanged;
     final running = previousRunningEventCount ?? _countRunning(nextEvents, work);
     final replayRoot = _latestReplayableRootIndex(
@@ -202,7 +212,9 @@ TimelineApplyPlan buildTimelineApplyPlan({
   String? fallbackReason;
   var fastPath = TimelineFastPath.fullFallback;
   var fastPathRunningDelta = 0;
-  if (spans.isNotEmpty && !diff.compatibleLineage) {
+  if (legacyArm) {
+    fallbackReason = TimelineFallbackReason.legacyArm;
+  } else if (spans.isNotEmpty && !diff.compatibleLineage) {
     fallbackReason = TimelineFallbackReason.lineageMismatch;
   } else if (spans.isNotEmpty && isHistoricalAppend) {
     fallbackReason = TimelineFallbackReason.historyReplace;
@@ -358,7 +370,9 @@ TimelineApplyPlan buildTimelineApplyPlan({
   }
 
   if (fastPath == TimelineFastPath.fullFallback) {
-    work.fallbackReason = fallbackReason ?? TimelineFallbackReason.firstProjection;
+    work.fallbackReason = legacyArm
+        ? TimelineFallbackReason.legacyArm
+        : fallbackReason ?? TimelineFallbackReason.firstProjection;
     work.fastPath = TimelineFastPath.fullFallback;
     final previousSnapshotItems = previousItems;
     final projectionRecorder = workRecorder ?? TimelineWorkRecorder();

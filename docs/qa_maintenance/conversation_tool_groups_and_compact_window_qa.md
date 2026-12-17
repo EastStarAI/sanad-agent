@@ -10,8 +10,8 @@ description: "Regression matrix for completed-tool grouping, nested and timeline
 | Surface | Scenario | Expected evidence |
 | --- | --- | --- |
 | Projection | One terminal tool, then a second contiguous terminal tool | One stays standalone; two become one stable group |
-| Group identity | Contiguous tools where the first member is replaced or a group splits/joins | Group id remains the canonical first member; flags and summaries match full projection | 
-| Incremental apply parity | Same tool-group transitions through the proof-gated apply plan | Items, keys, flags, and summaries equal full projection; ambiguous transitions record a fallback reason | 
+| Group identity | Contiguous tools where the first member is replaced or a group splits/joins | Group id remains the canonical first member; flags and summaries match full projection |
+| Incremental apply parity | Same tool-group transitions through the proof-gated apply plan | Items, keys, flags, and summaries equal full projection; ambiguous transitions record a fallback reason |
 | Boundaries | Ask-user, user/assistant, plan, or informational event | No group crosses the event |
 | Running batch | Two or more contiguous tools include running calls | Every call enters one group; no running tool remains standalone |
 | Activity visibility | Stable reasoning is visible, then the first and second tools of a burst arrive | The prior confirmed row stays visible through the temporary standalone tool; no activity for that tool flashes; the grouped run replaces it only after debounce |

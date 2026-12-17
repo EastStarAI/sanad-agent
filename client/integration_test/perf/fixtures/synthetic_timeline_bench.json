@@ -1,16 +1,127 @@
 {
   "name": "synthetic-timeline-bench-400",
-  "repeat": 40,
-  "events": [
-    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic benchmark prompt placeholder for timeline layout and projection measurement." },
-    { "op": "append", "kind": "thinking", "status": "done", "text": "Synthetic reasoning placeholder covering a short planning paragraph for the benchmark fixture." },
-    { "op": "append", "kind": "toolCall", "status": "done", "text": "Synthetic tool call result placeholder." },
-    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Synthetic final answer placeholder with several lines of neutral text used only for aggregate profile timings." },
-    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic follow-up prompt placeholder." },
-    { "op": "append", "kind": "thinking", "status": "done", "text": "Short synthetic reasoning placeholder." },
-    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Short synthetic answer placeholder." },
-    { "op": "append", "kind": "userMessage", "status": "done", "text": "Synthetic benchmark prompt placeholder." },
-    { "op": "append", "kind": "finalAnswer", "status": "done", "text": "Synthetic final answer placeholder." },
-    { "op": "append", "kind": "toolCall", "status": "done", "text": "Synthetic tool call placeholder." }
+  "phases": [
+    {
+      "operations": [
+        {
+          "op": "history",
+          "historyPairs": 20,
+          "expectedRetained": 40
+        }
+      ]
+    },
+    {
+      "repeat": 90,
+      "operations": [
+        {
+          "op": "append",
+          "kind": "userMessage",
+          "status": "done",
+          "id": "root-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic benchmark prompt for turn {r} measuring retained-window updates.",
+          "metadata": {
+            "turn_id": "turn-{r}",
+            "request_id": "req-{r}",
+            "message_id": "msg-{r}",
+            "input_kind": "root_turn",
+            "replay_eligible": true
+          },
+          "expectedRetainedDelta": 1
+        },
+        {
+          "op": "append",
+          "kind": "finalAnswer",
+          "status": "running",
+          "id": "answer-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic streaming answer delta for turn {r}.",
+          "metadata": {
+            "turn_id": "turn-{r}"
+          },
+          "expectedRetainedDelta": 1
+        },
+        {
+          "op": "append",
+          "kind": "reasoning",
+          "status": "running",
+          "id": "reasoning-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic hidden reasoning delta for turn {r}.",
+          "metadata": {
+            "turn_id": "turn-{r}",
+            "hidden": true
+          },
+          "expectedRetainedDelta": 1
+        },
+        {
+          "op": "update",
+          "kind": "reasoning",
+          "status": "done",
+          "id": "reasoning-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic hidden reasoning completion for turn {r}.",
+          "metadata": {
+            "turn_id": "turn-{r}",
+            "hidden": true
+          },
+          "expectedRetainedDelta": 0
+        },
+        {
+          "op": "update",
+          "kind": "finalAnswer",
+          "status": "done",
+          "id": "answer-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic completed answer for turn {r} with stable canonical id.",
+          "metadata": {
+            "turn_id": "turn-{r}"
+          },
+          "expectedRetainedDelta": 0
+        },
+        {
+          "op": "append",
+          "kind": "toolCall",
+          "status": "running",
+          "id": "tool-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic running tool call for turn {r}.",
+          "tool": {
+            "name": "read_file",
+            "input": {
+              "path": "/tmp/bench-{r}"
+            }
+          },
+          "expectedRetainedDelta": 1
+        },
+        {
+          "op": "update",
+          "kind": "toolCall",
+          "status": "done",
+          "id": "tool-{r}",
+          "runId": "bench-run-{r}",
+          "text": "Synthetic completed tool call for turn {r}.",
+          "tool": {
+            "name": "read_file",
+            "input": {
+              "path": "/tmp/bench-{r}"
+            },
+            "output": {
+              "output": "done"
+            }
+          },
+          "expectedRetainedDelta": 0
+        }
+      ],
+      "postOperations": [
+        {
+          "op": "replay",
+          "targetRequestId": "req-{r}",
+          "targetTurnId": "turn-{r}",
+          "targetMessageId": "msg-{r}",
+          "expectedRetainedDelta": -4
+        }
+      ]
+    }
   ]
 }

@@ -2,16 +2,66 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
-/// Collects profile-mode frame timings and memory samples for the timeline
-/// benchmark. Only aggregates are emitted: no message content, paths, or
-/// credentials.
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_apply_plan.dart';
+
+/// Collects profile-mode frame timings, owning-boundary work counters, and
+/// sampled memory for the timeline benchmark. Only aggregates are emitted: no
+/// message content, paths, or credentials.
 class TimelineBenchMetrics {
   final List<FrameTiming> _frames = <FrameTiming>[];
   int _peakRss = 0;
-  int _publishedSnapshots = 0;
-  int _publishedEventTotal = 0;
-  int _reusedListPublications = 0;
-  List<Object>? _lastPublishedList;
+  int _expectedOperations = 0;
+  int _deliveredOperations = 0;
+  int _missingPlans = 0;
+  int _retentionMismatches = 0;
+  int _cubitSyncFailures = 0;
+  bool _hasRetained = false;
+  int _minRetainedEvents = 0;
+  int _maxRetainedEvents = 0;
+  int _finalRetainedEvents = 0;
+  Map<String, int> _storeBaseline = const <String, int>{};
+  Map<String, int> _storeLatest = const <String, int>{};
+
+  final Map<String, int> _fastPathCounts = <String, int>{};
+  final Map<String, int> _fallbackReasonCounts = <String, int>{};
+  int _observedPlans = 0;
+  int _projectedEventCount = 0;
+  int _previousIdSetRebuilds = 0;
+  int _previousItemMapRebuilds = 0;
+  int _eventIdIndexBuilds = 0;
+  int _eventIdIndexEntries = 0;
+  int _eventIdIndexScans = 0;
+  int _eventIdIndexReuses = 0;
+  int _itemIndexBuilds = 0;
+  int _itemIndexEntries = 0;
+  int _itemIndexScans = 0;
+  int _itemIndexReuses = 0;
+  int _allocationEntries = 0;
+  int _previousItemLookupEntries = 0;
+  int _toolGroupBuilds = 0;
+  int _memberCopyEntries = 0;
+  int _toolSummaryMemberVisits = 0;
+  int _projectionClassificationVisits = 0;
+  int _snapshotDirectoryCopies = 0;
+  int _snapshotElementCopies = 0;
+  int _itemSnapshotDirectoryCopies = 0;
+  int _itemSnapshotElementCopies = 0;
+  int _nextSnapshotLogicalDirectoryEntries = 0;
+  int _itemSnapshotLogicalDirectoryEntries = 0;
+  int _runningScanVisits = 0;
+  int _replayRootScanVisits = 0;
+  int _anchorScanVisits = 0;
+  int _comparedDirectoryEntries = 0;
+  int _comparedElementEntries = 0;
+
+  void setExpectedOperations(int count) {
+    _expectedOperations = count;
+  }
+
+  void recordStoreBaseline(Map<String, int> counters) {
+    _storeBaseline = Map<String, int>.of(counters);
+    _storeLatest = Map<String, int>.of(counters);
+  }
 
   void onTimings(List<FrameTiming> timings) {
     _frames.addAll(timings);
@@ -22,15 +72,80 @@ class TimelineBenchMetrics {
     if (rss > _peakRss) _peakRss = rss;
   }
 
-  /// Records one published timeline list and whether it reuses the previous
-  /// snapshot object instead of a fresh full copy.
-  void recordPublication(List<Object> events) {
-    _publishedSnapshots += 1;
-    _publishedEventTotal += events.length;
-    if (identical(_lastPublishedList, events)) {
-      _reusedListPublications += 1;
+  static void _add(Map<String, int> counts, String key) {
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+
+  /// Records one scripted operation after checking that it was delivered
+  /// through the real store -> cubit -> view path and that the retained window
+  /// matched the fixture expectation.
+  void recordOperation({
+    required TimelineApplyPlan? plan,
+    required int retainedEvents,
+    required int expectedRetained,
+    required bool delivered,
+    required bool cubitSynchronized,
+    required Map<String, int> storeCounters,
+  }) {
+    if (delivered && plan != null) {
+      _deliveredOperations += 1;
+    } else {
+      _missingPlans += 1;
     }
-    _lastPublishedList = events;
+    if (!cubitSynchronized) _cubitSyncFailures += 1;
+    if (retainedEvents != expectedRetained) {
+      _retentionMismatches += 1;
+    }
+    if (!_hasRetained) {
+      _minRetainedEvents = retainedEvents;
+      _maxRetainedEvents = retainedEvents;
+      _hasRetained = true;
+    } else {
+      if (retainedEvents < _minRetainedEvents) _minRetainedEvents = retainedEvents;
+      if (retainedEvents > _maxRetainedEvents) _maxRetainedEvents = retainedEvents;
+    }
+    _finalRetainedEvents = retainedEvents;
+    _storeLatest = Map<String, int>.of(storeCounters);
+    if (plan == null) return;
+    _observedPlans += 1;
+    final work = plan.work;
+    _add(_fastPathCounts, work.fastPath.name);
+    if (work.fastPath == TimelineFastPath.fullFallback) {
+      _add(
+        _fallbackReasonCounts,
+        work.fallbackReason ?? 'unknownFallbackReason',
+      );
+    }
+    _projectedEventCount += work.projectedEventCount;
+    if (work.previousIdSetRebuilt) _previousIdSetRebuilds += 1;
+    if (work.previousItemMapRebuilt) _previousItemMapRebuilds += 1;
+    _eventIdIndexBuilds += work.eventIdIndexBuilds;
+    _eventIdIndexEntries += work.eventIdIndexEntries;
+    _eventIdIndexScans += work.eventIdIndexScans;
+    _eventIdIndexReuses += work.eventIdIndexReuses;
+    _itemIndexBuilds += work.itemIndexBuilds;
+    _itemIndexEntries += work.itemIndexEntries;
+    _itemIndexScans += work.itemIndexScans;
+    _itemIndexReuses += work.itemIndexReuses;
+    _allocationEntries += work.allocationEntries;
+    _previousItemLookupEntries += work.previousItemLookupEntries;
+    _toolGroupBuilds += work.toolGroupBuilds;
+    _memberCopyEntries += work.memberCopyEntries;
+    _toolSummaryMemberVisits += work.toolSummaryMemberVisits;
+    _projectionClassificationVisits += work.projectionClassificationVisits;
+    _snapshotDirectoryCopies += work.snapshotDirectoryCopies;
+    _snapshotElementCopies += work.snapshotElementCopies;
+    _itemSnapshotDirectoryCopies += work.itemSnapshotDirectoryCopies;
+    _itemSnapshotElementCopies += work.itemSnapshotElementCopies;
+    _nextSnapshotLogicalDirectoryEntries +=
+        work.nextSnapshotLogicalDirectoryEntries;
+    _itemSnapshotLogicalDirectoryEntries +=
+        work.itemSnapshotLogicalDirectoryEntries;
+    _runningScanVisits += work.runningScanVisits;
+    _replayRootScanVisits += work.replayRootScanVisits;
+    _anchorScanVisits += work.anchorScanVisits;
+    _comparedDirectoryEntries += work.comparedDirectoryEntries;
+    _comparedElementEntries += work.comparedElementEntries;
   }
 
   static double _percentile(List<double> sorted, double p) {
@@ -39,20 +154,44 @@ class TimelineBenchMetrics {
     return sorted[index];
   }
 
+  Map<String, int> _storeDelta() {
+    final delta = <String, int>{};
+    for (final entry in _storeLatest.entries) {
+      delta[entry.key] = entry.value - (_storeBaseline[entry.key] ?? 0);
+    }
+    return delta;
+  }
+
+  bool get _deliveryAndRetentionVerified =>
+      _missingPlans == 0 &&
+      _retentionMismatches == 0 &&
+      _cubitSyncFailures == 0 &&
+      _deliveredOperations == _expectedOperations;
+
   Map<String, Object?> toJson({
     required String arm,
     required String fixtureName,
     required int eventCount,
     required double refreshBudgetMs,
+    bool legacyPath = false,
   }) {
-    final build = _frames.map((f) => f.buildDuration.inMicroseconds / 1000).toList()..sort();
-    final raster = _frames.map((f) => f.rasterDuration.inMicroseconds / 1000).toList()..sort();
+    final build = _frames
+        .map((f) => f.buildDuration.inMicroseconds / 1000)
+        .toList()
+      ..sort();
+    final raster = _frames
+        .map((f) => f.rasterDuration.inMicroseconds / 1000)
+        .toList()
+      ..sort();
     final overBudget = _frames.where((f) {
       final totalMs = (f.buildDuration + f.rasterDuration).inMicroseconds / 1000;
       return totalMs > refreshBudgetMs;
     }).length;
+    final verified = _deliveryAndRetentionVerified;
     return <String, Object?>{
+      'status': verified ? 'completed' : 'blocked-harness-validation',
       'arm': arm,
+      'legacyPath': legacyPath,
       'fixture': fixtureName,
       'eventCount': eventCount,
       'frames': _frames.length,
@@ -68,10 +207,67 @@ class TimelineBenchMetrics {
         'max': raster.isEmpty ? 0 : raster.last,
       },
       'overBudgetFrames': overBudget,
+      'operations': <String, Object?>{
+        'expected': _expectedOperations,
+        'delivered': _deliveredOperations,
+        'missingPlans': _missingPlans,
+        'cubitSyncFailures': _cubitSyncFailures,
+        'retentionMismatches': _retentionMismatches,
+        'deliveryAndRetentionVerified': verified,
+        'minRetainedEvents': _minRetainedEvents,
+        'maxRetainedEvents': _maxRetainedEvents,
+        'finalRetainedEvents': _finalRetainedEvents,
+      },
       'copyCounters': <String, Object?>{
-        'publishedSnapshots': _publishedSnapshots,
-        'publishedEventTotal': _publishedEventTotal,
-        'reusedListPublications': _reusedListPublications,
+        'snapshotDirectoryCopies': _snapshotDirectoryCopies,
+        'snapshotElementCopies': _snapshotElementCopies,
+        'itemSnapshotDirectoryCopies': _itemSnapshotDirectoryCopies,
+        'itemSnapshotElementCopies': _itemSnapshotElementCopies,
+        'nextSnapshotLogicalDirectoryEntries':
+            _nextSnapshotLogicalDirectoryEntries,
+        'itemSnapshotLogicalDirectoryEntries':
+            _itemSnapshotLogicalDirectoryEntries,
+        'allocationEntries': _allocationEntries,
+        'memberCopyEntries': _memberCopyEntries,
+        'previousItemLookupEntries': _previousItemLookupEntries,
+      },
+      'ownerWork': <String, Object?>{
+        'view': <String, Object?>{
+          'plans': _observedPlans,
+          'fastPaths': Map<String, int>.of(_fastPathCounts),
+          'fallbackReasons': Map<String, int>.of(_fallbackReasonCounts),
+          'projectedEventCount': _projectedEventCount,
+          'previousIdSetRebuilds': _previousIdSetRebuilds,
+          'previousItemMapRebuilds': _previousItemMapRebuilds,
+          'eventIdIndexBuilds': _eventIdIndexBuilds,
+          'eventIdIndexEntries': _eventIdIndexEntries,
+          'eventIdIndexScans': _eventIdIndexScans,
+          'eventIdIndexReuses': _eventIdIndexReuses,
+          'itemIndexBuilds': _itemIndexBuilds,
+          'itemIndexEntries': _itemIndexEntries,
+          'itemIndexScans': _itemIndexScans,
+          'itemIndexReuses': _itemIndexReuses,
+          'allocationEntries': _allocationEntries,
+          'previousItemLookupEntries': _previousItemLookupEntries,
+          'toolGroupBuilds': _toolGroupBuilds,
+          'memberCopyEntries': _memberCopyEntries,
+          'toolSummaryMemberVisits': _toolSummaryMemberVisits,
+          'projectionClassificationVisits': _projectionClassificationVisits,
+          'snapshotDirectoryCopies': _snapshotDirectoryCopies,
+          'snapshotElementCopies': _snapshotElementCopies,
+          'itemSnapshotDirectoryCopies': _itemSnapshotDirectoryCopies,
+          'itemSnapshotElementCopies': _itemSnapshotElementCopies,
+          'nextSnapshotLogicalDirectoryEntries':
+              _nextSnapshotLogicalDirectoryEntries,
+          'itemSnapshotLogicalDirectoryEntries':
+              _itemSnapshotLogicalDirectoryEntries,
+          'runningScanVisits': _runningScanVisits,
+          'replayRootScanVisits': _replayRootScanVisits,
+          'anchorScanVisits': _anchorScanVisits,
+          'comparedDirectoryEntries': _comparedDirectoryEntries,
+          'comparedElementEntries': _comparedElementEntries,
+        },
+        'store': _storeDelta(),
       },
       'peakRssBytes': _peakRss,
     };
