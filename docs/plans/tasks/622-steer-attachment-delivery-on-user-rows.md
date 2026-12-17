@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in-review
-current_gate: G5
-remaining: ""
+status: in_progress
+current_gate: G6
+remaining: "G6"
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -102,6 +102,12 @@ Owner decisions (12-15/16) and the studied recommendation:
   - Mutation-red proof (temporary local mutation in `BaseOpenAIAdapter._messageToWire`, reverted and not committed): dropping the attachment-only user row's image part makes `pending_steer_send_now_test.dart:2151` fail with `Expected: an object with length of <2> / Actual: ... has length of <1>` (exit 1).
   - Green: `fvm dart analyze` clean; `pending_steer_send_now_test.dart` 30 passed.
 
+### G6 — Owner live finding: pending steer row shows its attachments
+
+- [ ] Red-first client widget/projection coverage: a pending steer row with an image and a file renders the same ordered attachment grid before acceptance, keeps it through hydration/reconnect, shows it once after delivery, and Delete attachment return behavior stays unchanged; include relative pending-state descriptor coverage if the snapshot lacks them.
+- [ ] Carry public, path-free staged attachment descriptors on the pending steer snapshot/payload and Client projection, render the pending user row with the shared attachment UI, and keep delivery/hydration deduplicated without an agent-side change unless the snapshot lacks descriptors.
+- [ ] Focused client/agent tests, analyzers, and file-size ratchet guards green; update owning docs; tick and commit/push.
+
 ## Acceptance Criteria
 
 - [x] An `auto`-intent warm `think` with attachments during an owned `running` turn is classified as a steer, and the `session_pending_steers` row carries its ordered attachment ids (`attachment_ids`).
@@ -134,4 +140,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-review** — G0–G5 closed, including the Finding 4 re-check real-adapter outbound HTTP oracle (`pending_steer_send_now_test.dart` 30 passed; mutation-red line recorded above); PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final verification: agent analyzer clean, `interfaces_test.dart` 83 passed, ratchet guard 3 passed, and prior gate focused-test results remain recorded above. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
+Status: **in-progress** — G6 (owner live finding: pending steer row shows its attachments) open; G0–G5 remain closed, including the Finding 4 re-check real-adapter outbound HTTP oracle. PR #624 remains Draft.
