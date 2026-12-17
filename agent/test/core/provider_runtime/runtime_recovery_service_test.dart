@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:test/test.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -9,6 +12,15 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+
+/// `session_work_items.session_id` is foreign-keyed to a session row.
+void _seedSession(AgentStateDatabase state, String sessionId) {
+  state.db.execute(
+    'INSERT OR IGNORE INTO sessions (session_id, model, created_at, updated_at) '
+    "VALUES (?, 'model-a', '2026-07-19', '2026-07-19')",
+    [sessionId],
+  );
+}
 
 void main() {
   late AgentStateDatabase state;
@@ -492,6 +504,44 @@ void main() {
       recovery.abort('s1');
       await expectLater(future, completion(isFalse));
     });
+
+    test('a provider reset wait is one cancelable exact timer', () async {
+      final timers = <_RecordingTimer>[];
+      final scheduled = <Duration>[];
+      final service = RuntimeRecoveryService(
+        repo,
+        ProviderRateLimiter(),
+        scheduleTimer: (delay, callback) {
+          scheduled.add(delay);
+          final timer = _RecordingTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      );
+
+      final future = service.waitForRetry(
+        's-reset',
+        const Duration(seconds: 6593),
+        addJitter: false,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(timers, hasLength(1));
+      expect(
+        scheduled.single,
+        const Duration(seconds: 6593),
+        reason: 'the reset deadline is waited for exactly, with no jitter',
+      );
+      expect(timers.single.isActive, isTrue);
+
+      service.abort('s-reset');
+      await expectLater(future, completion(isFalse));
+      expect(
+        timers.single.isActive,
+        isFalse,
+        reason: 'the scheduled retry timer is canceled, not left pending',
+      );
+    });
   });
 
   group('RuntimeRecoveryService — restoreActiveNotices', () {
@@ -531,6 +581,134 @@ void main() {
         expect(recovery.hasActiveNotice('s-block'), isFalse);
         expect(recovery.cancelToken('s-wait'), isA<Future<void>>());
         expect(persisted.findNotice('s-block')?.status, equals('blocked'));
+      },
+    );
+
+    test(
+      'an overdue restored wait is claimed once by its durable owner only',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(),
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        var claims = 0;
+        service.attachResumeHandler((notice) async {
+          claims++;
+        });
+
+        // An overdue wait whose durable work is owned by another run is not
+        // claimed by this notice.
+        _seedSession(state, 's-owned');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-owned',
+            sessionId: 's-owned',
+            requestId: 'req-owned',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.waiting,
+            continuationMetadata: const {'owner_run_id': 'other-run'},
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        persisted.upsertNotice(
+          sessionId: 's-owned',
+          requestId: 'req-owned',
+          runId: 'run-owned',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-owned',
+          resumeAt: DateTime.now()
+              .subtract(const Duration(seconds: 1))
+              .toUtc()
+              .toIso8601String(),
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        );
+
+        service.restoreActiveNotices();
+        await timers.last.fire();
+        expect(claims, 0, reason: 'a different run owns the waiting work');
+
+        // The same wait with its real owner is claimed exactly once, even if a
+        // restored callback fires again.
+        persisted.updateWorkItem(
+          persisted.findWorkItem('work-owned')!.copyWith(
+            continuationMetadata: const {'owner_run_id': 'run-owned'},
+          ),
+        );
+        await timers.last.fire();
+        await timers.last.fire();
+        expect(claims, 1, reason: 'an overdue wait is claimed once');
+      },
+    );
+
+    test(
+      'a restored wait that fires before its deadline reschedules instead of claiming',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(),
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        var claims = 0;
+        service.attachResumeHandler((notice) async {
+          claims++;
+        });
+        _seedSession(state, 's-early');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-early',
+            sessionId: 's-early',
+            requestId: 'req-early',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.waiting,
+            continuationMetadata: const {'owner_run_id': 'run-early'},
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        persisted.upsertNotice(
+          sessionId: 's-early',
+          requestId: 'req-early',
+          runId: 'run-early',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-early',
+          resumeAt: DateTime.now()
+              .add(const Duration(minutes: 5))
+              .toUtc()
+              .toIso8601String(),
+        );
+
+        service.restoreActiveNotices();
+        final first = timers.last;
+        // The callback fires early: the deadline is rechecked before claiming.
+        await first.fire();
+        expect(claims, 0);
+        expect(
+          timers.length,
+          greaterThan(1),
+          reason: 'the wait is rescheduled for its remaining interval',
+        );
       },
     );
 
@@ -658,6 +836,19 @@ void main() {
           providerInstanceId: 'prov-auto-future',
           resumeAt: soon.toUtc().toIso8601String(),
         );
+        _seedSession(state, 's-auto-future');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-auto-future',
+            sessionId: 's-auto-future',
+            requestId: 'req-auto-future',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.waiting,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
 
         recovery.restoreActiveNotices();
         await Future<void>.delayed(const Duration(milliseconds: 80));
@@ -688,6 +879,19 @@ void main() {
           providerInstanceId: 'prov-auto-past',
           resumeAt: past.toUtc().toIso8601String(),
         );
+        _seedSession(state, 's-auto-past');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-auto-past',
+            sessionId: 's-auto-past',
+            requestId: 'req-auto-past',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.waiting,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
 
         recovery.restoreActiveNotices();
         await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -695,5 +899,286 @@ void main() {
         expect(resumed, equals(['s-auto-past']));
       },
     );
+
+    test(
+      'a usage-window admission notice carries the typed hold deadline',
+      () async {
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(now: () => clock);
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+        );
+        final held = base.add(const Duration(seconds: 6593));
+        limiter.recordUsageHoldUntil('prov-window', held);
+
+        await service.reportRateLimitWait(
+          sessionId: 's-admit',
+          providerInstanceId: 'prov-window',
+          retryAfter: const Duration(seconds: 6593),
+          usageHoldUntil: held,
+          requestId: 'req-admit',
+          runId: 'run-admit',
+        );
+
+        final notice = service.activeNotice('s-admit')!;
+        expect(notice.status, RuntimeNoticeStatus.waiting);
+        expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+        expect(notice.resumeAt!.toUtc(), held);
+        expect(notice.message, isNot(contains('Continuing automatically in')));
+        expect(notice.limit, isNull);
+      },
+    );
+
+    test(
+      'a restored usage-window wait adopts the absolute hold instant',
+      () {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(
+          now: () => clock,
+          holdRepository: ProviderDispatchHoldRepository(
+            state.db,
+            now: () => clock,
+          ),
+        );
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        service.attachResumeHandler((_) async {});
+        _seedSession(state, 's-window');
+        final stored = base.add(const Duration(seconds: 7000));
+        limiter.recordUsageHoldUntil('prov-window', stored);
+        persisted.upsertNotice(
+          sessionId: 's-window',
+          requestId: 'req-window',
+          runId: 'run-window',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-window',
+          resumeAt: base
+              .add(const Duration(seconds: 6593))
+              .toUtc()
+              .toIso8601String(),
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        );
+
+        service.restoreActiveNotices();
+
+        expect(
+          service.activeNotice('s-window')!.resumeAt!.toUtc(),
+          stored,
+          reason: 'the visible deadline is the canonical hold instant',
+        );
+        expect(
+          timers.single.duration,
+          const Duration(seconds: 7000),
+          reason: 'the restored timer waits for the absolute hold instant',
+        );
+        expect(limiter.usageHoldUntil('prov-window'), stored);
+      },
+    );
+
+    test(
+      'a restored callback publishes a hold extension before waking',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(
+          now: () => clock,
+          holdRepository: ProviderDispatchHoldRepository(
+            state.db,
+            now: () => clock,
+          ),
+        );
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        final wakes = <String?>[];
+        service.attachResumeHandler((notice) async {
+          wakes.add(notice.runId);
+        });
+        _seedSession(state, 's-ext');
+        final initial = base.add(const Duration(seconds: 30));
+        limiter.recordUsageHoldUntil('prov-ext', initial);
+        persisted.upsertNotice(
+          sessionId: 's-ext',
+          requestId: 'req-ext',
+          runId: 'run-ext',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-ext',
+          resumeAt: initial.toUtc().toIso8601String(),
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        );
+        service.restoreActiveNotices();
+        final restoredTimer = timers.single;
+        expect(restoredTimer.duration, const Duration(seconds: 30));
+
+        // Another session extends the provider hold after bootstrap.
+        final extended = base.add(const Duration(seconds: 90));
+        clock = base.add(const Duration(seconds: 10));
+        limiter.recordUsageHoldUntil('prov-ext', extended);
+
+        clock = initial;
+        await restoredTimer.fire();
+        expect(wakes, isEmpty, reason: 'the hold was extended');
+        expect(
+          service.activeNotice('s-ext')!.resumeAt!.toUtc(),
+          extended,
+          reason: 'the visible deadline names the extended instant',
+        );
+        final row = persisted.findNotice('s-ext');
+        expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
+        expect(timers.last.duration, const Duration(seconds: 60));
+
+        clock = extended;
+        await timers.last.fire();
+        expect(wakes, equals(['run-ext']));
+      },
+    );
+
+    test(
+      'a stale restored callback never claims a replaced run',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(now: () => clock),
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        final claimed = <String?>[];
+        service.attachResumeHandler((notice) async {
+          claimed.add(notice.runId);
+        });
+        _seedSession(state, 's-stale');
+        final work = SessionWorkItem(
+          workItemId: 'work-stale',
+          sessionId: 's-stale',
+          requestId: 'req-stale',
+          sequence: 1,
+          attempt: 0,
+          state: SessionWorkState.waiting,
+          continuationMetadata: const {'owner_run_id': 'run-old'},
+          createdAt: base,
+          updatedAt: base,
+        );
+        persisted.insertWorkItem(work);
+        persisted.upsertNotice(
+          sessionId: 's-stale',
+          requestId: 'req-stale',
+          runId: 'run-old',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-stale',
+          resumeAt: base
+              .add(const Duration(seconds: 6593))
+              .toUtc()
+              .toIso8601String(),
+        );
+        service.restoreActiveNotices();
+        final oldTimer = timers.single;
+
+        // The same session now waits on a replacement run with its own
+        // deadline and durable ownership.
+        persisted.updateWorkItem(
+          work.copyWith(
+            continuationMetadata: const {'owner_run_id': 'run-new'},
+          ),
+        );
+        service.beginRun('s-stale', 'run-new');
+        service.reportFailure(
+          sessionId: 's-stale',
+          reason: RuntimeFailureReason.rateLimit,
+          providerInstanceId: 'prov-stale',
+          requestId: 'req-stale',
+          runId: 'run-new',
+          retryAfter: const Duration(seconds: 3000),
+          resumeAt: base.add(const Duration(seconds: 3000)),
+          automaticRetryScheduled: true,
+          retryAttempt: 1,
+          retryBudget: 3,
+        );
+
+        clock = base.add(const Duration(seconds: 6593));
+        await oldTimer.fire();
+        expect(
+          claimed,
+          isEmpty,
+          reason: 'the old callback is bound to the run it was restored for',
+        );
+        expect(timers.length, 2, reason: 'the replacement wait reschedules');
+
+        await timers.last.fire();
+        expect(claimed, equals(['run-new']));
+      },
+    );
   });
+}
+
+/// A timer whose firing is driven by the test, so cancellation and duration are
+/// observable without waiting through real time.
+class _RecordingTimer implements Timer {
+  final Duration duration;
+  final void Function() _callback;
+  bool _active = true;
+  int _tick = 0;
+
+  _RecordingTimer(this.duration, this._callback);
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => _tick;
+
+  @override
+  void cancel() {
+    _active = false;
+  }
+
+  Future<void> fire() async {
+    if (!_active) return;
+    _tick += 1;
+    _callback();
+    await Future<void>.delayed(Duration.zero);
+  }
 }
