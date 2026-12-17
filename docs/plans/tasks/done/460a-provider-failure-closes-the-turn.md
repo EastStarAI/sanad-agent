@@ -201,7 +201,7 @@ Independent review of PR #629 at `366fb202` returned REQUEST-CHANGES with four b
 
 - [x] F1 — reconcile positively identified legacy terminal-provider notices against their persisted owner before rebuilding suspended runs (close/anchor those turns, let FIFO drain; keep ambiguous/interactive checkpoints untouched); restart test seeded with old-schema blocked work item, notice, and queued message.
 - [x] F2 — keep atomic rollback while retaining an explicit pending-close outcome, surface the storage failure, and retry the owner-checked close before admitting/queuing another send, restart-safe; test with a real injected SQLite write failure and recovery.
-- [ ] F3 — pass a failed-card/latest-root precondition through the existing replay command enforced in authoritative daemon admission (not bypassed on revision retry); stale-card test with a newer committed root; intentional earlier-message replay (#626) unchanged.
+- [x] F3 — pass a failed-card/latest-root precondition through the existing replay command enforced in authoritative daemon admission (not bypassed on revision retry); stale-card test with a newer committed root; intentional earlier-message replay (#626) unchanged.
 - [ ] F4 — fix the `agent_runner.dart` debug probe for `RuntimeTurnFailed` so both `compaction_preflight_integration_test.dart` cases pass while production failures still propagate.
 
 ## Acceptance criteria

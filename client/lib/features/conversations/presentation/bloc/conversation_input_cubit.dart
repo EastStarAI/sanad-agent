@@ -366,6 +366,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     String? message,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     try {
       return await messagesCubit.replayTurn(
@@ -377,6 +378,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
         message: message,
         confirmedReplayUnsafe: confirmedReplayUnsafe,
         confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: requireLatestRoot,
       );
     } catch (e) {
       emit(state.copyWith(error: e.toString()));

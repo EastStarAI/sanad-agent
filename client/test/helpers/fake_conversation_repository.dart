@@ -515,6 +515,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayRequests.add({
       'session_id': sessionId,
@@ -529,6 +530,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     return replayResults.isEmpty ? replayResult : replayResults.removeAt(0);
   }
@@ -551,6 +553,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayWithAttachmentRequests.add({
       'session_id': sessionId,
@@ -566,6 +569,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     if (replayWithAttachmentsException != null) {
       final error = replayWithAttachmentsException!;

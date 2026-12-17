@@ -333,6 +333,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -346,6 +347,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -363,6 +365,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -377,6 +380,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override

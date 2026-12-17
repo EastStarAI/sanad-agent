@@ -20,7 +20,12 @@ every failure class, never gated by retryability: latest-root
 `expected_history_revision`); Change model/provider keeps each class's
 existing `uiActions` behavior and order, updates the session route first and
 then replays with the selected `provider_instance_id`/`model_id`, while
-cancelling changes nothing.
+cancelling changes nothing. The failed-card request carries the additive
+`require_latest_root` precondition; the daemon revalidates that no newer
+active replay-eligible root exists on every inspection and authoritative
+admission, including after a `history_revision_mismatch` retry, so a stale card
+cannot rewind a newer committed turn. Ordinary earlier-message edit/retry
+omits the flag and remains an earlier-root replay.
 
 The durable target is any **active** user message whose `input_kind` is
 `root_turn`. First-class send-now promoted and normal steered rows are
@@ -78,6 +83,9 @@ authoritative replay surface until its newer suffix reaches the tail.
 - `confirmed_drop_steers`: explicit confirmation that dependent steers will not
   be re-injected, default false
 - optional current `provider_instance_id`, `model_id`, and `thinking_mode`
+- optional `require_latest_root`: default false; failed-card Retry sets true so
+  the daemon rejects a target with any newer active replay-eligible root even
+  when the resubmitted `expected_history_revision` is current
 
 A command that omits target message/turn identity or `expected_history_revision`
 is `invalid_request`. The daemon does not fall back to `target_request_id` alone.
@@ -104,6 +112,7 @@ identities plus:
 | `confirmation_required` | none | `unsafe` or `unknown` tool safety, confirmation not supplied |
 | `steer_reinjection_confirmation_required` | none | Target turn contains delivered steers, drop confirmation not supplied |
 | `target_not_replayable_input` | none | Target is steer, pending steer, or otherwise not a root turn |
+| `not_latest_turn` | none | `require_latest_root` target has a newer active replay-eligible root (or an older daemon applied its legacy latest-turn rule) |
 | `identity_incomplete` | none | Legacy or migrated record is not replay-eligible |
 | `history_revision_mismatch` | none | `expected_history_revision` is not the current session revision |
 | `turn_boundary_not_found` | none | Target message/turn/request combination does not exist |
@@ -120,9 +129,12 @@ apply. The client must resubmit the same target identities with the matching
 confirmation flags. Declining confirmation sends no Stop and does not change
 `history_revision`.
 
-Older daemons may still report `not_latest_turn` or
-`target_precedes_compaction`; current daemons never emit them. Clients keep
-compatibility copy for those legacy outcomes.
+Current daemons emit `not_latest_turn` only for the failed-card
+`require_latest_root` precondition when a newer active root exists; ordinary
+earlier-message replay without the flag ignores that precondition. Older
+daemons may report `not_latest_turn` generally or `target_precedes_compaction`;
+current daemons never apply those general legacy restrictions. Clients keep
+compatibility copy for those outcomes.
 
 ## Compaction drop
 

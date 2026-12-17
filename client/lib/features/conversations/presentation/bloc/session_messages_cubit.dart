@@ -989,10 +989,9 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     String? targetTurnId,
     int? expectedHistoryRevision,
     required TurnReplayAction action,
-    String? message,
-    List<Map<String, dynamic>>? attachmentEdits,
-    bool confirmedReplayUnsafe = false,
-    bool confirmedDropSteers = false,
+    String? message, List<Map<String, dynamic>>? attachmentEdits,
+    bool confirmedReplayUnsafe = false, bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) =>
       _interventionCoordinator.replayTurn(
         targetRequestId: targetRequestId,
@@ -1004,6 +1003,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         attachmentEdits: attachmentEdits,
         confirmedReplayUnsafe: confirmedReplayUnsafe,
         confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: requireLatestRoot,
       );
 
   Future<SessionForkResult> forkSession({

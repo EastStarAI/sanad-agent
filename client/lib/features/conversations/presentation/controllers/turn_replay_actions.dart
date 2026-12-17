@@ -47,6 +47,7 @@ class TurnReplayRequest {
   final TurnReplayAction action;
   final String? message;
   final List<Map<String, dynamic>>? attachmentEdits;
+  final bool requireLatestRoot;
 
   const TurnReplayRequest({
     required this.targetRequestId,
@@ -56,6 +57,7 @@ class TurnReplayRequest {
     required this.action,
     this.message,
     this.attachmentEdits,
+    this.requireLatestRoot = false,
   });
 
   factory TurnReplayRequest.forRootEvent(
@@ -82,6 +84,7 @@ class TurnReplayRequest {
     targetTurnId: event.turnId,
     expectedHistoryRevision: expectedHistoryRevision,
     action: TurnReplayAction.retry,
+    requireLatestRoot: true,
   );
 }
 
@@ -110,6 +113,7 @@ class TurnReplayActions {
         attachmentEdits: request.attachmentEdits,
         confirmedReplayUnsafe: confirmedUnsafe,
         confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: request.requireLatestRoot,
       );
       if (!context.mounted) return null;
       if (result.outcome == 'history_revision_mismatch' &&

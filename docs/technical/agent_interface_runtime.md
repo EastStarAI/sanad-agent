@@ -91,7 +91,10 @@ canonical `failed_turn`, then FIFO drain. The closed turn registers no
 suspended run and emits no `final_answer`. A new message is admitted
 immediately before and after daemon restart; manual Retry is always present on
 the `failed_turn` row for every failure class and is a new turn through
-latest-root `session.turn_replay`. Classification changes only the primary
+latest-root `session.turn_replay` with the `require_latest_root` precondition;
+the daemon revalidates latest-root on initial, post-idle, and revision-retry
+admission and rejects a stale card as `not_latest_turn` without Stop or
+mutation, leaving ordinary earlier-message replay unchanged. Classification changes only the primary
 action and whether automatic retries run, never Retry visibility, and Change
 provider keeps each class's existing `uiActions` behavior and order. The
 display-only row is stripped from

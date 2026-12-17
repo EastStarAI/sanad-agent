@@ -490,6 +490,7 @@ class SessionInterventionCoordinator {
     List<Map<String, dynamic>>? attachmentEdits,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
@@ -530,6 +531,7 @@ class SessionInterventionCoordinator {
             thinkingMode: getState().nextMessageThinkingMode,
             confirmedReplayUnsafe: confirmedReplayUnsafe,
             confirmedDropSteers: confirmedDropSteers,
+            requireLatestRoot: requireLatestRoot,
           );
     } else {
       result = await repository.replayTurn(
@@ -546,6 +548,7 @@ class SessionInterventionCoordinator {
         thinkingMode: getState().nextMessageThinkingMode,
         confirmedReplayUnsafe: confirmedReplayUnsafe,
         confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: requireLatestRoot,
       );
     }
     final nextRevision = result.historyRevision;

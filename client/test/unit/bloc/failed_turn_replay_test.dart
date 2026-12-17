@@ -438,5 +438,52 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Retry sends the failed-card latest-root precondition on the revision '
+      'retry',
+      (tester) async {
+        final context = await pumpContext(tester);
+        conversationRepository.replayResults.addAll(const [
+          TurnReplayResult(
+            outcome: 'history_revision_mismatch',
+            safety: TurnReplaySafety.safe,
+            requiresConfirmation: false,
+            historyRevision: 42,
+          ),
+          TurnReplayResult(
+            outcome: 'not_latest_turn',
+            safety: TurnReplaySafety.safe,
+            requiresConfirmation: false,
+          ),
+        ]);
+        final errors = <String>[];
+        final event = _failedEvent();
+
+        await TurnReplayActions.run(
+          context: context,
+          messagesCubit: sessionMessagesCubit,
+          event: event,
+          request: TurnReplayRequest.forFailedTurn(
+            event,
+            expectedHistoryRevision: 21,
+          ),
+          onPendingChanged: (_) {},
+          isMounted: () => context.mounted,
+          onError: errors.add,
+        );
+
+        expect(errors, hasLength(1));
+        expect(conversationRepository.replayRequests, hasLength(2));
+        expect(
+          conversationRepository.replayRequests.first['require_latest_root'],
+          isTrue,
+        );
+        expect(
+          conversationRepository.replayRequests.last['require_latest_root'],
+          isTrue,
+        );
+      },
+    );
   });
 }

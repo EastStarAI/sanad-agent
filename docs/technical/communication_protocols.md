@@ -1185,7 +1185,11 @@ notice cleared → authoritative idle execution snapshot → canonical `failed_t
 and writes no interrupted-tool replay. A new message is admitted immediately
 before and after restart; manual Retry is always available for every failure
 class and replays the latest root through `session.turn_replay` as a new turn.
-Change model/provider follows each class's existing `uiActions` behavior and
+The failed-card request carries `require_latest_root`; the daemon revalidates
+that the target remains the latest active replay-eligible root on initial,
+post-idle, and revision-retry admission and returns `not_latest_turn` without
+Stop or mutation when a newer root committed, while ordinary earlier-message
+replay omits the flag unchanged. Change model/provider follows each class's existing `uiActions` behavior and
 updates the session route first and then replays with the selected
 `provider_instance_id`/`model_id` (cancelling changes nothing). If the closure
 transaction cannot persist, SQLite rolls back completely and no `failed_turn`
