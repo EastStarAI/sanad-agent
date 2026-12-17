@@ -45,6 +45,7 @@ class TimelineApplyWork {
   int runningScanVisits = 0;
   int anchorScanVisits = 0;
   int toolSummaryMembersVisited = 0;
+  int canonicalIndexEntries = 0;
   TimelineFastPath fastPath = TimelineFastPath.fullFallback;
   String? fallbackReason;
 }
@@ -173,10 +174,16 @@ TimelineApplyPlan buildTimelineApplyPlan({
     );
   }
 
-  // Classify single-span edits.
+  // Classify single-span edits. Edits are gated on compatible lineage and
+  // live publication intent; historical pages and fresh owners always take
+  // the exact full fallback.
   String? fallbackReason;
   var fastPath = TimelineFastPath.fullFallback;
-  if (spans.isEmpty) {
+  if (spans.isNotEmpty && !diff.compatibleLineage) {
+    fallbackReason = TimelineFallbackReason.lineageMismatch;
+  } else if (spans.isNotEmpty && isHistoricalAppend) {
+    fallbackReason = TimelineFallbackReason.historyReplace;
+  } else if (spans.isEmpty) {
     fallbackReason = TimelineFallbackReason.lineageMismatch;
   } else if (spans.length > 1) {
     fallbackReason = TimelineFallbackReason.multiSpan;
@@ -184,7 +191,8 @@ TimelineApplyPlan buildTimelineApplyPlan({
     final span = spans.single;
     if (span.oldLength == span.newLength && span.oldLength > 0) {
       final sameIds = _sameIdSpan(previousEvents, nextEvents, span);
-      final duplicate = _hasDuplicateIdsInSpan(nextEvents, span);
+      final duplicate = _hasDuplicateIdsInSpan(nextEvents, span) ||
+          _hasDuplicateCanonicalIds(nextEvents);
       if (sameIds && !duplicate) {
         var rolesOk = true;
         for (var offset = 0; offset < span.oldLength; offset++) {
@@ -236,7 +244,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
           break;
         }
       }
-      if (duplicate) {
+      if (duplicate || _hasDuplicateCanonicalIds(nextEvents)) {
         fallbackReason = TimelineFallbackReason.duplicateIds;
       } else if (isHiddenAskUserAtBoundary(previousItems, nextEvents, span)) {
         fallbackReason = TimelineFallbackReason.hiddenAskUserBoundary;
@@ -418,6 +426,14 @@ TimelineApplyPlan buildTimelineApplyPlan({
   );
 }
 
+bool _hasDuplicateCanonicalIds(TimelineSnapshot<CanonicalEvent> events) {
+  final seen = <String>{};
+  for (final event in events) {
+    if (!seen.add(event.id)) return true;
+  }
+  return false;
+}
+
 bool _snapshotContainsAnchor(
   TimelineSnapshot<CanonicalEvent> events,
   String anchorId,
@@ -519,23 +535,32 @@ List<ConversationTimelineItem>? _applySameIdUpdate({
           previousItems,
           lineage: Object(),
         );
+  final index = _buildCanonicalItemIndex(base, work);
+  if (index == null) return null;
   var items = base;
   for (var offset = 0; offset < span.oldLength; offset++) {
     final oldEvent = previousEvents[span.oldStart + offset];
     final newEvent = nextEvents[span.newStart + offset];
     if (isHiddenReasoning(oldEvent)) continue;
     if (identical(oldEvent, newEvent)) continue;
-    final itemIndex = _findItemIndex(items, oldEvent.id, oldEvent.eventId);
-    if (itemIndex < 0) return null;
+    final position = index[oldEvent.id];
+    if (position == null) return null;
+    final itemIndex = position.itemIndex;
     final item = items[itemIndex];
     if (item.isToolGroup) {
-      if (!item.containsEventId(oldEvent.id)) return null;
-      if (item.id == oldEvent.id && !identical(oldEvent.id, newEvent.id)) {
+      if (position.memberIndex >= item.events.length ||
+          item.events[position.memberIndex].id != oldEvent.id) {
         return null;
       }
       final members = <CanonicalEvent>[];
-      for (final member in item.events) {
-        members.add(member.id == oldEvent.id ? newEvent : member);
+      for (var memberIndex = 0;
+          memberIndex < item.events.length;
+          memberIndex++) {
+        members.add(
+          memberIndex == position.memberIndex
+              ? newEvent
+              : item.events[memberIndex],
+        );
         work.toolSummaryMembersVisited += 1;
       }
       items = items.replaceAt(
@@ -544,16 +569,44 @@ List<ConversationTimelineItem>? _applySameIdUpdate({
       );
       continue;
     }
-    if (item.events.length != 1 || item.events.first.id != oldEvent.id) {
+    if (item.events.length != 1 ||
+        position.memberIndex != 0 ||
+        item.events.first.id != oldEvent.id ||
+        item.id != newEvent.id) {
       return null;
     }
-    if (item.id != newEvent.id) return null;
     items = items.replaceAt(
       itemIndex,
       ConversationTimelineItem.event(newEvent),
     );
   }
   return items;
+}
+
+/// Owned lookup from canonical event id to (item index, member index). Alias
+/// `eventId`s are deliberately ignored; duplicate canonical ids invalidate
+/// the index so callers fall back rather than guessing a position.
+Map<String, _CanonicalEventPosition>? _buildCanonicalItemIndex(
+  List<ConversationTimelineItem> items,
+  TimelineApplyWork work,
+) {
+  final positions = <String, _CanonicalEventPosition>{};
+  for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+    final item = items[itemIndex];
+    for (var memberIndex = 0; memberIndex < item.events.length; memberIndex++) {
+      final id = item.events[memberIndex].id;
+      if (positions.containsKey(id)) return null;
+      positions[id] = _CanonicalEventPosition(itemIndex, memberIndex);
+    }
+  }
+  work.canonicalIndexEntries = positions.length;
+  return positions;
+}
+
+class _CanonicalEventPosition {
+  const _CanonicalEventPosition(this.itemIndex, this.memberIndex);
+  final int itemIndex;
+  final int memberIndex;
 }
 
 List<ConversationTimelineItem>? _applyAppend({

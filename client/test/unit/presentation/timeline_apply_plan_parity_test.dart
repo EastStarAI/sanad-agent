@@ -99,9 +99,14 @@ TimelineApplyPlan _plan({
   bool activityEligible = false,
   bool includeActivityItem = false,
   TimelineWorkRecorder? workRecorder,
+  bool mismatchedLineage = false,
 }) {
-  final previousSnapshot = _snapshot(previousEvents);
-  final nextSnapshot = _snapshot(nextEvents);
+  final lineage = Object();
+  final previousSnapshot = _snapshot(previousEvents, lineage: lineage);
+  final nextSnapshot = _snapshot(
+    nextEvents,
+    lineage: mismatchedLineage ? Object() : lineage,
+  );
   final items = previousItems ??
       projectConversationTimeline(
         previousEvents,
@@ -500,6 +505,86 @@ void main() {
     expect(plan.newUserIndex, 4);
     expect(plan.openAnchorIndex, 3);
     expect(plan.items[3].containsEventId('a2'), isTrue);
+  });
+
+  test('fresh lineage append publication falls back as lineage mismatch', () {
+    final userOne = _user('u1');
+    final answerOne = _answer('a1', 'first');
+    final previous = [userOne, answerOne];
+    final next = [userOne, answerOne, _answer('a2', 'suffix')];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+      mismatchedLineage: true,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.fullFallback);
+    expect(plan.work.fallbackReason, TimelineFallbackReason.lineageMismatch);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('duplicate canonical ids inside an appended batch force fallback', () {
+    final userOne = _user('u1');
+    final answerOne = _answer('a1', 'first');
+    final previous = [userOne, answerOne];
+    final next = [userOne, answerOne, _answer('dup', 'one'), _answer('dup', 'two')];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.fullFallback);
+    expect(plan.work.fallbackReason, TimelineFallbackReason.duplicateIds);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('duplicate id outside the changed span forces fallback instead of wrong replacement', () {
+    final first = _answer('dup', 'first');
+    final second = _answer('dup', 'second');
+    final userOne = _user('u1');
+    final previous = [first, second, userOne];
+    final changedSecond = _answer('dup', 'second-changed');
+    final next = [first, changedSecond, userOne];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.fullFallback);
+    expect(plan.work.fallbackReason, TimelineFallbackReason.duplicateIds);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('alias eventId does not shadow canonical id lookup inside a tool group', () {
+    final holder = CanonicalEvent(
+      id: 'holder',
+      kind: EventKind.finalAnswer,
+      text: 'holder',
+      timestamp: DateTime.utc(2026, 12, 17),
+      sessionId: 'session-1',
+      eventId: 'target',
+    );
+    final toolA = _tool('tool-a', name: 'read_file');
+    final toolTarget = _tool('target', name: 'read_file');
+    final userOne = _user('u1');
+    final previous = [holder, userOne, toolA, toolTarget];
+    final changedTool = _tool('target', name: 'read_file', status: EventStatus.running);
+    final next = [holder, userOne, toolA, changedTool];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+    );
+    expect(plan.work.fastPath, TimelineFastPath.sameIdUpdate);
+    expect(plan.work.fallbackReason, isNull);
+    _expectParityMatchesFullProjection(plan, next);
+    expect(plan.items[0].events.single.id, 'holder');
+    expect(plan.items.last.events.last.id, 'target');
+    expect(plan.items.last.events.last.status, EventStatus.running);
   });
 
   test('running count and replayable root invalidation match event state', () {
