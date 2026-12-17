@@ -87,15 +87,15 @@ class ProviderModelSnapshotScheduler {
 
   /// Whether the slot's accepted snapshot authority was produced on the
   /// current transport binding. Legacy authority with no wire transport key is
-  /// retained for compatibility. A failed side-effect-free lookup is not
-  /// accepted evidence: it fails closed (no reuse) and never treats the slot's
-  /// last dispatched binding as a match, and a client without binding support
-  /// keeps the existing legacy path.
+  /// retained for compatibility. An unknown current lookup is not a change:
+  /// retain previously accepted authority without issuing a request, and never
+  /// treat the last dispatched binding as accepted evidence; a client without
+  /// binding support keeps the existing legacy path.
   bool _authorityMatchesBinding(ProviderModelSnapshotSlot slot, DeviceConfig? agent) {
     final accepted = slot.acceptedTransportKey;
     if (accepted == null) return true;
     final current = _currentBindingKey(agent);
-    if (!current.ok) return false;
+    if (!current.ok) return true;
     if (current.key == null) return true;
     return current.key == accepted;
   }

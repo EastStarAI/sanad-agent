@@ -13,6 +13,7 @@ class _ProvenanceClient implements ProviderSetupClient {
   String? currentBindingKey = 'binding-a';
   bool failBindingLookup = false;
   bool failCurrentLookup = false;
+  bool failRead = false;
   Future<void> Function()? bindingGate;
   int bindingLookupCalls = 0;
   int currentLookupCalls = 0;
@@ -56,6 +57,7 @@ class _ProvenanceClient implements ProviderSetupClient {
     final boundKey = bindingKey;
     final gate = readGate;
     if (gate != null) await gate();
+    if (failRead) throw StateError('read failed');
     return ModelSnapshotReadResult(
       snapshot: snapshotResult,
       transportKey: boundKey,
@@ -258,7 +260,7 @@ void main() {
     expect(client.listInstancesCalls, 0);
   });
 
-  test('failed current binding lookup fails closed and never reuses last dispatched binding', () async {
+  test('repeated failed binding lookups add no requests and never erase accepted binding', () async {
     final client = _ProvenanceClient()
       ..snapshotResult = _snapshot('model-a')
       ..currentBindingKey = 'binding-a'
@@ -275,22 +277,20 @@ void main() {
     expect(client.readSnapshotCalls, 1);
     expect(client.bindingLookupCalls, 1);
 
-    // A failed side-effect-free lookup is not accepted evidence: the slot's
-    // last dispatched binding equals the accepted key, but that must not serve
-    // cached authority without a fresh read.
+    // Failed side-effect-free lookups keep same-caller fresh authority cached.
     client.failCurrentLookup = true;
-    final afterFailedLookup = await owner.ensureModelSnapshot(
+    await owner.ensureModelSnapshot(
       agent: _device('device-1'),
       providerId: 'provider',
       modelId: 'model-a',
     );
-    expect(
-      client.readSnapshotCalls,
-      2,
-      reason: 'failed current lookup must not reuse cached A based on the last dispatched binding',
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
     );
-    expect(client.bindingLookupCalls, 2, reason: 'the current binding resolves and refetches once');
-    expect(afterFailedLookup?.instances.single.models.single.id, 'model-a');
+    expect(client.readSnapshotCalls, 1, reason: 'failed lookups never issue per-call requests');
+    expect(client.bindingLookupCalls, 1, reason: 'fresh hits never dispatch binding lookups');
     expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-a');
 
     // A real transition with a failed dispatch lookup adds no request and does
@@ -304,8 +304,8 @@ void main() {
       providerId: 'provider',
       modelId: 'model-a',
     );
-    expect(client.readSnapshotCalls, 2);
-    expect(client.bindingLookupCalls, 3, reason: 'one attempt for the established transition');
+    expect(client.readSnapshotCalls, 1);
+    expect(client.bindingLookupCalls, 2, reason: 'one attempt for the established transition');
     expect(
       entries['device-1']?.snapshot?.instances.single.models.single.id,
       isNot('model-a'),
@@ -322,8 +322,65 @@ void main() {
       providerId: 'provider',
       modelId: 'model-a',
     );
-    expect(client.readSnapshotCalls, 3);
+    expect(client.readSnapshotCalls, 2);
     expect(b?.instances.single.models.single.id, 'model-b');
+  });
+
+  test('dispatched-but-unaccepted binding is never used as evidence on failed current lookup', () async {
+    final client = _ProvenanceClient()
+      ..snapshotResult = _snapshot('model-a')
+      ..currentBindingKey = 'binding-a'
+      ..bindingKey = 'binding-a';
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(client, onEntry: (key, entry) => entries[key] = entry);
+    addTearDown(owner.dispose);
+
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    expect(client.readSnapshotCalls, 1);
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-a');
+
+    // Dispatch binding B (slot.bindingKey becomes B) while the side-effect-free
+    // identity still says A, and fail the read so B is never accepted; accepted
+    // provenance stays A.
+    client
+      ..bindingKey = 'binding-b'
+      ..failRead = true
+      ..snapshotResult = _snapshot('model-b', displayName: 'Provider B');
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+      force: true,
+    );
+    expect(client.readSnapshotCalls, 2);
+    expect(client.bindingLookupCalls, 2);
+    expect(entries['device-1']?.snapshot?.instances.single.models.single.id, 'model-a');
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider A'});
+
+    // Current lookup is now unknown. The last dispatched binding B must not be
+    // treated as evidence: accepted A is retained and no request is added.
+    client.failCurrentLookup = true;
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model-a',
+    );
+    expect(
+      client.readSnapshotCalls,
+      2,
+      reason: 'a dispatched-but-unaccepted binding must not cause a retire/refetch on failed lookup',
+    );
+    expect(client.bindingLookupCalls, 2, reason: 'no dispatch lookup is added');
+    expect(
+      entries['device-1']?.snapshot?.instances.single.models.single.id,
+      'model-a',
+      reason: 'previously accepted authority A is retained, not the dispatched B',
+    );
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider A'});
   });
 
   test('pending binding lookup projects loading on cold and post-retire catalog state', () async {
