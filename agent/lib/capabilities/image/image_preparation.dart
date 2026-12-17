@@ -84,13 +84,23 @@ final class ImagePreparationFailure extends ImagePreparationResult {
   final String message;
 }
 
+/// Typed local attachment preparation/verification failure safe for
+/// user-facing turn notices. It is never a provider failure and never
+/// represents Stop cancellation.
+abstract interface class LocalAttachmentFailure implements Exception {
+  String get safeMessage;
+}
+
 /// Raised when an image cannot be prepared for the model wire. This is a local,
 /// actionable, non-retryable failure carrying safe policy text only.
-final class ImagePreparationException implements Exception {
+final class ImagePreparationException implements LocalAttachmentFailure {
   const ImagePreparationException(this.message, {this.code});
 
   final String message;
   final ToolResultErrorCode? code;
+
+  @override
+  String get safeMessage => message;
 
   @override
   String toString() => message;

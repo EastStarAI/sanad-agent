@@ -11,6 +11,24 @@ import '../runtime/run_cancellation_scope.dart';
 /// It binds one verified attachment store and memoizes in-flight and successful
 /// preparations by attachment id + SHA-256 + detail. It is disposed after the
 /// step or cancellation and is never reused across steps, routes, or sessions.
+/// Verified attachment data was missing, unavailable, or corrupt.
+final class AttachmentVerificationException extends StateError
+    implements LocalAttachmentFailure {
+  AttachmentVerificationException(String message) : super(message);
+
+  @override
+  String get safeMessage => message;
+}
+
+/// Verified attachment bytes did not match their declared image format.
+final class AttachmentFormatException extends FormatException
+    implements LocalAttachmentFailure {
+  AttachmentFormatException(String message) : super(message);
+
+  @override
+  String get safeMessage => message;
+}
+
 final class ImagePreparationContext {
   ImagePreparationContext({
     required AttachmentStore? attachmentStore,
@@ -80,7 +98,7 @@ final class ImagePreparationContext {
   ) async {
     final store = _store;
     if (store == null) {
-      throw StateError(
+      throw AttachmentVerificationException(
         'No AttachmentStore provided to verify user image attachment "${attachment.safeName}" (${attachment.id}).',
       );
     }
@@ -89,7 +107,7 @@ final class ImagePreparationContext {
       throw const ImageProcessingCancelled();
     }
     if (bytes == null) {
-      throw StateError(
+      throw AttachmentVerificationException(
         'Failed to verify user image attachment "${attachment.safeName}" (${attachment.id}): '
         'attachment is missing, unavailable, corrupted, or outside private storage.',
       );
@@ -98,7 +116,7 @@ final class ImagePreparationContext {
       bytes,
       attachment.mimeType,
     )) {
-      throw FormatException(
+      throw AttachmentFormatException(
         'Attachment bytes do not match declared ${attachment.mimeType} format.',
       );
     }
