@@ -1,6 +1,6 @@
 # 638 — Smooth Streamed Text Reveal and Continuous Follow-Tail
 
-Status: G1–G8 complete; G9 in progress; parent base `perf/530-incremental-markdown` at `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`. The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
+Status: G1–G9 complete; merged latest parent `perf/530-incremental-markdown` at `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`; PR #642 marked ready. The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
 
 ## Goal
 
@@ -83,9 +83,9 @@ Streaming assistant text reaches the screen at a steady, backlog-adaptive pace i
 - [x] No unmeasured performance claim in the PR; the owner/coordinator matched series on #625 + #638 stays unchecked until run.
 
 ### G9 — Delivery (last gate)
-- [ ] Merge the latest `origin/perf/530-incremental-markdown` (the parent head, never main while stacked) into `perf/638-smooth-stream-reveal`; resolve conflicts; refresh the parent head pin in this task file.
-- [ ] Re-run the changed test files one at a time, the ratchet guard, and `fvm flutter analyze` after the merge.
-- [ ] Push and mark the PR ready with problem, design, shared-file list, test evidence, no-unmeasured-numbers statement, docs, and the joint #625 + #638 Test Home test plan. No attribution lines.
+- [x] Merge the latest `origin/perf/530-incremental-markdown` (the parent head, never main while stacked) into `perf/638-smooth-stream-reveal`; resolve conflicts; refresh the parent head pin in this task file.
+- [x] Re-run the changed test files one at a time, the ratchet guard, and `fvm flutter analyze` after the merge.
+- [x] Push and mark the PR ready with problem, design, shared-file list, test evidence, no-unmeasured-numbers statement, docs, and the joint #625 + #638 Test Home test plan. No attribution lines.
 
 ## Acceptance Criteria
 
