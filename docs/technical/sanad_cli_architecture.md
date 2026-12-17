@@ -148,6 +148,40 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
    - Default Home only: probe `http://127.0.0.1:58085/health`, then scan
      `58086`–`58185` with a bounded timeout. Every candidate must prove the
      resolved Home identity over `/health`.
+   - **Health-probe bounds and timeout-only startup-attach retry.** Targeted
+     probes (an explicit `--gateway-url`/`--port`, an inherited URL/port, or a
+     selected-Home runtime record) use a `2 s` per-attempt deadline; speculative
+     probes (default port and worktree scan) use `300 ms`. Only the initial
+     automatic `sanad run` attach selects `GatewayDiscoveryIntent.startupAttach`.
+     Under that intent a timed-out targeted health request is retried inside
+     one monotonic `15 s` budget with a `250 ms` inter-attempt delay: each
+     attempt is clamped to `min(2 s, remaining)`, a gap that cannot fit the
+     budget is skipped, remaining time is rechecked before dispatch, and each
+     timed-out attempt's owned client is closed so late completions are ignored.
+     Refusals, transport errors, completed non-health answers, `401`/`403`
+     authentication refusals, identity mismatches, and malformed payloads are
+     definitive and never retried. Every retry reports
+     `daemon busy; retrying health probe (attempt N).` to stderr only for text
+     runs (suppressed by `--json`/`--quiet`) with no URL or token. The verified
+     `GatewayDiscoveryResult` is carried directly into `connectVerified`, so
+     there is no second startup probe and no WebSocket connect after an
+     unverified result.
+   - **Explicit `probeTimeout` override.** A non-null `probeTimeout` replaces
+     the deadline of every probe (even when it exceeds `2 s`) and forces
+     targeted probes to exactly one request with no startup retry and no busy
+     diagnostic. Other callers (`discoverAndConnect`, reconnect, session/follow
+     queries, `doctor`'s per-probe `500 ms`) keep single-probe behavior.
+   - **Exhaustion and exit-78 wording.** When no healthy answer is confirmed,
+     discovery fails closed as before: a selected-Home record reports
+     `home_runtime_unhealthy` with "a healthy daemon was not confirmed" wording
+     rather than claiming the endpoint served the Home. If automatic
+     `sanad run` then reaches the standalone factory on a Home owned by another
+     runtime, it exits `78` with `Could not confirm a healthy Sanad daemon ...`
+     and does not blame `--standalone`. The forced-standalone ownership
+     pre-check keeps single-probe semantics (`GatewayDiscoveryIntent.singleProbe`)
+     with the same targeted/speculative bounds, so a busy healthy daemon is
+     detected by one `2 s` targeted attempt (no attach retry) and the ownership
+     lease remains the authoritative backstop.
 
    **Endpoint-resolution failures (`session …` and any other attached command):**
    - Exit code `78` (configuration), not `1`. Exit code `1` continues to mean the
@@ -276,7 +310,7 @@ The CLI supports both attached daemon operation and standalone fallback:
    - `StandaloneCliTurnClient` initializes DI, auth, sessions, `SessionRunOrchestrator`, tools, permissions, provider routing, and canonical event translation inside the CLI process.
    - It binds both orchestrator responses and `RuntimeRecoveryService` notices into the canonical event path. `fatal` (or an unknown fail-closed status) and a `blocked` notice that promises no resume end the current one-shot command. Such a block awaits an intervention a non-interactive run cannot give, so `sanad run` exits `1` at once with one `Error: blocked: …` reason line (JSON `error`, artifact `status: failed`, `cause: blocked`) and sends no Stop: the parked work stays daemon-owned for Retry, Change Provider or Stop (Task 125). A retryable failure the daemon is still retrying is **not** that case: `waiting`, `resuming`, `cleared`, and a `blocked` notice whose `retry_attempt` is still below `retry_budget` remain non-terminal recovery lifecycle events, are recorded as artifact `status: retrying`, and print `Notice: retrying (n/N) — …` on stderr while the run keeps following. A typed refusal (`final_answer.error_code`, including `turn_failed`) also exits `1` at once.
    - It starts no Local Gateway, cloud transport, daemon supervisor, cron scheduler, or listening port.
-   - A forced `--standalone` run refuses a Home whose daemon is healthy: the ownership pre-check probes the same explicitly targeted endpoint as the attach path through one run-scoped discovery, so it keeps the targeted deadline (2 s) for `--gateway-url` and a supplied gateway URL/port, while its speculative probes stay on the cheap bound (300 ms). Narrowing the pre-check to the speculative bound is a defect: a healthy but busy daemon would be mistaken for an absent one and the run would fall through to the standalone factory.
+   - A forced `--standalone` run refuses a Home whose daemon is healthy: the ownership pre-check probes the same explicitly targeted endpoint as the attach path through one run-scoped discovery, so it keeps the targeted deadline (2 s) for `--gateway-url` and a supplied gateway URL/port, while its speculative probes stay on the cheap bound (300 ms). It always uses single-probe semantics (no startup-attach retry), so one bounded targeted probe proves a busy healthy daemon. Narrowing the pre-check to the speculative bound is a defect: a healthy but busy daemon would be mistaken for an absent one and the run would fall through to the standalone factory.
    - The daemon and standalone process compete for the same owner-only state-root lock before SQLite opens. A conflict exits with configuration code `78` and advises attachment or another Home.
    - Teardown detaches the runtime bridge, closes orchestrator subscriptions, workspace/MCP/OAuth resources, provider model cache, the database owner, event streams, and finally the ownership lease.
    - This turn transport is independent from provider adapters: provider adapters still own OpenAI, Anthropic, Ollama, and compatible model-wire communication below `AgentRunner`.

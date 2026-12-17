@@ -11,12 +11,14 @@ import '../../interfaces/models/agent_turn_request.dart';
 import '../artifacts/run_artifacts.dart';
 import '../client/cli_turn_client.dart';
 import '../client/local_gateway_cli_client.dart';
+import '../client/local_gateway_client_connector.dart';
 import '../client/standalone_cli_turn_client.dart';
 import '../discovery/local_gateway_discovery.dart';
 import '../fallback/standalone_fallback_strategy.dart';
 import '../models/cli_events.dart';
 import '../models/cli_failure_reason.dart';
 import '../models/cli_history_payload.dart';
+import 'forced_standalone_ownership_guard.dart';
 import '../models/durable_turn.dart';
 import '../models/model_provider_resolver.dart';
 import '../ui/cli_tool_formatter.dart';
@@ -269,57 +271,58 @@ class OneshotRunner {
     // 2. Resolve client connection or standalone fallback
     CliTurnClient? activeClient = client;
     bool shouldDisposeClient = false;
+    GatewayDiscoveryResult? verifiedDiscovery;
+    final discovery = LocalGatewayDiscovery(
+      sanadHomeOverride: sanadHome,
+      diagnostics: (json || quiet) ? null : err,
+    );
 
     if (activeClient == null) {
-      // One run-scoped discovery serves both mode resolution and the forced
-      // standalone ownership pre-check, so both apply the same documented
-      // deadline policy: an explicitly targeted endpoint keeps the wider
-      // targeted bound, while speculative probes stay cheap.
-      final discovery = LocalGatewayDiscovery(sanadHomeOverride: sanadHome);
+      // One run-scoped discovery serves mode resolution, the forced standalone
+      // pre-check, and reconnect; each call keeps its own probe policy.
       final effectiveFallback = StandaloneFallbackStrategy(
         discovery: discovery,
       );
-      final mode = await effectiveFallback.resolveMode(
-        forceStandalone: standalone,
-        urlOverride: gatewayUrl,
-      );
+      final mode = standalone
+          ? CliRuntimeMode.standalone
+          : ((verifiedDiscovery = await effectiveFallback.resolveDiscovery(
+                      urlOverride: gatewayUrl,
+                      intent: GatewayDiscoveryIntent.startupAttach,
+                    )) !=
+                    null
+                ? CliRuntimeMode.gateway
+                : CliRuntimeMode.standalone);
 
       if (mode == CliRuntimeMode.standalone) {
         if (standalone) {
-          try {
-            // The pre-check owns the same evidence as the attach path: a
-            // healthy but busy daemon whose first health answer is slower than
-            // the speculative bound must not be mistaken for an absent one,
-            // and the ownership lease below remains the authoritative
-            // backstop.
-            final owner = await discovery.discover(urlOverride: gatewayUrl);
-            if (owner.isDaemonRunning) {
-              err.writeln(
-                'Error: --standalone cannot use this Sanad Home while its daemon is active.',
-              );
-              const message =
-                  '--standalone cannot use this Sanad Home while its daemon is active.';
-              err.writeln(
-                'Hint: omit --standalone to attach to the running daemon.',
-              );
-              await coordinator.recordTerminal(
+          final ownershipGuard = ForcedStandaloneOwnershipGuard(
+            discovery: discovery,
+            gatewayUrl: gatewayUrl,
+          );
+          if (await ownershipGuard.daemonIsActive()) {
+            err.writeln(
+              'Error: --standalone cannot use this Sanad Home while its daemon is active.',
+            );
+            const message =
+                '--standalone cannot use this Sanad Home while its daemon is active.';
+            err.writeln(
+              'Hint: omit --standalone to attach to the running daemon.',
+            );
+            await coordinator.recordTerminal(
+              exitCode: 78,
+              status: 'failed',
+              error: message,
+            );
+            await coordinator.drain();
+            emitJsonResult(
+              OneshotResult(
                 exitCode: 78,
-                status: 'failed',
+                text: '',
+                sessionId: effectiveSessionId,
                 error: message,
-              );
-              await coordinator.drain();
-              emitJsonResult(
-                OneshotResult(
-                  exitCode: 78,
-                  text: '',
-                  sessionId: effectiveSessionId,
-                  error: message,
-                ),
-              );
-              return 78;
-            }
-          } on GatewayDiscoveryException {
-            // No healthy daemon owns this Home; standalone startup may proceed.
+              ),
+            );
+            return 78;
           }
         }
         try {
@@ -383,9 +386,8 @@ class OneshotRunner {
               sanadHomeOverride: sanadHome,
             );
           } else {
-            activeClient = await LocalGatewayCliClient.discoverAndConnect(
-              urlOverride: gatewayUrl,
-              sanadHomeOverride: sanadHome,
+            activeClient = await LocalGatewayClientConnector.connectVerified(
+              verifiedDiscovery!,
             );
           }
           shouldDisposeClient = true;
@@ -529,7 +531,6 @@ class OneshotRunner {
 
         final deadline = DateTime.now().add(effectiveReconnectTimeout);
         final startedAt = DateTime.now();
-        final discovery = LocalGatewayDiscovery(sanadHomeOverride: sanadHome);
         final String expectedHome;
         try {
           expectedHome = discovery.resolveSanadHome();
@@ -577,10 +578,8 @@ class OneshotRunner {
               break;
             }
 
-            reconnectedClient = await LocalGatewayCliClient.discoverAndConnect(
-              urlOverride: gatewayUrl,
-              sanadHomeOverride: sanadHome,
-            );
+            reconnectedClient =
+                await LocalGatewayClientConnector.connectVerified(probeResult);
             break;
           } on GatewayDiscoveryException catch (e) {
             if (e.code == 'home_identity_mismatch') {
@@ -597,9 +596,9 @@ class OneshotRunner {
         if (completer.isCompleted) {
           if (reconnectedClient != null) {
             try {
-              await reconnectedClient
-                  .dispose()
-                  .timeout(const Duration(seconds: 2));
+              await reconnectedClient.dispose().timeout(
+                const Duration(seconds: 2),
+              );
             } catch (_) {}
           }
           return;
@@ -1280,10 +1279,9 @@ class OneshotRunner {
         }
       }
 
-      final shouldCheckInFlight = checkInFlight ??
-          (client == null &&
-              session != null &&
-              session.trim().isNotEmpty);
+      final shouldCheckInFlight =
+          checkInFlight ??
+          (client == null && session != null && session.trim().isNotEmpty);
 
       if (shouldCheckInFlight && activeClient != null) {
         try {
@@ -1425,7 +1423,8 @@ class OneshotRunner {
         status: terminalStatus,
         text: assistantBuffer.toString(),
         error: hasError ? errorMessage : null,
-        cause: terminalCause ??
+        cause:
+            terminalCause ??
             (terminalStatus == 'incomplete'
                 ? 'missing_final'
                 : (wasBlocked ? 'blocked' : null)),

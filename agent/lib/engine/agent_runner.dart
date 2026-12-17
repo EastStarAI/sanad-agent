@@ -81,7 +81,7 @@ class PendingSteerDeliveryCommit {
   });
 }
 
-class AgentRunner
+class AgentRunner with ModelStepImagePreparationHost
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
@@ -732,6 +732,7 @@ class AgentRunner
 
   void _beginModelStep() {
     currentModelStepId = 'model_step_${const Uuid().v4()}';
+    beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
     _contextUsageSnapshotFuture = null;
     _compactionOrchestrator.confirmedWireProof = null;
@@ -809,6 +810,7 @@ class AgentRunner
 
       return response;
     } finally {
+      disposeModelStepImagePreparation();
       _turnRoute.setTurnRequestId(null);
       _turnCapabilityProfileAdmitted = false;
     }
@@ -932,11 +934,8 @@ class AgentRunner
       cancellationScope: cancellationScope,
       routeCapabilitySnapshot: profile?.rawOverride,
       routeCapabilityProfile: profile,
-      attachmentStore:
-          _attachmentStore ??
-          (getIt.isRegistered<AttachmentStore>()
-              ? getIt<AttachmentStore>()
-              : null),
+      attachmentStore: attachmentStore,
+      imagePreparationContext: stepImagePreparationContext,
     );
   }
 
@@ -1725,6 +1724,7 @@ class AgentRunner
 
   @override
   void endTurnCapabilityAdmission() {
+    disposeModelStepImagePreparation();
     _turnCapabilityProfileAdmitted = false;
   }
 

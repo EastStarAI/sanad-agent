@@ -7,6 +7,7 @@ import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import '../support/isolated_sanad_test_home.dart';
 import '../support/mock_gateway_websocket.dart';
 
@@ -1512,6 +1513,459 @@ void main() {
         }
       },
     );
+
+    test(
+      'startup attach retries a timed-out targeted probe within its budget',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final tokens = <String>[];
+        final timeouts = <Duration>[];
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 80),
+            totalBudget: Duration(seconds: 1),
+            retryDelay: Duration(milliseconds: 20),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                tokens.add(token);
+                timeouts.add(timeout);
+                elapsed += timeout;
+                if (attempts == 1) return HealthProbe.timeout;
+                return HealthProbe(
+                  statusCode: 200,
+                  body: {
+                    'status': 'ok',
+                    'home_id': sanadHomeIdentity(tempHome.path),
+                  },
+                );
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, 58111);
+        expect(attempts, 2);
+        expect(tokens, ['home-token', 'home-token']);
+        expect(timeouts, [
+          const Duration(milliseconds: 80),
+          const Duration(milliseconds: 80),
+        ]);
+        expect(elapsed, const Duration(milliseconds: 180));
+        expect(diagnostics.toString(), contains('retrying health probe'));
+      },
+    );
+
+    test(
+      'startup attach clamps the final attempt to the remaining budget',
+      () async {
+        var elapsed = Duration.zero;
+        final timeouts = <Duration>[];
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(milliseconds: 220),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                timeouts.add(timeout);
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(timeouts, [
+          const Duration(milliseconds: 100),
+          const Duration(milliseconds: 70),
+        ]);
+        expect(elapsed, const Duration(milliseconds: 220));
+      },
+    );
+
+    test(
+      'startup attach skips an inter-attempt gap that cannot fit the budget',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        var delays = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(milliseconds: 130),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            delays++;
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(attempts, 1);
+        expect(delays, 0);
+        expect(elapsed, const Duration(milliseconds: 100));
+      },
+    );
+
+    test(
+      'startup attach never retries a definitive no-answer failure',
+      () async {
+        var attempts = 0;
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(seconds: 2),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                return HealthProbe.noAnswer;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(attempts, 1);
+        expect(diagnostics.toString(), isEmpty);
+      },
+    );
+
+    test('explicit probeTimeout disables automatic startup retry', () async {
+      var attempts = 0;
+      final discovery = LocalGatewayDiscovery(
+        sanadHomeOverride: tempHome.path,
+        startupAttachBudget: const StartupAttachProbeBudget(
+          attemptTimeout: Duration(milliseconds: 100),
+          totalBudget: Duration(seconds: 2),
+          retryDelay: Duration(milliseconds: 50),
+        ),
+        probeSender:
+            ({
+              required String host,
+              required int port,
+              required String token,
+              required Duration timeout,
+            }) async {
+              attempts++;
+              return HealthProbe.timeout;
+            },
+      );
+
+      final result = await discovery.discover(
+        portOverride: 58111,
+        tokenOverride: 'home-token',
+        probeTimeout: const Duration(milliseconds: 50),
+        intent: GatewayDiscoveryIntent.startupAttach,
+      );
+
+      expect(result.isDaemonRunning, isFalse);
+      expect(attempts, 1);
+    });
+
+    test(
+      'startup attach never retries answered authentication or server failures',
+      () async {
+        for (final status in [HttpStatus.unauthorized, HttpStatus.forbidden]) {
+          var attempts = 0;
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 100),
+              totalBudget: Duration(seconds: 2),
+              retryDelay: Duration(milliseconds: 50),
+            ),
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  return HealthProbe(statusCode: status);
+                },
+          );
+
+          await expectLater(
+            discovery.discover(
+              portOverride: 58111,
+              tokenOverride: 'home-token',
+              intent: GatewayDiscoveryIntent.startupAttach,
+            ),
+            throwsA(
+              isA<GatewayDiscoveryException>().having(
+                (error) => error.code,
+                'code',
+                'home_identity_mismatch',
+              ),
+            ),
+          );
+          expect(attempts, 1, reason: 'HTTP $status is a definitive answer');
+        }
+
+        var attempts = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(seconds: 2),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                return const HealthProbe(statusCode: 503);
+              },
+        );
+
+        await expectLater(
+          discovery.discover(
+            portOverride: 58111,
+            tokenOverride: 'home-token',
+            intent: GatewayDiscoveryIntent.startupAttach,
+          ),
+          throwsA(isA<GatewayDiscoveryException>()),
+        );
+        expect(attempts, 1);
+      },
+    );
+
+    test(
+      'startup attach treats malformed and non-health HTTP answers as definitive',
+      () async {
+        final malformed = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        var malformedRequests = 0;
+        final malformedListener = malformed.listen((request) async {
+          malformedRequests++;
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..write('not-json');
+          await request.response.close();
+        });
+        final unhealthy = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        var unhealthyRequests = 0;
+        final unhealthyListener = unhealthy.listen((request) async {
+          unhealthyRequests++;
+          request.response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..write('unavailable');
+          await request.response.close();
+        });
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 100),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+          );
+
+          final malformedResult = await discovery.discover(
+            portOverride: malformed.port,
+            tokenOverride: 'home-token',
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+          expect(malformedResult.isDaemonRunning, isFalse);
+          expect(malformedRequests, 1);
+
+          await expectLater(
+            discovery.discover(
+              portOverride: unhealthy.port,
+              tokenOverride: 'home-token',
+              intent: GatewayDiscoveryIntent.startupAttach,
+            ),
+            throwsA(isA<GatewayDiscoveryException>()),
+          );
+          expect(unhealthyRequests, 1);
+        } finally {
+          await malformed.close(force: true);
+          await malformedListener.cancel();
+          await unhealthy.close(force: true);
+          await unhealthyListener.cancel();
+        }
+      },
+    );
+
+    test(
+      'startup attach retries a selected Home runtime record timed out once',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var requestsSeen = 0;
+        final requests = server.listen((request) async {
+          requestsSeen++;
+          if (requestsSeen == 1) return;
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(
+              '{"status":"ok","home_id":"${sanadHomeIdentity(tempHome.path)}"}',
+            );
+          await request.response.close();
+        });
+        final tokenFile = File(
+          '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+        );
+        tokenFile.writeAsStringSync('home-token');
+        _writeOwnerOnly(
+          '${tempHome.path}/${LocalGatewayEndpointRecord.relativePath}',
+          jsonEncode({
+            'schema': LocalGatewayEndpointRecord.schemaVersion,
+            'home_id': sanadHomeIdentity(tempHome.path),
+            'host': '127.0.0.1',
+            'port': server.port,
+            'pid': pid,
+          }),
+        );
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            environment: const {},
+            homeSelected: true,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+          );
+
+          final result = await discovery.discover(
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+
+          expect(result.isDaemonRunning, isTrue);
+          expect(result.port, server.port);
+          expect(requestsSeen, 2);
+        } finally {
+          await server.close(force: true);
+          await requests.cancel();
+        }
+      },
+    );
+
+    test(
+      'probeHealth marks only a timed-out health request as timedOut',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var timedOutRequests = 0;
+        final requests = server.listen((request) {
+          timedOutRequests++;
+        });
+        final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final closedPort = closed.port;
+        await closed.close(force: true);
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+          );
+          final timedOut = await discovery.probeHealth(
+            host: '127.0.0.1',
+            port: server.port,
+            token: 'home-token',
+            timeout: const Duration(milliseconds: 60),
+          );
+          final refused = await discovery.probeHealth(
+            host: '127.0.0.1',
+            port: closedPort,
+            token: 'home-token',
+            timeout: const Duration(milliseconds: 300),
+          );
+
+          expect(timedOut.timedOut, isTrue);
+          expect(timedOut.isHealthy, isFalse);
+          expect(timedOutRequests, 1);
+          expect(refused.timedOut, isFalse);
+          expect(refused.isHealthy, isFalse);
+        } finally {
+          await server.close(force: true);
+          await requests.cancel();
+        }
+      },
+    );
   });
 
   group('StandaloneFallbackStrategy', () {
@@ -1585,5 +2039,113 @@ void main() {
         }
       },
     );
+
+    test(
+      'resolveDiscovery returns the verified result after a timeout retry',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final tempHome = Directory.systemTemp.createTempSync(
+          'sanad_standalone_busy_test_',
+        );
+        try {
+          File(
+            '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+          ).writeAsStringSync('test-token');
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+            probeElapsedClock: () => elapsed,
+            probeDelay: (delay) async {
+              elapsed += delay;
+            },
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  elapsed += timeout;
+                  if (attempts == 1) return HealthProbe.timeout;
+                  return HealthProbe(
+                    statusCode: 200,
+                    body: {
+                      'status': 'ok',
+                      'home_id': sanadHomeIdentity(tempHome.path),
+                    },
+                  );
+                },
+          );
+          final strategy = StandaloneFallbackStrategy(discovery: discovery);
+
+          final result = await strategy.resolveDiscovery(
+            portOverride: 58111,
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+
+          expect(result, isNotNull);
+          expect(result!.port, 58111);
+          expect(
+            result.gatewayWsUri.toString(),
+            'ws://127.0.0.1:58111/gateway',
+          );
+          expect(attempts, 2);
+        } finally {
+          tempHome.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'resolveDiscovery keeps single-probe semantics for forced ownership checks',
+      () async {
+        var attempts = 0;
+        final tempHome = Directory.systemTemp.createTempSync(
+          'sanad_standalone_single_test_',
+        );
+        try {
+          File(
+            '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+          ).writeAsStringSync('test-token');
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  return HealthProbe.timeout;
+                },
+          );
+          final strategy = StandaloneFallbackStrategy(discovery: discovery);
+
+          final result = await strategy.resolveDiscovery(portOverride: 58111);
+
+          expect(result, isNull);
+          expect(attempts, 1);
+        } finally {
+          tempHome.deleteSync(recursive: true);
+        }
+      },
+    );
   });
+}
+
+void _writeOwnerOnly(String path, String contents) {
+  File(path).writeAsStringSync(contents);
+  if (!Platform.isWindows) Process.runSync('chmod', ['600', path]);
 }

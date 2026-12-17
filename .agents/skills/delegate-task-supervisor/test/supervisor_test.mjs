@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
 import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
+import { waitForDurableJournalEvent } from './journal_wait.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -78,6 +79,8 @@ const FIXTURE_PREFIXES = [
   'delegate-homeval-test-',
   'delegate-idle-test-',
   'delegate-late-result-test-',
+  'delegate-launch-barrier-test-',
+  'delegate-launch-cancel-test-',
   'delegate-launch-retry-test-',
   'delegate-longlived-test-',
   'delegate-progress-resume-test-',
@@ -2632,14 +2635,36 @@ function writeSanadMock(root) {
           .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run').length;
       } catch { return 0; }
     })();
+    const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
+    const exit78Prefix = 'exit78x';
+    const exit78Count = briefText.startsWith(exit78Prefix)
+      && /^[0-9]+$/.test(briefText.slice(exit78Prefix.length))
+      ? Number(briefText.slice(exit78Prefix.length))
+      : null;
+    const exit78Now = (() => {
+      if (exit78Count == null) return false;
+      if (!log) return true;
+      try {
+        const prior78 = readFileSync(log, 'utf8')
+          .split(String.fromCharCode(10))
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+          .filter((entry) => entry.kind === 'run' && entry.exit78 === true
+            && String(entry.briefBody ?? '').trim() === briefText).length;
+        return prior78 < exit78Count;
+      } catch { return true; }
+    })();
     record({
       kind: 'run',
       argv: args,
       brief,
       briefBody: brief ? readFileSync(brief, 'utf8') : null,
+      ...(exit78Count != null ? {exit78: exit78Now} : {}),
     });
     mkdirSync(outDir, {recursive: true});
-    if (priorRuns < Number(process.env.MOCK_78_TIMES || 0)) process.exit(78);
+    if (exit78Count != null) {
+      if (exit78Now) process.exit(78);
+    } else if (priorRuns < Number(process.env.MOCK_78_TIMES || 0)) process.exit(78);
     const timeline = outDir + '/events.jsonl';
     const emit = (entry) => appendFileSync(timeline, JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + '\\n');
 
@@ -2717,7 +2742,6 @@ function writeSanadMock(root) {
 
     // A brief whose whole content is a number is a compressed-time duration for
     // this task, so one run can hold tasks with different lengths.
-    const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
     const complete = () => {
       writeFileSync(outDir + '/result.json', JSON.stringify({
@@ -2794,6 +2818,22 @@ function processIsAlive(pid) {
 
 function readJsonFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+// A fixture-owned clock: the worker/read-only queue verdict reads this instant
+// instead of wall time, so eligibility cannot race a test assertion.
+function writeTestClock(path, nowMs) {
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, String(nowMs), 'utf8');
+  renameSync(temporary, path);
+}
+
+// A control request that calls `launchAvailable` synchronously before it is
+// acknowledged, used as a deterministic scheduler checkpoint.
+function schedulerCheckpoint(runDir, env) {
+  return JSON.parse(runNode(SUPERVISOR, [
+    'set-concurrency', '--run', runDir, '--max', '1', '--json',
+  ], env));
 }
 
 function waitForCondition(predicate, timeoutMs = 10_000, intervalMs = 50) {
@@ -3694,7 +3734,7 @@ function writeStaleRunFixture(runDir, tasks, { supervisorDeadNoticed = true } = 
       maxAttempts: 3,
       backoffMs: 30_000,
       launchMaxAttempts: 3,
-      launchBackoffMs: 2_000,
+      launchBackoffMs: 15_000,
     },
     ...(supervisorDeadNoticed ? { supervisorDeadNoticed: true } : {}),
     tasks,
@@ -3958,7 +3998,7 @@ test('the automatic policy retries a transient block with backoff and then repor
     maxAttempts: 2,
     backoffMs: 300,
     launchMaxAttempts: 3,
-    launchBackoffMs: 2_000,
+    launchBackoffMs: 15_000,
   });
 
   const manifestPath = join(runDir, 'manifest.json');
@@ -4042,7 +4082,7 @@ test('a non-transient block is never auto-retried', async () => {
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
-test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async () => {
+test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-retry-test-')));
   const runDir = join(root, 'run');
   const logPath = join(root, 'mock.log');
@@ -4050,35 +4090,195 @@ test('a spawn that exits 78 before a healthy daemon is relaunched and recorded',
     ...process.env,
     MOCK_LOG: logPath,
     MOCK_RUN_MS: '300',
-    MOCK_78_TIMES: '2',
   };
-  writeBrief(root, 'brief.md', 'brief');
+  writeBrief(root, 'brief.md', 'exit78x2');
   const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-78.json');
+  // Register the fixture teardown before waiting: a failed or timed-out durable
+  // wait must still close the detached supervisor worker for this fixture.
+  t.after(() => {
+    try { runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env); } catch {}
+  });
   runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--launch-retry-backoff-ms', '150',
+    '--launch-retry-backoff-ms', '30',
     '--verify-ms', '0',
   ], env);
 
-  const manifestPath = join(runDir, 'manifest.json');
-  const finished = await waitForCondition(() => {
-    const manifest = readJsonFile(manifestPath);
-    return manifest.tasks.flaky?.status === 'completed' ? manifest : null;
-  }, 20_000);
+  const finished = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  const events = finished.journal;
+  assert.ok(finished.manifest.seq >= finished.event.seq,
+    'the manifest carries the matched terminal transition before the wait resolves');
 
-  const events = readJournal(runDir);
   const relaunches = events.filter((event) => event.kind === 'launch_retry');
   assert.equal(relaunches.length, 2);
   assert.deepEqual(relaunches.map((event) => event.attempt), [1, 2]);
+  assert.deepEqual(relaunches.map((event) => event.backoffMs), [30, 60]);
   assert.ok(relaunches.every((event) => event.exitCode === 78));
   assert.ok(relaunches.every((event) => isActionableEvent(event) === false));
   assert.equal(events.some((event) => event.to === 'failed'), false);
 
-  const state = finished.tasks.flaky;
+  const state = finished.task;
   assert.equal(state.launchRetries.length, 2);
   assert.deepEqual(state.launchRetries.map((entry) => entry.exitCode), [78, 78]);
   assert.equal(state.attempt, 1, 'a relaunch is the same attempt, not a new one');
   assert.match(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env), /launch-retries 2/);
+});
+
+test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-cancel-test-')));
+  const runDir = join(root, 'run');
+  const logPath = join(root, 'mock.log');
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  writeBrief(root, 'brief.md', 'exit78x99');
+  const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-cancel-queue.json');
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--launch-retry-backoff-ms', '800', '--queued-stall-ms', '10', '--verify-ms', '0',
+  ], env);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const state = queued.task;
+  assert.equal(state.launchRetries.length, 1);
+  assert.equal(state.launchRetries[0].backoffMs, 800);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 800);
+
+  // While the fixture clock is frozen inside the backoff, a monitor/status read
+  // sees a scheduled wait, not a queue stall.
+  const duringBackoff = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--json'], env));
+  assert.equal(duringBackoff.tasks.flaky.queue.reason, 'launch_backoff');
+  assert.equal(duringBackoff.tasks.flaky.queue.stalled, false);
+  assert.equal(readJournal(runDir).some((event) => event.taskId === 'flaky'
+    && event.kind === 'queued_stall'), false);
+
+  const ack = JSON.parse(runNode(SUPERVISOR, [
+    'cancel', '--run', runDir, '--task', 'flaky', '--json',
+  ], env));
+  assert.equal(ack.status, 'aborted');
+  assert.equal(ack.from, 'queued');
+  const aborted = readJsonFile(manifestPath).tasks.flaky;
+  assert.equal(aborted.status, 'aborted');
+  assert.equal(aborted.launchRetryAt, null);
+
+  // Release eligibility, then force a scheduler checkpoint: the cleared timer
+  // must not fire a spawn into an aborted task.
+  writeTestClock(clockPath, Date.parse(state.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
+  const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
+  assert.equal(runs.length, 1);
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.status, 'aborted');
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a launch retry eligible while the only slot is busy waits and cancel aborts it', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-barrier-test-')));
+  const runDir = join(root, 'run');
+  const logPath = join(root, 'mock.log');
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    MOCK_RUN_MS: '50',
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  const flakyBrief = writeBrief(root, 'brief-flaky.md', 'exit78x99');
+  const holderBrief = writeBrief(root, 'brief-holder.md', '30000');
+  const specPath = writeSpec(root, [
+    sanadTask(root, 'flaky', { briefFile: flakyBrief }),
+    sanadTask(root, 'holder', { briefFile: holderBrief }),
+  ], 'tasks-barrier.json');
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--launch-retry-backoff-ms', '150', '--verify-ms', '0',
+  ], env);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const flakyQueued = queued.task;
+  assert.equal(flakyQueued.launchRetries.length, 1);
+  assert.equal(flakyQueued.launchRetries[0].backoffMs, 150);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 150);
+
+  // Fill the only slot while the clock-frozen relaunch is ineligible; the
+  // control request calls launchAvailable synchronously and acknowledges it.
+  const fill = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(fill.started, ['holder']);
+  const holder = await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'running',
+  });
+  assert.equal(holder.task.status, 'running');
+
+  // Acknowledge the holder before releasing the eligibility gate.
+  writeTestClock(clockPath, Date.parse(flakyQueued.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
+
+  const barrier = readJsonFile(manifestPath);
+  assert.equal(barrier.tasks.flaky.status, 'queued');
+  assert.equal(barrier.tasks.holder.status, 'running');
+  assert.equal(barrier.tasks.flaky.launchRetries.length, 1);
+  const status = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--json'], env));
+  assert.equal(status.tasks.flaky.queue.reason, 'awaiting_slot');
+
+  const ack = JSON.parse(runNode(SUPERVISOR, [
+    'cancel', '--run', runDir, '--task', 'flaky', '--json',
+  ], env));
+  assert.equal(ack.status, 'aborted');
+  assert.equal(ack.from, 'queued');
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.launchRetryAt, null);
+
+  // Free the slot: the aborted relaunch must never start even though it is due.
+  runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'holder', '--json'], env);
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: holder.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => TERMINAL_STATUSES.has(event.to),
+  });
+  const afterSlotFreed = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(afterSlotFreed.started, []);
+  const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
+  const flakyRuns = runs.filter((entry) => Array.isArray(entry.argv)
+    && entry.argv.includes(join(root, 'out-flaky')));
+  assert.equal(flakyRuns.length, 1);
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.status, 'aborted');
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 

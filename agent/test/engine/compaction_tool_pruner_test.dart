@@ -224,6 +224,40 @@ void main() {
       expect(pruned.first.message.content, pruned.first.message.toolResult!.displayText);
     });
 
+    test('Task 635: huge data: content is classified without regex recursion', () {
+      const pruner = CompactionToolPruner();
+      final uri = 'data:image/png;base64,${'A' * 6500000}';
+      final uriMessages = [
+        IndexedConversationMessage(
+          rowId: 1,
+          message: Message(role: MessageRole.user, content: uri),
+        ),
+      ];
+      final prunedUri = pruner.pruneSourceMessages(
+        uriMessages,
+        protectedTailStartRowId: 5,
+      );
+      expect(
+        prunedUri.single.message.content,
+        '[media omitted for compaction summary: image/png data-uri]',
+      );
+
+      final malformed = 'data:${'A' * 6500000}';
+      final malformedMessages = [
+        IndexedConversationMessage(
+          rowId: 1,
+          message: Message(role: MessageRole.user, content: malformed),
+        ),
+      ];
+      expect(
+        () => pruner.pruneSourceMessages(
+          malformedMessages,
+          protectedTailStartRowId: 5,
+        ),
+        returnsNormally,
+      );
+    });
+
     test('ContextCompactionEngine candidate build succeeds with structured tool results without ArgumentError', () async {
       final engine = ContextCompactionEngine(
         summarizer: StructuredCompactionSummarizer(),

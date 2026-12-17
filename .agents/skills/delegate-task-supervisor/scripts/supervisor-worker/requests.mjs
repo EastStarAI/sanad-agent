@@ -121,6 +121,17 @@ function replaceBriefArgument(args, briefPath) {
   return null;
 }
 
+  // A pending launch retry is owned by the launcher's timer map; clearing both
+  // the timer and the task's deadline keeps a later state change from firing an
+  // obsolete relaunch into an aborted or re-dispatched task.
+  const clearLaunchRetry = (id) => {
+    const timer = ctx.launchRetryTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      ctx.launchRetryTimers.delete(id);
+    }
+  };
+
   const cancelTask = (id) => {
     const state = ctx.manifest.tasks[id];
     if (!state) return { ok: false, error: `task not found: ${id}` };
@@ -133,10 +144,12 @@ function replaceBriefArgument(args, briefPath) {
     if (from === 'queued' || from === 'held') {
       // A task that never started is cancelled outright: no signal, no daemon
       // session, and no later launch because settlement is already recorded.
+      clearLaunchRetry(id);
       ctx.settled.add(id);
       ctx.transition(task, 'aborted', {
         cancellationRequested: true,
         cancelledAt: new Date().toISOString(),
+        launchRetryAt: null,
         error: from === 'queued'
           ? 'cancelled while queued; the task never started'
           : 'cancelled while held; the task was never queued',
@@ -293,6 +306,7 @@ function replaceBriefArgument(args, briefPath) {
       newSession: req.newSession === true,
       archived: archive.files,
     });
+    clearLaunchRetry(id);
     ctx.settled.delete(id);
     ctx.transition(task, 'queued', {
       pid: null,
@@ -308,6 +322,10 @@ function replaceBriefArgument(args, briefPath) {
       progressStall: null,
       cancellationRequested: false,
       sessionId: null,
+      // A new accepted attempt starts a fresh exit-78 relaunch budget; the
+      // previous attempt stays in `attempts` and the journal.
+      launchRetries: [],
+      launchRetryAt: null,
       attempt: attemptNumber,
       briefFile: briefPath,
       previousStatus,
@@ -783,15 +801,21 @@ function replaceBriefArgument(args, briefPath) {
       for (const [id, tEntry] of Object.entries(ctx.manifest.tasks)) {
         if (tEntry.status === 'held') {
           const task = ctx.taskMap.get(id);
+          clearLaunchRetry(id);
           ctx.settled.add(id);
-          ctx.transition(task, 'aborted', { error: 'run closed while task was held' });
+          ctx.transition(task, 'aborted', {
+            error: 'run closed while task was held',
+            launchRetryAt: null,
+          });
           aborted.push(id);
         } else if (req.abortQueued && tEntry.status === 'queued') {
           const task = ctx.taskMap.get(id);
+          clearLaunchRetry(id);
           ctx.settled.add(id);
           ctx.transition(task, 'aborted', {
             cancellationRequested: true,
             cancelledAt: new Date().toISOString(),
+            launchRetryAt: null,
             error: 'queued task aborted by close --abort-queued',
           });
           aborted.push(id);

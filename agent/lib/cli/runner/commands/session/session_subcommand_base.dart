@@ -3,6 +3,7 @@ import 'dart:convert' hide json;
 import 'dart:io';
 
 import '../../../client/local_gateway_cli_client.dart';
+import '../../../client/local_gateway_client_connector.dart';
 import '../../../discovery/local_gateway_discovery.dart';
 import '../../../models/clarification_answer_payload.dart';
 import '../../../oneshot/oneshot_runner.dart';
@@ -86,7 +87,7 @@ abstract class SessionSubcommandBase extends SanadCommand {
       );
       return (client: c, shouldDispose: true);
     }
-    final c = await LocalGatewayCliClient.discoverAndConnect(
+    final c = await LocalGatewayClientConnector.discoverAndConnect(
       urlOverride: gatewayUrl,
       sanadHomeOverride: sanadHome,
     );
