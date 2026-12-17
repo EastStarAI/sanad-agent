@@ -219,6 +219,7 @@ class SocketConversationRepository
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -235,6 +236,7 @@ class SocketConversationRepository
       attachments: attachments,
       intent: intent,
       sendStamp: sendStamp,
+      onAttachmentUploadProgress: onAttachmentUploadProgress,
     );
   }
 
