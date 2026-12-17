@@ -186,6 +186,9 @@ class SanadProtocolBridge {
         compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
             ? getIt<CompactionBoundaryRepository>()
             : null,
+        routeTransitions: getIt.isRegistered<SessionRouteTransitionRepository>()
+            ? getIt<SessionRouteTransitionRepository>()
+            : null,
         bridge: this,
       );
 

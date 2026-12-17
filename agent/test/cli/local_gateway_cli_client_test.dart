@@ -1003,9 +1003,140 @@ void main() {
     });
 
     group('session status fallback', () {
-      setUp(() => LocalGatewayCliClient.resetSessionStatusFallbackForTesting());
-      tearDown(
-        () => LocalGatewayCliClient.resetSessionStatusFallbackForTesting(),
+      setUp(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+      tearDown(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+
+      Future<Map<String, dynamic>?> waitForCommand(
+        String name, {
+        required Duration timeout,
+      }) async {
+        final deadline = DateTime.now().add(timeout);
+        while (DateTime.now().isBefore(deadline)) {
+          for (final command in sentCommands().reversed) {
+            if (command['command'] == name) return command;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        return null;
+      }
+
+      test(
+        'budgets startup, silent status detection, and a near-allowance history reply into one probe',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate the pre-query startup/connection portion of the probe.
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+
+          final probeClock = Stopwatch()..start();
+          final future = client.getSessionStatus(sessionId: 'sess-silent-old');
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final historyRequest = await waitForCommand(
+              'get_session_history',
+              timeout: const Duration(milliseconds: 500),
+            );
+            expect(
+              historyRequest,
+              isNotNull,
+              reason:
+                  'silent status detection must leave room to begin history inside one supervisor probe budget',
+            );
+            if (historyRequest == null) return;
+
+            final historyReply = Timer(const Duration(milliseconds: 900), () {
+              mockSocket.emitFromServer(
+                jsonEncode({
+                  'type': 'device_event',
+                  'request_id': historyRequest['request_id'],
+                  'payload': {
+                    'session_id': 'sess-silent-old',
+                    'title': 'Silent old daemon history',
+                    'created_at': '2026-09-22T00:00:00.000Z',
+                    'messages': [],
+                  },
+                }),
+              );
+            });
+            addTearDown(historyReply.cancel);
+            final result = await future.timeout(
+              const Duration(milliseconds: 1400),
+            );
+            probeClock.stop();
+            expect(
+              (result['payload'] as Map)['title'],
+              'Silent old daemon history',
+            );
+            expect(probeClock.elapsedMilliseconds, lessThan(1400));
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'skips status detection when startup leaves only the history allowance',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate pre-query process startup consuming the detection
+          // allowance before the client clock starts.
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 800),
+          );
+
+          final future = client.getSessionStatus(
+            sessionId: 'sess-budget-exhausted',
+          );
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final historyRequest = await waitForCommand(
+              'get_session_history',
+              timeout: const Duration(milliseconds: 200),
+            );
+            expect(historyRequest, isNotNull);
+            expect(sentCommands().map((c) => c['command']).toList(), [
+              'get_session_history',
+            ]);
+
+            final historyReply = Timer(const Duration(milliseconds: 300), () {
+              mockSocket.emitFromServer(
+                jsonEncode({
+                  'type': 'device_event',
+                  'request_id': historyRequest!['request_id'],
+                  'payload': {
+                    'session_id': 'sess-budget-exhausted',
+                    'title': 'Budget fallback history',
+                    'created_at': '2026-09-22T00:00:00.000Z',
+                    'messages': [],
+                  },
+                }),
+              );
+            });
+            addTearDown(historyReply.cancel);
+            final result = await future.timeout(
+              const Duration(milliseconds: 800),
+            );
+            expect(
+              (result['payload'] as Map)['title'],
+              'Budget fallback history',
+            );
+          } finally {
+            await client.dispose();
+          }
+        },
       );
 
       test(

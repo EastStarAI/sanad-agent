@@ -1,7 +1,52 @@
 import '../../core/models/message.dart';
 import '../compaction/model_context_projection.dart';
 import '../models/compaction_operation_record.dart';
+import 'message_history_identity.dart';
 import 'terminal_assistant_classifier.dart';
+
+/// Classification fields for one active durable message row.
+///
+/// `SessionMessageRepository` extracts these fields directly in SQL for the
+/// bounded status projection; [SessionHistorySummary.fromPersistedMessages]
+/// builds the same rows from already-decoded messages so both paths share one
+/// counting implementation.
+class SessionHistorySummaryRow {
+  final String? role;
+  final bool supersededBySteer;
+  final int toolCallCount;
+  final String? reasoning;
+  final String? thought;
+  final String? content;
+  final int embeddedUserMessages;
+  final bool isRootUser;
+  final bool hasTerminalStamp;
+
+  const SessionHistorySummaryRow({
+    required this.role,
+    required this.supersededBySteer,
+    required this.toolCallCount,
+    required this.reasoning,
+    required this.thought,
+    required this.content,
+    required this.embeddedUserMessages,
+    required this.isRootUser,
+    required this.hasTerminalStamp,
+  });
+
+  /// Counts embedded user steer rows carried in a tool result's
+  /// `metadata.steer_messages`.
+  static int embeddedSteerCount(Object? rawSteerMessages) {
+    if (rawSteerMessages is! List) return 0;
+    var count = 0;
+    for (final rawSteer in rawSteerMessages) {
+      if (rawSteer is! Map) continue;
+      final text = rawSteer['text']?.toString().trim();
+      if (text == null || text.isEmpty) continue;
+      count++;
+    }
+    return count;
+  }
+}
 
 /// Bounded whole-session projected history counts.
 ///
@@ -40,76 +85,47 @@ class SessionHistorySummary {
   factory SessionHistorySummary.fromPersistedMessages(
     List<PersistedMessage> persistedMessages,
   ) {
-    var userMessages = 0;
-    var finalAnswers = 0;
-    var toolCalls = 0;
-    var toolResults = 0;
-    var reasoningRows = 0;
-    var thoughtRows = 0;
-    for (var index = 0; index < persistedMessages.length; index++) {
-      final message = persistedMessages[index].message;
-      if (message.role == MessageRole.user) {
-        userMessages++;
-        continue;
-      }
-      if (message.role == MessageRole.assistant &&
-          message.metadata?['superseded_by_steer'] == true) {
-        if (_nonEmpty(message.content) != null) thoughtRows++;
-        continue;
-      }
-      if (message.role == MessageRole.assistant &&
-          message.toolCalls != null &&
-          message.toolCalls!.isNotEmpty) {
-        final reasoning = _nonEmpty(message.reasoning);
-        final thought =
-            _nonEmpty(message.thought) ?? _nonEmpty(message.content);
-        if (reasoning != null) reasoningRows++;
-        if (thought != null && thought != reasoning) thoughtRows++;
-        toolCalls += message.toolCalls!.length;
-        continue;
-      }
-      if (message.role == MessageRole.tool) {
-        toolResults++;
-        final steerMessages = message.metadata?['steer_messages'];
-        if (steerMessages is List) {
-          for (final rawSteer in steerMessages) {
-            if (rawSteer is! Map) continue;
-            final text = rawSteer['text']?.toString().trim();
-            if (text == null || text.isEmpty) continue;
-            userMessages++;
-          }
-        }
-        continue;
-      }
-      final reasoning = _nonEmpty(message.reasoning);
-      final typedThought = _nonEmpty(message.thought);
-      final isTerminalAssistant = TerminalAssistantClassifier.isTerminal(
-        message,
-        next: index + 1 < persistedMessages.length
-            ? persistedMessages[index + 1].message
-            : null,
+    final builder = SessionHistorySummaryBuilder();
+    for (final persisted in persistedMessages) {
+      final message = persisted.message;
+      final role = message.role.name;
+      final metadata = message.metadata;
+      final isUser = role == MessageRole.user.name;
+      final isTool = role == MessageRole.tool.name;
+      builder.addRow(
+        SessionHistorySummaryRow(
+          role: role,
+          supersededBySteer:
+              role == MessageRole.assistant.name &&
+              metadata?['superseded_by_steer'] == true,
+          toolCallCount:
+              role == MessageRole.assistant.name && message.toolCalls != null
+              ? message.toolCalls!.length
+              : 0,
+          reasoning: isUser || isTool ? null : message.reasoning,
+          thought: isUser || isTool ? null : message.thought,
+          content: isUser || isTool ? null : message.content,
+          embeddedUserMessages: isTool
+              ? SessionHistorySummaryRow.embeddedSteerCount(
+                  metadata?['steer_messages'],
+                )
+              : 0,
+          isRootUser: MessageHistoryIdentity.isRootUser(message),
+          hasTerminalStamp:
+              role == MessageRole.assistant.name &&
+              TerminalAssistantClassifier.hasStamp(message),
+        ),
       );
-      if (reasoning != null) reasoningRows++;
-      if (typedThought != null && typedThought != reasoning) thoughtRows++;
-      if (!isTerminalAssistant) {
-        final thought = _nonEmpty(message.content);
-        if (thought != null &&
-            thought != reasoning &&
-            thought != typedThought) {
-          thoughtRows++;
-        }
-      } else {
-        finalAnswers++;
-      }
     }
+    return builder.build();
+  }
+
+  /// Returns the same typed counters with [extraRows] visible synthetic
+  /// history rows added to the total row count.
+  SessionHistorySummary withExtraRows(int extraRows) {
+    if (extraRows == 0) return this;
     return SessionHistorySummary(
-      messageCount:
-          userMessages +
-          finalAnswers +
-          toolCalls +
-          toolResults +
-          reasoningRows +
-          thoughtRows,
+      messageCount: messageCount + extraRows,
       userMessages: userMessages,
       finalAnswers: finalAnswers,
       toolCalls: toolCalls,
@@ -128,21 +144,117 @@ class SessionHistorySummary {
     'reasoning_rows': reasoningRows,
     'thought_rows': thoughtRows,
   };
+}
 
-  static String? _nonEmpty(String? value) {
-    final normalized = value?.trim();
-    return normalized == null || normalized.isEmpty ? null : normalized;
+/// Streaming classifier for active durable message rows.
+///
+/// It keeps only the previous terminal-candidate row's pending content flag so
+/// terminal classification matches [TerminalAssistantClassifier.isTerminal]
+/// without retaining any message or row list.
+class SessionHistorySummaryBuilder {
+  int _userMessages = 0;
+  int _finalAnswers = 0;
+  int _toolCalls = 0;
+  int _toolResults = 0;
+  int _reasoningRows = 0;
+  int _thoughtRows = 0;
+  _PendingAssistant? _pendingAssistant;
+
+  void addRow(SessionHistorySummaryRow row) {
+    _resolvePending(nextIsRootUser: row.isRootUser);
+    final role = row.role;
+    if (role == MessageRole.user.name) {
+      _userMessages++;
+      return;
+    }
+    if (role == MessageRole.assistant.name && row.supersededBySteer) {
+      if (_nonEmpty(row.content) != null) _thoughtRows++;
+      return;
+    }
+    if (role == MessageRole.assistant.name && row.toolCallCount > 0) {
+      final reasoning = _nonEmpty(row.reasoning);
+      final thought = _nonEmpty(row.thought) ?? _nonEmpty(row.content);
+      if (reasoning != null) _reasoningRows++;
+      if (thought != null && thought != reasoning) _thoughtRows++;
+      _toolCalls += row.toolCallCount;
+      return;
+    }
+    if (role == MessageRole.tool.name) {
+      _toolResults++;
+      _userMessages += row.embeddedUserMessages;
+      return;
+    }
+    final reasoning = _nonEmpty(row.reasoning);
+    final typedThought = _nonEmpty(row.thought);
+    if (reasoning != null) _reasoningRows++;
+    if (typedThought != null && typedThought != reasoning) _thoughtRows++;
+    final contentThought = _nonEmpty(row.content);
+    final hasExtraContentThought =
+        contentThought != null &&
+        contentThought != reasoning &&
+        contentThought != typedThought;
+    if (role == MessageRole.assistant.name) {
+      _pendingAssistant = _PendingAssistant(
+        hasTerminalStamp: row.hasTerminalStamp,
+        contentThought: hasExtraContentThought,
+      );
+    } else if (hasExtraContentThought) {
+      _thoughtRows++;
+    }
   }
+
+  SessionHistorySummary build() {
+    _resolvePending(nextIsRootUser: null);
+    return SessionHistorySummary(
+      messageCount:
+          _userMessages +
+          _finalAnswers +
+          _toolCalls +
+          _toolResults +
+          _reasoningRows +
+          _thoughtRows,
+      userMessages: _userMessages,
+      finalAnswers: _finalAnswers,
+      toolCalls: _toolCalls,
+      toolResults: _toolResults,
+      reasoningRows: _reasoningRows,
+      thoughtRows: _thoughtRows,
+    );
+  }
+
+  void _resolvePending({required bool? nextIsRootUser}) {
+    final pending = _pendingAssistant;
+    if (pending == null) return;
+    _pendingAssistant = null;
+    final isTerminal = pending.hasTerminalStamp || nextIsRootUser != false;
+    if (isTerminal) {
+      _finalAnswers++;
+    } else if (pending.contentThought) {
+      _thoughtRows++;
+    }
+  }
+}
+
+final class _PendingAssistant {
+  final bool hasTerminalStamp;
+  final bool contentThought;
+
+  const _PendingAssistant({
+    required this.hasTerminalStamp,
+    required this.contentThought,
+  });
 }
 
 /// Whole-session summary plus the latest visible compaction operation.
 class SessionHistoryStatusProjection {
   final SessionHistorySummary summary;
   final CompactionOperationRecord? latestCompaction;
+  final int visibleCompactionCount;
 
   const SessionHistoryStatusProjection({
     required this.summary,
     required this.latestCompaction,
+    this.visibleCompactionCount = 0,
   });
 
   factory SessionHistoryStatusProjection.empty() =>
@@ -150,4 +262,9 @@ class SessionHistoryStatusProjection {
         summary: SessionHistorySummary.empty,
         latestCompaction: null,
       );
+}
+
+String? _nonEmpty(String? value) {
+  final normalized = value?.trim();
+  return normalized == null || normalized.isEmpty ? null : normalized;
 }

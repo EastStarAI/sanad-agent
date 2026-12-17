@@ -13,9 +13,11 @@ import 'package:sanad_agent/evolution/compaction/compaction_boundary_change.dart
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_route_transition_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
+import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -107,6 +109,7 @@ void main() {
   late SessionManager manager;
   late PersistedRuntimeStateRepository persisted;
   late CompactionBoundaryRepository boundaries;
+  late SessionRouteTransitionRepository routeTransitions;
   late SanadProtocolBridge bridge;
 
   setUp(() async {
@@ -128,6 +131,8 @@ void main() {
       SessionHistoryRevisionRepository(state),
     );
     getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+    routeTransitions = SessionRouteTransitionRepository(state);
+    getIt.registerSingleton<SessionRouteTransitionRepository>(routeTransitions);
     bridge = SanadProtocolBridge();
   });
 
@@ -215,6 +220,298 @@ void main() {
         'thought_rows': 0,
       });
       expect(payload['execution_snapshot'], isA<Map>());
+    },
+  );
+
+  test(
+    'long-session status counts without decoding persisted message rows',
+    () async {
+      const sessionId = 'session-long-no-decode';
+      seedSession(sessionId);
+      final messages = <Message>[];
+      for (var turn = 0; turn < 120; turn++) {
+        messages.add(Message(role: MessageRole.user, content: 'turn $turn'));
+        messages.add(
+          Message(
+            role: MessageRole.assistant,
+            metadata: {'message_id': 'assistant-$turn'},
+            toolCalls: [
+              ToolCall(
+                id: 'call-$turn',
+                name: 'read_file',
+                arguments: const {},
+              ),
+            ],
+          ),
+        );
+        messages.add(
+          Message(
+            role: MessageRole.tool,
+            toolCallId: 'call-$turn',
+            content: 'x' * 4096,
+            metadata: {'message_id': 'tool-$turn'},
+          ),
+        );
+      }
+      sessions.replaceMessages(sessionId, messages);
+      // A full Message.fromJson decode fails on a non-list attachments field.
+      // The narrow status scan never reads that field.
+      state.db.execute(
+        '''
+        UPDATE messages
+        SET data = json_set(data, '\$.attachments', 'not-a-list')
+        WHERE session_id = ? AND id = (
+          SELECT MIN(id) FROM messages WHERE session_id = ?
+        )
+        ''',
+        [sessionId, sessionId],
+      );
+
+      final payload = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+
+      expect(payload['summary'], {
+        'message_count': 360,
+        'user_messages': 120,
+        'final_answers': 0,
+        'tool_calls': 120,
+        'tool_results': 120,
+        'reasoning_rows': 0,
+        'thought_rows': 0,
+      });
+      expect(payload['message_count'], 360);
+    },
+  );
+
+  test(
+    'whole-session summary matches history when compaction, fork, and auto-failover rows are visible',
+    () async {
+      const sessionId = 'session-synthetic-rows';
+      final at = DateTime.utc(2026, 12, 17, 13);
+      sessions.saveSession(
+        SessionState(
+          sessionId: sessionId,
+          model: 'gpt-4o',
+          providerId: 'provider-1',
+          title: 'Synthetic Rows',
+          titleStatus: SessionTitleStatus.finalized,
+          createdAt: at,
+          updatedAt: at,
+          lastUserMessageAt: at,
+          lineageId: 'lineage-synthetic',
+          parentSessionId: 'parent-session',
+          forkedFromMessageId: 'm-parent-final',
+          forkedFromTurnId: 'turn-parent',
+          forkSequence: 1,
+        ),
+      );
+      sessions.replaceMessages(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'turn one',
+          metadata: {'message_id': 'm-user-1', 'turn_id': 't-1'},
+        ),
+        Message(
+          role: MessageRole.assistant,
+          content: 'answer one',
+          metadata: {
+            'message_id': 'm-final-1',
+            'turn_id': 't-1',
+            'terminal_work_item_id': 'wi-1',
+          },
+        ),
+        Message(
+          role: MessageRole.user,
+          content: 'turn two',
+          metadata: {'message_id': 'm-user-2', 'turn_id': 't-2'},
+        ),
+      ]);
+      final rowIds = manager
+          .getPersistedMessages(sessionId)
+          .map((entry) => entry.rowId)
+          .toList();
+      final claim = boundaries.tryClaim(
+        compactionId: 'cmp-visible',
+        sessionId: sessionId,
+        trigger: CompactionTrigger.manual,
+        sourceRange: CompactionMessageRange(
+          start: CompactionMessageIdentity(rowIds[0]),
+          end: CompactionMessageIdentity(rowIds[0]),
+        ),
+        retainedTailRange: CompactionMessageRange(
+          start: CompactionMessageIdentity(rowIds[1]),
+          end: CompactionMessageIdentity(rowIds[2]),
+        ),
+        routeSignature: _route(),
+        startedAt: at.add(const Duration(seconds: 1)),
+      );
+      expect(claim.record, isNotNull);
+      routeTransitions.insert(
+        SessionRouteTransition(
+          sessionId: sessionId,
+          routeRevision: 2,
+          eventId: 'evt-auto-anchored',
+          source: SessionRouteSource.autoFailover,
+          previousProviderInstanceId: 'provider-1',
+          providerInstanceId: 'provider-2',
+          model: 'gpt-4o',
+          reason: 'rate_limit',
+          requestId: 'req-1',
+          anchorMessageId: 'm-final-1',
+          createdAt: at.add(const Duration(seconds: 2)),
+        ),
+      );
+      routeTransitions.insert(
+        SessionRouteTransition(
+          sessionId: sessionId,
+          routeRevision: 3,
+          eventId: 'evt-auto-tail',
+          source: SessionRouteSource.autoFailover,
+          previousProviderInstanceId: 'provider-2',
+          providerInstanceId: 'provider-1',
+          model: 'gpt-4o',
+          reason: 'timeout',
+          requestId: null,
+          createdAt: at.add(const Duration(seconds: 3)),
+        ),
+      );
+      routeTransitions.insert(
+        SessionRouteTransition(
+          sessionId: sessionId,
+          routeRevision: 4,
+          eventId: 'evt-manual',
+          source: SessionRouteSource.user,
+          previousProviderInstanceId: 'provider-1',
+          providerInstanceId: 'provider-2',
+          model: 'gpt-4o',
+          reason: null,
+          requestId: null,
+          createdAt: at.add(const Duration(seconds: 4)),
+        ),
+      );
+
+      final history = await commandPayload(
+        CanonicalEventTypes.getSessionHistory,
+        sessionId,
+      );
+      final historyRows = (history['messages'] as List)
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      expect(
+        historyRows
+            .where(
+              (row) => row['type'].toString().startsWith('context_compaction.'),
+            )
+            .length,
+        1,
+      );
+      expect(
+        historyRows
+            .where((row) => row['type'] == CanonicalEventTypes.sessionForked)
+            .length,
+        1,
+      );
+      expect(
+        historyRows
+            .where((row) => row['type'] == 'session_route_transition')
+            .length,
+        2,
+      );
+
+      final status = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+
+      expect(status['summary'], _summarizeRows(historyRows));
+      expect(status['message_count'], historyRows.length);
+      expect(status['message_count'], 7);
+    },
+  );
+
+  test(
+    'status excludes invisible compaction and manual route rows like history',
+    () async {
+      const sessionId = 'session-invisible-synthetic';
+      seedSession(sessionId);
+      final messageIdRows = [
+        Message(
+          role: MessageRole.user,
+          content: 'row 1',
+          metadata: {'message_id': 'invisible-user-1', 'turn_id': 't-1'},
+        ),
+        Message(
+          role: MessageRole.user,
+          content: 'row 2',
+          metadata: {'message_id': 'invisible-user-2', 'turn_id': 't-2'},
+        ),
+        Message(
+          role: MessageRole.user,
+          content: 'row 3',
+          metadata: {'message_id': 'invisible-user-3', 'turn_id': 't-3'},
+        ),
+      ];
+      sessions.replaceMessages(sessionId, messageIdRows);
+      final rowIds = manager
+          .getPersistedMessages(sessionId)
+          .map((entry) => entry.rowId)
+          .toList();
+      final claim = boundaries.tryClaim(
+        compactionId: 'cmp-invisible',
+        sessionId: sessionId,
+        trigger: CompactionTrigger.manual,
+        sourceRange: CompactionMessageRange(
+          start: CompactionMessageIdentity(rowIds[0]),
+          end: CompactionMessageIdentity(rowIds[0]),
+        ),
+        retainedTailRange: CompactionMessageRange(
+          start: CompactionMessageIdentity(rowIds[1]),
+          end: CompactionMessageIdentity(rowIds[2]),
+        ),
+        routeSignature: _route(),
+        startedAt: DateTime.utc(2026, 12, 17, 14),
+      );
+      expect(claim.record, isNotNull);
+      routeTransitions.insert(
+        SessionRouteTransition(
+          sessionId: sessionId,
+          routeRevision: 2,
+          eventId: 'evt-manual-visible-check',
+          source: SessionRouteSource.user,
+          previousProviderInstanceId: 'provider-1',
+          providerInstanceId: 'provider-2',
+          model: 'gpt-4o',
+          reason: null,
+          requestId: null,
+          anchorMessageId: 'invisible-user-1',
+          createdAt: DateTime.utc(2026, 12, 17, 14, 1),
+        ),
+      );
+      // Remove the compaction's retained-tail endpoint so its anchor falls
+      // outside the active row range; history skips the lifecycle row.
+      sessions.replaceMessages(sessionId, messageIdRows.sublist(0, 2));
+
+      final history = await commandPayload(
+        CanonicalEventTypes.getSessionHistory,
+        sessionId,
+      );
+      final historyRows = (history['messages'] as List)
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      expect(historyRows, hasLength(2));
+
+      final status = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+
+      expect(status['compaction'], isNull);
+      expect(status['summary'], _summarizeRows(historyRows));
+      expect(status['message_count'], 2);
     },
   );
 
@@ -428,6 +725,8 @@ void main() {
         'status': 'completed',
         'trigger': 'auto',
       });
+      expect(status['summary'], _summarizeRows(historyRows));
+      expect(status['message_count'], historyRows.length);
     },
   );
 

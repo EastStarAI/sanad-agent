@@ -578,15 +578,27 @@ rendered. It never reads a history page, projects history rows, or returns
 `summary` mirrors the `_summarizeMessages` counts over the whole active session
 history: `message_count`, `user_messages` (including embedded steered rows),
 `final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and
-`thought_rows`. Latest compaction selection matches full-history lifecycle
-placement, including anchor relocation and multiple operations.
+`thought_rows`. `message_count` also includes the visible synthetic history rows
+(compaction lifecycle, fork marker, and automatic-failover notices) using the
+same inclusion rules as history, while manual route transitions remain excluded.
+Counts come from a narrow streaming SQL classification scan that retains only
+the fields and lookahead needed for classification, never bulk-decodes or
+retains active message rows. Latest compaction selection and visible compaction
+count match full-history lifecycle placement, using narrow active-row anchor
+lookups (with a streaming fingerprint fallback only for relocated anchors),
+including anchor relocation and multiple operations.
 
 The CLI default `session show` and `session retry` pre-check query
 `get_session_status`; `--include-messages` remains the explicit
 `get_session_history` path. When an older daemon rejects the status command as
 unknown/unsupported or leaves a live socket unanswered until the bounded status
 probe timeout, the client falls back once per process to `get_session_history`.
-Real transport failures are not masked by that fallback.
+Real transport failures are not masked by that fallback. One CLI probe shares a
+single budget from process entry (`min(connectTimeout + requestTimeout, 19s)`):
+status detection may consume only what remains after reserving the legacy
+history request allowance, and when no detection allowance remains the client
+skips status and sends history directly. A silent old daemon therefore cannot
+consume the history read's allowance or the supervisor's 20s probe cap.
 
 Local gateway probe logging is quiet: an anonymous ephemeral socket logs socket
 accept, `register_success`, disconnect, the read-only probe commands

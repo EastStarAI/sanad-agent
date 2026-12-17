@@ -1,5 +1,38 @@
 part of 'local_gateway_cli_client.dart';
 
+/// Shared upper bound for one CLI session probe, leaving supervisor overhead
+/// below its 20s probe timeout.
+const Duration _maxSessionProbeBudget = Duration(seconds: 19);
+
+/// Cap on a silent status detection wait inside the shared probe budget.
+const Duration _statusDetectionCap = Duration(seconds: 5);
+
+/// Process-entry clock for the CLI probe budget.
+///
+/// `bin/sanad_agent.dart` marks entry before bootstrapping; tests can inject a
+/// synthetic elapsed startup duration.
+abstract final class SessionProbeClock {
+  static final Stopwatch _processStopwatch = Stopwatch();
+  static bool _started = false;
+  static Duration? _debugElapsed;
+
+  static void markProcessEntry() {
+    if (_started || _debugElapsed != null) return;
+    _started = true;
+    _processStopwatch.start();
+  }
+
+  static Duration get elapsed =>
+      _debugElapsed ?? (_started ? _processStopwatch.elapsed : Duration.zero);
+
+  static void debugSetElapsedForTesting(Duration? elapsed) {
+    _debugElapsed = elapsed;
+  }
+}
+
+/// Marks the process entry clock from the CLI executable entry point.
+void markSessionProbeProcessEntry() => SessionProbeClock.markProcessEntry();
+
 /// Process-wide version-skew memory for bounded status probes.
 ///
 /// An old daemon either answers `get_session_status` with an unknown/unsupported
@@ -25,7 +58,12 @@ const Set<String> _sessionStatusUnsupportedCodes = <String>{
 /// Keeping the session reads in one owner lets the main client stay inside its
 /// size ratchet while the bounded status query owns its compatibility fallback.
 mixin LocalGatewaySessionQueries {
+  final Stopwatch _sessionProbeStopwatch = Stopwatch()..start();
+
   Duration get requestTimeout;
+
+  Duration get _probeConnectTimeout =>
+      (this as LocalGatewayCliClient).connectTimeout;
 
   Future<Map<String, dynamic>> query({
     required String command,
@@ -81,39 +119,73 @@ mixin LocalGatewaySessionQueries {
     Duration? timeout,
   }) async {
     if (!_sessionStatusUnsupportedForProcess) {
-      try {
-        final result = await query(
-          command: 'get_session_status',
-          payload: {'session_id': sessionId},
-          timeout: timeout ?? _boundedStatusTimeout(),
-        );
-        LocalGatewayCliClient._throwIfError(result);
-        _throwIfStatusPayloadError(result);
-        final event = result['event'];
-        if (event is String &&
-            event.isNotEmpty &&
-            event != 'session_status' &&
-            event != 'session_status_result') {
-          throw const CliClientException(
-            'Gateway answered get_session_status with an unsupported event.',
-            code: 'unsupported_command',
+      final statusTimeout = timeout ?? _statusDetectionTimeout();
+      if (timeout != null || statusTimeout > Duration.zero) {
+        try {
+          final result = await query(
+            command: 'get_session_status',
+            payload: {'session_id': sessionId},
+            timeout: statusTimeout,
           );
-        }
-        return result;
-      } on CliClientException catch (error) {
-        if (_isSessionStatusFallbackFailure(error)) {
-          _sessionStatusUnsupportedForProcess = true;
-        } else {
-          rethrow;
+          LocalGatewayCliClient._throwIfError(result);
+          _throwIfStatusPayloadError(result);
+          final event = result['event'];
+          if (event is String &&
+              event.isNotEmpty &&
+              event != 'session_status' &&
+              event != 'session_status_result') {
+            throw const CliClientException(
+              'Gateway answered get_session_status with an unsupported event.',
+              code: 'unsupported_command',
+            );
+          }
+          return result;
+        } on CliClientException catch (error) {
+          if (_isSessionStatusFallbackFailure(error)) {
+            _sessionStatusUnsupportedForProcess = true;
+          } else {
+            rethrow;
+          }
         }
       }
     }
-    return getSessionHistory(sessionId: sessionId, timeout: timeout);
+    return getSessionHistory(
+      sessionId: sessionId,
+      timeout: timeout ?? _historyFallbackTimeout(),
+    );
   }
 
-  Duration _boundedStatusTimeout() {
-    const cap = Duration(seconds: 5);
-    return requestTimeout > cap ? cap : requestTimeout;
+  Duration get _probeElapsed {
+    final processElapsed = SessionProbeClock.elapsed;
+    final clientElapsed = _sessionProbeStopwatch.elapsed;
+    return processElapsed > clientElapsed ? processElapsed : clientElapsed;
+  }
+
+  Duration get _probeBudget {
+    final combined = _probeConnectTimeout + requestTimeout;
+    return combined < _maxSessionProbeBudget
+        ? combined
+        : _maxSessionProbeBudget;
+  }
+
+  /// Status detection may consume only what remains after reserving the legacy
+  /// history allowance inside the shared probe budget.
+  Duration _statusDetectionTimeout() {
+    final remaining = _probeBudget - _probeElapsed;
+    if (remaining <= Duration.zero) return Duration.zero;
+    final detectionAllowance = remaining - requestTimeout;
+    if (detectionAllowance <= Duration.zero) return Duration.zero;
+    return detectionAllowance < _statusDetectionCap
+        ? detectionAllowance
+        : _statusDetectionCap;
+  }
+
+  /// Legacy history read keeps its request allowance when the budget still
+  /// covers it, otherwise it gets the remaining probe budget.
+  Duration _historyFallbackTimeout() {
+    final remaining = _probeBudget - _probeElapsed;
+    if (remaining <= Duration.zero) return const Duration(milliseconds: 1);
+    return remaining < requestTimeout ? remaining : requestTimeout;
   }
 
   static void _throwIfStatusPayloadError(Map<String, dynamic> result) {

@@ -3,8 +3,11 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_sto
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_route_transition_repository.dart';
 import 'package:sanad_agent/evolution/db/session_history_summary.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
+import 'package:sanad_agent/evolution/models/session_route_transition.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
@@ -22,6 +25,7 @@ class SessionStatusHandler {
   final SessionManager _sessionManager;
   final SanadProtocolBridge _bridge;
   final CompactionBoundaryRepository? _compactionBoundaries;
+  final SessionRouteTransitionRepository? _routeTransitions;
   final SessionRuntimeProjection _runtimeProjection;
 
   SessionStatusHandler({
@@ -33,9 +37,11 @@ class SessionStatusHandler {
     ThinkingSelectionResolver? thinkingSelectionResolver,
     ThinkingRoutePreferenceStore? thinkingPreferenceStore,
     CompactionBoundaryRepository? compactionBoundaries,
+    SessionRouteTransitionRepository? routeTransitions,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _compactionBoundaries = compactionBoundaries,
+       _routeTransitions = routeTransitions,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -78,7 +84,13 @@ class SessionStatusHandler {
             _compactionBoundaries?.listLifecycleForSession(sessionId) ??
                 const <CompactionOperationRecord>[],
           );
-    final summary = historyProjection.summary;
+    final summary = historyProjection.summary.withExtraRows(
+      session == null
+          ? 0
+          : historyProjection.visibleCompactionCount +
+                _visibleForkMarkerCount(session) +
+                _visibleAutoFailoverNoticeCount(sessionId),
+    );
     final compaction = historyProjection.latestCompaction;
 
     return _bridge.buildAgentEventEnvelope(
@@ -108,5 +120,30 @@ class SessionStatusHandler {
         },
       ),
     );
+  }
+
+  /// History renders one fork marker when the session carries fork identity;
+  /// the marker always lands on the tail page when no copied prefix row exists.
+  int _visibleForkMarkerCount(SessionState session) {
+    if (session.forkSequence <= 0 ||
+        session.forkedFromMessageId == null ||
+        session.forkedFromTurnId == null) {
+      return 0;
+    }
+    return 1;
+  }
+
+  /// History renders automatic-failover notices only; an anchored notice lives
+  /// on its anchor page and a legacy unresolvable one on the tail page, so each
+  /// transition is visible once in whole-session history.
+  int _visibleAutoFailoverNoticeCount(String sessionId) {
+    return _routeTransitions
+            ?.findForSession(sessionId)
+            .where(
+              (transition) =>
+                  transition.source == SessionRouteSource.autoFailover,
+            )
+            .length ??
+        0;
   }
 }
