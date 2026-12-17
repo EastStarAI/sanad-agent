@@ -1,8 +1,8 @@
 ---
 title: "Cold New Conversation shows only the model (Issue 416)"
-status: "planned"
-current_gate: "G1 — Plan commit"
-remaining_estimate: "Not started; direction A selected"
+status: "in_progress"
+current_gate: "G6 — Delivery"
+remaining_estimate: "G6 merge/rerun/push and draft PR update remaining (G1–G5 complete)"
 ---
 
 ## Goal
@@ -29,29 +29,29 @@ Out of scope: adding display name or thinking selection to `provider.runtime_che
 - [x] Commit the task file in `fix/416-cold-new-conversation`, push, and open a Draft PR closing #416 (PR #647).
 
 ### G2 — Cold timeline reproduction (failing first)
-- [ ] Run one cold composer timeline with real request targeting (real `ProviderSetupClientImpl` plus controlled coordinator/transport, or equivalent endpoint-recording seam). Mount with no session, route, or cache. Allow an agentless catalog snapshot A to become authoritative in the local logical slot; apply the readiness pair and active agent B in the cold ordering. Keep the logical key equal but give A and B demonstrably different wire bindings. Record elapsed ordering, logical key, actual endpoint/generation, readiness provider UUID (from Client state, not request payload), returned instance membership and route descriptor, owner acceptance, and fallback outcome/count. Make list fallback neutral (empty on both); only B's snapshot has the seeded instance/name and descriptor. Red is the missing B snapshot request and the settled model-only/`Not reported` state, not a pending future or a fixture handing the first request a good result. Green is one B snapshot and both projections, without a session visit.
-- [ ] Negative/control case: keep the accepted endpoint correct and the snapshot descriptor missing; make list fail/return empty and verify suppression, then let a permitted list retry succeed. The name changes, thinking does not. Classify a correct-binding missing descriptor as separate evidence, not C1. If the cold timeline does not demonstrate C1 (or another mechanism accounting for both symptoms), stop and report the trace before changing admission.
-- [ ] Prove a late A result/token cannot win over B and cover both catalog-first and thinking reuse. Matching unchanged callers/remounts add zero model/list commands and no connect/presence work. Repeated failed lookups add no requests, do not erase the accepted binding or treat A as B; a subsequent valid transition admits one B snapshot. Distinguish zero incomplete-thinking requests from catalog reads; assert one B raw request shared by overlapping catalog and thinking intents (or reused on later same-binding catalog hit).
-- [ ] If the replay changes binding while the explicit device and pair remain equal, exercise the actual arrival callback in the replay so the existing owner intent wakes; do not add a widget cache or polling.
-- [ ] Keep pre-resolution cold assertions: provider UUID never rendered; thinking control renders an explicit state (`Loading…`/existing unknown) rather than an invented level.
-- [ ] Add focused cold send success (explicit `high` carried) and no-default send case (resolved no-default route omits the key). Do not duplicate unsupported/UUID cases already covered by selector/label unit tests.
-- [ ] Add focused owner-decision send tests: a send during pending resolution omits `thinking_mode`, and after resolution the admitted mode is sent (no send gate; header keeps truthful pending state).
+- [x] Run one cold composer timeline with real request targeting (real `ProviderSetupClientImpl` plus controlled coordinator/transport, or equivalent endpoint-recording seam). Mount with no session, route, or cache. Allow an agentless catalog snapshot A to become authoritative in the local logical slot; apply the readiness pair and active agent B in the cold ordering. Keep the logical key equal but give A and B demonstrably different wire bindings. Record elapsed ordering, logical key, actual endpoint/generation, readiness provider UUID (from Client state, not request payload), returned instance membership and route descriptor, owner acceptance, and fallback outcome/count. Make list fallback neutral (empty on both); only B's snapshot has the seeded instance/name and descriptor. Red is the missing B snapshot request and the settled model-only/`Not reported` state, not a pending future or a fixture handing the first request a good result. Green is one B snapshot and both projections, without a session visit.
+- [x] Negative/control case: keep the accepted endpoint correct and the snapshot descriptor missing; make list fail/return empty and verify suppression, then let a permitted list retry succeed. The name changes, thinking does not. Classify a correct-binding missing descriptor as separate evidence, not C1. If the cold timeline does not demonstrate C1 (or another mechanism accounting for both symptoms), stop and report the trace before changing admission.
+- [x] Prove a late A result/token cannot win over B and cover both catalog-first and thinking reuse. Matching unchanged callers/remounts add zero model/list commands and no connect/presence work. Repeated failed lookups add no requests, do not erase the accepted binding or treat A as B; a subsequent valid transition admits one B snapshot. Distinguish zero incomplete-thinking requests from catalog reads; assert one B raw request shared by overlapping catalog and thinking intents (or reused on later same-binding catalog hit).
+- [x] If the replay changes binding while the explicit device and pair remain equal, exercise the actual arrival callback in the replay so the existing owner intent wakes; do not add a widget cache or polling.
+- [x] Keep pre-resolution cold assertions: provider UUID never rendered; thinking control renders an explicit state (`Loading…`/existing unknown) rather than an invented level.
+- [x] Add focused cold send success (explicit `high` carried) and no-default send case (resolved no-default route omits the key). Do not duplicate unsupported/UUID cases already covered by selector/label unit tests.
+- [x] Add focused owner-decision send tests: a send during pending resolution omits `thinking_mode`, and after resolution the admitted mode is sent (no send gate; header keeps truthful pending state).
 
 ### G3 — Minimal client fix
-- [ ] Add accepted transport provenance storage at the owner cache/slot from actual response/publication provenance and a side-effect-free current binding identity read from existing endpoint resolution (not the connect-capable lookup).
-- [ ] Qualify thinking fresh hits and catalog authority/token reuse against that provenance; preserve unchanged same-target zero-request/zero-connection-work behavior, legacy no-key caller-identity path, no invalidation of matching targetless catalogs, and no `''` overwrite/retry on failed lookup.
-- [ ] Ensure one B raw request is shared by overlapping catalog and thinking intents and reused on later same-binding catalog hits; keep ordered retirement/token boundaries so late A cannot win.
-- [ ] Reject incomplete thinking pairs before mutating the slot or dispatching; catalog reads without a route remain allowed. Keep widgets free of fetch/cache state.
-- [ ] Verify no growth in `home_screen.dart` (971 lines), no new state in composer widgets, and `session_messages_cubit.dart` stays at or below its 1422-line allowlist; name any extracted responsibility and location.
+- [x] Add accepted transport provenance storage at the owner cache/slot from actual response/publication provenance and a side-effect-free current binding identity read from existing endpoint resolution (not the connect-capable lookup).
+- [x] Qualify thinking fresh hits and catalog authority/token reuse against that provenance; preserve unchanged same-target zero-request/zero-connection-work behavior, legacy no-key caller-identity path, no invalidation of matching targetless catalogs, and no `''` overwrite/retry on failed lookup.
+- [x] Ensure one B raw request is shared by overlapping catalog and thinking intents and reused on later same-binding catalog hits; keep ordered retirement/token boundaries so late A cannot win.
+- [x] Reject incomplete thinking pairs before mutating the slot or dispatching; catalog reads without a route remain allowed. Keep widgets free of fetch/cache state.
+- [x] Verify no growth in `home_screen.dart` (971 lines), no new state in composer widgets, and `session_messages_cubit.dart` stays at or below its 1422-line allowlist; name any extracted responsibility and location.
 
 ### G4 — Regression and verification
-- [ ] Run focused tests separately with bounded output preserving exit status: new cold composer test; `route_thinking_mode_selector_test.dart`; `route_thinking_mode_carried_selection_test.dart`; `route_thinking_mode_real_preference_test.dart`; `composer_model_chip_test.dart`; `conversation_input_panel_rebuild_test.dart` (zero extra requests); `provider_usage_cubit_test.dart`; `provider_model_snapshot_owner_test.dart`; `provider_route_label_test.dart`; `route_thinking_control_test.dart`; plus any directly touched suite.
-- [ ] Run `fvm flutter analyze` on touched files (or client package) and the file-size ratchet guard plus locale/no-hardcoded-strings guards; all pass.
-- [ ] Verify existing-conversation label/rendering and route-change behavior unchanged, and zero extra requests on rebuilds/remounts.
+- [x] Run focused tests separately with bounded output preserving exit status: new cold composer test; `route_thinking_mode_selector_test.dart`; `route_thinking_mode_carried_selection_test.dart`; `route_thinking_mode_real_preference_test.dart`; `composer_model_chip_test.dart`; `conversation_input_panel_rebuild_test.dart` (zero extra requests); `provider_usage_cubit_test.dart`; `provider_model_snapshot_owner_test.dart`; `provider_route_label_test.dart`; `route_thinking_control_test.dart`; plus any directly touched suite.
+- [x] Run `fvm flutter analyze` on touched files (or client package) and the file-size ratchet guard plus locale/no-hardcoded-strings guards; all pass.
+- [x] Verify existing-conversation label/rendering and route-change behavior unchanged, and zero extra requests on rebuilds/remounts.
 
 ### G5 — Contracts, documentation, and graph
-- [ ] Update closest contracts where an invariant changes: `client/lib/features/provider_setup/AGENTS.md` (accepted provenance, side-effect-free fresh-hit qualification, incomplete-pair rejection, fallback boundary unchanged), `client/lib/features/conversations/presentation/AGENTS.md` (cold seeded pair resolves provider name + thinking from owner; unmapped UUID hidden; admission memory-only), and `docs/technical/provider_protocol.md` (Client snapshot reuse and cold composer send behavior).
-- [ ] Drop mandatory Home and duplicate top-level Client edits unless a durable invariant changes there.
+- [x] Update closest contracts where an invariant changes: `client/lib/features/provider_setup/AGENTS.md` (accepted provenance, side-effect-free fresh-hit qualification, incomplete-pair rejection, fallback boundary unchanged), `client/lib/features/conversations/presentation/AGENTS.md` (cold seeded pair resolves provider name + thinking from owner; unmapped UUID hidden; admission memory-only), and `docs/technical/provider_protocol.md` (Client snapshot reuse and cold composer send behavior).
+- [x] Drop mandatory Home and duplicate top-level Client edits unless a durable invariant changes there.
 - [ ] Update Graphify index (`graphify update .`) after code changes.
 
 ### G6 — Delivery
