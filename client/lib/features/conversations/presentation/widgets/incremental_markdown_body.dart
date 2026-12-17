@@ -43,6 +43,7 @@ class MarkdownBlockBody extends StatefulWidget {
 
 class _RenderSignature {
   const _RenderSignature({
+    required this.theme,
     required this.styleSheet,
     required this.textScaler,
     required this.maxWidth,
@@ -54,6 +55,7 @@ class _RenderSignature {
     required this.isFinal,
   });
 
+  final ThemeData theme;
   final MarkdownStyleSheet styleSheet;
   final TextScaler textScaler;
   final double maxWidth;
@@ -67,6 +69,7 @@ class _RenderSignature {
   @override
   bool operator ==(Object other) {
     return other is _RenderSignature &&
+        theme == other.theme &&
         styleSheet == other.styleSheet &&
         textScaler == other.textScaler &&
         maxWidth == other.maxWidth &&
@@ -80,6 +83,7 @@ class _RenderSignature {
 
   @override
   int get hashCode => Object.hash(
+    theme,
     styleSheet,
     textScaler,
     maxWidth,
@@ -425,6 +429,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
               ),
             };
         final signature = _RenderSignature(
+          theme: theme,
           styleSheet: effectiveStyle,
           textScaler: textScaler,
           maxWidth: maxWidth,

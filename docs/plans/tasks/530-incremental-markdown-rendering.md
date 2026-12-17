@@ -374,8 +374,14 @@ parity against today's single-document renderer.
       cache 17/17, work 10/10, auth 6/6 green after isolated forced parses,
       separate completed/tail owners, fresh scope cache + notified dependents,
       and AuthCubit ownership generation wired into the Home scope key.
-- [ ] (5) Render signature includes builder-consumed theme values; chip-color-
-      only change test with zero reparses.
+- [x] (5) Render signature includes builder-consumed theme values; chip-color-
+      only change test with zero reparses. Red-before:
+      `incremental_markdown_parity_test.dart:478` builder-consumed
+      `tertiaryContainer` color change left the old `THEME_*` text after the
+      theme update (expected new color, none found) because the signature
+      omitted the effective theme. Evidence: parity 9/9 green after including
+      `ThemeData` in `_RenderSignature`, with both the zero-reparse inline
+      chip fill test and the builder-consumed theme rebuild test.
 - [ ] (6) Exact selection text + clipboard payload parity vs locked renderer,
       LTR-first and RTL-first, across completed/tail boundaries and after
       settle; accessibility labels/order compared separately.

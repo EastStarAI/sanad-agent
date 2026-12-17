@@ -45,6 +45,19 @@ class _StrongProbeBuilder extends MarkdownElementBuilder {
   }
 }
 
+class _ThemeColorBuilder extends MarkdownElementBuilder {
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final color = Theme.of(context).colorScheme.tertiaryContainer;
+    return Text('THEME_${color.toARGB32()}');
+  }
+}
+
 CanonicalEvent _event({
   String id = 'thinking_step-1',
   EventKind kind = EventKind.thinking,
@@ -149,6 +162,35 @@ bool _containsWidgetSpan(InlineSpan span) {
 }
 
 bool _hasWidgetSpan(RichText richText) => _containsWidgetSpan(richText.text);
+
+RichText _richTextWithChip(WidgetTester tester, String text) {
+  return tester.widgetList<RichText>(find.byType(RichText)).firstWhere(
+    (widget) => _hasWidgetSpan(widget) && widget.text.toPlainText().contains(text),
+  );
+}
+
+Color? _inlineChipFill(RichText richText) {
+  Color? fill;
+  void visit(InlineSpan span) {
+    if (fill != null) return;
+    if (span is WidgetSpan) {
+      final child = span.child;
+      if (child is Padding && child.child is Container) {
+        final decoration = (child.child as Container).decoration;
+        if (decoration is BoxDecoration) fill = decoration.color;
+      }
+      return;
+    }
+    if (span is TextSpan) {
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        visit(child);
+      }
+    }
+  }
+
+  visit(richText.text);
+  return fill;
+}
 
 TextStyle? _firstSpanStyle(InlineSpan span) {
   if (span is TextSpan) {
@@ -344,6 +386,100 @@ void main() {
       config: const MarkdownParserConfig(softLineBreak: true),
     );
     expect(probe.parseCalls, 6);
+  });
+
+  testWidgets('inline code chip color-only theme change rebuilds without reparse', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    const data = 'Use `chip` here.';
+    final baseScheme = ColorScheme.fromSeed(
+      seedColor: Colors.blue,
+      brightness: Brightness.light,
+    );
+    final firstTheme = ThemeData(colorScheme: baseScheme);
+    final secondTheme = firstTheme.copyWith(
+      colorScheme: baseScheme.copyWith(
+        surfaceContainer: const Color(0xFF102030),
+      ),
+    );
+
+    Future<void> pump(ThemeData theme) {
+      return tester.pumpWidget(
+        _blockHost(
+          probe: probe,
+          cache: cache,
+          theme: theme,
+          child: const MarkdownBlockBody(
+            key: ValueKey('parity-body'),
+            data: data,
+            isFinal: true,
+          ),
+        ),
+      );
+    }
+
+    await pump(firstTheme);
+    expect(probe.parseCalls, 1);
+    final firstFill = _inlineChipFill(_richTextWithChip(tester, 'Use'));
+    expect(firstFill, isNotNull);
+
+    await pump(secondTheme);
+    final secondFill = _inlineChipFill(_richTextWithChip(tester, 'Use'));
+    expect(secondFill, isNotNull);
+    expect(secondFill, isNot(firstFill));
+    expect(probe.parseCalls, 1);
+  });
+
+  testWidgets('builder-consumed theme value rebuilds without AST reparses', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    const data = '**Bold**';
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Colors.blue,
+      brightness: Brightness.light,
+    );
+    final firstTheme = ThemeData(colorScheme: scheme);
+    final secondColor = const Color(0xFF102030);
+    final secondTheme = firstTheme.copyWith(
+      colorScheme: scheme.copyWith(tertiaryContainer: secondColor),
+    );
+    final builders = <String, MarkdownElementBuilder>{
+      'strong': _ThemeColorBuilder(),
+    };
+
+    Future<void> pump(ThemeData theme) {
+      return tester.pumpWidget(
+        _blockHost(
+          probe: probe,
+          cache: cache,
+          theme: theme,
+          child: MarkdownBlockBody(
+            key: const ValueKey('parity-body'),
+            data: data,
+            isFinal: true,
+            builders: builders,
+          ),
+        ),
+      );
+    }
+
+    await pump(firstTheme);
+    expect(probe.parseCalls, 1);
+    expect(
+      find.text('THEME_${scheme.tertiaryContainer.toARGB32()}'),
+      findsOneWidget,
+    );
+
+    await pump(secondTheme);
+    expect(
+      find.text('THEME_${secondColor.toARGB32()}'),
+      findsOneWidget,
+    );
+    expect(probe.parseCalls, 1);
   });
 
   testWidgets('late RTL tail flips earlier English inline-code rendering', (
