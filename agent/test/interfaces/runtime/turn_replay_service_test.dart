@@ -117,7 +117,6 @@ void main() {
       final service = TurnReplayService(
         sessionManager: sessions,
         persistedState: runtime,
-        compactionBoundaries: boundaries,
       );
 
       final inspection = service.inspect(
@@ -202,7 +201,6 @@ void main() {
       final service = TurnReplayService(
         sessionManager: sessions,
         persistedState: runtime,
-        compactionBoundaries: boundaries,
       );
 
       final inspection = service.inspect(
@@ -275,7 +273,6 @@ void main() {
     final service = TurnReplayService(
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: boundaries,
     );
 
     final inspection = service.inspect(

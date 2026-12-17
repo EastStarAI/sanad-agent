@@ -900,25 +900,24 @@ class CompactionBoundaryRepository {
     return copied;
   }
 
-  bool targetPrecedesCompletedCompaction({
+  /// Deletes terminal compaction operations whose retained tail ends at or
+  /// after the soft-rewind target row, so a dropped compaction no longer
+  /// drives model projection or history lifecycle. Callers own the
+  /// surrounding transaction.
+  int deleteTerminalAtOrAfterMessageRow({
     required String sessionId,
-    required String messageId,
+    required int targetRowId,
   }) {
-    final rows = _state.db.select(
+    _state.db.execute(
       '''
-      SELECT 1
-      FROM messages AS message
-      JOIN session_compaction_operations AS compaction
-        ON compaction.session_id = message.session_id
-      WHERE message.session_id = ?
-        AND message.message_id = ?
-        AND compaction.status = ?
-        AND message.id <= compaction.tail_end_message_id
-      LIMIT 1
+      DELETE FROM session_compaction_operations
+      WHERE session_id = ?
+        AND status != ?
+        AND tail_end_message_id >= ?
       ''',
-      [sessionId, messageId, CompactionStatus.completed.wireValue],
+      [sessionId, CompactionStatus.started.wireValue, targetRowId],
     );
-    return rows.isNotEmpty;
+    return _state.db.updatedRows;
   }
 
   SessionHistoryRevision? historyRevisionForSession(String sessionId) {

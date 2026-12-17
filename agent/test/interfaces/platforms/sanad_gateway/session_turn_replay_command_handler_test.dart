@@ -9,9 +9,7 @@ import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -25,7 +23,6 @@ void main() {
   late AgentStateDatabase state;
   late SessionManager sessions;
   late PersistedRuntimeStateRepository runtime;
-  late CompactionBoundaryRepository compactionBoundaries;
   late AttachmentStore attachmentStore;
   late Directory tempHomeDir;
   late _RecordingOrchestrator orchestrator;
@@ -39,10 +36,6 @@ void main() {
     getIt.registerSingleton<AgentStateDatabase>(state);
     sessions = SessionManager();
     runtime = PersistedRuntimeStateRepository.fromState(state);
-    compactionBoundaries = CompactionBoundaryRepository(
-      state,
-      SessionHistoryRevisionRepository(state),
-    );
     tempHomeDir = Directory.systemTemp.createTempSync('replay_att_test_');
     attachmentStore = AttachmentStore(state, stateHome: tempHomeDir.path);
     orchestrator = _RecordingOrchestrator();
@@ -50,7 +43,6 @@ void main() {
       orchestrator: orchestrator,
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: compactionBoundaries,
       bridge: _EnvelopeBridge(),
       attachmentStore: attachmentStore,
       idleWaitTimeout: const Duration(milliseconds: 80),

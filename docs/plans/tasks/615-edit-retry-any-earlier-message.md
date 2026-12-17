@@ -2,8 +2,8 @@
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
 status: "in-progress"
-current_gate: "G2 — Agent implementation"
-review_remaining: "80%"
+current_gate: "G3 — Client implementation"
+review_remaining: "60%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -131,17 +131,19 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   controls); projection test green (existing exact-tail reconciliation).
 
 ### G2 — Agent implementation
-- [ ] `TurnReplayService.inspect` admits any active replay-eligible root row
+- [x] `TurnReplayService.inspect` admits any active replay-eligible root row
   and removes the latest-only and compaction failure paths.
-- [ ] `TurnReplayService.admitReplacement` /
+- [x] `TurnReplayService.admitReplacement` /
   `SessionForkCommitRepository.commitSoftRewindAdmission` revalidate the exact
   active replayable target row under the history-revision CAS and supersede
   from that row through the tail.
-- [ ] `CompactionBoundaryRepository` deletes terminal compaction operations at
+- [x] `CompactionBoundaryRepository` deletes terminal compaction operations at
   or after the target row inside the soft-rewind transaction.
-- [ ] `SessionTurnReplayCommandHandler` outcome mapping matches the reduced
+- [x] `SessionTurnReplayCommandHandler` outcome mapping matches the reduced
   failure set.
-- [ ] Focused agent tests pass.
+- [x] Focused agent tests pass (`turn_replay_service_test.dart` 24,
+  `session_turn_replay_command_handler_test.dart` 26,
+  `attachment_replay_boundary_test.dart` 5; `fvm dart analyze` clean).
 
 ### G3 — Client implementation
 - [ ] `BrainActivityView` exposes Edit/Retry on every replayable root user row
@@ -220,5 +222,5 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-Gates G0 and G1 are closed; G2 (Agent implementation) is in progress; remaining
-work 80%.
+Gates G0, G1, and G2 are closed; G3 (Client implementation) is in progress;
+remaining work 60%.
