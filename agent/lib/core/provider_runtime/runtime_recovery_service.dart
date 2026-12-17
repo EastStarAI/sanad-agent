@@ -779,8 +779,36 @@ class RuntimeRecoveryService {
 
   /// Records the validated usage-window hold until one canonical UTC instant
   /// and returns the effective (later of stored and new) instant.
+  ///
+  /// When the effective hold extends, every matching live waiting notice has
+  /// its visible and persisted deadline published immediately, so no observer
+  /// shows an obsolete reset time while admission enforces the later one.
   DateTime recordUsageHoldUntil(String providerInstanceId, DateTime until) {
-    return _limiter.recordUsageHoldUntil(providerInstanceId, until);
+    final effective = _limiter.recordUsageHoldUntil(providerInstanceId, until);
+    _publishHoldExtension(providerInstanceId, effective);
+    return effective;
+  }
+
+  void _publishHoldExtension(String providerInstanceId, DateTime effective) {
+    final matching = _active.entries
+        .where(
+          (entry) =>
+              entry.value.status == RuntimeNoticeStatus.waiting &&
+              entry.value.waitKind == RuntimeNotice.waitKindUsageWindowReset &&
+              entry.value.providerInstanceId == providerInstanceId,
+        )
+        .map((entry) => entry.key)
+        .toList(growable: false);
+    for (final sessionId in matching) {
+      final notice = _active[sessionId];
+      if (notice == null) continue;
+      publishWaitingDeadline(
+        sessionId,
+        effective,
+        runId: notice.runId,
+        requestId: notice.requestId,
+      );
+    }
   }
 
   /// The effective absolute UTC instant of the usage-window hold, or null.

@@ -903,33 +903,96 @@ void main() {
       await expectLater(future, throwsA(isA<Object>()));
     });
 
-    test('a hold extension while waiting postpones the wake', () async {
+    test('a hold extension publishes the deadline to the live wait at once',
+        () async {
       final host = _WakeHost();
       final future = failWithEnvelope(host);
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       clock = clock.add(const Duration(seconds: 6593));
-      limiter.recordUsageHoldUntil(
-        'provider-1',
-        clock.add(const Duration(seconds: 300)),
+      final extended = clock.add(const Duration(seconds: 300));
+      // Another session records the later hold through the owning service.
+      isolatedRecovery.recordUsageHoldUntil('provider-1', extended);
+
+      // The visible and persisted deadline move the moment the hold extends,
+      // while the old timer is still pending.
+      expect(
+        isolatedRecovery.activeNotice('session-1')!.resumeAt!.toUtc(),
+        extended,
       );
+      final row = PersistedRuntimeStateRepository(isolatedState.db)
+          .findNotice('session-1');
+      expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
+      expect(timers.length, 1, reason: 'the old timer is still pending');
+
       timers.single.fire();
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(host.claims, 0, reason: 'the provider hold was extended');
       expect(timers.last.duration, const Duration(seconds: 300));
 
-      // The owning wait publishes and persists the extended canonical deadline.
-      final extended = clock.add(const Duration(seconds: 300));
-      expect(isolatedRecovery.activeNotice('session-1')!.resumeAt!.toUtc(),
-          extended);
-      final row = PersistedRuntimeStateRepository(isolatedState.db)
-          .findNotice('session-1');
-      expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
-
-      clock = clock.add(const Duration(seconds: 300));
+      clock = extended;
       timers.last.fire();
       expect(await future, isTrue);
       expect(host.claims, 1);
+    });
+
+    test('a hold extension updates every matching live wait at that moment',
+        () async {
+      final repository = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      repository.createInstance(
+        ProviderInstance(
+          id: 'provider-2',
+          templateId: 'openai',
+          displayName: 'provider-2',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: clock,
+          updatedAt: clock,
+        ),
+      );
+      final initial = clock.add(const Duration(seconds: 50));
+      void wait(String sessionId, String providerId, String runId) {
+        isolatedRecovery.reportFailure(
+          sessionId: sessionId,
+          reason: RuntimeFailureReason.rateLimit,
+          providerInstanceId: providerId,
+          requestId: 'req-$sessionId',
+          runId: runId,
+          retryAfter: const Duration(seconds: 50),
+          resumeAt: initial,
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+          automaticRetryScheduled: true,
+          retryAttempt: 1,
+          retryBudget: 3,
+        );
+      }
+
+      wait('session-w1', 'provider-1', 'run-1');
+      wait('session-w2', 'provider-1', 'run-2');
+      wait('session-other', 'provider-2', 'run-3');
+
+      final extended = clock.add(const Duration(seconds: 300));
+      isolatedRecovery.recordUsageHoldUntil('provider-1', extended);
+
+      final repo = PersistedRuntimeStateRepository(isolatedState.db);
+      for (final sessionId in ['session-w1', 'session-w2']) {
+        expect(
+          isolatedRecovery.activeNotice(sessionId)!.resumeAt!.toUtc(),
+          extended,
+          reason: 'matching live wait $sessionId adopts the extension',
+        );
+        final row = repo.findNotice(sessionId);
+        expect(DateTime.parse(row!.resumeAt!).toUtc(), extended);
+      }
+      expect(
+        isolatedRecovery.activeNotice('session-other')!.resumeAt!.toUtc(),
+        initial,
+        reason: 'a wait on another provider is untouched',
+      );
     });
   });
 }
