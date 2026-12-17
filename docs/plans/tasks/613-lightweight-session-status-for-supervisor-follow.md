@@ -1,8 +1,8 @@
 ---
 title: "Lightweight session status for supervisor follow"
-status: complete
-current_gate: closed
-remaining: "none"
+status: in_progress
+current_gate: G7 — re-check fix
+remaining: "G7 — re-check fix"
 ---
 
 # 613 — Lightweight session status for supervisor follow
@@ -89,6 +89,10 @@ Out of scope:
 - [x] Finding 3 — Whole-session `message_count` includes the visible synthetic history rows (compaction lifecycle, fork marker, auto-failover notices) with the same inclusion rules as history, without building their payloads; compare the complete summary against history in a fixture containing those rows, not only per-type counters.
 - [x] Finding 4 — Use one probe budget covering CLI startup, status detection, and history fallback so the legacy history read keeps its allowance; add a silent-old-daemon fixture test for one supervisor-style probe including a history reply near the budget.
 - [x] Finding 5 — Apply PR labels `type/performance`, `comp/agent`, `comp/tools` (if it fits the supervisor skill), and the appropriate `size/*` with `gh` (applied `type/performance`, `comp/agent`, `comp/tools`, `size/large`).
+
+### G7 — Re-check fix
+
+- [ ] Keep a responsive current daemon on the status path after slow CLI startup: while the outer probe budget is live an unknown daemon always gets a small positive status window, fallback to history happens only on existing unsupported/no-response signals using the remaining budget, and an already-spent outer budget returns a timeout instead of forcing history; add a red-first responsive-current-daemon slow-startup test proving status with zero history, keep the silent-old-daemon near-budget test, and cover the spent-budget timeout.
 
 ## Shared invariants
 
