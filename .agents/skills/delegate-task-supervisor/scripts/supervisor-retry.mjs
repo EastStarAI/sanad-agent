@@ -51,9 +51,10 @@ export const NEVER_AUTO_RETRY_CAUSES = new Set([
 // produced during the health pre-check, before any turn exists.
 export const LAUNCH_RETRY_EXIT_CODE = 78;
 export const DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS = 3;
-export const DEFAULT_LAUNCH_RETRY_BACKOFF_MS = 2_000;
-export const LAUNCH_RETRY_BACKOFF_CAP_MS = 30_000;
-// "Within seconds of launch": a long turn that dies with 78 at the end is not a
+// 15/30/60 s: three relaunches, then the cap holds any later schedule at 60 s.
+export const DEFAULT_LAUNCH_RETRY_BACKOFF_MS = 15_000;
+export const LAUNCH_RETRY_BACKOFF_CAP_MS = 60_000;
+// Per exited spawn: a long turn that dies with 78 after the window is not a
 // launch race, so it is never relaunched silently.
 export const LAUNCH_RETRY_WINDOW_MS = 60_000;
 

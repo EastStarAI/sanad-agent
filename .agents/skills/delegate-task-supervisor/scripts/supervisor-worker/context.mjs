@@ -36,6 +36,7 @@ import {
   DEFAULT_QUEUED_STALL_MS,
 } from '../supervisor-stalls.mjs';
 import { CANCEL_FORCE_KILL_MS } from '../supervisor-windows.mjs';
+import { clockNowIso } from '../supervisor-test-clock.mjs';
 import {
   fail,
   integerOption,
@@ -127,7 +128,7 @@ export function createWorkerContext(options) {
     followInFlight: new Set(),
   };
 
-  const workerStartedAt = new Date().toISOString();
+  const workerStartedAt = clockNowIso();
   // `start` recorded which code this run executes before the worker took over.
   // The worker rewrites the manifest from scratch, so it carries that record
   // forward instead of dropping it: `status` compares it with origin/main for the
@@ -195,7 +196,7 @@ export function createWorkerContext(options) {
     // Entering the queue stamps FIFO order and start time; entering a running
     // state clears any queue stall flag from the episode it just left.
     const queueFields = to === 'queued'
-      ? { queuedAt: new Date().toISOString(), queuedSeq: ++ctx.queueSeq, queueStall: null }
+      ? { queuedAt: clockNowIso(), queuedSeq: ++ctx.queueSeq, queueStall: null }
       : (to === 'running' ? { queueStall: null } : {});
     // A progress stall belongs to a live turn only. Leaving `running`/`resuming`
     // — for a block, an intervention, or a terminal outcome — settles that
