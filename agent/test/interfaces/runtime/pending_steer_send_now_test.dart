@@ -19,6 +19,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
@@ -29,6 +30,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -263,6 +265,7 @@ void main() {
 
   late Directory tempDir;
   late AgentStateDatabase state;
+  late AttachmentStore attachmentStore;
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
   late _ScriptedAdapter adapter;
@@ -281,7 +284,13 @@ void main() {
 
     state = AgentStateDatabase.inMemory();
     getIt.registerSingleton<AgentStateDatabase>(state);
-    runtime = PersistedRuntimeStateRepository.fromState(state);
+    attachmentStore = AttachmentStore(state, stateHome: tempDir.path);
+    await attachmentStore.initialize();
+    getIt.registerSingleton<AttachmentStore>(attachmentStore);
+    runtime = PersistedRuntimeStateRepository.fromState(
+      state,
+      attachmentStore: attachmentStore,
+    );
     getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
     final repo = ProviderInstanceRepository.fromDatabase(state.db);
     getIt.registerSingleton<ProviderInstanceRepository>(repo);
@@ -437,6 +446,28 @@ void main() {
           },
         },
       );
+
+  Future<UserAttachment> stageAttachment({
+    required String admissionId,
+    String fileName = 'steer-file.png',
+  }) async {
+    final upload = await attachmentStore.create(fileName: fileName);
+    await attachmentStore.write(upload, [
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+    ]);
+    return attachmentStore.commit(
+      upload,
+      sessionId: sessionId,
+      admissionId: admissionId,
+    );
+  }
 
   List<Map<String, dynamic>> canonical(String type) => responses
       .where(
@@ -1395,6 +1426,280 @@ void main() {
         'Use gate tool',
         'Normal steer text',
       ]);
+    },
+  );
+
+  test(
+    'attachment steer delivers a root row with claimed attachments and projected history',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-attach', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final attachment = await stageAttachment(
+        admissionId: 'req-attach-steer',
+        fileName: 'steer.png',
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-attach-steer',
+          message: 'Inspect attached file',
+          attachmentIds: [attachment.id],
+        ),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-attach-steer') != null,
+        reason: 'attachment steer pending persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-attach-steer',
+      )!;
+      expect(pending.attachmentIds, [attachment.id]);
+      final pendingChange = canonical('session.pending_steer_changed')
+          .firstWhere(
+            (change) =>
+                change['request_id'] == 'req-attach-steer' &&
+                change['attachment_ids'] != null,
+          );
+      expect(pendingChange['attachment_ids'], [attachment.id]);
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.any(
+              (text) => text.startsWith('Inspect attached file'),
+            ) &&
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.pendingInputs.find(sessionId, 'req-attach-steer')?.state ==
+                PendingSteerState.delivered,
+        reason: 'attachment steer delivery and answer',
+      );
+
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-attach-steer',
+      )!;
+      expect(delivered.deliveryMode, 'user_row');
+      expect(delivered.attachmentIds, [attachment.id]);
+      final persistedRoot = persistedMessages().firstWhere(
+        (message) =>
+            message.role == MessageRole.user &&
+            message.metadata?['request_id'] == 'req-attach-steer',
+      );
+      final identity = MessageHistoryIdentity.read(persistedRoot);
+      expect(identity.messageId, pending.messageId);
+      expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
+      expect(identity.replayEligible, isTrue);
+      expect(persistedRoot.attachments.map((a) => a.id), [attachment.id]);
+      expect(
+        persistedRoot.metadata?['history_revision'],
+        delivered.historyRevision,
+      );
+      final attachmentRow = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [attachment.id],
+      ).single;
+      expect(attachmentRow['status'], 'attached');
+      expect(attachmentRow['message_id'], identity.messageId);
+      expect(
+        state.db.select(
+          "SELECT attachment_id FROM user_attachments "
+          "WHERE session_id = ? AND admission_id = ? AND status = 'staged'",
+          [sessionId, 'req-attach-steer'],
+        ),
+        isEmpty,
+      );
+
+      final steerRows = responses
+          .where(
+            (response) =>
+                response.message.role == MessageRole.user &&
+                response.message.content == 'Inspect attached file',
+          )
+          .toList();
+      expect(steerRows, hasLength(1));
+      final steerRow = steerRows.single;
+      expect(steerRow.message.attachments.map((a) => a.id), [attachment.id]);
+      expect(steerRow.message.metadata?['input_kind'], 'root_turn');
+      expect(steerRow.message.metadata?['replay_eligible'], isTrue);
+      expect(steerRow.requestId, 'req-attach-steer');
+
+      final projected =
+          (historyPayload()['messages'] as List).cast<Map>().firstWhere(
+            (message) =>
+                message['sender'] == 'user' &&
+                message['request_id'] == 'req-attach-steer',
+          );
+      expect(projected['input_kind'], 'root_turn');
+      expect(projected['replay_eligible'], isTrue);
+      final projectedAttachments = (projected['attachments'] as List)
+          .cast<Map>();
+      expect(projectedAttachments.single['id'], attachment.id);
+      expect(projectedAttachments.single['safeName'], 'steer.png');
+      expect(projectedAttachments.single.containsKey('agentLocalReference'), isFalse);
+    },
+  );
+
+  test(
+    'attachment steer claim mismatch keeps the steer pending while the turn answers',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-attach-mismatch', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final attachment = await stageAttachment(
+        admissionId: 'req-attach-mismatch',
+        fileName: 'mismatch.png',
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-attach-mismatch',
+          message: 'Mismatched attached file',
+          attachmentIds: [attachment.id],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-attach-mismatch') != null,
+        reason: 'attachment steer pending persisted',
+      );
+      state.db.execute(
+        'UPDATE user_attachments SET admission_id = ? WHERE attachment_id = ?',
+        ['req-foreign-admission', attachment.id],
+      );
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId) && adapter.calls >= 2,
+        reason: 'active turn answered after steer claim refusal',
+      );
+
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-attach-mismatch',
+      )!;
+      expect(pending.state, PendingSteerState.pending);
+      expect(pending.messageId, isNotNull);
+      expect(
+        persistedMessages().where(
+          (message) => message.metadata?['request_id'] == 'req-attach-mismatch',
+        ),
+        isEmpty,
+      );
+      final attachmentRow = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [attachment.id],
+      ).single;
+      expect(attachmentRow['status'], 'staged');
+      expect(attachmentRow['message_id'], isNull);
+      expect(
+        responses.any(
+          (response) =>
+              response.message.role == MessageRole.assistant &&
+              response.message.content == 'ok',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'send-now promotes an attachment pending steer with claimed root row',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-send-now-attach', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final attachment = await stageAttachment(
+        admissionId: 'req-send-now-attach',
+        fileName: 'send-now.png',
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-send-now-attach',
+          message: 'Send attachment now',
+          attachmentIds: [attachment.id],
+        ),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-send-now-attach') != null,
+        reason: 'send-now attachment pending persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-send-now-attach',
+      )!;
+      expect(pending.attachmentIds, [attachment.id]);
+
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-send-now-attach',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.any(
+              (text) => text.startsWith('Send attachment now'),
+            ) &&
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.pendingInputs.find(sessionId, 'req-send-now-attach')?.state ==
+                PendingSteerState.delivered,
+        reason: 'attachment send-now promoted and answered',
+      );
+      await rootTurn.timeout(const Duration(seconds: 5));
+
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results.single['outcome'], 'promoted');
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-send-now-attach',
+      )!;
+      expect(delivered.deliveryMode, 'user_row');
+      final persistedRoot = persistedMessages().firstWhere(
+        (message) =>
+            message.role == MessageRole.user &&
+            message.metadata?['request_id'] == 'req-send-now-attach',
+      );
+      final identity = MessageHistoryIdentity.read(persistedRoot);
+      expect(identity.inputKind, MessageHistoryIdentity.rootTurn);
+      expect(identity.replayEligible, isTrue);
+      expect(persistedRoot.attachments.map((a) => a.id), [attachment.id]);
+      final attachmentRow = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [attachment.id],
+      ).single;
+      expect(attachmentRow['status'], 'attached');
+      expect(attachmentRow['message_id'], identity.messageId);
+      expect(
+        state.db.select(
+          "SELECT attachment_id FROM user_attachments "
+          "WHERE session_id = ? AND admission_id = ? AND status = 'staged'",
+          [sessionId, 'req-send-now-attach'],
+        ),
+        isEmpty,
+      );
+      final anchor = runtime.findAllWorkItems(sessionId).firstWhere(
+        (item) => item.requestId == 'req-send-now-attach',
+      );
+      final metadata = Map<String, dynamic>.from(
+        anchor.payload['eventMetadata'] as Map,
+      );
+      expect((metadata['payload'] as Map)['attachment_ids'], [attachment.id]);
+      final projected =
+          (historyPayload()['messages'] as List).cast<Map>().firstWhere(
+            (message) =>
+                message['sender'] == 'user' &&
+                message['request_id'] == 'req-send-now-attach',
+          );
+      expect(
+        ((projected['attachments'] as List).cast<Map>()).single['id'],
+        attachment.id,
+      );
     },
   );
 

@@ -1,6 +1,9 @@
 import 'package:logging/logging.dart';
 
 import '../../core/models/message.dart';
+import '../../core/models/user_attachment.dart';
+import '../../evolution/attachments/attachment_store.dart';
+import '../../evolution/attachments/steer_attachment_claim.dart';
 
 /// Legacy read-compat marker used only by historical embedded steer rows.
 const String steerMarkerOpen =
@@ -113,11 +116,13 @@ class SteerCoordinator {
     }
 
     if (targetIdx != -1) {
-      appendPendingSteersAsUserRows(callbacks);
-      _logger.info(
-        'Pre-API-call steer drain: appended user row after tool message at '
-        'index $targetIdx',
-      );
+      final delivered = appendPendingSteersAsUserRows(callbacks);
+      if (delivered > 0) {
+        _logger.info(
+          'Pre-API-call steer drain: appended $delivered user row(s) after '
+          'tool message at index $targetIdx',
+        );
+      }
     }
   }
 
@@ -141,97 +146,94 @@ class SteerCoordinator {
     }
 
     if (targetIdx != -1) {
-      appendPendingSteersAsUserRows(callbacks);
-      _logger.info(
-        'Delivered steer to agent after tool batch as separate user row after '
-        'tool message at index $targetIdx',
-      );
+      final delivered = appendPendingSteersAsUserRows(callbacks);
+      if (delivered > 0) {
+        _logger.info(
+          'Delivered $delivered steer row(s) after tool batch as separate user '
+          'row(s) after tool message at index $targetIdx',
+        );
+      }
     }
   }
 
-  /// Appends all reserved pending steers as separate user-role messages at the
+  /// Appends all reserved pending steers as separate user-role root rows at the
   /// end of history (a valid post-tool boundary), leaving tool results
-  /// untouched.
-  void appendPendingSteersAsUserRows(SteerCallbacks callbacks) {
-    if (_pendingSteers.isEmpty) return;
-    final pending = _pendingSteers
-        .where(callbacks.reservePendingSteer)
-        .toList(growable: false);
-    if (pending.isEmpty) return;
-    final placements = <PendingSteerPlacement>[];
-    for (final steer in pending) {
-      callbacks.addUserMessage(
-        Message(
-          role: MessageRole.user,
-          content: steer.text,
-          metadata: {
-            if (steer.requestId != null) 'request_id': steer.requestId,
-            if (steer.messageId != null) 'message_id': steer.messageId,
-            if (steer.turnId != null) 'turn_id': steer.turnId,
-            'received_at': steer.receivedAt.toIso8601String(),
-          },
-        ),
-      );
-      placements.add(
-        PendingSteerPlacement(
-          steer: steer,
-          anchorIndex: callbacks.historyLength - 1,
-        ),
-      );
-    }
-    try {
-      callbacks.commitPendingSteerDelivery(placements);
-    } catch (_) {
-      callbacks.rollbackAddedUserMessages(pending.length);
-      for (final steer in pending) {
-        callbacks.releasePendingSteerAfterDeliveryFailure(steer);
-      }
-      rethrow;
-    }
-    _pendingSteers.removeWhere(pending.contains);
-  }
+  /// untouched. Returns how many rows were delivered.
+  int appendPendingSteersAsUserRows(SteerCallbacks callbacks) =>
+      _appendPendingSteersAsUserRows(callbacks);
 
   /// Appends all pending steers as user messages and clears the queue.
   ///
   /// Late steers (after a final response) are ordinary user rows, not legacy
-  /// `steer: true` rows.
-  void appendPendingSteersAsUserMessages(SteerCallbacks callbacks) {
-    if (_pendingSteers.isEmpty) return;
-    final pending = _pendingSteers
+  /// `steer: true` rows. Returns how many rows were delivered.
+  int appendPendingSteersAsUserMessages(SteerCallbacks callbacks) =>
+      _appendPendingSteersAsUserRows(callbacks);
+
+  int _appendPendingSteersAsUserRows(SteerCallbacks callbacks) {
+    if (_pendingSteers.isEmpty) return 0;
+    final candidates = List<PendingSteer>.unmodifiable(_pendingSteers);
+    if (candidates.any((steer) => steer.hasAttachments) &&
+        !callbacks.supportsAttachmentSteerDelivery) {
+      _logger.fine(
+        'Attachment steer delivery has no atomic commit owner; keeping it '
+        'pending.',
+      );
+      return 0;
+    }
+    final pending = candidates
         .where(callbacks.reservePendingSteer)
         .toList(growable: false);
-    if (pending.isEmpty) return;
+    if (pending.isEmpty) return 0;
+    final added = <PendingSteer>[];
     final placements = <PendingSteerPlacement>[];
-    for (final steer in pending) {
-      callbacks.addUserMessage(
-        Message(
-          role: MessageRole.user,
-          content: steer.text,
-          metadata: {
-            if (steer.requestId != null) 'request_id': steer.requestId,
-            if (steer.messageId != null) 'message_id': steer.messageId,
-            if (steer.turnId != null) 'turn_id': steer.turnId,
-            'received_at': steer.receivedAt.toIso8601String(),
-          },
-        ),
-      );
-      placements.add(
-        PendingSteerPlacement(
-          steer: steer,
-          anchorIndex: callbacks.historyLength - 1,
-        ),
-      );
-    }
     try {
+      for (final steer in pending) {
+        final attachments = steer.hasAttachments
+            ? callbacks.loadPendingSteerAttachments(steer)
+            : const <UserAttachment>[];
+        callbacks.addUserMessage(
+          Message(
+            role: MessageRole.user,
+            content: steer.text,
+            attachments: attachments,
+            metadata: {
+              if (steer.requestId != null) 'request_id': steer.requestId,
+              if (steer.messageId != null) 'message_id': steer.messageId,
+              if (steer.turnId != null) 'turn_id': steer.turnId,
+              'received_at': steer.receivedAt.toIso8601String(),
+            },
+          ),
+        );
+        added.add(steer);
+        placements.add(
+          PendingSteerPlacement(
+            steer: steer,
+            anchorIndex: callbacks.historyLength - 1,
+          ),
+        );
+      }
       callbacks.commitPendingSteerDelivery(placements);
-    } catch (_) {
-      callbacks.rollbackAddedUserMessages(pending.length);
+    } catch (error) {
+      callbacks.rollbackAddedUserMessages(added.length);
       for (final steer in pending) {
         callbacks.releasePendingSteerAfterDeliveryFailure(steer);
+      }
+      final isSteerLocalRefusal =
+          error is AttachmentStoreException ||
+          error is SteerAttachmentClaimException ||
+          error is StateError;
+      if (pending.any((steer) => steer.hasAttachments) &&
+          isSteerLocalRefusal) {
+        _logger.warning(
+          'Attachment steer delivery was refused (${error.runtimeType}); '
+          'the steer stays pending.',
+        );
+        return 0;
       }
       rethrow;
     }
     _pendingSteers.removeWhere(pending.contains);
+    return pending.length;
   }
 
   /// Marks the last assistant message as superseded by a steer.
@@ -254,6 +256,16 @@ abstract class SteerCallbacks {
   MessageRole messageRoleAt(int index);
   String? messageContentAt(int index);
   Map<String, dynamic>? messageMetadataAt(int index);
+
+  /// Whether this runner can persist a steer row and its attachment claims in
+  /// one durable commit. A runner without that owner must keep attachment
+  /// steers pending instead of writing an unclaimed row.
+  bool get supportsAttachmentSteerDelivery => false;
+
+  /// Loads the admitted attachments referenced by [steer], in admitted order.
+  /// Returns an empty list for a text-only steer.
+  List<UserAttachment> loadPendingSteerAttachments(PendingSteer steer) =>
+      const [];
 
   /// Replaces the message at [index] with updated [content] and/or [metadata].
   /// Pass null to preserve the existing value.

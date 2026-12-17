@@ -1,11 +1,11 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
 status: in_progress
-current_gate: G2
-remaining: "G2-G4"
+current_gate: G3
+remaining: "G3-G4"
 ---
 
-# 621 — Steer attachment delivery and refusal on first-class user rows
+# 622 — Steer attachment delivery and refusal on first-class user rows
 
 ## Goal
 
@@ -38,7 +38,7 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G0 — Task plan and Draft PR
 
-- [x] Confirm plan number `621` is free on `main` and in open pull requests; write this task file with goal, locked decisions, gates, acceptance criteria, Definition of Done, and follow-ups.
+- [x] Confirm plan number `622` is free on `main` and in open pull requests (renumbered from `621` after `main` shipped Plan 621 in PR #623); write this task file with goal, locked decisions, gates, acceptance criteria, Definition of Done, and follow-ups.
 - [x] Commit the plan on `fix/513-steer-attachments`, push, and open a Draft PR with `Closes #513` and mandatory `type/*`, `comp/*`, and `size/*` labels.
 
 ### G1 — Pending-steer attachment identity and admission
@@ -52,11 +52,13 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G2 — Atomic delivery claim on #566 root rows
 
-- [ ] Red-first tests fail before implementation for: an attachment steer delivers a `root_turn` user row carrying the admitted attachments when the tool batch completes; a missing/mismatched claim rolls the whole commit back, keeps the steer pending, and leaves the turn answering; `user_attachments` rows become `attached` with the delivered `message_id` and no `staged` row remains; Send-now promotion claims each pending row's attachments in its single transaction and the anchor dispatch payload carries `attachment_ids`; history projection returns `attachments` on the delivered steer row.
-- [ ] Port `AttachmentStore.claimAdmissionRows` (used by `claimAdmissionAndPersist` too) and add the root-row claim validator (`steer_attachment_claim.dart`, adapted from PR #538 to `root_turn` identity).
-- [ ] Carry ordered `attachmentIds` on `SteerCoordinator.PendingSteer`; build root rows with loaded `UserAttachment`s; keep attachment-steer delivery failures steer-local while text-only semantics stay unchanged.
-- [ ] Extend `commitPendingSteerDeliveryInTransaction` to claim staged rows for root-row placements inside the transaction and add the matching store plumbing; extend Send-now promotion (`PendingSteerSendNowCoordinator`) to build root rows with attachments, claim rows, and include `attachment_ids` in the anchor work-item payload.
-- [ ] Verify `SessionHistoryProjector` emits `attachments` for the root row via the existing user branch; focused tests green; tick and commit/push.
+- [x] Red-first tests fail before implementation for: an attachment steer delivers a `root_turn` user row carrying the admitted attachments when the tool batch completes; a missing/mismatched claim rolls the whole commit back, keeps the steer pending, and leaves the turn answering; `user_attachments` rows become `attached` with the delivered `message_id` and no `staged` row remains; Send-now promotion claims each pending row's attachments in its single transaction and the anchor dispatch payload carries `attachment_ids`; history projection returns `attachments` on the delivered steer row.
+  - Red-before: `attachment_store_test.dart:637 The method 'claimAdmissionRows' isn't defined`; `steer_coordinator_test.dart:5 Error when reading 'lib/evolution/attachments/steer_attachment_claim.dart'`; `pending_steer_send_now_coordinator_test.dart:782 No named parameter with the name 'attachmentStore'`; `pending_steer_send_now_test.dart:292 No named parameter with the name 'attachmentStore'` (all exit 1).
+- [x] Port `AttachmentStore.claimAdmissionRows` (used by `claimAdmissionAndPersist` too) and add the root-row claim validator (`steer_attachment_claim.dart`, adapted from PR #538 to `root_turn` identity).
+- [x] Carry ordered `attachmentIds` on `SteerCoordinator.PendingSteer`; build root rows with loaded `UserAttachment`s; keep attachment-steer delivery failures steer-local while text-only semantics stay unchanged.
+- [x] Extend `commitPendingSteerDeliveryInTransaction` to claim staged rows for root-row placements inside the transaction and add the matching store plumbing; extend Send-now promotion (`PendingSteerSendNowCoordinator`) to build root rows with attachments, claim rows, and include `attachment_ids` in the anchor work-item payload.
+- [x] Verify `SessionHistoryProjector` emits `attachments` for the root row via the existing user branch; focused tests green; tick and commit/push.
+  - Green: `fvm dart analyze` clean; `attachment_store_test.dart` 12 passed; `steer_coordinator_test.dart` 7 passed; `pending_steer_send_now_coordinator_test.dart` 13 passed; `pending_steer_send_now_test.dart` 24 passed; `file_size_ratchet_guard_test.dart` 3 passed. Extracted `RunnerPendingSteerBridge` and lowered `agent_runner.dart` allowlist bound `1951 -> 1875`.
 
 ### G3 — Explicit steer refusal, recovery metadata, and Client retention
 
@@ -105,4 +107,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in_progress** — G0 and G1 closed. Next: G2 atomic claim on #566 root rows.
+Status: **in_progress** — G0, G1, and G2 closed. Next: G3 explicit steer refusal, recovery metadata, and client draft retention.

@@ -1,5 +1,8 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/attachments/steer_attachment_claim.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -73,9 +76,198 @@ void main() {
       );
     },
   );
+
+  test('attachment steer delivers one root row with loaded attachments', () {
+    final coordinator = SteerCoordinator(sessionId: 'session-attach-row');
+    coordinator.steerEvent(
+      'inspect files',
+      requestId: 'request-attach-row',
+      receivedAt: DateTime.utc(2026, 12, 17),
+      attachmentIds: const ['attachment-b', 'attachment-a'],
+    );
+    final callbacks = _CapturingCallbacks(
+      supportsAttachmentSteerDelivery: true,
+      loader: (steer) => [
+        _attachment('attachment-b'),
+        _attachment('attachment-a'),
+      ],
+    );
+
+    expect(coordinator.appendPendingSteersAsUserMessages(callbacks), 1);
+    expect(callbacks.history, hasLength(1));
+    final row = callbacks.history.single;
+    expect(row.role, MessageRole.user);
+    expect(row.content, 'inspect files');
+    expect(row.attachments.map((attachment) => attachment.id), [
+      'attachment-b',
+      'attachment-a',
+    ]);
+    expect(row.metadata?['request_id'], 'request-attach-row');
+    expect(callbacks.reserved.single.requestId, 'request-attach-row');
+    expect(callbacks.commits.single.single.anchorIndex, 0);
+    expect(callbacks.released, isEmpty);
+    expect(coordinator.snapshot(), isEmpty);
+  });
+
+  test(
+    'attachment steer stays pending when no atomic commit owner exists',
+    () {
+      final coordinator = SteerCoordinator(sessionId: 'session-attach-owner');
+      coordinator.steerEvent(
+        'needs owner',
+        requestId: 'request-attach-owner',
+        attachmentIds: const ['attachment-1'],
+      );
+      final callbacks = _CapturingCallbacks();
+
+      expect(coordinator.appendPendingSteersAsUserMessages(callbacks), 0);
+      expect(callbacks.history, isEmpty);
+      expect(callbacks.reserved, isEmpty);
+      expect(callbacks.released, isEmpty);
+      expect(coordinator.snapshot().single.requestId, 'request-attach-owner');
+    },
+  );
+
+  test(
+    'attachment steer claim refusal rolls back rows and keeps the steer pending',
+    () {
+      final coordinator = SteerCoordinator(sessionId: 'session-attach-refuse');
+      coordinator.steerEvent(
+        'keep pending',
+        requestId: 'request-attach-refuse',
+        attachmentIds: const ['attachment-1'],
+      );
+      final callbacks = _CapturingCallbacks(
+        supportsAttachmentSteerDelivery: true,
+        loader: (steer) => [_attachment('attachment-1')],
+        commitError: const AttachmentStoreException(
+          AttachmentStoreErrorCode.ownershipMismatch,
+        ),
+      );
+
+      expect(coordinator.appendPendingSteersAsUserMessages(callbacks), 0);
+      expect(callbacks.history, isEmpty);
+      expect(callbacks.released, ['request-attach-refuse']);
+      expect(coordinator.snapshot().single.requestId, 'request-attach-refuse');
+    },
+  );
+
+  test(
+    'attachment steer row mismatch is local and keeps the steer pending',
+    () {
+      final coordinator = SteerCoordinator(sessionId: 'session-attach-mismatch');
+      coordinator.steerEvent(
+        'keep pending mismatch',
+        requestId: 'request-attach-mismatch',
+        attachmentIds: const ['attachment-1'],
+      );
+      final callbacks = _CapturingCallbacks(
+        supportsAttachmentSteerDelivery: true,
+        loader: (steer) {
+          throw const SteerAttachmentClaimException('row_order');
+        },
+      );
+
+      expect(coordinator.appendPendingSteersAsUserMessages(callbacks), 0);
+      expect(callbacks.history, isEmpty);
+      expect(callbacks.released, ['request-attach-mismatch']);
+      expect(coordinator.snapshot().single.requestId, 'request-attach-mismatch');
+    },
+  );
 }
 
-class _FailingCallbacks implements SteerCallbacks {
+UserAttachment _attachment(String id) => UserAttachment(
+  id: id,
+  safeName: '$id.png',
+  mimeType: 'image/png',
+  sizeBytes: 8,
+  sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  kind: UserAttachmentKind.image,
+  agentLocalReference: 'attachments/$id/payload',
+  mediaId: 'media-$id',
+);
+
+class _CapturingCallbacks extends SteerCallbacks {
+  final List<Message> history = [];
+  final List<PendingSteer> reserved = [];
+  final List<String> released = [];
+  final List<List<PendingSteerPlacement>> commits = [];
+  @override
+  final bool supportsAttachmentSteerDelivery;
+  final List<UserAttachment> Function(PendingSteer steer)? loader;
+  final Object? commitError;
+
+  _CapturingCallbacks({
+    this.supportsAttachmentSteerDelivery = false,
+    this.loader,
+    this.commitError,
+  });
+
+  @override
+  int get currentTurnStartIndex => 0;
+
+  @override
+  int get historyLength => history.length;
+
+  @override
+  void addUserMessage(Message message) => history.add(message);
+
+  @override
+  int lastAssistantIndex() => history.lastIndexWhere(
+    (message) => message.role == MessageRole.assistant,
+  );
+
+  @override
+  String? messageContentAt(int index) => history[index].content;
+
+  @override
+  Map<String, dynamic>? messageMetadataAt(int index) => history[index].metadata;
+
+  @override
+  MessageRole messageRoleAt(int index) => history[index].role;
+
+  @override
+  List<UserAttachment> loadPendingSteerAttachments(PendingSteer steer) =>
+      loader?.call(steer) ?? const [];
+
+  @override
+  void releasePendingSteerAfterDeliveryFailure(PendingSteer steer) {
+    released.add(steer.requestId!);
+  }
+
+  @override
+  bool reservePendingSteer(PendingSteer steer) {
+    reserved.add(steer);
+    return true;
+  }
+
+  @override
+  void rollbackAddedUserMessages(int count) {
+    history.removeRange(history.length - count, history.length);
+  }
+
+  @override
+  void commitPendingSteerDelivery(List<PendingSteerPlacement> placements) {
+    final error = commitError;
+    if (error != null) throw error;
+    commits.add(placements);
+  }
+
+  @override
+  void updateMessage(
+    int index, {
+    String? content,
+    Map<String, dynamic>? metadata,
+  }) {
+    final current = history[index];
+    history[index] = current.copyWith(
+      content: content ?? current.content,
+      metadata: metadata ?? current.metadata,
+    );
+  }
+}
+
+class _FailingCallbacks extends SteerCallbacks {
   final List<Message> history;
   final List<String> released = [];
 

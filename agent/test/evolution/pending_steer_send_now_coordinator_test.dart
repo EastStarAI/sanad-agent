@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -728,6 +730,218 @@ void main() {
       isNotNull,
     );
   });
+
+  Future<AttachmentStore> createAttachmentStore() async {
+    final home = await Directory.systemTemp.createTemp('steer-claim-coord-');
+    addTearDown(() async {
+      if (await home.exists()) await home.delete(recursive: true);
+    });
+    final store = AttachmentStore(state, stateHome: home.path);
+    await store.initialize();
+    return store;
+  }
+
+  Future<String> stageAttachment(
+    AttachmentStore store, {
+    required String sessionId,
+    required String admissionId,
+    required String fileName,
+  }) async {
+    final upload = await store.create(fileName: fileName);
+    await store.write(upload, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    final attachment = await store.commit(
+      upload,
+      sessionId: sessionId,
+      admissionId: admissionId,
+    );
+    return attachment.id;
+  }
+
+  test('promotion claims staged attachments and carries anchor ids', () async {
+    const sessionId = 'session-promote-attachments';
+    seedSession(sessionId);
+    seedActiveWorkItem(sessionId);
+    final store = await createAttachmentStore();
+    final firstId = await stageAttachment(
+      store,
+      sessionId: sessionId,
+      admissionId: 'req-attachment',
+      fileName: 'first.png',
+    );
+    final secondId = await stageAttachment(
+      store,
+      sessionId: sessionId,
+      admissionId: 'req-attachment',
+      fileName: 'second.png',
+    );
+    final attachmentCoordinator = PendingSteerSendNowCoordinator(
+      state: state,
+      pendingInputs: runtime.pendingInputs,
+      workItems: runtime.workItems,
+      executionState: runtime.executionState,
+      attachmentStore: store,
+    );
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-attachment',
+      runId: 'run-active',
+      generation: 1,
+      text: 'first with files',
+      receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+      attachmentIds: [firstId, secondId],
+    );
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-text-second',
+      runId: 'run-active',
+      generation: 1,
+      text: 'second text',
+      receivedAt: DateTime.utc(2026, 7, 15, 10, 2),
+    );
+    final target = runtime.pendingInputs.find(sessionId, 'req-attachment')!;
+
+    final commit = attachmentCoordinator.promote(
+      sessionId: sessionId,
+      messageId: target.messageId!,
+      commandRequestId: 'cmd-attachments',
+      activeWorkItemIds: const ['work-active'],
+    );
+
+    expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+    expect(
+      commit.result.promoted.map((entry) => entry.requestId).toList(),
+      ['req-attachment', 'req-text-second'],
+    );
+    final messages = persistedMessages(sessionId);
+    expect(messages, hasLength(2));
+    expect(messages.first.attachments.map((attachment) => attachment.id), [
+      firstId,
+      secondId,
+    ]);
+    expect(messages.last.attachments, isEmpty);
+    final rootIdentity = MessageHistoryIdentity.read(messages.first);
+    expect(rootIdentity.inputKind, MessageHistoryIdentity.rootTurn);
+    expect(rootIdentity.replayEligible, isTrue);
+    expect(
+      commit.publicationRows.first.rootMessage.attachments.map((a) => a.id),
+      [firstId, secondId],
+    );
+    final attachmentRows = state.db.select(
+      'SELECT attachment_id, status, message_id FROM user_attachments '
+      'WHERE session_id = ? ORDER BY created_at, attachment_id',
+      [sessionId],
+    );
+    expect(attachmentRows, hasLength(2));
+    for (final row in attachmentRows) {
+      expect(row['status'], 'attached');
+      expect(row['message_id'], rootIdentity.messageId);
+    }
+    expect(
+      state.db.select(
+        "SELECT attachment_id FROM user_attachments "
+        "WHERE session_id = ? AND status = 'staged'",
+        [sessionId],
+      ),
+      isEmpty,
+    );
+    final anchor = runtime.findAllWorkItems(sessionId).firstWhere(
+      (item) => item.requestId == 'req-attachment',
+    );
+    final metadata = Map<String, dynamic>.from(
+      anchor.payload['eventMetadata'] as Map,
+    );
+    expect((metadata['payload'] as Map)['attachment_ids'], [
+      firstId,
+      secondId,
+    ]);
+    expect(commit.dispatch!.attachmentIds, [firstId, secondId]);
+  });
+
+  test(
+    'attachment claim mismatch rolls back pending, roots, and work cancellation',
+    () async {
+      const sessionId = 'session-promote-attachment-rollback';
+      seedSession(sessionId);
+      seedActiveWorkItem(sessionId);
+      final store = await createAttachmentStore();
+      final attachmentId = await stageAttachment(
+        store,
+        sessionId: sessionId,
+        admissionId: 'req-bad-attachment',
+        fileName: 'mismatch.png',
+      );
+      final attachmentCoordinator = PendingSteerSendNowCoordinator(
+        state: state,
+        pendingInputs: runtime.pendingInputs,
+        workItems: runtime.workItems,
+        executionState: runtime.executionState,
+        attachmentStore: store,
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-first-text',
+        runId: 'run-active',
+        generation: 1,
+        text: 'first text',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-bad-attachment',
+        runId: 'run-active',
+        generation: 1,
+        text: 'bad attachment',
+        receivedAt: DateTime.utc(2026, 7, 15, 10, 2),
+        attachmentIds: [attachmentId],
+      );
+      state.db.execute(
+        'UPDATE user_attachments SET admission_id = ? WHERE attachment_id = ?',
+        ['req-other-admission', attachmentId],
+      );
+      final target = runtime.pendingInputs.find(
+        sessionId,
+        'req-bad-attachment',
+      )!;
+
+      final commit = attachmentCoordinator.promote(
+        sessionId: sessionId,
+        messageId: target.messageId!,
+        commandRequestId: 'cmd-attachment-rollback',
+        activeWorkItemIds: const ['work-active'],
+      );
+
+      expect(commit.result.outcome, PendingSteerSendNowOutcome.error);
+      expect(
+        commit.result.errorCode,
+        PendingSteerSendNowErrorCodes.storageUnavailable,
+      );
+      expect(persistedMessages(sessionId), isEmpty);
+      expect(
+        runtime.findWorkItem('work-active')!.state,
+        SessionWorkState.running,
+      );
+      for (final requestId in ['req-first-text', 'req-bad-attachment']) {
+        final pending = runtime.pendingInputs.findForSession(
+          sessionId,
+          includeTerminal: true,
+        ).firstWhere((record) => record.requestId == requestId);
+        expect(pending.state, PendingSteerState.pending);
+      }
+      final attachmentRow = state.db.select(
+        'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+        [attachmentId],
+      ).single;
+      expect(attachmentRow['status'], 'staged');
+      expect(attachmentRow['message_id'], isNull);
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(
+          sessionId,
+          'cmd-attachment-rollback',
+        ),
+        isNull,
+      );
+    },
+  );
 
   test('receipt is removed with its session', () {
     const sessionId = 'session-cleanup';

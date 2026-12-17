@@ -1,11 +1,12 @@
 import '../../core/models/message.dart';
 import '../../core/models/tool_execution_result.dart';
+import '../../core/models/user_attachment.dart';
 import '../agent_runner.dart';
 import 'steer_coordinator.dart' as steer_lib;
 
 /// Bridges [SteerCoordinator] history access back to the runner so the
 /// coordinator never owns a history list.
-class RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
+class RunnerSteerCallbacks extends steer_lib.SteerCallbacks {
   final AgentRunner _runner;
 
   RunnerSteerCallbacks(this._runner);
@@ -25,6 +26,15 @@ class RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
   @override
   Map<String, dynamic>? messageMetadataAt(int index) =>
       _runner.history[index].metadata;
+
+  @override
+  bool get supportsAttachmentSteerDelivery =>
+      _runner.supportsAttachmentSteerDeliveryForCallback;
+
+  @override
+  List<UserAttachment> loadPendingSteerAttachments(
+    steer_lib.PendingSteer steer,
+  ) => _runner.loadPendingSteerAttachmentsForCallback(steer);
 
   @override
   void updateMessage(
