@@ -17,27 +17,30 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 
 ## Locked Decisions and Scope
 
-- One adapter owner owns the Codex and recorded DSML syntax, quote rules, and stream staging; both routes consume it without route-local pattern copies.
+- One adapter owner owns the conservative leak patterns, quote/mention guard, and stream staging; both routes consume it without route-local pattern copies.
+- Pattern set: the Codex/Harmony `to=functions.<name>` boundary pattern, a shell-JSON call shape only when preceded by an action lead-in line (a bare or explained JSON object stays a normal answer), and the incident's DeepSeek DSML `invoke`/`calls` shape with actual fullwidth delimiters. A lone marker is not a leak.
 - Keep the existing unquoted Codex fixture's cleared-content/incomplete result and ordinary clean streaming behavior.
-- Fenced, inline, and clearly quoted/explanatory markup passes unchanged. A lone marker is not a leak.
+- Fenced, inline, and clearly quoted/explanatory markup passes unchanged.
 - The shared continuation budget is one leak re-request per top-level turn, independent of the existing three ordinary incomplete continuations.
 - A second leak in the same turn fails through the existing typed `turn_failed` path with a plain cause and manual retry guidance (e.g. "The provider returned tool markup instead of a structured call. Retry the turn."); no new UI and no extra automatic retry.
-- The rejected assistant attempt is discarded as a unit, including its provider state, before history, plugins, and replay.
+- The rejected assistant attempt is discarded as a unit, including its provider state, before history, plugins, and replay; the outbound-only retry instruction is never persisted.
 - With genuine wire calls, the no-tool leak rule does not override them.
 - No leaked-text-to-tool parser; no reference-project names in tracked files.
 - Reasoning fields and unobserved markup variants are out of scope.
+- Fenced/inline/quoted guard is kept beyond the shared pattern set because Issue #644 requires normal answers mentioning markup inside code fences not to be misclassified.
+- Stream quarantine is kept beyond non-stream normalization because Sanad publishes runner stream deltas before terminal classification; ambiguous candidate text must not escape before the final wire call list is known.
 
 ## Gates
 
 ### G1 — Track plan and behavioral red-first fixture
-- [ ] Commit `docs/plans/tasks/644-leaked-tool-call-text-recovery.md`, push the branch, and open the Draft PR.
+- [x] Commit `docs/plans/tasks/644-leaked-tool-call-text-recovery.md`, push the branch, and open the Draft PR.
 - [ ] Store a sanitized incident fixture with provenance and actual fullwidth delimiters; if the full capture is unavailable, identify the issue-excerpt reconstruction honestly.
 - [ ] First reproduce the bug through existing public adapter/runner seams with `stop` and no wire calls. Record the behavioral red, not a missing-helper compile failure.
 
 ### G2 — Both routes through the shared owner
-- [ ] Keep the existing Codex syntax recognizer; add only the incident's DSML shape and a shared quote rule.
-- [ ] Stage ambiguous visible stream text before emission (including split markers/quotes); finalize classification after stream end and the final wire call list, or after decoding the non-stream response.
-- [ ] Publish non-leaks unchanged; suppress leaked text and report a terminal incomplete with a shared typed leak cause. No candidate text may escape while ambiguous; previously published clean prose is not retractable.
+- [ ] Keep the existing Codex syntax recognizer; add the incident's DSML shape, the action-lead-in shell-JSON shape, and a shared quote/mention rule.
+- [ ] Stage ambiguous visible stream text before emission (including split markers); finalize classification after stream end and the final wire call list, or after decoding the non-stream response.
+- [ ] Publish non-leaks unchanged; suppress leaked text, clear the assistant content, mark the response incomplete, and drop provider message items so leaked text is never replayed; report the shared typed leak cause. No candidate text may escape while ambiguous; previously published clean prose is not retractable.
 - [ ] Keep existing Codex normalization and add a Codex streaming regression.
 
 ### G3 — Bounded continuation decision and typed failure
@@ -57,10 +60,15 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 ## Acceptance Criteria
 
 - [ ] Incident fixture with no wire calls and `stop`: chat stream/non-stream both report leak-incomplete; no leaked bytes in deltas or final answer, no text-derived tool. Split the candidate across SSE deltas and include a clean lead-in to prove it is not published as the recovered final answer.
-- [ ] Fenced (including split fences), inline, and explanatory/quoted versions pass unchanged without retry. A late real wire call does not trigger leak re-elicitation or cause speculative text loss.
+- [ ] Fenced (including split fences), inline, and explanatory/quoted versions pass unchanged without retry. A bare or explained shell-JSON object is not a leak. A late real wire call does not trigger leak re-elicitation or cause speculative text loss.
 - [ ] First leak → exactly one clean re-request with an outbound-only structured-call instruction → only the actual wire call executes. An inspected request and subsequent history replay contain no rejected assistant turn or replay state.
 - [ ] Two leaks → typed cause, no leaked markup, and `sanad run` result `failed` / exit 1 via the existing terminal mapping, not `completed` / exit 0. Check the turn-wide bound across an intervening tool result and keep ordinary incomplete behavior unchanged.
 - [ ] Existing Codex unquoted fixture stays cleared/incomplete; streamed Codex leak is neither emitted nor replayed; ordinary Codex stream coverage stays green. Focused analyzer/tests and owning docs cover the resulting behavior.
+
+## Follow-ups
+
+- Optionally disable leak recovery for auxiliary callers with no continuation (title generation, compaction summarizer, provider verification) if a concrete case needs the old behavior.
+- Consider other provider markup and reasoning channels only if a separate recorded incident warrants it.
 
 ## Definition of Done
 
