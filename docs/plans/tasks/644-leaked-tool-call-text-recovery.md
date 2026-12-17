@@ -1,8 +1,8 @@
 ---
 id: 644
 title: Leaked tool-call text recovery for chat and Codex routes
-status: in_progress
-gate: G1
+status: completed
+gate: G5
 created: 2026-12-17
 parent_task: none (Issue #644)
 depends_on: []
@@ -54,16 +54,16 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 - [x] Commit implementation, fixture, tests, and docs. (Ratchet split: Chat payload reasoning extraction moved to `agent/lib/engine/adapters/chat_structured_reasoning.dart`; route-profile matching moved onto `RouteCapabilityProfile.matchesRoute`.)
 
 ### G5 — Delivery
-- [ ] Merge latest `origin/main` (never rebase), resolve conflicts, and rerun changed test files one per process plus ratchets and `fvm dart analyze`.
-- [ ] Push and mark the PR ready.
+- [x] Merge latest `origin/main` (never rebase), resolve conflicts, and rerun changed test files one per process plus ratchets and `fvm dart analyze`. (Merged `c83aeda1`; 8 focused test files pass one per process; ratchet passes; analyzer clean.)
+- [x] Push and mark the PR ready.
 
 ## Acceptance Criteria
 
-- [ ] Incident fixture with no wire calls and `stop`: chat stream/non-stream both report leak-incomplete; no leaked bytes in deltas or final answer, no text-derived tool. Split the candidate across SSE deltas and include a clean lead-in to prove it is not published as the recovered final answer.
-- [ ] Fenced (including split fences), inline, and explanatory/quoted versions pass unchanged without retry. A bare or explained shell-JSON object is not a leak. A late real wire call does not trigger leak re-elicitation or cause speculative text loss.
-- [ ] First leak → exactly one clean re-request with an outbound-only structured-call instruction → only the actual wire call executes. An inspected request and subsequent history replay contain no rejected assistant turn or replay state.
-- [ ] Two leaks → typed cause, no leaked markup, and `sanad run` result `failed` / exit 1 via the existing terminal mapping, not `completed` / exit 0. Check the turn-wide bound across an intervening tool result and keep ordinary incomplete behavior unchanged.
-- [ ] Existing Codex unquoted fixture stays cleared/incomplete; streamed Codex leak is neither emitted nor replayed; ordinary Codex stream coverage stays green. Focused analyzer/tests and owning docs cover the resulting behavior.
+- [x] Incident fixture with no wire calls and `stop`: chat stream/non-stream both report leak-incomplete; no leaked bytes in deltas or final answer, no text-derived tool. Split the candidate across SSE deltas and include a clean lead-in to prove it is not published as the recovered final answer.
+- [x] Fenced (including split fences), inline, and explanatory/quoted versions pass unchanged without retry. A bare or explained shell-JSON object is not a leak. A late real wire call does not trigger leak re-elicitation or cause speculative text loss.
+- [x] First leak → exactly one clean re-request with an outbound-only structured-call instruction → only the actual wire call executes. An inspected request and subsequent history replay contain no rejected assistant turn or replay state.
+- [x] Two leaks → typed cause, no leaked markup, and `sanad run` result `failed` / exit 1 via the existing terminal mapping, not `completed` / exit 0. Check the turn-wide bound across an intervening tool result and keep ordinary incomplete behavior unchanged.
+- [x] Existing Codex unquoted fixture stays cleared/incomplete; streamed Codex leak is neither emitted nor replayed; ordinary Codex stream coverage stays green. Focused analyzer/tests and owning docs cover the resulting behavior.
 
 ## Follow-ups
 
@@ -72,7 +72,7 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean for touched packages.
-- [ ] Focused tests pass and are recorded with commands and results in the PR.
-- [ ] Owning contracts and provider-protocol docs updated in the same change; `graphify update .` run.
-- [ ] Changes committed on `fix/644-leaked-tool-call-text`, pushed, latest `origin/main` merged, and PR marked ready.
+- [x] `fvm dart analyze` clean for touched packages.
+- [x] Focused tests pass and are recorded with commands and results in the PR.
+- [x] Owning contracts and provider-protocol docs updated in the same change; `graphify update .` run.
+- [x] Changes committed on `fix/644-leaked-tool-call-text`, pushed, latest `origin/main` merged, and PR marked ready.
