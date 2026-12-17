@@ -2,8 +2,8 @@
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
 status: "in-progress"
-current_gate: "G3 — Client implementation"
-review_remaining: "60%"
+current_gate: "G4 — Docs, contracts, and QA matrix"
+review_remaining: "40%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -146,11 +146,13 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   `attachment_replay_boundary_test.dart` 5; `fvm dart analyze` clean).
 
 ### G3 — Client implementation
-- [ ] `BrainActivityView` exposes Edit/Retry on every replayable root user row
+- [x] `BrainActivityView` exposes Edit/Retry on every replayable root user row
   (`event.isReplayableRootTurn`) when the authoritative tail is loaded.
-- [ ] Remove the latest-replayable-root and completed-compaction cutoff logic.
-- [ ] Keep exact-row tail reconciliation and confirmation flows unchanged.
-- [ ] Focused client tests pass.
+- [x] Remove the latest-replayable-root and completed-compaction cutoff logic.
+- [x] Keep exact-row tail reconciliation and confirmation flows unchanged.
+- [x] Focused client tests pass (`brain_activity_inline_edit_test.dart` 23,
+  `brain_activity_view_scroll_test.dart` 37,
+  `turn_replay_projection_test.dart` 12; `fvm flutter analyze` clean).
 
 ### G4 — Docs, contracts, and QA matrix
 - [ ] Update `docs/technical/message_turn_replay_protocol.md` for any-root
@@ -222,5 +224,5 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-Gates G0, G1, and G2 are closed; G3 (Client implementation) is in progress;
-remaining work 60%.
+Gates G0, G1, G2, and G3 are closed; G4 (Docs, contracts, and QA matrix) is in
+progress; remaining work 40%.

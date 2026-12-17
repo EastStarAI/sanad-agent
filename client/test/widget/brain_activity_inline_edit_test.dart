@@ -146,6 +146,7 @@ void main() {
     Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
     UserAttachmentMediaLoader? userAttachmentMediaLoader,
     Capability Function()? attachmentCapability,
+    bool followLatestOnOpen = false,
   }) async {
     await pumpTestApp(
       tester,
@@ -155,6 +156,7 @@ void main() {
         onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
         sessionId: 'session-1',
         composerSessionId: 'session-1',
+        followLatestOnOpen: followLatestOnOpen,
         visualState: ConversationVisualState.activeSession,
         userAttachmentMediaLoader: userAttachmentMediaLoader ?? _FakeAttachmentLoader(),
         pickEditAttachmentFiles: pickEditAttachmentFiles,
@@ -254,7 +256,15 @@ void main() {
             id: 'root-2',
             timestamp: DateTime.utc(2026, 10, 13, 0, 2),
           ),
+          CanonicalEvent(
+            id: 'answer-2',
+            kind: EventKind.finalAnswer,
+            text: 'two',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 0, 3),
+            metadata: const {'turn_id': 'turn-root-2'},
+          ),
         ],
+        followLatestOnOpen: true,
       );
 
       expect(find.byTooltip('Edit message'), findsNWidgets(2));
@@ -311,7 +321,15 @@ void main() {
             timestamp: DateTime.utc(2026, 10, 13, 0, 4),
             replayEligible: null,
           ),
+          CanonicalEvent(
+            id: 'tail-answer',
+            kind: EventKind.finalAnswer,
+            text: 'tail',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 0, 5),
+            metadata: const {'turn_id': 'turn-root-incomplete'},
+          ),
         ],
+        followLatestOnOpen: true,
       );
 
       expect(find.byTooltip('Edit message'), findsOneWidget);
