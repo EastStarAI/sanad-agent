@@ -1436,13 +1436,13 @@ void main() {
     ]);
     expect(historyRepo.read('session-1')?.value, 3);
 
-    // Unconditional bump: even an identical replacement without changes bumps revision to 4.
+    // No-op identical replacement mutates and bumps nothing.
     sessions.replaceMessages('session-1', [
       Message(role: MessageRole.user, content: 'm1'),
       Message(role: MessageRole.assistant, content: 'm2 edited'),
       Message(role: MessageRole.user, content: 'm3'),
     ]);
-    expect(historyRepo.read('session-1')?.value, 4);
+    expect(historyRepo.read('session-1')?.value, 3);
   });
 
   test('recovers session matching production lockout shape without database edits', () {
