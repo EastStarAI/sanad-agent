@@ -1,9 +1,9 @@
 ---
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
-status: in_review
-current_gate: G4
-remaining: "Independent review, coordinator verification, exact-head CI green, merge"
+status: in_progress
+current_gate: Owner decisions 12-17
+remaining: "Owner decisions 12-17 gate; independent review, coordinator verification, exact-head CI green, merge"
 depends_on: [566]
 ---
 
@@ -64,14 +64,14 @@ All parent decisions D1–D10 apply across the two tasks; those owned or consume
 - **D7:** Retry is a new turn through the existing `session.turn_replay` path.
 - **D8:** two tasks; 460a lands before 460b, both target `main`.
 - **D9:** the provider message is always primary on the card. 460a preserves the existing terminal copy in `message` and also carries an optional sanitized `provider_message`; envelope parsing and provider-primary rendering land in 460b.
-- **D10:** bounded retries followed by Change model/provider primary is owned by 460b; 460a's failed-turn card already offers Change model/provider through the durable action shim.
+- **D10:** bounded retries followed by Change model/provider primary is owned by 460b; 460a's failed-turn card already offers Change model/provider through the durable action shim, unchanged from each class's current `uiActions`; manual Retry is always shown (Owner decisions 12-17).
 
 | # | Closed clarification (default) | 460a application |
 |---|---|---|
 | 1 | Additive `failed_turn` history/live type; old Clients ignore unknown type and remain unstuck; no terminal runtime notice. | Implement the type and ignore-safe mapping; document one-release degradation. |
 | 2 | Row is `role: assistant`, `metadata.display_kind = 'failed_turn'`; strip from provider projection, compaction, terminal classifier, fork terminality, and search surfaces via one `isDisplayOnlyFailedTurn` predicate; soft rewind supersedes it; never a terminal final answer. | Implement every strip and exclusion. |
 | 3 | Deterministic non-provider runner failures (image capability, history projection, thinking-wire, storage full) close with a `failed_turn` row too; `blocked` remains only for unsafe/unrecognized resume checkpoints and interactive waits. | Route local typed terminal failures through the same closer; keep resume-checkpoint `blocked`. |
-| 4 | Retry renders only on the latest failed turn whose root is still the latest active root; older failed cards stay read-only/disabled with a tooltip; daemon still returns `not_latest_turn`. | Implement in `FailedTurnTile` and replay wiring. |
+| 4 | Retry renders on the latest failed turn whose root is still the latest active root, for every failure class and never gated by retryability (Owner decisions 12-17); older failed cards stay read-only/disabled with a tooltip; daemon still returns `not_latest_turn`. | Implement in `FailedTurnTile` and replay wiring. |
 | 5 | Selecting a model/provider in the picker updates the route and immediately re-runs the failed prompt as a new turn via `session.turn_replay` with the selected `provider_instance_id`/`model_id`; cancel changes nothing. | Shared callback used by the failed-turn card; 460b reuses it for notice cards. |
 | 6 | Task 1 leaves waiting turns queued behind (minus the deleted notice-gated block); Task 2 cancels a waiting retry on a normal new message; explicit queue intent still queues; reuse 566's parameterized stop. | Delete only the notice-gated block; do not cancel waiting retries in 460a. |
 | 7 | Ladder delays `15, 30, 60, 60, 60` seconds (cap 60). | 460b only. |
@@ -106,7 +106,7 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 ## Wire and schema contract (additive)
 
 - **History/live type `failed_turn`** — additive canonical type (also accepted in history projection); no new command, and no SQL schema migration in 460a.
-- **Stored row:** `role: assistant`, `metadata.display_kind = 'failed_turn'`, no tool calls or attachments. `metadata` also carries `message_id`, `turn_id`, `request_id` (root request id), `replies_to_message_id` (root user durable `message_id`), `provider_instance_id`, `provider_display_name`, `model`, `reason` (existing snake_case reason), `retryable` (wire manual-retry permission from `FailureDecision.allowManualRetry`), `title`, `message` (current recovery copy in 460a), optional redacted/bounded `provider_message`, `hint` (optional in 460a), `actions` (one-release shim: snake_case, decision-filtered, no `stop` or `continue_with_provider` on a closed turn, `retry` only when `retryable`), and `created_at`.
+- **Stored row:** `role: assistant`, `metadata.display_kind = 'failed_turn'`, no tool calls or attachments. `metadata` also carries `message_id`, `turn_id`, `request_id` (root request id), `replies_to_message_id` (root user durable `message_id`), `provider_instance_id`, `provider_display_name`, `model`, `reason` (existing snake_case reason), `retryable` (wire manual-retry permission from `FailureDecision.allowManualRetry`), `title`, `message` (current recovery copy in 460a), optional redacted/bounded `provider_message`, `hint` (optional in 460a), `actions` (one-release shim: snake_case, current decision actions in their existing relative order with `stop` and `continue_with_provider` omitted, always including `retry` for every failure class, and keeping Change provider added/removed/reordered only as today's per-class `uiActions` allow), and `created_at`.
 - **Wire row/event:** top-level fields mirror the descriptor with identity and `request_id`; `type: failed_turn`. No `error_code: turn_failed` final-answer response is emitted for this closure.
 - **Provider strip:** `isDisplayOnlyFailedTurn` excludes the row from provider conversation history, compaction/token timeline, terminal-assistant classification, fork terminality, and search surfaces; latest-root replay ignores it as a root and `commitSoftRewindAdmission` supersedes it as part of the replaced tail.
 - **Work item:** the owned item transitions to `cancelled`; no `blocked` row, no suspended run, and no recovery notice row retained. Existing `transitionOwnedWorkItem` transitions cover running/resuming/waiting/blocked → cancelled.
@@ -165,12 +165,12 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 
 - [x] Update `client/lib/features/conversations/data/mappers/unified_device_mapper.dart:207-595`, `:721` to map canonical/history `failed_turn` to `EventKind.error` with `metadata.display_kind = 'failed_turn'`, descriptor fields, root target ids, and `EventStatus.error`; ensure old `error` mapping is unchanged.
 - [x] Update `client/lib/features/conversations/domain/models/canonical_event.dart:95`, `:156` with `isFailedTurn` and descriptor getters; keep `isReplayableRootTurn` false for it.
-- [x] Add `client/lib/features/conversations/presentation/widgets/failed_turn_tile.dart`: renders the failed-turn card in the timeline (title/message, optional provider message, failed-turn actions), hides/disables Retry unless `retryable` and the root is the latest active root, shows Change model/provider when `actions` includes `change_provider`, and uses localized labels. The card is never rendered in the composer.
+- [x] Add `client/lib/features/conversations/presentation/widgets/failed_turn_tile.dart`: renders the failed-turn card in the timeline (title/message, optional provider message, failed-turn actions), shows Retry for every failure class on the latest active root (never gated by `retryable`; Owner decisions 12-17), shows Change model/provider when `actions` includes `change_provider` on that latest root, and uses localized labels. The card is never rendered in the composer.
 - [x] Update `client/lib/features/conversations/presentation/widgets/event_tile.dart:197-250`, `:848` to render `failed_turn` through `FailedTurnTile` and keep it out of running/error-collapse logic.
 - [x] Update `client/lib/features/conversations/presentation/screens/brain_activity_view.dart:1152-1225`, `:1570-1605` (using new helpers to stay ≤1687) to wire Retry to latest-root `SessionMessagesCubit.replayTurn` with target root identity and expected history revision; implement the Clarification 5 Change model/provider callback (select route, then replay as a new turn with selected `provider_instance_id`/`model_id`; cancel does nothing) in a shared helper reusable by 460b.
 - [x] Update `client/lib/features/conversations/presentation/utils/conversation_timeline_projection.dart` so a failed-turn card remains a stable terminal row and is not collapsed or hidden as running activity.
 - [x] Localization: add only the new failed-turn card/action keys to `client/lib/l10n/app_en.arb` and `app_ar.arb`; run `fvm flutter gen-l10n`; never localize provider message data; keep hardcoded-string guards green.
-- [x] Client tests: new `client/test/widget/failed_turn_tile_test.dart` (message primary, Retry dispatches replay with root ids + revision, Retry hidden for non-latest root/non-retryable, Change model/provider flow, en/ar labels); new `client/test/unit/bloc/failed_turn_replay_test.dart` for replay payload/revision-conflict and old-Client unknown-row fixture; keep `refused_send_composer_test.dart`, `queued_messages_box_test.dart`, composer/panel suites green.
+- [x] Client tests: new `client/test/widget/failed_turn_tile_test.dart` (message primary, Retry dispatches replay with root ids + revision, Retry always shown for non-retryable classes on latest root and hidden for non-latest root, Change model/provider flow, en/ar labels); new `client/test/unit/bloc/failed_turn_replay_test.dart` for replay payload/revision-conflict and old-Client unknown-row fixture; keep `refused_send_composer_test.dart`, `queued_messages_box_test.dart`, composer/panel suites green.
 - [x] Update `client/AGENTS.md` and `client/lib/features/conversations/{AGENTS.md,domain/AGENTS.md,presentation/AGENTS.md}` where ownership laws change.
 - [x] Run `fvm flutter analyze` and focused Client suites; verify no Client allowlist increase.
 
@@ -184,13 +184,24 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 - [x] Mark checkboxes, update `## Current status`, and move this plan to `docs/plans/tasks/done/` with its `docs/llms.txt` entry updated.
 - [ ] Independent review, coordinator verification, exact-head CI green, merge.
 
+### Owner decisions 12-17 — Manual Retry always visible; Change provider unchanged
+
+Locked owner decisions (Issue #460 comments, 2026-12-17):
+
+- **Manual Retry is always shown:** On the `failed_turn` row and on every provider-failure card, for every failure class. Classification may change which action is primary and whether automatic retries run, but it never hides manual Retry. This supersedes the earlier expectation that Retry is hidden on non-retryable failures (including Clarification 4's retryable condition and the Retry part of D10); the latest-root rule for a failed turn remains.
+- **Change provider behaviour unchanged:** 460a does not change when Change provider is shown. Each failure class keeps its current `uiActions` in `runtime_failure_reason.dart`, and the card's existing rendering in `runtime_notice_card.dart` stays unchanged; Change provider is not added, removed, or reordered.
+
+- [ ] Audit G1–G3 Agent, wire, CLI, and Client changes against both decisions; always include `retry` in the `failed_turn` descriptor actions without altering the per-class presence or order of `change_provider`, and keep `FailedTurnTile` Retry independent of `retryable`/failure class (latest active root only).
+- [ ] Red-first tests: a non-retryable class still shows and dispatches Retry on the latest failed-turn card; Agent descriptor includes Retry with Change provider unchanged for non-retryable classes; update assertions that expected Retry hidden.
+- [ ] Run focused Agent/Client suites, ratchets, both analyzers, `git diff --check`, `graphify update .`, and `lint_wiki`; update owning docs/contracts where the decisions change statements.
+
 ## Acceptance criteria
 
 - [x] A terminal provider failure or deterministic local runner failure closes the owned turn: work item `cancelled`, no blocked notice, no suspended run, interrupted tools terminalized, one durable `failed_turn` row committed in the same transaction.
 - [x] A new user message admitted after the failure starts immediately, before and after daemon restart; it is never queued behind the failed turn and creates no duplicate work.
 - [x] `failed_turn` is displayed to the Client as a terminal error card, is not a provider request message, and is stripped from provider projection, compaction, terminal classification, fork terminality, search, and replay-root selection.
 - [x] The event order is notice cleared → idle execution snapshot → canonical `failed_turn` → FIFO drain; a failed transaction leaves nothing partial and a stale run writes nothing.
-- [x] Retry on the failed turn uses existing `session.turn_replay` as a new turn and is available only when the failed row's root is the latest active root and the failure is retryable; older failed turns stay read-only.
+- [ ] Retry on the failed turn uses existing `session.turn_replay` as a new turn and is available on the latest active root for every failure class, never gated by retryability (Owner decisions 12-17); older failed turns stay read-only.
 - [x] Old Clients ignore the additive type safely and remain unstuck; existing error/`turn_failed` and ambiguous-blocked paths stay green.
 - [x] CLI `sanad run` exits 1 on a `failed_turn` with a bounded reason line and `session show` surfaces it; `session retry` remains for waiting/ambiguous blocked only.
 - [x] Plan 566 ownership boundaries and file-size ratchets hold; analyzers, focused suites, ratchet guards, and live Test Home acceptance pass; no secrets or absolute paths in tracked files.
@@ -208,6 +219,7 @@ Shared files with 566 (`session_run_orchestrator.dart`, `session_turn_executor.d
 ## Follow-ups
 
 - **460b — classification, provider-primary copy, transient ladder, failover, and Client-owned error actions:** `docs/plans/tasks/460b-provider-error-classification-ladder-failover.md` (blocked on 460a landing; owns D4, D5, D6, D9, D10, the notice descriptor/schema fields, and replacing this task's wire-driven failed-turn tile checks with the shared action plan).
+- **Inherited constraints for 460b (Owner decisions 2026-12-17):** Manual Retry is always shown on the `failed_turn` row and on every provider-failure card for every failure class; classification may only change which action is primary and whether automatic retries run, never hide Retry. Change provider keeps today's behaviour exactly (per-class `uiActions` in `runtime_failure_reason.dart`, rendering in `runtime_notice_card.dart`): not added, removed, or reordered by 460a or 460b.
 - **CLI replay for a closed failed turn:** the CLI reports a closed failed turn as terminal and `session show` surfaces it, but retrying it from the CLI is deferred (Clarification 12); clients retry through `session.turn_replay`.
 
 ## Current status
