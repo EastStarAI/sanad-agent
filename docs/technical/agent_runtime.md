@@ -409,10 +409,10 @@ existing user-row branch. The Send-now anchor work item also carries
 
 The gateway refuses an explicit attachment-bearing steer once before
 translation through `CanonicalToAgent.isAttachmentBearingSteer` and
-`SanadProtocolBridge.steerAttachmentRefusal`: `steer`, `session.steer`, or
-`think` + `mode: steer` with non-empty or invalid `attachment_ids` emits one
-correlated `error` with code `steer_attachments_unsupported` and mutates
-nothing. `SessionCommandOutcomePublisher.steerRefusalPayload` is the single
+`buildSteerAttachmentRefusal` in `protocol/steer_attachment_refusal.dart`:
+`steer`, `session.steer`, or `think` + `mode: steer` with non-empty or invalid
+`attachment_ids` emits one correlated `error` with code
+`steer_attachments_unsupported` and mutates nothing. `SessionCommandOutcomePublisher.steerRefusalPayload` is the single
 payload owner shared with the runtime `steer_only` rejection, and
 `CanonicalToAgent.translate` keeps returning `null` as its fail-closed guard.
 
@@ -679,12 +679,13 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (991 lines after Plan 622) is a **dispatcher and translator only**. `handleCommand` first applies `steerAttachmentRefusal` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (978 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
 | `ProviderCommandHandler` | provider templates/instances/credentials/auth/model commands | ~974 |
-| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~683 |
+| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~912 |
+| `SessionStatusHandler` | bounded `get_session_status` / `session_status` projection: session payload identity/route/timestamps, execution snapshot, in-flight snapshot, runtime notice, pending request, narrow streaming whole-session summary counts (including visible synthetic history rows), visible compaction count, latest visible compaction; never bulk-decodes/retains message rows, reads a history page, or returns messages | ~149 |
 | `SessionRecoveryCommandHandler` | Plan 30 `runtime_retry` / `runtime_stop` / `runtime_continue_with_provider`; route confirmation (single consumer, therefore kept inside this handler). When a resumed owner is rate-limit waiting, a new recovery command reroutes and wakes that same owner rather than attempting a second claim. | ~330 |
 | `WorkspaceCommandHandler` | workspace list/create/remove/tree, relocation, folder mutations, workspace security policy | ~541 |
 | `McpCommandHandler` | MCP configuration CRUD, import/export, Advanced JSON, OAuth, inspection; sole owner of the MCP confirmation-token salt | ~527 |
@@ -699,7 +700,7 @@ Handlers receive `orchestrator`, `runtimeRecovery`, `config`, `agentRuntime`, `p
 
 Wire-name translation is its own owner. `protocol/canonical_command_translator.dart` holds the accepted command set and the canonical event each accepted command produces — the payload-only, session-scoped, and device-directed tables plus the envelope merge of `device_id` / `request_id` — and `SanadProtocolBridge.handleCommand` only dispatches the event it returns (`null` means no owner handles the command). An accepted command's canonical type is its own wire name, so adding a command touches exactly one translator table or branch instead of the bridge.
 
-Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope.
+Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
 
 #### AgentRunner (`agent/lib/engine/`)
 
@@ -927,6 +928,24 @@ receipt roll back together. Only records returned as newly committed are
 appended to live runner history and published by `SessionRunOrchestrator`.
 Repeated calls, a stale owner, or a tool that already has a terminal result are
 no-ops and do not mint another revision.
+
+### Stop-Class Result Envelope
+
+Every Stop-class terminal (`cancelled` or `interrupted`, for any tool) projects
+one JSON result envelope `{isError, output, duration_ms, terminal_reason}` from
+the durable `ToolTerminalRecord`. `output` is the unchanged canonical phrase or
+the partial-plus-interruption text; `duration_ms` is the non-negative integer
+elapsed time from durable `started_at` (`tool_started_at`) to `terminal_at`;
+`terminal_reason` is `cancelled_by_user` for `cancelled` and
+`agent_interrupted` for `interrupted`, while record metadata `reason` keeps
+`user_stop` / `daemon_interrupted`. `ToolTerminalRecord.resultContent` is the
+single serializer: checkpoint output, the committed history message, the live
+cancelled terminal, the recovered interrupted message, and late-result
+isolation all project it. `fromCheckpointOutput` restores the plain `message`
+from the envelope only when the status is Stop-class and the result decodes to
+a map with a string `output` plus both `duration_ms` and `terminal_reason`;
+legacy plain records and every other status keep their plain `message` and are
+never re-read as an envelope.
 
 Stop commits captured work cancellation before acknowledging completion, but
 defers publication of the resulting execution snapshot. Send-now publishes each

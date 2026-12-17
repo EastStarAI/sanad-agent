@@ -42,7 +42,6 @@ import 'package:sanad_agent/evolution/db/user_secret_metadata_repository.dart';
 import 'package:sanad_agent/interfaces/gateway_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
-import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
@@ -58,6 +57,7 @@ import 'handlers/schedule_query_handler.dart';
 import 'handlers/session_fork_command_handler.dart';
 import 'handlers/attachment_admission_command_handler.dart';
 import 'handlers/session_query_handler.dart';
+import 'handlers/session_status/session_status_handler.dart';
 import 'handlers/session_recovery_command_handler.dart';
 import 'handlers/session_compact_command_handler.dart';
 import 'handlers/session_control_command_handler.dart';
@@ -71,6 +71,7 @@ import 'handlers/support/agent_event_envelope.dart' as canonical_envelope;
 import 'handlers/workspace_command_handler.dart';
 import 'protocol/canonical_command_translator.dart';
 import 'protocol/canonical_events.dart';
+import 'protocol/steer_attachment_refusal.dart';
 import 'server_sanad_gateway_platform.dart';
 
 import 'translators/agent_to_canonical.dart';
@@ -81,6 +82,7 @@ class SanadProtocolBridge {
 
   ProviderCommandHandler? __providerHandler;
   SessionQueryHandler? __sessionQueryHandler;
+  SessionStatusHandler? __sessionStatusHandler;
   WorkspaceCommandHandler? __workspaceHandler;
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
@@ -163,6 +165,34 @@ class SanadProtocolBridge {
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
+      );
+
+  SessionStatusHandler get _sessionStatusHandler =>
+      __sessionStatusHandler ??= SessionStatusHandler(
+        sessionManager: getIt<SessionManager>(),
+        orchestrator: getIt.isRegistered<SessionRunOrchestrator>()
+            ? getIt<SessionRunOrchestrator>()
+            : null,
+        runtimeRecovery: getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>()
+            : null,
+        thinkingSelectionResolver: getIt.isRegistered<ThinkingSelectionResolver>()
+            ? getIt<ThinkingSelectionResolver>()
+            : null,
+        thinkingPreferenceStore:
+            getIt.isRegistered<ThinkingRoutePreferenceStore>()
+            ? getIt<ThinkingRoutePreferenceStore>()
+            : null,
+        compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
+            ? getIt<CompactionBoundaryRepository>()
+            : null,
+        routeTransitions: getIt.isRegistered<SessionRouteTransitionRepository>()
+            ? getIt<SessionRouteTransitionRepository>()
+            : null,
+        bridge: this,
       );
 
   WorkspaceCommandHandler get _workspaceHandler =>
@@ -421,58 +451,11 @@ class SanadProtocolBridge {
     return AgentToCanonical.translate(response);
   }
 
-  /// The one correlated typed refusal for an explicit attachment-bearing steer.
-  ///
-  /// A steer can never own staged bytes, so both gateway ingresses reject that
-  /// shape here, before the command and turn translators: nothing is
-  /// classified, admitted, queued, or widened into a fresh turn, and a
-  /// text-only steer still falls through to its normal route. The payload comes
-  /// from the same owner as the runtime's `no_active_turn` rejection, so one
-  /// code means one condition on every transport.
-  CanonicalEvent? steerAttachmentRefusal(
-    Map<String, dynamic> data, {
-    String? sessionId,
-    String? requestId,
-  }) {
-    if (!CanonicalToAgent.isAttachmentBearingSteer(data)) return null;
-    final rawPayload = data['payload'];
-    final payload = rawPayload is Map<String, dynamic>
-        ? rawPayload
-        : rawPayload is Map
-        ? Map<String, dynamic>.from(rawPayload)
-        : <String, dynamic>{};
-    final payloadSessionId = payload['session_id']?.toString().trim();
-    final resolvedSessionId = sessionId?.trim().isNotEmpty == true
-        ? sessionId!.trim()
-        : payloadSessionId?.isNotEmpty == true
-        ? payloadSessionId!
-        : 'default';
-    final payloadRequestId = payload['request_id']?.toString().trim();
-    final envelopeRequestId = data['request_id']?.toString().trim();
-    final resolvedRequestId = requestId?.trim().isNotEmpty == true
-        ? requestId!.trim()
-        : payloadRequestId?.isNotEmpty == true
-        ? payloadRequestId
-        : envelopeRequestId;
-    return CanonicalEvent(
-      type: 'error',
-      sessionId: resolvedSessionId,
-      payload: SessionCommandOutcomePublisher.steerRefusalPayload(
-        sessionId: resolvedSessionId,
-        requestId: resolvedRequestId,
-        code: 'steer_attachments_unsupported',
-        message:
-            'An explicit steer cannot carry attachments. Nothing was started, '
-            'queued, or admitted; send the files as a new message instead.',
-      ),
-    );
-  }
-
   Future<bool> handleCommand(
     Map<String, dynamic> data,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
-    final steerRefusal = steerAttachmentRefusal(data);
+    final steerRefusal = buildSteerAttachmentRefusal(data);
     if (steerRefusal != null) {
       await emitEnvelope(buildAgentEventEnvelope(steerRefusal));
       return true;
@@ -499,6 +482,9 @@ class SanadProtocolBridge {
         return;
       case CanonicalEventTypes.getSessionHistory:
         await emitEnvelope(_sessionQueryHandler.buildHistoryEnvelope(event));
+        return;
+      case CanonicalEventTypes.getSessionStatus:
+        await emitEnvelope(_sessionStatusHandler.buildStatusEnvelope(event));
         return;
       case CanonicalEventTypes.sessionStreamState:
         await emitEnvelope(

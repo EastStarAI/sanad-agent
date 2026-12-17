@@ -1675,6 +1675,9 @@ void main() {
             updatedAt: DateTime.parse('2026-08-29T00:01:00Z'),
           ),
         );
+        const cancelledEnvelope =
+            '{"isError":true,"output":"Command cancelled by user.",'
+            '"duration_ms":3400,"terminal_reason":"cancelled_by_user"}';
         sessionManager.saveSessionHistory(sessionId, [
           Message(role: MessageRole.user, content: 'Run a command'),
           Message(
@@ -1694,7 +1697,7 @@ void main() {
           Message(
             role: MessageRole.tool,
             toolCallId: 'tool-cancelled-1',
-            content: 'Command cancelled by user.',
+            content: cancelledEnvelope,
             metadata: const {
               'run_id': 'run-cancelled-1',
               'model_step_id': 'step-cancelled-1',
@@ -1733,6 +1736,7 @@ void main() {
         expect(toolResult['started_at'], '2026-08-29T00:00:10.000Z');
         expect(toolResult['terminal_at'], '2026-08-29T00:00:11.000Z');
         expect(toolResult['cleanup_outcome'], 'cancelled');
+        expect(toolResult['output'], cancelledEnvelope);
       },
     );
 

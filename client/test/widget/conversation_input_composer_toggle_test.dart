@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -1218,6 +1219,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
       expect(providerClient.modelSnapshotCalls, 1);
 
       final selector = find.byKey(const Key('route_thinking_mode_selector_button'));
@@ -1252,11 +1254,161 @@ void main() {
         expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
       }
 
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
       expect(
         providerClient.modelSnapshotCalls,
         1,
         reason: 'one model.snapshot covers all compact/wide and dictation remounts',
       );
+    },
+  );
+
+  testWidgets(
+    'catalog-only composer delivers Offline->Online once and retries the suppressed names list',
+    (tester) async {
+      if (getIt.isRegistered<ProviderUsageCubit>()) {
+        await getIt.unregister<ProviderUsageCubit>();
+      }
+      if (getIt.isRegistered<ProviderSetupClient>()) {
+        await getIt.unregister<ProviderSetupClient>();
+      }
+      final providerClient = _EmptyCatalogProviderSetupClient();
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
+      );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+      addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
+        if (getIt.isRegistered<ProviderSetupClient>()) {
+          await getIt.unregister<ProviderSetupClient>();
+        }
+      });
+
+      ConversationInputSlice slice() => const ConversationInputSlice(
+        isProcessing: false,
+        nextMessageModel: 'model-1',
+        nextMessageProviderId: 'provider-1',
+        nextMessageThinkingMode: null,
+        availableWorkspaces: [],
+        selectedWorkspace: null,
+        isLoadingWorkspaces: false,
+        requiresWorkspace: false,
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        isLoadingPermissionMode: false,
+        pendingSuspendedRequest: null,
+        runtimeNotice: null,
+        queuedMessages: [],
+      );
+
+      // Catalog-only device: no model thinking controls at all.
+      const catalogOnly = Capability();
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: offlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1);
+      expect(providerClient.listInstancesCalls, 1, reason: 'empty snapshot triggers one list fallback');
+      expect(usageCubit.state.displayNamesFor('hardware-1'), isEmpty);
+
+      // The device comes back Online: the composer owner delivers one edge.
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1, reason: 'Online retries only the names list');
+      expect(providerClient.listInstancesCalls, 2, reason: 'catalog-only composer forwards the edge and retries once');
+
+      // Staying Online issues no further list request.
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+      expect(providerClient.listInstancesCalls, 2);
+    },
+  );
+
+  testWidgets(
+    'model-thinking composer forwards one Online edge with no duplicate suppression work',
+    (tester) async {
+      if (getIt.isRegistered<ProviderUsageCubit>()) {
+        await getIt.unregister<ProviderUsageCubit>();
+      }
+      if (getIt.isRegistered<ProviderSetupClient>()) {
+        await getIt.unregister<ProviderSetupClient>();
+      }
+      final providerClient = _EmptyCatalogProviderSetupClient();
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
+      );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+      addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
+        if (getIt.isRegistered<ProviderSetupClient>()) {
+          await getIt.unregister<ProviderSetupClient>();
+        }
+      });
+
+      const capabilities = Capability(
+        supportsThinkingModeChange: true,
+        thinkingModeSource: ThinkingModeSource.model,
+      );
+      ConversationInputSlice slice() => const ConversationInputSlice(
+        isProcessing: false,
+        nextMessageModel: 'model-1',
+        nextMessageProviderId: 'provider-1',
+        nextMessageThinkingMode: null,
+        availableWorkspaces: [],
+        selectedWorkspace: null,
+        isLoadingWorkspaces: false,
+        requiresWorkspace: false,
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        isLoadingPermissionMode: false,
+        pendingSuspendedRequest: null,
+        runtimeNotice: null,
+        queuedMessages: [],
+      );
+
+      await pumpComposer(
+        tester,
+        capabilities: capabilities,
+        inputSlice: slice(),
+        agentSlice: offlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+      expect(providerClient.modelSnapshotCalls, 1);
+      expect(providerClient.listInstancesCalls, 1);
+
+      await pumpComposer(
+        tester,
+        capabilities: capabilities,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1, reason: 'no duplicate snapshot refresh from the edge');
+      expect(providerClient.listInstancesCalls, 2, reason: 'one edge produces exactly one names-list retry');
     },
   );
 }
@@ -1284,6 +1436,40 @@ class _CountingProviderSetupClient extends Fake implements ProviderSetupClient {
     modelSnapshotCalls += 1;
     _startSequence += 1;
     return snapshot;
+  }
+}
+
+class _EmptyCatalogProviderSetupClient extends Fake implements ProviderSetupClient {
+  int modelSnapshotCalls = 0;
+  int listInstancesCalls = 0;
+  int _startSequence = 0;
+
+  @override
+  int get modelSnapshotStartSequence => _startSequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _startSequence;
+
+  @override
+  Stream<ModelCacheUpdateEvent> get modelUpdates => const Stream<ModelCacheUpdateEvent>.empty();
+
+  @override
+  Stream<ModelSnapshotPublication> get modelSnapshots => const Stream<ModelSnapshotPublication>.empty();
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => 'binding-1';
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    modelSnapshotCalls += 1;
+    _startSequence += 1;
+    return const ModelCacheSnapshotDto(instances: [], recent: []);
+  }
+
+  @override
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    listInstancesCalls += 1;
+    return const [];
   }
 }
 

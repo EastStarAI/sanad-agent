@@ -9,6 +9,19 @@ import 'protocol/canonical_events.dart';
 /// A mixin that provides shared behavior for Sanad Gateway platforms
 /// (both local daemon server and cloud gateway).
 mixin SanadGatewayBehavior {
+  /// Read-only probe commands that poll durable state without mutating the
+  /// session. Their command/response logs stay at FINE so anonymous local
+  /// status probes do not fill the daemon log with INFO lifecycle noise.
+  static const Set<String> readOnlyProbeCommands = <String>{
+    CanonicalEventTypes.getSessionStatus,
+    CanonicalEventTypes.getSessionHistory,
+    CanonicalEventTypes.sessionStreamState,
+    CanonicalEventTypes.getSessions,
+  };
+
+  static bool isReadOnlyProbeCommand(String commandName) =>
+      readOnlyProbeCommands.contains(commandName);
+
   Logger get logger;
   SanadProtocolBridge get protocolBridge;
 
@@ -68,7 +81,14 @@ mixin SanadGatewayBehavior {
         authenticatedOrigin ??
         AuthenticatedCommandOrigin.fromEnvelope(envelope);
     final tag = origin.displayTag;
-    logger.info('⬇️ [$tag] Received execute_command: $commandName');
+    final readOnlyProbe = SanadGatewayBehavior.isReadOnlyProbeCommand(
+      commandName,
+    );
+    if (readOnlyProbe) {
+      logger.fine('⬇️ [$tag] Received execute_command: $commandName');
+    } else {
+      logger.info('⬇️ [$tag] Received execute_command: $commandName');
+    }
     logFinePayload('⬇️ [$tag] Command payload:', envelope);
 
     final rawPayload = envelope['payload'];

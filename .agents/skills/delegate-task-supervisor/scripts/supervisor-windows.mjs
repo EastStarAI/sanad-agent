@@ -40,6 +40,7 @@ export function workerRetryArgs(policy) {
 export function workerFollowArgs(policy) {
   return [
     '--follow-poll-ms', String(policy.pollMs),
+    '--follow-poll-max-ms', String(policy.maxPollMs),
     '--follow-deadline-ms', String(policy.deadlineMs),
     '--follow-lost-polls', String(policy.lostAfterPolls),
     '--follow-unreadable-grace-ms', String(policy.unreadableGraceMs),

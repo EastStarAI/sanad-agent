@@ -16,11 +16,13 @@ import { parseIsoMillis, readResultDigest } from '../supervisor-core.mjs';
 import {
   SESSION_NOT_FOUND_CODE,
   firstText,
+  followActivityFingerprint,
   followDeadlineMsFor,
   followOutcome,
   followPollMsFor,
   followReadFailure,
   interpretSessionSnapshot,
+  nextFollowPollMs,
   parseSessionShowOutput,
 } from '../supervisor-follow.mjs';
 import { formatShortDuration } from '../supervisor-views.mjs';
@@ -65,7 +67,7 @@ export function createFollower(ctx) {
   const stopFollowTimer = (id) => {
     const timer = ctx.followTimers.get(id);
     if (!timer) return;
-    clearInterval(timer);
+    clearTimeout(timer);
     ctx.followTimers.delete(id);
   };
 
@@ -115,6 +117,7 @@ export function createFollower(ctx) {
       ...(state.follow ?? {}),
       active: false,
       endedAt: finishedAt,
+      nextPollAt: null,
       reason: outcome.followReason ?? state.follow?.reason ?? null,
       resultSource: outcome.resultSource ?? 'daemon_session',
       outcome: outcome.status,
@@ -313,6 +316,28 @@ export function createFollower(ctx) {
     ctx.persist();
   };
 
+  // A readable snapshot advances or idles the backoff. Any attention state,
+  // daemon retry, or changed snapshot fingerprint is activity and restores the
+  // base cadence; an unchanged live projection increments the idle poll count.
+  const recordFollowActivity = (task, snapshot, { reset = false } = {}) => {
+    const state = ctx.manifest.tasks[task.id];
+    if (!state || !state.follow || state.follow.active !== true) return;
+    const follow = state.follow;
+    const fingerprint = followActivityFingerprint(snapshot);
+    const previous = follow.activityFingerprint ?? null;
+    const activeState = snapshot.kind !== 'live'
+      || snapshot.retry?.pending === true
+      || (snapshot.retry?.attempt != null && snapshot.retry?.budget != null && snapshot.retry.budgetLeft !== false);
+    const changed = reset || previous == null || previous !== fingerprint || activeState;
+    follow.activityFingerprint = fingerprint;
+    if (changed) {
+      follow.idlePolls = 0;
+      follow.lastActivityAt = new Date().toISOString();
+    } else {
+      follow.idlePolls = (Number.isInteger(follow.idlePolls) ? follow.idlePolls : 0) + 1;
+    }
+  };
+
   const settleFollowLost = (task, verdict, detail) => {
     settleFollow(task, {
       status: 'follow_lost',
@@ -350,6 +375,10 @@ export function createFollower(ctx) {
     follow.lastError = String(error ?? 'session show failed').slice(0, 400);
     follow.lastErrorCode = errorCode ?? null;
     follow.lastPollAt = new Date(nowMs).toISOString();
+    // An unreadable probe may be a daemon restart: return to the base cadence
+    // so recovery (and the lost-session floor) is observed promptly.
+    follow.idlePolls = 0;
+    follow.activityFingerprint = null;
     const verdict = followReadFailure({
       failures,
       firstFailureAtMs: startedMs,
@@ -437,6 +466,7 @@ export function createFollower(ctx) {
     }
     const probeTimeoutMs = initial.follow.probeTimeoutMs ?? ctx.followPolicyConfig.probeTimeoutMs;
     ctx.followInFlight.add(task.id);
+    let readFailed = false;
     try {
       const probe = await ctx.runAuxiliaryCommand(invocation, task, probeTimeoutMs);
       const current = ctx.manifest.tasks[task.id];
@@ -449,6 +479,7 @@ export function createFollower(ctx) {
       const parsed = probe.ok ? parseSessionShowOutput(probe.stdout) : failingProbe(probe);
       current.follow.lastPollAt = new Date().toISOString();
       if (!parsed.ok) {
+        readFailed = true;
         recordFollowReadFailure(task, { error: parsed.error, errorCode: parsed.errorCode ?? null });
         return;
       }
@@ -467,7 +498,11 @@ export function createFollower(ctx) {
         cause: snapshot.cause,
         updatedAt: snapshot.updatedAt,
       };
-      if (current.follow.confirmed !== true) {
+      // Record activity before applying the snapshot so the backoff fields are
+      // already consistent when the transition (or settlement) is persisted.
+      const confirming = current.follow.confirmed !== true;
+      recordFollowActivity(task, snapshot, { reset: confirming });
+      if (confirming) {
         // The first readable answer decides whether there is anything to follow
         // at all: a session that already reports no in-flight turn leaves the
         // worker verdict untouched.
@@ -483,9 +518,14 @@ export function createFollower(ctx) {
       // A thrown probe (spawn failure, a rejected run) is the same fact as an
       // unreadable answer: the read did not happen, so it goes through the same
       // classification and can never end a follow on its own.
+      readFailed = true;
       recordFollowReadFailure(task, { error: String(error?.message ?? error) });
     } finally {
       ctx.followInFlight.delete(task.id);
+      // One-shot chain: the next probe is scheduled only after this one ends,
+      // so a slow CLI can never stack probes. Settled or unconfirmed-terminal
+      // follows are skipped inside the scheduler.
+      scheduleFollowTimer(task, { unreadable: readFailed });
     }
   };
 
@@ -524,7 +564,6 @@ export function createFollower(ctx) {
       intervention: null,
     });
     applyFollowSnapshot(task, snapshot);
-    startFollowTimer(task);
   };
 
   // The turn is not observable at all, so the worker's own terminal verdict is
@@ -555,15 +594,30 @@ export function createFollower(ctx) {
     });
   };
 
-  const startFollowTimer = (task) => {
+  // Schedule exactly one next probe with a one-shot timer and persist the
+  // backoff state readers use (`idlePolls`, `nextPollAt`, `nextPollMs`,
+  // `maxPollMs`). Only an active follow is scheduled; settlement clears the
+  // timer and `nextPollAt`.
+  const scheduleFollowTimer = (task, { unreadable = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
-    if (!state || !isFollowing(state)) return;
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    const follow = state.follow;
+    const pollMs = follow.pollMs ?? ctx.followPolicyConfig.pollMs;
+    const maxPollMs = follow.maxPollMs ?? ctx.followPolicyConfig.maxPollMs ?? pollMs;
+    const idlePolls = Number.isInteger(follow.idlePolls) ? follow.idlePolls : 0;
+    const nextPollMs = nextFollowPollMs({ idlePolls, pollMs, maxPollMs, unreadable });
+    follow.pollMs = pollMs;
+    follow.maxPollMs = maxPollMs;
+    follow.nextPollMs = nextPollMs;
+    follow.nextPollAt = new Date(Date.now() + nextPollMs).toISOString();
+    ctx.persist();
     stopFollowTimer(task.id);
-    const timer = setInterval(() => {
+    const timer = setTimeout(() => {
+      ctx.followTimers.delete(task.id);
       pollFollow(task).catch((error) => {
         ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) });
       });
-    }, state.follow.pollMs ?? ctx.followPolicyConfig.pollMs);
+    }, nextPollMs);
     ctx.followTimers.set(task.id, timer);
   };
 
@@ -587,6 +641,12 @@ export function createFollower(ctx) {
       deadlineAt: new Date(Date.now() + deadlineMs).toISOString(),
       deadlineMs,
       pollMs,
+      maxPollMs: ctx.followPolicyConfig.maxPollMs,
+      idlePolls: 0,
+      nextPollMs: pollMs,
+      nextPollAt: null,
+      activityFingerprint: null,
+      lastActivityAt: null,
       lostAfterPolls: ctx.followPolicyConfig.lostAfterPolls,
       // The restart window the follow was started with. Persisted with the task
       // so a reader can tell what this follow actually tolerated, and so the

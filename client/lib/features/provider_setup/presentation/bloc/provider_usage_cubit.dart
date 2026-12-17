@@ -9,12 +9,12 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 
 /// Owns the per-instance account usage snapshots for the provider setup
-/// surface (Task 55 Gate C) and — since 97h — the provider display-name
-/// catalog (`model.snapshot`) used by composer widgets.
+/// surface (Task 55 Gate C) and delegates provider display-name projection
+/// and thinking snapshots to the app-scoped [ProviderModelSnapshotOwner].
 ///
 /// Design laws enforced here (Task 55 §3.5, §3.6 + Plan 97h §G1):
-///   • Each snapshot is keyed by `device + provider_instance_id` so usage
-///     never crosses accounts or devices.
+///   • Each usage snapshot is keyed by `device + provider_instance_id` so
+///     usage never crosses accounts or devices.
 ///   • Usage fetch is non-blocking: opening Providers renders the instances
 ///     immediately, usage is loaded afterwards and in parallel.
 ///   • Freshness window is one minute; re-entering within the minute keeps
@@ -28,15 +28,17 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 ///   • `unsupported` instances hide the section; the cubit still records the
 ///     outcome so a later support re-query can flip it.
 ///   • (97h) Request ownership lives here, not in widgets: identical
-///     (device, instance-set) loads share one in-flight Agent request and a
-///     completed load is not re-issued for the same key, so rebuilds,
-///     theme changes and responsive remounts produce zero extra requests.
-///     Different devices or queries never share or cancel each other
-///     (per-device revision). `Refresh` and `clearDevice`/`onInstanceRemoved`
-///     remain the authoritative invalidation paths.
-///   • (97h) The provider display-name catalog for a device is owned here and
-///     shared across consumers; empty/failed catalogs are bounded by a
-///     30-second retry cooldown instead of hot-looping on rebuilds.
+///     (device, instance-set) usage/support loads share one in-flight Agent
+///     request and a completed load is not re-issued for the same key, so
+///     rebuilds, theme changes and responsive remounts produce zero extra
+///     requests. Different devices or queries never share or cancel each
+///     other (per-device revision). `Refresh` and
+///     `clearDevice`/`onInstanceRemoved` remain the authoritative usage
+///     invalidation paths.
+///   • Provider display names project from the single accepted
+///     [ProviderModelSnapshotOwner] entry per canonical logical device; the
+///     cubit keeps no parallel catalog state machine, and empty-snapshot list
+///     fallback is owned once inside the owner.
 class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   ProviderUsageCubit({
     required ProviderSetupClient client,
@@ -53,7 +55,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
       now: _now,
       isClosed: () => isClosed,
       onEntryChanged: _applyOwnerSnapshotEntry,
-      onAcceptedSnapshot: _acceptedSnapshotForNames,
     );
   }
 
@@ -79,22 +80,9 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   /// consumers of the same logical request share one wire request.
   final Map<String, Future<void>> _instancesLoadsInFlight = {};
 
-  /// In-flight `model.snapshot` catalog loads per deviceId.
-  final Map<String, Future<void>> _catalogLoadsInFlight = {};
-
   /// In-flight per-(device,instance) `usage.get` fetches so overlapping
   /// queries for the same logical resource share a single wire request.
   final Map<String, Future<void>> _usageFetchesInFlight = {};
-
-  /// Earliest allowed retry per deviceId after an empty/failed catalog
-  /// (mirrors the 30s empty-display cooldown previously held in widgets).
-  final Map<String, DateTime> _catalogRetryUntil = {};
-  static const _catalogRetryCooldown = Duration(seconds: 30);
-
-  /// Tracks devices whose provider display-name catalog has been invalidated
-  /// so [ensureProviderDisplayNames] re-queries the agent instead of reusing
-  /// a cached non-empty map.
-  final Map<String, bool> _catalogInvalidated = {};
 
   String _seqKey(String deviceId, String instanceId) => '$deviceId\$$instanceId';
 
@@ -115,19 +103,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   int _bumpRevision(String deviceId) {
     final n = (_deviceRevisions[deviceId] ?? 0) + 1;
     _deviceRevisions[deviceId] = n;
-    return n;
-  }
-
-  /// Per-device revision for the provider display-name catalog so catalog
-  /// mutations invalidate only pending in-flight catalog fetches without
-  /// dropping unrelated in-flight usage/support responses.
-  final Map<String, int> _catalogRevisions = {};
-
-  int _currentCatalogRevision(String deviceId) => _catalogRevisions[deviceId] ?? 0;
-
-  int _bumpCatalogRevision(String deviceId) {
-    final n = (_catalogRevisions[deviceId] ?? 0) + 1;
-    _catalogRevisions[deviceId] = n;
     return n;
   }
 
@@ -250,32 +225,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     );
   }
 
-  void _updateDisplayNamesFromSnapshot({
-    required String rowKey,
-    required ModelCacheSnapshotDto snapshot,
-  }) {
-    if (isClosed) return;
-    final names = <String, String>{};
-    for (final instance in snapshot.instances) {
-      final id = instance.id.trim();
-      final displayName = instance.displayName.trim();
-      if (id.isNotEmpty && displayName.isNotEmpty) names[id] = displayName;
-    }
-    if (names.isEmpty) return;
-    final previous = state.providerDisplayNames[rowKey] ?? const <String, String>{};
-    _catalogRetryUntil.remove(rowKey);
-    _catalogInvalidated[rowKey] = false;
-    if (_sameDisplayNames(previous, names)) return;
-    emit(
-      state.copyWith(
-        providerDisplayNames: {
-          ...state.providerDisplayNames,
-          rowKey: Map<String, String>.unmodifiable(names),
-        },
-      ),
-    );
-  }
-
   /// Applies an owner-emitted snapshot entry to the cubit projection.
   void _applyOwnerSnapshotEntry(
     String logicalKey,
@@ -297,32 +246,6 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     );
   }
 
-  /// Derives display names only from a snapshot accepted by the owner.
-  void _acceptedSnapshotForNames(
-    String rowKey,
-    ModelCacheSnapshotDto snapshot,
-  ) {
-    if (isClosed) return;
-    _updateDisplayNamesFromSnapshot(rowKey: rowKey, snapshot: snapshot);
-  }
-
-  ProviderUsageState _withoutModelSnapshot(
-    ProviderUsageState base,
-    String logicalKey,
-  ) {
-    if (!base.modelSnapshots.containsKey(logicalKey)) return base;
-    final next = Map<String, ProviderModelSnapshotState>.from(
-      base.modelSnapshots,
-    )..remove(logicalKey);
-    return base.copyWith(modelSnapshots: next);
-  }
-
-  String _logicalDeviceId(DeviceConfig? agent) {
-    final key = agent?.canonicalDeviceKey;
-    if (key == null || key.isEmpty) return localDeviceId;
-    return key;
-  }
-
   /// Records an Offline->Online edge for the current logical device so the
   /// owner can replay a failed request after a pending load or retry a failed
   /// one once.
@@ -330,8 +253,8 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     _snapshotOwner.noteDeviceCameOnline(agent: agent);
   }
 
-  /// Owns the complete `model.snapshot` cache, transport admission and
-  /// [ProviderModelSnapshotOwner] is independently testable.
+  /// Ensures the complete `model.snapshot` entry for [agent]'s canonical
+  /// logical device through the independent [ProviderModelSnapshotOwner].
   Future<ModelCacheSnapshotDto?> ensureModelSnapshot({
     DeviceConfig? agent,
     String? providerId,
@@ -346,169 +269,40 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     );
   }
 
-  /// Owns the provider display-name catalog (`model.snapshot`, with a
-  /// `provider.instances.list` fallback) for [agent]'s device so composer
-  /// widgets no longer fetch it from their own lifecycle.
+  /// Ensures the provider display-name projection for [agent]'s canonical
+  /// logical device through the single [ProviderModelSnapshotOwner] entry.
   ///
-  /// (97h) The catalog is shared per device: concurrent consumers join the
-  /// same in-flight request, and a resolved catalog is not re-fetched on
-  /// rebuilds/remounts. An empty or failed catalog is bounded by a 30-second
-  /// retry cooldown rather than hot-looping.
+  /// Names are derived only from an accepted snapshot (including its empty
+  /// snapshot fallback), shared with thinking snapshots and invalidated
+  /// together on provider mutation, device clear, or instance removal.
   Future<void> ensureProviderDisplayNames({
     required DeviceConfig? agent,
     bool force = false,
   }) {
-    final deviceId = _deviceId(agent);
-    final isInvalidated = _catalogInvalidated[deviceId] ?? false;
-    final known = state.providerDisplayNames[deviceId];
-    if (!force && !isInvalidated && known != null && known.isNotEmpty) {
-      return Future.value();
-    }
-
-    final inFlight = _catalogLoadsInFlight[deviceId];
-    if (inFlight != null) return inFlight;
-
-    final retryAfter = _catalogRetryUntil[deviceId];
-    if (!force && !isInvalidated && retryAfter != null && _now().isBefore(retryAfter)) {
-      return Future.value();
-    }
-
-    final future = _loadProviderDisplayNames(agent: agent, deviceId: deviceId);
-    _catalogLoadsInFlight[deviceId] = future;
-    unawaited(
-      future.whenComplete(() {
-        if (identical(_catalogLoadsInFlight[deviceId], future)) {
-          unawaited(_catalogLoadsInFlight.remove(deviceId));
-        }
-      }),
-    );
-    return future;
+    return _snapshotOwner.ensureDisplayNames(agent: agent, force: force);
   }
 
-  /// Invalidates the cached provider display-name catalog for [agent]'s device.
-  ///
-  /// Bumps catalog revision so any pending pre-mutation catalog fetch is
-  /// dropped without invalidating unrelated usage/support fetches, cancels
-  /// in-flight catalog deduplication handles and retry cooldown, and marks
-  /// the catalog to be re-fetched on the next ensure call.
+  /// Invalidates the owner entry (snapshot plus display names) for [agent]'s
+  /// canonical logical device so the next ensure re-queries once.
   void invalidateProviderDisplayNames({DeviceConfig? agent}) {
-    final deviceId = _deviceId(agent);
-    _bumpCatalogRevision(deviceId);
-    _catalogInvalidated[deviceId] = true;
-    unawaited(_catalogLoadsInFlight.remove(deviceId));
-    _catalogRetryUntil.remove(deviceId);
     _snapshotOwner.invalidate(agent: agent);
   }
 
-  /// Authoritatively updates the provider display-name catalog for [agent]'s
+  /// Applies authoritative provider-instance display names for [agent]'s
   /// device, e.g. following provider creation, rename, or removal in setup.
   ///
-  /// When names are unchanged and no fetch is in flight, this is a quiescent
-  /// no-op. However, if a catalog fetch is in flight or invalidated, this
-  /// authoritative snapshot neutralizes the pending fetch by advancing the
-  /// catalog generation so stale pre-mutation responses cannot overwrite state.
+  /// Identical names with no active catalog work are a quiescent no-op that
+  /// preserves the accepted snapshot. Changed names update the same owner
+  /// entry and retire its snapshot authority so stale flights and thinking
+  /// options invalidate together without an extra request.
   void updateProviderDisplayNames({
     DeviceConfig? agent,
     required Map<String, String> displayNames,
   }) {
-    final deviceId = _deviceId(agent);
-    final logicalKey = _logicalDeviceId(agent);
-    final previous = state.providerDisplayNames[deviceId] ?? const <String, String>{};
-    final bool sameNames = _sameDisplayNames(previous, displayNames);
-    final bool hasPendingFetch = _catalogLoadsInFlight.containsKey(deviceId);
-    final bool isInvalidated = _catalogInvalidated[deviceId] ?? false;
-
-    if (sameNames && !hasPendingFetch && !isInvalidated) return;
-
-    _bumpCatalogRevision(deviceId);
-    _catalogInvalidated[deviceId] = false;
-    unawaited(_catalogLoadsInFlight.remove(deviceId));
-    _catalogRetryUntil.remove(deviceId);
-    final hadSnapshot = _snapshotOwner.invalidate(agent: agent, notify: false);
-    final shouldSetNames = !sameNames || !state.providerDisplayNames.containsKey(deviceId);
-    if (!shouldSetNames && !hadSnapshot) return;
-
-    var next = hadSnapshot ? _withoutModelSnapshot(state, logicalKey) : state;
-    if (shouldSetNames) {
-      next = next.copyWith(
-        providerDisplayNames: {
-          ...next.providerDisplayNames,
-          deviceId: Map.unmodifiable(Map<String, String>.from(displayNames)),
-        },
-      );
-    }
-    emit(next);
-  }
-
-  Future<void> _loadProviderDisplayNames({
-    required DeviceConfig? agent,
-    required String deviceId,
-  }) async {
-    final revision = _currentCatalogRevision(deviceId);
-    final names = <String, String>{};
-    ModelSnapshotAcceptanceToken? acceptanceToken;
-    try {
-      final acceptance = await _snapshotOwner.fetchAcceptedSnapshotForCatalog(
-        agent: agent,
-        rowKey: deviceId,
-      );
-      if (acceptance == null) {
-        if (isClosed || revision != _currentCatalogRevision(deviceId)) return;
-        _catalogRetryUntil[deviceId] = _now().add(_catalogRetryCooldown);
-        _catalogInvalidated[deviceId] = false;
-        return;
-      }
-      acceptanceToken = acceptance.token;
-      final snapshot = acceptance.snapshot;
-      for (final instance in snapshot.instances) {
-        final id = instance.id.trim();
-        final displayName = instance.displayName.trim();
-        if (id.isNotEmpty && displayName.isNotEmpty) names[id] = displayName;
-      }
-
-      if (names.isEmpty) {
-        final instances = await _client.listInstances(agent: agent);
-        for (final instance in instances) {
-          final id = instance.id.trim();
-          final displayName = instance.displayName.trim();
-          if (id.isNotEmpty && displayName.isNotEmpty) names[id] = displayName;
-        }
-      }
-    } catch (_) {
-      // Keep the chip functional; retry is cooldown-bounded below.
-      names.clear();
-    }
-    if (isClosed || revision != _currentCatalogRevision(deviceId)) {
-      return;
-    }
-    final token = acceptanceToken;
-    if (token == null || !_snapshotOwner.isAcceptanceTokenCurrent(token)) {
-      return;
-    }
-
-    if (names.isEmpty) {
-      _catalogRetryUntil[deviceId] = _now().add(_catalogRetryCooldown);
-      _catalogInvalidated[deviceId] = false;
-      return;
-    }
-    _catalogRetryUntil.remove(deviceId);
-    _catalogInvalidated[deviceId] = false;
-
-    final previous = state.providerDisplayNames[deviceId] ?? const <String, String>{};
-    if (_sameDisplayNames(previous, names)) return;
-    emit(
-      state.copyWith(
-        providerDisplayNames: {...state.providerDisplayNames, deviceId: names},
-      ),
+    _snapshotOwner.applyAuthoritativeDisplayNames(
+      agent: agent,
+      displayNames: displayNames,
     );
-  }
-
-  bool _sameDisplayNames(Map<String, String> a, Map<String, String> b) {
-    if (a.length != b.length) return false;
-    for (final entry in a.entries) {
-      if (b[entry.key] != entry.value) return false;
-    }
-    return true;
   }
 
   /// User-initiated refresh for a single instance.
@@ -604,9 +398,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
   /// Clears all entries for [agent]'s device. Call on device switch.
   void clearDevice(DeviceConfig? agent) {
     final deviceId = _deviceId(agent);
-    final logicalKey = _logicalDeviceId(agent);
     _bumpRevision(deviceId);
-    _bumpCatalogRevision(deviceId);
     _invalidateRequests(deviceId: deviceId);
     _usageFetchesInFlight.removeWhere(
       (key, _) => key.startsWith('$deviceId\$'),
@@ -614,52 +406,19 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     _resetIdempotencyKeys.removeWhere(
       (key, _) => key.startsWith('$deviceId\$'),
     );
-    // A different device must resolve its own provider display-name catalog;
-    // drop the cached one so the new owner re-fetches once, never sharing a
-    // previous device's names (97h).
-    _catalogRetryUntil.remove(deviceId);
-    _catalogInvalidated.remove(deviceId);
-    unawaited(_catalogLoadsInFlight.remove(deviceId));
     _snapshotOwner.invalidate(agent: agent);
-    // Note: Do not remove _catalogRevisions[deviceId]; monotonic generation
-    // authority must persist until close to prevent ABA stale-catalog races
-    // if an in-flight fetch started before clearDevice resolves later.
-    var base = state.clearDevice(deviceId);
-    base = _withoutModelSnapshot(base, logicalKey);
-    if (base.providerDisplayNames.containsKey(deviceId)) {
-      final next = Map<String, Map<String, String>>.from(
-        base.providerDisplayNames,
-      );
-      next.remove(deviceId);
-      base = base.copyWith(providerDisplayNames: next);
-    }
-    emit(base);
+    emit(state.clearDevice(deviceId));
   }
 
   /// Discards state for a single removed instance on [agent]'s device.
   void onInstanceRemoved({DeviceConfig? agent, required String instanceId}) {
     final deviceId = _deviceId(agent);
-    final logicalKey = _logicalDeviceId(agent);
     _bumpRevision(deviceId);
-    _bumpCatalogRevision(deviceId);
-    unawaited(_catalogLoadsInFlight.remove(deviceId));
     _snapshotOwner.invalidate(agent: agent);
     _nextSeq(deviceId, instanceId);
     unawaited(_usageFetchesInFlight.remove(_seqKey(deviceId, instanceId)));
     _resetIdempotencyKeys.remove(_seqKey(deviceId, instanceId));
-    var base = state.removeInstance(deviceId, instanceId);
-    base = _withoutModelSnapshot(base, logicalKey);
-    final displayNames = base.providerDisplayNames[deviceId];
-    if (displayNames != null && displayNames.containsKey(instanceId)) {
-      final without = Map<String, String>.from(displayNames);
-      without.remove(instanceId);
-      final nextNames = Map<String, Map<String, String>>.from(
-        base.providerDisplayNames,
-      );
-      nextNames[deviceId] = without;
-      base = base.copyWith(providerDisplayNames: nextNames);
-    }
-    emit(base);
+    emit(state.removeInstance(deviceId, instanceId));
   }
 
   /// Composer-facing single-instance ensure (97h): resolves the daemon
@@ -895,11 +654,7 @@ class ProviderUsageCubit extends Cubit<ProviderUsageState> {
     _requestSequence.clear();
     _resetIdempotencyKeys.clear();
     _deviceRevisions.clear();
-    _catalogRevisions.clear();
     _instancesLoadsInFlight.clear();
-    _catalogLoadsInFlight.clear();
-    _catalogRetryUntil.clear();
-    _catalogInvalidated.clear();
     _usageFetchesInFlight.clear();
     _snapshotOwner.dispose();
     return super.close();

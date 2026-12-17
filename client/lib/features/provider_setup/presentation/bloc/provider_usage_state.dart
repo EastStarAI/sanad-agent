@@ -99,6 +99,19 @@ class ProviderModelSnapshotState extends Equatable {
   /// accepted (fetch or publication), so projections can apply selection once.
   final int snapshotRevision;
 
+  /// Provider display names projected from the accepted snapshot (or the
+  /// authoritative provider-instance sync / empty-snapshot list fallback).
+  /// Lives in the same owner entry as the snapshot so names and thinking
+  /// options share one identity and invalidate together.
+  final Map<String, String> displayNames;
+
+  /// Whether [displayNames] is a setup-supplied authoritative projection (for
+  /// example after a rename or last-instance removal) rather than derived from
+  /// an accepted snapshot. Non-forced catalog ensures reuse this projection,
+  /// including an authoritative empty map, until invalidation, eviction, or a
+  /// separately admitted snapshot replaces the entry.
+  final bool hasAuthoritativeDisplayNames;
+
   const ProviderModelSnapshotState({
     this.snapshot,
     this.fetchedAt,
@@ -106,7 +119,19 @@ class ProviderModelSnapshotState extends Equatable {
     this.hasError = false,
     this.isAuthoritative = false,
     this.snapshotRevision = 0,
+    this.displayNames = const {},
+    this.hasAuthoritativeDisplayNames = false,
   });
+
+  /// True when this entry carries a snapshot, display-name projection
+  /// (including an authoritative empty map), or an in-flight/failed read that
+  /// a provider capability update must retire.
+  bool get hasCatalogState =>
+      snapshot != null ||
+      displayNames.isNotEmpty ||
+      hasAuthoritativeDisplayNames ||
+      isLoading ||
+      hasError;
 
   bool isStale(Duration freshness, {DateTime? now}) {
     final at = fetchedAt;
@@ -120,16 +145,23 @@ class ProviderModelSnapshotState extends Equatable {
     bool? hasError,
     bool? isAuthoritative,
     int? snapshotRevision,
+    Map<String, String>? displayNames,
+    bool? hasAuthoritativeDisplayNames,
   }) {
     return ProviderModelSnapshotState(
       snapshot: snapshot == _unset
           ? this.snapshot
           : snapshot as ModelCacheSnapshotDto?,
-      fetchedAt: fetchedAt == _unset ? this.fetchedAt : fetchedAt as DateTime?,
+      fetchedAt: fetchedAt == _unset
+          ? this.fetchedAt
+          : fetchedAt as DateTime?,
       isLoading: isLoading ?? this.isLoading,
       hasError: hasError ?? this.hasError,
       isAuthoritative: isAuthoritative ?? this.isAuthoritative,
       snapshotRevision: snapshotRevision ?? this.snapshotRevision,
+      displayNames: displayNames ?? this.displayNames,
+      hasAuthoritativeDisplayNames:
+          hasAuthoritativeDisplayNames ?? this.hasAuthoritativeDisplayNames,
     );
   }
 
@@ -141,6 +173,8 @@ class ProviderModelSnapshotState extends Equatable {
     hasError,
     isAuthoritative,
     snapshotRevision,
+    displayNames,
+    hasAuthoritativeDisplayNames,
   ];
 }
 
@@ -199,27 +233,21 @@ class ProviderUsageState extends Equatable {
   /// Per-device capability support map cached from `provider.usage.support`.
   final ProviderUsageSupportState support;
 
-  /// Per-device provider display-name catalog resolved from
-  /// `model.snapshot` (fallback `provider.instances.list`), owned by the
-  /// cubit so rebuilds/remounts of consuming widgets never re-issue the
-  /// request. Key structure: `{ deviceId: { instanceId: displayName } }`.
-  final Map<String, Map<String, String>> providerDisplayNames;
-
   /// Per-logical-device retained `model.snapshot` state (full snapshot plus
-  /// freshness/loading/failure/admission markers), keyed by canonical logical
-  /// device identity so aliases of one hardware device share it while distinct
-  /// account devices stay isolated.
+  /// freshness/loading/failure/admission markers and projected display names),
+  /// keyed by canonical logical device identity so aliases of one hardware
+  /// device share it while distinct account devices stay isolated.
   final Map<String, ProviderModelSnapshotState> modelSnapshots;
 
   const ProviderUsageState({
     this.entries = const {},
     this.support = const ProviderUsageSupportState(),
-    this.providerDisplayNames = const {},
     this.modelSnapshots = const {},
   });
 
-  /// Display names for [deviceId], or an empty map when not yet resolved.
-  Map<String, String> displayNamesFor(String deviceId) => providerDisplayNames[deviceId] ?? const <String, String>{};
+  /// Provider display names for canonical logical device [logicalDeviceKey].
+  Map<String, String> displayNamesFor(String logicalDeviceKey) =>
+      modelSnapshots[logicalDeviceKey]?.displayNames ?? const <String, String>{};
 
   /// Whether [instanceId] has a resolved support answer (either direction) on
   /// [deviceId], i.e. the daemon has answered for it at least once.
@@ -249,13 +277,11 @@ class ProviderUsageState extends Equatable {
   ProviderUsageState copyWith({
     Map<String, Map<String, ProviderUsageEntry>>? entries,
     ProviderUsageSupportState? support,
-    Map<String, Map<String, String>>? providerDisplayNames,
     Map<String, ProviderModelSnapshotState>? modelSnapshots,
   }) {
     return ProviderUsageState(
       entries: entries ?? this.entries,
       support: support ?? this.support,
-      providerDisplayNames: providerDisplayNames ?? this.providerDisplayNames,
       modelSnapshots: modelSnapshots ?? this.modelSnapshots,
     );
   }
@@ -300,5 +326,5 @@ class ProviderUsageState extends Equatable {
   }
 
   @override
-  List<Object?> get props => [entries, support, providerDisplayNames, modelSnapshots];
+  List<Object?> get props => [entries, support, modelSnapshots];
 }
