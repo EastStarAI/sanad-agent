@@ -68,6 +68,39 @@ class _ChainHost extends _RetryHost {
   _ChainHost(this.sessionId);
 }
 
+/// A turn route whose wake path is observable without touching a real session.
+class _WakeTurnRoute extends _TurnRoute {
+  @override
+  void refreshFromSession() {}
+
+  @override
+  ({String? providerId, String? model, String? baseUrl, String? apiKey})
+  resolveTurnRouting() {
+    return (providerId: null, model: null, baseUrl: null, apiKey: null);
+  }
+}
+
+/// A host that records how many times a scheduled wake claimed the turn.
+class _WakeHost extends _Host {
+  int claims = 0;
+
+  @override
+  final _WakeTurnRoute turnRoute = _WakeTurnRoute();
+
+  @override
+  bool claimOwnedAutomaticRetry() {
+    claims++;
+    return true;
+  }
+
+  @override
+  bool turnCapabilityProfileMatchesRoute(String? providerId, String? modelId) =>
+      true;
+
+  @override
+  void clearTurnCapabilityProfile() {}
+}
+
 /// Minimal bridge: returns the event envelope unchanged so the chain test reads
 /// exactly the payload the local transport sends.
 class _EnvelopeBridge extends SanadProtocolBridge {
@@ -653,15 +686,155 @@ void main() {
       );
     });
   });
+
+  group('G4 canonical provider reset deadline', () {
+    late AgentStateDatabase isolatedState;
+    late ProviderRateLimiter limiter;
+    late RuntimeRecoveryService isolatedRecovery;
+    late DateTime clock;
+    late List<_RecordingWaitTimer> timers;
+
+    const body =
+        '{"error":{"type":"usage_limit_reached","resets_in_seconds":6593}}';
+
+    setUp(() {
+      isolatedState = AgentStateDatabase.inMemory();
+      final providerRepo = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      clock = DateTime.utc(2026, 12, 17, 12);
+      providerRepo.createInstance(
+        ProviderInstance(
+          id: 'provider-1',
+          templateId: 'openai',
+          displayName: 'provider-1',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: clock,
+          updatedAt: clock,
+        ),
+      );
+      limiter = ProviderRateLimiter(
+        now: () => clock,
+        holdRepository: ProviderDispatchHoldRepository(
+          isolatedState.db,
+          now: () => clock,
+        ),
+      );
+      timers = <_RecordingWaitTimer>[];
+      isolatedRecovery = RuntimeRecoveryService(
+        providerRepo,
+        limiter,
+        autoFailoverEnabled: false,
+        now: () => clock,
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingWaitTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
+    });
+
+    tearDown(() {
+      getIt.reset();
+      isolatedState.dispose();
+    });
+
+    Future<bool> failWithEnvelope(_WakeHost host) {
+      return RunnerRecoveryCoordinator(host).handleRuntimeFailure(
+        LlmHttpException(
+          statusCode: 429,
+          body: body,
+          headers: const {},
+          operation: 'codex.responses',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: false,
+        failedProviderInstanceIds: <String>{},
+      );
+    }
+
+    test('a shorter reset publishes and waits for the effective stored hold',
+        () async {
+      final stored = clock.add(const Duration(seconds: 7000));
+      limiter.recordUsageHoldUntil('provider-1', stored);
+      final host = _WakeHost();
+      final future = failWithEnvelope(host);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final notice = isolatedRecovery.activeNotice('session-1');
+      expect(notice!.resumeAt!.toUtc(), stored);
+      expect(
+        timers.single.duration,
+        const Duration(seconds: 7000),
+        reason: 'the scheduled retry names the effective hold instant',
+      );
+      expect(limiter.usageHoldUntil('provider-1'), stored);
+      isolatedRecovery.abort('session-1');
+      await expectLater(future, throwsA(isA<Object>()));
+    });
+
+    test('a wait that fires before its UTC deadline never claims the turn',
+        () async {
+      final host = _WakeHost();
+      final future = failWithEnvelope(host);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(timers.length, 1);
+
+      clock = clock.add(const Duration(seconds: 6000));
+      timers.single.fire();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(host.claims, 0, reason: 'the UTC deadline has not elapsed');
+      expect(timers.length, 2);
+      expect(timers.last.duration, const Duration(seconds: 593));
+
+      clock = clock.add(const Duration(seconds: 593));
+      timers.last.fire();
+      expect(await future, isTrue);
+      expect(host.claims, 1, reason: 'claimed exactly once at the deadline');
+    });
+
+    test('a hold extension while waiting postpones the wake', () async {
+      final host = _WakeHost();
+      final future = failWithEnvelope(host);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      clock = clock.add(const Duration(seconds: 6593));
+      limiter.recordUsageHoldUntil(
+        'provider-1',
+        clock.add(const Duration(seconds: 300)),
+      );
+      timers.single.fire();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(host.claims, 0, reason: 'the provider hold was extended');
+      expect(timers.last.duration, const Duration(seconds: 300));
+
+      clock = clock.add(const Duration(seconds: 300));
+      timers.last.fire();
+      expect(await future, isTrue);
+      expect(host.claims, 1);
+    });
+  });
 }
 
 /// A timer whose firing is driven by the test, so the requested wait duration
 /// and its cancellation are observable without sleeping.
 class _RecordingWaitTimer implements Timer {
   final Duration duration;
+  final void Function() _callback;
   bool _active = true;
 
-  _RecordingWaitTimer(this.duration, void Function() callback);
+  _RecordingWaitTimer(this.duration, this._callback);
+
+  void fire() {
+    if (_active) _callback();
+  }
 
   @override
   bool get isActive => _active;

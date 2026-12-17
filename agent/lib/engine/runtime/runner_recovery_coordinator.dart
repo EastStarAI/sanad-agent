@@ -423,17 +423,27 @@ class RunnerRecoveryCoordinator {
       throw RuntimeRecoveryRequired(host.sessionId, reason);
     }
     final httpFailure = asHttpFailure(error);
-    final httpRetryAfter = httpFailure?.retryAfter;
-    final usageWindowReset = httpFailure?.usageWindowReset;
     final providerBody = httpFailure?.body ?? error.toString();
+    // Every deadline of this failure comes from one UTC observation and one
+    // hint resolution against it, never from wall-clock getters called twice.
+    final failureNowUtc = recovery.nowUtc();
+    final hint = httpFailure == null
+        ? null
+        : LlmHttpException.resolveRetryAfterHint(
+            headers: httpFailure.headers,
+            body: httpFailure.body,
+            now: failureNowUtc,
+          );
     // One structured envelope decision, owned by the HTTP exception.
-    final usageWindowEnvelope = httpFailure?.isUsageWindowEnvelope ?? false;
+    final usageWindowEnvelope = hint?.isUsageWindowEnvelope ?? false;
+    final usageWindowReset =
+        (hint?.isUsageWindowReset ?? false) ? hint!.retryAfter : null;
+    final httpRetryAfter = hint?.retryAfter;
     // A zero or short generic throttle header never makes a closed usage
     // window temporary: only a validated usage-window reset is trusted there.
     final hasTrustedReset =
-        httpRetryAfter != null &&
-        (!usageWindowEnvelope || usageWindowReset != null);
-    final trustedRetryAfter = hasTrustedReset ? httpRetryAfter : null;
+        hint != null && (!usageWindowEnvelope || usageWindowReset != null);
+    final trustedRetryAfter = hasTrustedReset ? hint!.retryAfter : null;
     final reason = RuntimeFailureReason.classify(
       statusCode: httpFailure?.statusCode,
       body: providerBody,
@@ -535,21 +545,27 @@ class RunnerRecoveryCoordinator {
     final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
     final dueAt = trustedReset == null
         ? null
-        : recovery.nowUtc().add(trustedReset);
-    final waitKind = dueAt == null
-        ? null
-        : RuntimeNotice.waitKindUsageWindowReset;
+        : failureNowUtc.add(trustedReset);
+    // A validated hold that is already longer wins: the notice, the persisted
+    // wait and the actual admission all use the effective stored instant.
+    var canonicalDueAt = dueAt;
     final decision = reason.decision();
     final budget = automaticRetryBudget(reason);
     final exhaustedAutomaticRetries = attempt >= budget;
     if (reason == RuntimeFailureReason.rateLimit ||
         reason == RuntimeFailureReason.upstreamRateLimit) {
       if (dueAt != null) {
-        recovery.recordUsageHoldUntil(providerInstanceId, dueAt);
+        canonicalDueAt = recovery.recordUsageHoldUntil(
+          providerInstanceId,
+          dueAt,
+        );
       } else {
         recovery.recordProviderCooldown(providerInstanceId, retryAfter);
       }
     }
+    final waitKind = canonicalDueAt == null
+        ? null
+        : RuntimeNotice.waitKindUsageWindowReset;
 
     if (!streamStarted && decision.allowAutoFailover) {
       failedProviderInstanceIds.add(providerInstanceId);
@@ -647,7 +663,7 @@ class RunnerRecoveryCoordinator {
         providerInstanceId: providerInstanceId,
         requestId: host.turnRoute.turnRequestId,
         retryAfter: retryAfter,
-        resumeAt: dueAt,
+        resumeAt: canonicalDueAt,
         waitKind: waitKind,
         runId: host.authoritativeRunId,
         // The attempt is scheduled, so the canonical state is `waiting` with
@@ -659,16 +675,29 @@ class RunnerRecoveryCoordinator {
             '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId), usageWindowEnvelope: usageWindowEnvelope)}'
             '$scheduleNote',
       );
-      // A provider reset deadline is waited for exactly: no jitter shifts it.
-      final waitDelay = dueAt == null
+      // A provider reset deadline is waited for exactly: no jitter shifts it,
+      // the wake rechecks the UTC due instant, and a later hold extension
+      // learned by another session postpones this wake again.
+      var waitDelay = canonicalDueAt == null
           ? retryAfter
-          : dueAt.difference(recovery.nowUtc());
-      final resumed = await recovery.waitForRetry(
-        host.sessionId,
-        waitDelay.isNegative ? Duration.zero : waitDelay,
-        addJitter: dueAt == null,
-        runId: host.authoritativeRunId,
-      );
+          : canonicalDueAt.difference(recovery.nowUtc());
+      var waitUntil = canonicalDueAt;
+      bool resumed;
+      while (true) {
+        resumed = await recovery.waitForRetry(
+          host.sessionId,
+          waitDelay.isNegative ? Duration.zero : waitDelay,
+          addJitter: waitUntil == null,
+          runId: host.authoritativeRunId,
+          dueAt: waitUntil,
+        );
+        if (!resumed || waitUntil == null) break;
+        final extendedUntil = recovery.usageHoldUntil(providerInstanceId);
+        if (extendedUntil == null || !extendedUntil.isAfter(waitUntil)) break;
+        waitUntil = extendedUntil;
+        final remaining = extendedUntil.difference(recovery.nowUtc());
+        waitDelay = remaining.isNegative ? Duration.zero : remaining;
+      }
       if (!resumed) {
         if (recovery.isStopped(
           host.sessionId,
@@ -748,7 +777,7 @@ class RunnerRecoveryCoordinator {
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
       retryAfter: terminalRetryAfter,
-      resumeAt: dueAt,
+      resumeAt: canonicalDueAt,
       waitKind: waitKind,
       message:
           '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'

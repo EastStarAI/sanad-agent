@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:test/test.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -896,6 +897,154 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
 
         expect(resumed, equals(['s-auto-past']));
+      },
+    );
+
+    test(
+      'a restored usage-window wait adopts the absolute hold instant',
+      () {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final limiter = ProviderRateLimiter(
+          now: () => clock,
+          holdRepository: ProviderDispatchHoldRepository(
+            state.db,
+            now: () => clock,
+          ),
+        );
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        service.attachResumeHandler((_) async {});
+        _seedSession(state, 's-window');
+        final stored = base.add(const Duration(seconds: 7000));
+        limiter.recordUsageHoldUntil('prov-window', stored);
+        persisted.upsertNotice(
+          sessionId: 's-window',
+          requestId: 'req-window',
+          runId: 'run-window',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-window',
+          resumeAt: base
+              .add(const Duration(seconds: 6593))
+              .toUtc()
+              .toIso8601String(),
+          waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        );
+
+        service.restoreActiveNotices();
+
+        expect(
+          service.activeNotice('s-window')!.resumeAt!.toUtc(),
+          stored,
+          reason: 'the visible deadline is the canonical hold instant',
+        );
+        expect(
+          timers.single.duration,
+          const Duration(seconds: 7000),
+          reason: 'the restored timer waits for the absolute hold instant',
+        );
+        expect(limiter.usageHoldUntil('prov-window'), stored);
+      },
+    );
+
+    test(
+      'a stale restored callback never claims a replaced run',
+      () async {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        var clock = base;
+        final timers = <_RecordingTimer>[];
+        final service = RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(now: () => clock),
+          autoFailoverEnabled: false,
+          now: () => clock,
+          scheduleTimer: (delay, callback) {
+            final timer = _RecordingTimer(delay, callback);
+            timers.add(timer);
+            return timer;
+          },
+        )..attachPersistedState(persisted);
+        final claimed = <String?>[];
+        service.attachResumeHandler((notice) async {
+          claimed.add(notice.runId);
+        });
+        _seedSession(state, 's-stale');
+        final work = SessionWorkItem(
+          workItemId: 'work-stale',
+          sessionId: 's-stale',
+          requestId: 'req-stale',
+          sequence: 1,
+          attempt: 0,
+          state: SessionWorkState.waiting,
+          continuationMetadata: const {'owner_run_id': 'run-old'},
+          createdAt: base,
+          updatedAt: base,
+        );
+        persisted.insertWorkItem(work);
+        persisted.upsertNotice(
+          sessionId: 's-stale',
+          requestId: 'req-stale',
+          runId: 'run-old',
+          status: 'waiting',
+          reason: 'rateLimit',
+          title: 'Wait',
+          message: 'waiting',
+          providerInstanceId: 'prov-stale',
+          resumeAt: base
+              .add(const Duration(seconds: 6593))
+              .toUtc()
+              .toIso8601String(),
+        );
+        service.restoreActiveNotices();
+        final oldTimer = timers.single;
+
+        // The same session now waits on a replacement run with its own
+        // deadline and durable ownership.
+        persisted.updateWorkItem(
+          work.copyWith(
+            continuationMetadata: const {'owner_run_id': 'run-new'},
+          ),
+        );
+        service.beginRun('s-stale', 'run-new');
+        service.reportFailure(
+          sessionId: 's-stale',
+          reason: RuntimeFailureReason.rateLimit,
+          providerInstanceId: 'prov-stale',
+          requestId: 'req-stale',
+          runId: 'run-new',
+          retryAfter: const Duration(seconds: 3000),
+          resumeAt: base.add(const Duration(seconds: 3000)),
+          automaticRetryScheduled: true,
+          retryAttempt: 1,
+          retryBudget: 3,
+        );
+
+        clock = base.add(const Duration(seconds: 6593));
+        await oldTimer.fire();
+        expect(
+          claimed,
+          isEmpty,
+          reason: 'the old callback is bound to the run it was restored for',
+        );
+        expect(timers.length, 2, reason: 'the replacement wait reschedules');
+
+        await timers.last.fire();
+        expect(claimed, equals(['run-new']));
       },
     );
   });
