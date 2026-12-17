@@ -51,7 +51,7 @@ path keeps the current release workflow run id (`github.run_id`).
 
 ### G2 — Failing-first contract check
 
-- [ ] In `.github/workflows/ci.yml` `release-security` (`Validate workflow trust
+- [x] In `.github/workflows/ci.yml` `release-security` (`Validate workflow trust
       boundaries`, lines 1045–1215), replace the
       `needs: [validate, publish, client-download-aliases]` count assertion (line
       1196) with one parsed-YAML check covering both jobs:
@@ -59,7 +59,7 @@ path keeps the current release workflow run id (`github.run_id`).
       `client-download-aliases`; `store-publication-dispatch` gets those three
       plus `candidate` (its `needs` is at `.github/workflows/release.yml:1452`
       and its job gate is at `:1453–1456`).
-- [ ] In the same check, pin the normalized `store-publication-dispatch` job gate
+- [x] In the same check, pin the normalized `store-publication-dispatch` job gate
       and inspect only the named `Dispatch the store workflow at the released tag`
       step: its three `env` values must equal complete expressions assembled in
       Ruby from `36.chr + 123.chr * 2`, the expected context path, and
@@ -70,16 +70,18 @@ path keeps the current release workflow run id (`github.run_id`).
       `resolve` `identity` step in `.github/workflows/release-stores.yml` and
       check the run lookup, tag comparison, and `exit 1` rejection together; cut
       any free-floating grep.
-- [ ] Use a quoted Ruby heredoc so the CI `run` body contains no raw expression
+- [x] Use a quoted Ruby heredoc so the CI `run` body contains no raw expression
       opener even in comments.
-- [ ] Run the fail-fast trust-boundary command against the unmodified
+- [x] Run the fail-fast trust-boundary command against the unmodified
       `release.yml` and record the expected nonzero exit and the named assertion
       (`missing candidate dependency`); replace the old count check before this
       run so it cannot fail first for an unrelated reason.
+  - Evidence (red): exit 1, `missing candidate dependency for store-publication-dispatch`.
+  - Evidence (green after G3): exit 0.
 
 ### G3 — Fix, behavior test, and operator docs
 
-- [ ] `.github/workflows/release.yml` `store-publication-dispatch` (anchors:
+- [x] `.github/workflows/release.yml` `store-publication-dispatch` (anchors:
       candidate outputs `:200–216`; candidate summary `:332–342`; candidate
       re-upload `:354–364`; lane skips `client-linux-web` if `:922`,
       `client-android` if `:985`, `client-macos` if `:1032`, `client-windows` if
@@ -97,19 +99,23 @@ path keeps the current release workflow run id (`github.run_id`).
       actual validated values on `gh` failure; for an invalid ID, report no usable
       ID and point to the candidate summary/runbook rather than guessing the tag
       run.
-- [ ] Add the focused fake-`gh` behavior check
+- [x] Add the focused fake-`gh` behavior check
       `scripts/release/test_store_dispatch_step.sh` (extracted dispatch step, no
       live dispatch, no new production script) and call it from `ci.yml`
       `release-security`: valid promotion → candidate ID; rebuild/shadow with a
       stale candidate ID and empty/skipped mode → current run ID; empty, zero, or
       malformed promote ID → no call, failed summary, annotation; simulated `gh`
       failure → failed summary, annotation, successful step exit.
-- [ ] `.github/workflows/release-stores.yml`: update the optional
+  - Evidence: `scripts/release/test_store_dispatch_step.sh` exited 0
+    (`Store dispatch step tests passed.`), covering promote-valid,
+    rebuild-stale, shadow-stale, skipped-candidate, promote-empty, promote-zero,
+    promote-malformed, and gh-failure.
+- [x] `.github/workflows/release-stores.yml`: update the optional
       `release_run_id` input description/comment for both artifacts
       (`client-android` and `client-ios-private`) and the candidate-run case; keep
       the input optional (empty rebuilds Play and skips the iOS upload,
       `release-stores.yml:107–118,125–134`).
-- [ ] Update `docs/operations/release_and_signing.md` (lines `:80–82`,
+- [x] Update `docs/operations/release_and_signing.md` (lines `:80–82`,
       `:566–570`, `:746–752`, `:788–815`) and
       `docs/qa_maintenance/release_verification.md` (lines `:336`, `:526–543`):
       remove the stale "same `needs`"/"exact gate" claim (also in
@@ -126,8 +132,10 @@ path keeps the current release workflow run id (`github.run_id`).
       trigger a Play rebuild (omit it for that fallback) and that a direct App
       Store submit cannot recreate or upload the IPA
       (`appstore-submit.yml:3–5`).
-- [ ] Rerun the fail-fast trust-boundary command and
+- [x] Rerun the fail-fast trust-boundary command and
       `scripts/release/test_store_dispatch_step.sh`; both must exit zero.
+  - Evidence: both commands exited 0; `shellcheck` on the extracted dispatch
+    step is clean.
 
 ### G4 — Verification and delivery
 
