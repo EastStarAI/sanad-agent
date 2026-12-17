@@ -1857,6 +1857,104 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
   });
+  testWidgets('400-event timeline keeps anchor and tool-group keys across locale, text scale, and width rebuilds', (tester) async {
+    final events = <CanonicalEvent>[
+      for (var i = 0; i < 198; i += 1)
+        _event('row-$i', i.isEven ? EventKind.userMessage : EventKind.finalAnswer, 'row $i'),
+      CanonicalEvent(
+        id: 'tool-a',
+        kind: EventKind.toolCall,
+        timestamp: DateTime(2026, 1, 1),
+        sessionId: 'session-1',
+        tool: const {'name': 'read_file', 'output': 'done'},
+      ),
+      CanonicalEvent(
+        id: 'tool-b',
+        kind: EventKind.toolCall,
+        timestamp: DateTime(2026, 1, 1),
+        sessionId: 'session-1',
+        tool: const {'name': 'read_file', 'output': 'done'},
+      ),
+      _event('anchor-user', EventKind.userMessage, 'anchor prompt'),
+      for (var i = 0; i < 199; i += 1)
+        _event('tail-$i', EventKind.finalAnswer, 'tail $i'),
+    ];
+    expect(events, hasLength(400));
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: events,
+      initialViewportAnchorEventId: 'anchor-user',
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('anchor-user')), findsOneWidget);
+    expect(tester.widget<ToolGroupTile>(find.byType(ToolGroupTile)).item.id, 'tool-a');
+
+    tester.binding.platformDispatcher.localesTestValue = const [Locale('ar')];
+    addTearDown(tester.binding.platformDispatcher.clearLocalesTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(420, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('anchor-user')), findsOneWidget);
+    expect(tester.widget<ToolGroupTile>(find.byType(ToolGroupTile)).item.id, 'tool-a');
+  });
+
+  testWidgets('520-event timeline keeps saved anchor and reveals a new user row minimally', (tester) async {
+    const anchorId = 'history:session-1:120:final_answer:0';
+    final events = <CanonicalEvent>[
+      for (var i = 0; i < 520; i += 1)
+        if (i == 120)
+          CanonicalEvent(
+            id: 'row-120',
+            kind: EventKind.finalAnswer,
+            text: 'row 120',
+            timestamp: DateTime(2026, 1, 1),
+            eventId: anchorId,
+          )
+        else
+          _event('row-$i', i.isEven ? EventKind.userMessage : EventKind.finalAnswer, 'row $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: events,
+      initialViewportAnchorEventId: anchorId,
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('row-120')), findsOneWidget);
+
+    messagesController.add([
+      ...events,
+      _event('new-user', EventKind.userMessage, 'new prompt'),
+      _event('stream-answer', EventKind.finalAnswer, 'streamed answer'),
+    ]);
+    for (var frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (find.byKey(const ValueKey('new-user')).evaluate().isNotEmpty) break;
+    }
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('new-user')), findsOneWidget);
+  });
 }
 
 Future<void> _pumpBrainActivityView(

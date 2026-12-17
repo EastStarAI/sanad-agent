@@ -70,4 +70,43 @@ void main() {
     final item = ConversationTimelineItem.event(event);
     expect(() => item.events.add(_event(2)), throwsUnsupportedError);
   });
+
+  test('tool and plan payloads are frozen and tool-group events reject mutation', () {
+    final event = CanonicalEvent(
+      id: 'tool-1',
+      kind: EventKind.toolCall,
+      timestamp: DateTime.utc(2026, 12, 17),
+      tool: <String, dynamic>{'name': 'read_file', 'input': <String, dynamic>{'path': '/tmp/a'}},
+      plan: <String, dynamic>{'title': 'plan'},
+    );
+    expect(() => event.tool!['name'] = 'tampered', throwsUnsupportedError);
+    expect(() => event.plan!['title'] = 'tampered', throwsUnsupportedError);
+    final group = ConversationTimelineItem.toolGroup([event, event.copyWith(id: 'tool-2')]);
+    expect(() => group.events.add(event), throwsUnsupportedError);
+  });
+
+  test('store history adoption ignores caller mutation after publication', () async {
+    final store = DeviceConversationStore()..activateSession('session-1');
+    final input = List<CanonicalEvent>.generate(20, _event);
+    final published = <List<CanonicalEvent>>[];
+    final sub = store.messages.listen(published.add);
+    store.setHistory(input);
+    final held = store.currentMessages;
+    input.removeAt(0);
+    input.add(_event(999));
+    await Future<void>.delayed(Duration.zero);
+    expect(held.length, 20);
+    expect(held.first.id, 'event-0');
+    expect(identical(published.last, held), isTrue);
+    await sub.cancel();
+    store.dispose();
+  });
+
+  test('timeline getter identity and non-message state updates still deliver', () {
+    final state = ConversationState()..setHistory(List<CanonicalEvent>.generate(10, _event));
+    expect(identical(state.timeline, state.events), isTrue);
+    expect(identical(state.timeline, state.timeline), isTrue);
+    final base = SessionMessagesState(messages: state.events);
+    expect(base, isNot(base.copyWith(error: 'boom')));
+  });
 }

@@ -2,6 +2,7 @@
 // pre-change base.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_intervention_coordinator.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
@@ -81,20 +82,23 @@ SessionInterventionCoordinator _coordinator(SessionMessagesState state) {
 
 void main() {
   test('pending cancellation pruning visits each message at most once for multiple ids', () {
-    final messages = _CountingMessages(<CanonicalEvent>[
-      _cancellable('req-1'),
-      _cancellable('req-2'),
-      for (var i = 0; i < 397; i++) _filler(i),
-      _cancellable('req-3'),
-    ]);
-    final coordinator = _coordinator(
-      const SessionMessagesState(
-        pendingSteerCancellationRequestIds: {'req-1', 'req-2', 'req-3'},
-      ),
-    );
-    final retained = coordinator.prunePendingSteerCancellations(messages);
-    expect(retained, {'req-1', 'req-2', 'req-3'});
-    expect(messages.visits, lessThanOrEqualTo(messages.length));
+    for (final fillerCount in [397, 637]) {
+      final messages = _CountingMessages(<CanonicalEvent>[
+        _cancellable('req-1'),
+        _cancellable('req-2'),
+        for (var i = 0; i < fillerCount; i++) _filler(i),
+        _cancellable('req-3'),
+      ]);
+      final coordinator = _coordinator(
+        const SessionMessagesState(
+          pendingSteerCancellationRequestIds: {'req-1', 'req-2', 'req-3'},
+        ),
+      );
+      final retained = coordinator.prunePendingSteerCancellations(messages);
+      expect(retained, {'req-1', 'req-2', 'req-3'});
+      expect(messages.visits, lessThanOrEqualTo(messages.length));
+      expect(messages.length, fillerCount + 3);
+    }
   });
 
   test('pending cancellation pruning does zero work when none pending', () {
@@ -155,5 +159,53 @@ void main() {
     final retained = coordinator.prunePendingSteerSendNowInFlight(messages);
     expect(retained, {'msg-1'});
     expect(messages.visits, lessThanOrEqualTo(messages.length));
+  });
+  test('steer and queued delete publish queuedMutationRequestIds before outcome', () async {
+    final agent = DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true);
+    final socket = FakeSanadSocketService()..setConnected(true);
+    final agentRepository = FakeDeviceRepository();
+    final agentClientRegistry = FakeDeviceClientRegistry();
+    final agentCubit = TestDeviceCubit(
+      socketService: socket,
+      agentRepository: agentRepository,
+      agentClientRegistry: agentClientRegistry,
+    );
+    final conversationRepository = FakeConversationRepository();
+    final sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    addTearDown(() async {
+      await sessionCubit.close();
+      await agentCubit.close();
+      socket.dispose();
+    });
+    var state = const SessionMessagesState(activeSessionId: 'session-1');
+    final emitted = <SessionMessagesState>[];
+    final coordinator = SessionInterventionCoordinator(
+      conversationRepository: conversationRepository,
+      sessionCubit: sessionCubit,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+      getCurrentAgent: () => agent,
+      getState: () => state,
+      emit: (next) {
+        state = next;
+        emitted.add(next);
+      },
+      getIsClosed: () => false,
+      setPendingRouteSelection: ({required String sessionId, String? providerId, String? modelId}) {},
+      nextMessageProviderByAgentId: const {},
+      nextMessageModelByAgentId: const {},
+      nextMessageThinkingByAgentId: const {},
+      selectedWorkspaceForAgent: (_) => null,
+    );
+
+    await coordinator.steerMessage('steer text', requestId: 'steer-1');
+    expect(emitted.first.queuedMutationRequestIds, {'steer-1'});
+    expect(conversationRepository.steerMessageRequests.single['request_id'], 'steer-1');
+
+    await coordinator.deleteQueuedMessage(requestId: 'queued-1');
+    expect(state.queuedMutationRequestIds, {'steer-1', 'queued-1'});
   });
 }
