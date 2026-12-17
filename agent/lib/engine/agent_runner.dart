@@ -25,7 +25,6 @@ import '../plugins/plugin_manager.dart';
 import '../core/models/tool_call.dart';
 import '../core/utils/scrubber.dart';
 import '../core/utils/turn_stage_trace.dart';
-import '../core/provider_runtime/runtime_recovery_exception.dart';
 import '../core/provider_thinking/thinking_route_preference.dart';
 import '../core/provider_thinking/thinking_route_preference_store.dart';
 import '../core/provider_thinking/thinking_selection_resolver.dart';
@@ -1574,24 +1573,15 @@ class AgentRunner
     int attempt = 0,
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
-  }) async {
-    try {
-      return await _handleRuntimeFailure(
-        error,
-        providerInstanceId: providerInstanceId,
-        modelId: modelId,
-        attempt: attempt,
-        streamStarted: streamStarted,
-        failedProviderInstanceIds: {},
-        failedProviderProjection: failedProviderProjection,
-        failedProviderTools: failedProviderTools,
-      );
-    } on RuntimeRecoveryRequired {
-      return false;
-    } on RuntimeTurnFailed {
-      return false;
-    }
-  }
+  }) => _recoveryCoordinator.debugTryOverflowCompactionRecovery(
+    error: error,
+    providerInstanceId: providerInstanceId,
+    modelId: modelId,
+    streamStarted: streamStarted,
+    attempt: attempt,
+    failedProviderProjection: failedProviderProjection,
+    failedProviderTools: failedProviderTools,
+  );
 
   // --- RunnerRecoveryHost, RunnerCompactionHost, RunnerResumeHost ---
 

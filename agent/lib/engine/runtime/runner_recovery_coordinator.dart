@@ -702,4 +702,31 @@ class RunnerRecoveryCoordinator {
       providerMessage: providerBody,
     );
   }
+
+  Future<bool> debugTryOverflowCompactionRecovery({
+    required Object error,
+    required String? providerInstanceId,
+    required String? modelId,
+    bool streamStarted = false,
+    int attempt = 0,
+    List<Message>? failedProviderProjection,
+    List<ToolSchema>? failedProviderTools,
+  }) async {
+    try {
+      return await handleRuntimeFailure(
+        error,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        attempt: attempt,
+        streamStarted: streamStarted,
+        failedProviderInstanceIds: const {},
+        failedProviderProjection: failedProviderProjection,
+        failedProviderTools: failedProviderTools,
+      );
+    } on RuntimeRecoveryRequired {
+      return false;
+    } on RuntimeTurnFailed {
+      return false;
+    }
+  }
 }
