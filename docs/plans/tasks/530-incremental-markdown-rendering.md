@@ -382,9 +382,15 @@ parity against today's single-document renderer.
       omitted the effective theme. Evidence: parity 9/9 green after including
       `ThemeData` in `_RenderSignature`, with both the zero-reparse inline
       chip fill test and the builder-consumed theme rebuild test.
-- [ ] (6) Exact selection text + clipboard payload parity vs locked renderer,
+- [x] (6) Exact selection text + clipboard payload parity vs locked renderer,
       LTR-first and RTL-first, across completed/tail boundaries and after
-      settle; accessibility labels/order compared separately.
+      settle; accessibility labels/order compared separately. Evidence:
+      added exact selection/clipboard oracles for both mixed-direction
+      fixtures (cross-block and post-distinct-ID settle), upgraded the drag
+      oracle to exact text + clipboard parity, and added separate semantics
+      label/order comparison against the locked renderer and Driver text.
+      Oracle-only: no production divergence was found (no red-before line);
+      parity 11/11 green, source-copy and link assertions preserved.
 
 ## Acceptance Criteria
 

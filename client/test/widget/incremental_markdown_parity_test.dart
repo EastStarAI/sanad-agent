@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -167,6 +168,111 @@ RichText _richTextWithChip(WidgetTester tester, String text) {
   return tester.widgetList<RichText>(find.byType(RichText)).firstWhere(
     (widget) => _hasWidgetSpan(widget) && widget.text.toPlainText().contains(text),
   );
+}
+
+typedef _SelectionSnapshot = ({String? plainText, String? clipboard});
+
+Future<void> _copySelectedContent(
+  WidgetTester tester,
+  SelectionAreaState state,
+) async {
+  final items = state.selectableRegion.contextMenuButtonItems;
+  final copy = items.firstWhere(
+    (item) => item.type == ContextMenuButtonType.copy,
+  );
+  expect(copy.onPressed, isNotNull);
+  copy.onPressed!();
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<_SelectionSnapshot> _selectAllAndCopyBody(
+  WidgetTester tester, {
+  required Widget renderer,
+  required TextDirection direction,
+}) async {
+  String? selected;
+  String? clipboard;
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      clipboard =
+          (call.arguments as Map<Object?, Object?>)['text'] as String?;
+    }
+    return null;
+  });
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      themeAnimationDuration: Duration.zero,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          child: SelectionArea(
+            key: UniqueKey(),
+            onSelectionChanged: (content) {
+              selected = content?.plainText;
+            },
+            child: Directionality(
+              textDirection: direction,
+              child: renderer,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  final state = tester.state<SelectionAreaState>(find.byType(SelectionArea));
+  state.selectableRegion.selectAll();
+  await tester.pump();
+  final selectedText = selected;
+  await _copySelectedContent(tester, state);
+  return (plainText: selectedText, clipboard: clipboard);
+}
+
+Future<String?> _selectAllAndCopyExisting(
+  WidgetTester tester, {
+  required Finder selectionArea,
+}) async {
+  String? clipboard;
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      clipboard =
+          (call.arguments as Map<Object?, Object?>)['text'] as String?;
+    }
+    return null;
+  });
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  final state = tester.state<SelectionAreaState>(selectionArea);
+  state.selectableRegion.selectAll();
+  await tester.pump();
+  await _copySelectedContent(tester, state);
+  return clipboard;
+}
+
+List<String> _semanticsLabelsInTraversalOrder(WidgetTester tester) {
+  final root = tester.binding.pipelineOwner.semanticsOwner!.rootSemanticsNode!;
+  final labels = <String>[];
+  void visit(SemanticsNode node) {
+    if (node.label.isNotEmpty) labels.add(node.label);
+    for (final child in node.debugListChildrenInOrder(
+      DebugSemanticsDumpOrder.traversalOrder,
+    )) {
+      visit(child);
+    }
+  }
+
+  visit(root);
+  return labels;
 }
 
 Color? _inlineChipFill(RichText richText) {
@@ -672,11 +778,170 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('exact selection and clipboard parity across completed and tail blocks', (
+    tester,
+  ) async {
+    final fixtures = <({String source, List<String> expected})>[
+      (
+        source: 'English intro with `code`.\n\nمرحبا بالعالم.',
+        expected: <String>['English intro', 'code', 'مرحبا'],
+      ),
+      (
+        source: 'مرحبا مع `كود`.\n\nEnglish tail.',
+        expected: <String>['مرحبا', 'كود', 'English tail'],
+      ),
+    ];
+    for (final fixture in fixtures) {
+      final direction = TextUtils.getTextDirection(fixture.source);
+      final accumulator = StreamTextAccumulator()..append(fixture.source);
+      final incremental = await _selectAllAndCopyBody(
+        tester,
+        renderer: MarkdownBlockBody(
+          data: accumulator.materialize(),
+          textView: accumulator.view,
+          isFinal: true,
+        ),
+        direction: direction,
+      );
+      final baseline = await _selectAllAndCopyBody(
+        tester,
+        renderer: AppMarkdownRenderer(data: fixture.source, isFinal: true),
+        direction: direction,
+      );
+      expect(baseline.plainText, isNotNull, reason: fixture.source);
+      expect(incremental.plainText, baseline.plainText, reason: fixture.source);
+      expect(incremental.clipboard, baseline.clipboard, reason: fixture.source);
+      expect(
+        incremental.clipboard,
+        incremental.plainText,
+        reason: fixture.source,
+      );
+      for (final expected in fixture.expected) {
+        expect(incremental.plainText, contains(expected), reason: fixture.source);
+      }
+    }
+  });
+
+  testWidgets('accessibility semantics labels and order match locked renderer', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final fixtures = <String>[
+      'English intro with `code`.\n\nمرحبا بالعالم.',
+      'مرحبا مع `كود`.\n\nEnglish tail.',
+    ];
+    for (final fixture in fixtures) {
+      final direction = TextUtils.getTextDirection(fixture);
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(probe: probe);
+      await tester.pumpWidget(
+        _blockHost(
+          probe: probe,
+          cache: cache,
+          ambient: direction,
+          child: MarkdownBlockBody(data: fixture, isFinal: true),
+        ),
+      );
+      final incrementalLabels = _semanticsLabelsInTraversalOrder(tester);
+      final incrementalDriver = _normalized(
+        allInspectableDescendantText(
+              tester.element(find.byType(MarkdownBlockBody)),
+            ) ??
+            '',
+      );
+
+      await tester.pumpWidget(
+        _blockHost(
+          probe: probe,
+          cache: cache,
+          ambient: direction,
+          child: AppMarkdownRenderer(data: fixture, isFinal: true),
+        ),
+      );
+      final baselineLabels = _semanticsLabelsInTraversalOrder(tester);
+      final baselineDriver = _normalized(
+        allInspectableDescendantText(
+              tester.element(find.byType(AppMarkdownRenderer)),
+            ) ??
+            '',
+      );
+
+      expect(incrementalLabels, baselineLabels, reason: fixture);
+      expect(incrementalDriver, baselineDriver, reason: fixture);
+      expect(incrementalLabels, isNotEmpty, reason: fixture);
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('selection clipboard parity survives distinct-ID settle', (
+    tester,
+  ) async {
+    const fixture = 'مرحبا مع `كود`.\n\nEnglish tail.';
+    final direction = TextUtils.getTextDirection(fixture);
+    final baseline = await _selectAllAndCopyBody(
+      tester,
+      renderer: const AppMarkdownRenderer(data: fixture, isFinal: true),
+      direction: direction,
+    );
+    expect(baseline.plainText, isNotNull);
+    expect(baseline.clipboard, baseline.plainText);
+
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    final accumulator = StreamTextAccumulator()..append(fixture);
+    await _pumpAssistantEvent(
+      tester,
+      probe: probe,
+      cache: cache,
+      event: _event(view: accumulator.view),
+    );
+    final thinkingSelectionArea = find.ancestor(
+      of: find.byKey(const Key('assistant_message_body:thinking_step-1')),
+      matching: find.byType(SelectionArea),
+    );
+    final thinkingClipboard = await _selectAllAndCopyExisting(
+      tester,
+      selectionArea: thinkingSelectionArea,
+    );
+    expect(thinkingClipboard, baseline.clipboard);
+
+    await _pumpAssistantEvent(
+      tester,
+      probe: probe,
+      cache: cache,
+      event: _event(
+        id: 'answer_step-1',
+        kind: EventKind.finalAnswer,
+        status: EventStatus.done,
+        text: fixture,
+      ),
+    );
+    final settledSelectionArea = find.ancestor(
+      of: find.byKey(const Key('assistant_message_body:answer_step-1')),
+      matching: find.byType(SelectionArea),
+    );
+    final settledClipboard = await _selectAllAndCopyExisting(
+      tester,
+      selectionArea: settledSelectionArea,
+    );
+    expect(settledClipboard, baseline.clipboard);
+    expect(settledClipboard, baseline.plainText);
+  });
+
   testWidgets('selection and clipboard oracle across blocks', (tester) async {
     const data = 'First paragraph with `code`.\n\nSecond paragraph.';
 
-    Future<String?> selectAllWithDrag(Widget child) async {
+    Future<_SelectionSnapshot> selectAllWithDrag(Widget child) async {
       String? selected;
+      String? clipboard;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard =
+              (call.arguments as Map<Object?, Object?>)['text'] as String?;
+        }
+        return null;
+      });
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -685,6 +950,7 @@ void main() {
             body: SizedBox(
               width: 420,
               child: SelectionArea(
+                key: UniqueKey(),
                 onSelectionChanged: (content) {
                   selected = content?.plainText;
                 },
@@ -705,19 +971,25 @@ void main() {
       await gesture.moveTo(rect.bottomRight - const Offset(4, 4));
       await gesture.up();
       await tester.pump();
-      return selected;
+      final selectedText = selected;
+      final state = tester.state<SelectionAreaState>(find.byType(SelectionArea));
+      await _copySelectedContent(tester, state);
+      return (plainText: selectedText, clipboard: clipboard);
     }
 
     final probe = MarkdownRenderProbe();
-    final incrementalSelected = await selectAllWithDrag(
+    final incrementalSelection = await selectAllWithDrag(
       MarkdownBlockBody(data: data, isFinal: true),
     );
-    final baselineSelected = await selectAllWithDrag(
+    final baselineSelection = await selectAllWithDrag(
       const AppMarkdownRenderer(data: data, isFinal: true),
     );
-    expect(incrementalSelected, isNotNull);
-    expect(baselineSelected, isNotNull);
-    final normalizedIncremental = _normalized(incrementalSelected!);
+    expect(incrementalSelection.plainText, isNotNull);
+    expect(baselineSelection.plainText, isNotNull);
+    expect(incrementalSelection.plainText, baselineSelection.plainText);
+    expect(incrementalSelection.clipboard, baselineSelection.clipboard);
+    expect(incrementalSelection.clipboard, incrementalSelection.plainText);
+    final normalizedIncremental = _normalized(incrementalSelection.plainText!);
     expect(normalizedIncremental, contains('First paragraph with'));
     expect(normalizedIncremental, contains('code'));
     expect(normalizedIncremental, contains('Second paragraph.'));
