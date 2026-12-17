@@ -1878,6 +1878,61 @@ void main() {
       expect(rows.single.metadata?[OptimisticUserRow.slotKey], 'req-echo');
       expect(outbox.entries, isEmpty);
     });
+
+    test('the real final_answer refusal payload removes the row and fails the entry', () async {
+      seedLocalSend('req-refused-final');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'Error: Workspace folder is unavailable.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-refused-final',
+          'run_id': 'run-refused',
+          'error_code': 'turn_failed',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-refused-final')!.state, ComposerOutboxState.failed);
+    });
+
+    test('an unattributed refusal settles only the sole sending entry of that session', () async {
+      seedLocalSend('req-solo');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'Error: Bad state: Workspace folder is unavailable.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'run_id': 'run-refused',
+          'error_code': 'turn_failed',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-solo')!.state, ComposerOutboxState.failed);
+    });
+
+    test('a pending-steer record for the same request withdraws the row and retires the entry', () async {
+      seedLocalSend('req-steer');
+      socket.eventRouter.routeEvent(
+        _envelope('session.pending_steer_changed', {
+          'session_id': 'session-1',
+          'request_id': 'req-steer',
+          'run_id': 'run-1',
+          'generation': 1,
+          'text': 'hello',
+          'received_at': '2026-07-15T10:00:00Z',
+          'state': 'pending',
+          'revision': 1,
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: 'req-steer'), isFalse);
+    });
   });
 }
 

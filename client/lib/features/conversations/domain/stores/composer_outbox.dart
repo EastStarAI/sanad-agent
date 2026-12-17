@@ -219,70 +219,111 @@ class ComposerOutbox {
     _notify(null);
   }
 
-  /// Settles the outbox against one daemon-owned canonical event.
-  ///
-  /// Returns true when the local row must be withdrawn from the timeline (a
-  /// same-request non-root event or a proven pre-accept refusal). An ordinary
-  /// root echo returns false: it upgrades the projected row in place.
-  bool settleCanonicalEvent(CanonicalEvent event) {
-    if (OptimisticUserRow.isProjected(event)) return false;
-    final requestId = event.requestId;
-    if (requestId == null) return false;
-    final entry = entryFor(requestId);
-    if (entry == null || entry.state != ComposerOutboxState.sending) return false;
-    if (OptimisticUserRow.isOrdinaryRoot(event)) {
-      retire(requestId: requestId);
-      return false;
+  ComposerOutboxEntry? _scopedEntry({required String requestId, String? deviceId, String? sessionId}) {
+    for (final entry in _entries.values) {
+      if (entry.requestId != requestId) continue;
+      if (deviceId != null && entry.deviceId != deviceId) continue;
+      if (sessionId != null && entry.sessionId != sessionId) continue;
+      return entry;
     }
-    if (event.kind == EventKind.userMessage) {
-      retire(requestId: requestId);
-      return true;
-    }
-    if (isProvenPreAcceptRefusal(event)) {
-      markFailed(requestId);
-      return true;
-    }
-    return false;
+    return null;
   }
 
-  /// A refusal is proven pre-accept only when it names the same request id and
-  /// is a terminal error, and the daemon did not classify it as a post-accept
-  /// failure answer. A failure answer (`failure_answer: true` and/or
-  /// `origin_message_id`) means the turn was accepted: the row stays for
-  /// authoritative history to settle. Everything else stays fail-closed.
-  static bool isProvenPreAcceptRefusal(CanonicalEvent event) {
+  /// Settles the outbox against one daemon-owned canonical event.
+  ///
+  /// Returns the request id of the local row that must be withdrawn (a
+  /// same-request non-root event, a proven pre-accept refusal, or the sole
+  /// sending entry of the session for an unattributed refusal), or null when
+  /// the ordinary-root echo upgrades the row in place or nothing settles.
+  /// Every lookup is scoped by the event's session (and device when given).
+  String? settleCanonicalEvent(CanonicalEvent event, {String? deviceId}) {
+    if (OptimisticUserRow.isProjected(event)) return null;
+    final sessionId = event.sessionId;
     final requestId = event.requestId;
-    if (requestId == null) return false;
+    if (requestId != null) {
+      final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
+      if (entry == null || entry.state != ComposerOutboxState.sending) return null;
+      if (OptimisticUserRow.isOrdinaryRoot(event)) {
+        retire(requestId: entry.requestId);
+        return null;
+      }
+      if (event.kind == EventKind.userMessage) {
+        retire(requestId: entry.requestId);
+        return entry.requestId;
+      }
+      if (isProvenPreAcceptRefusal(event)) {
+        markFailed(entry.requestId);
+        return entry.requestId;
+      }
+      return null;
+    }
+    if (sessionId == null || !isRefusalEvent(event)) return null;
+    final candidates = _entries.values
+        .where(
+          (entry) =>
+              entry.state == ComposerOutboxState.sending &&
+              entry.sessionId == sessionId &&
+              (deviceId == null || entry.deviceId == deviceId),
+        )
+        .toList(growable: false);
+    if (candidates.length != 1) return null;
+    final sole = candidates.single;
+    markFailed(sole.requestId);
+    return sole.requestId;
+  }
+
+  /// A pre-accept refusal classification. A post-accept failure answer
+  /// (`failure_answer: true` and/or `origin_message_id`) is never a refusal.
+  /// The real pre-dispatch rejection is a `final_answer` carrying an
+  /// `error_code`; a terminal `error` event is the other refusal shape.
+  static bool isRefusalEvent(CanonicalEvent event) {
     if (event.metadata?['failure_answer'] == true || event.metadata?['origin_message_id'] != null) {
       return false;
     }
-    if (event.kind != EventKind.error) return false;
     final errorCode = event.metadata?['error_code']?.toString();
+    if (event.kind == EventKind.finalAnswer) return errorCode != null && errorCode.isNotEmpty;
+    if (event.kind != EventKind.error) return false;
     return event.status == EventStatus.error || (errorCode != null && errorCode.isNotEmpty);
   }
 
+  /// A refusal naming this event's own request id. Unattributed refusals are
+  /// handled separately through [settleCanonicalEvent]'s sole-entry rule.
+  static bool isProvenPreAcceptRefusal(CanonicalEvent event) =>
+      event.requestId != null && isRefusalEvent(event);
+
   /// An attributed `blocked` notice proves the named request never started.
-  bool settleBlockedNotice(String? requestId) {
-    if (requestId == null) return false;
-    final entry = entryFor(requestId);
-    if (entry == null || entry.state != ComposerOutboxState.sending) return false;
-    markFailed(requestId);
-    return true;
+  String? settleBlockedNotice(String? requestId, {String? deviceId, String? sessionId}) {
+    if (requestId == null) return null;
+    final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
+    if (entry == null || entry.state != ComposerOutboxState.sending) return null;
+    markFailed(entry.requestId);
+    return entry.requestId;
   }
 
-  /// Stop recovery retires every entry it names. Returns true when a local row
-  /// must be withdrawn with it.
-  bool settleStopRecovery(StopDraftRecovery recovery) {
-    var withdrew = false;
-    for (final requestId in recovery.inputs.map((input) => input.requestId)) {
-      final entry = entryFor(requestId);
-      if (entry == null) continue;
-      if (entry.state == ComposerOutboxState.sending) {
-        markFailed(requestId);
-        withdrew = true;
-      }
+  /// A pending-steer record for the same request owns the daemon surface:
+  /// retire the local send and withdraw its row.
+  String? settlePendingSteer({required String deviceId, required String sessionId, required String requestId}) {
+    final entry = _scopedEntry(requestId: requestId, deviceId: deviceId, sessionId: sessionId);
+    if (entry == null || entry.state != ComposerOutboxState.sending) return null;
+    retire(requestId: entry.requestId);
+    return entry.requestId;
+  }
+
+  /// Stop recovery retires every entry it names. Returns the request ids whose
+  /// local rows must be withdrawn with it.
+  List<String> settleStopRecovery(StopDraftRecovery recovery, {String? deviceId}) {
+    final withDrawn = <String>[];
+    for (final input in recovery.inputs) {
+      final entry = _scopedEntry(
+        requestId: input.requestId,
+        deviceId: deviceId,
+        sessionId: recovery.sessionId,
+      );
+      if (entry == null || entry.state != ComposerOutboxState.sending) continue;
+      markFailed(entry.requestId);
+      withDrawn.add(entry.requestId);
     }
-    return withdrew;
+    return withDrawn;
   }
 
   /// Completes every enqueued durable write.

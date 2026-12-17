@@ -127,12 +127,17 @@ class ConversationEventHandler {
 
     if (eventType == 'session.pending_steer_changed') {
       try {
-        _conversationStore.applyPendingSteer(
-          PendingSteerRecord.fromJson({
-            ...payload,
-            if (eventSessionId != null) 'session_id': eventSessionId,
-          }),
+        final record = PendingSteerRecord.fromJson({
+          ...payload,
+          if (eventSessionId != null) 'session_id': eventSessionId,
+        });
+        _conversationStore.applyPendingSteer(record);
+        final withdrawn = _outbox?.settlePendingSteer(
+          deviceId: _device.id,
+          sessionId: record.sessionId,
+          requestId: record.requestId,
         );
+        if (withdrawn != null) _conversationStore.settleLocalUserMessage(withdrawn);
       } on FormatException {
         // A malformed lifecycle event must not corrupt the current projection.
       }
@@ -145,7 +150,7 @@ class ConversationEventHandler {
           ...payload,
           if (eventSessionId != null) 'session_id': eventSessionId,
         });
-        _outbox?.settleStopRecovery(recovery);
+        _outbox?.settleStopRecovery(recovery, deviceId: _device.id);
         _conversationStore.applyStopRecovery(recovery);
       } on FormatException {
         // Recovery remains durable on the daemon and can be requested again.
@@ -337,10 +342,13 @@ class ConversationEventHandler {
     if (eventType == 'session.runtime_notice') {
       _conversationStore.removeRunningThinkingForSession(eventSessionId);
       if (eventSessionId != null && runtimeStatus != 'cleared') {
-        if (runtimeStatus == 'blocked' &&
-            (_outbox?.settleBlockedNotice(requestId) ?? false) &&
-            requestId != null) {
-          _conversationStore.settleLocalUserMessage(requestId);
+        if (runtimeStatus == 'blocked') {
+          final withdrawn = _outbox?.settleBlockedNotice(
+            requestId,
+            deviceId: _device.id,
+            sessionId: eventSessionId,
+          );
+          if (withdrawn != null) _conversationStore.settleLocalUserMessage(withdrawn);
         }
         _conversationStore.setRuntimeNotice(
           RuntimeNotice.fromJson({
@@ -371,9 +379,8 @@ class ConversationEventHandler {
     final canonical = _mapper.mapLiveEvent(event);
     if (canonical != null) {
       _conversationStore.apply(canonical);
-      if (_outbox?.settleCanonicalEvent(canonical) ?? false) {
-        _conversationStore.settleLocalUserMessage(canonical.requestId ?? '');
-      }
+      final withdrawn = _outbox?.settleCanonicalEvent(canonical, deviceId: _device.id);
+      if (withdrawn != null) _conversationStore.settleLocalUserMessage(withdrawn);
       if (eventType == 'tool_result' || eventType == 'final_answer' || eventType == 'error') {
         if (eventSessionId != null) {
           _conversationStore.clearPendingSuspendedRequestForSession(
