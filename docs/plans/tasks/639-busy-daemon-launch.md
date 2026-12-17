@@ -84,6 +84,19 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 ### G6b — Daemon docs and contracts (639b)
 - [ ] Update `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, `docs/technical/agent_runtime.md` §1.5, `docs/technical/agent_daemon_memory.md` (if affected), and owning `AGENTS.md` contracts where durable laws/ownership change; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
 
+### 639b baseline measurement evidence
+
+Fixture: `agent/test/interfaces/runtime/daemon_admission_baseline_probe_test.dart` — disposable seeded SQLite at a temp Home, fixed 486-message long session (1024 chars/row, 645867 persisted bytes), external isolate HTTP driver issuing authenticated loopback `GET /health` before/during each admission, cold snapshot and warm control, plus a three-session cold burst. Stage timings stay opt-in via the existing trace; no content or path enters output.
+
+- Direct cold reads: `get_session_record` 1.06 ms, `get_session` 6.02 ms (warm 0.15 ms); history envelope direct cold 17.02 ms (warm 1.99 ms).
+- Cold admission total 121.18 ms; `/health` baseline p50/p95/max 0.31/0.48/36.66 ms, during admission 0.33/1.57/64.77 ms.
+- Warm admission total 47.2 ms; `/health` baseline 0.17/0.21/1.15 ms, during 0.19/0.37/29.36 ms.
+- Cold burst (3 sessions) admission total 114.62 ms; `/health` baseline 0.14/0.16/1.05 ms, during 0.19/19.28/28.25 ms.
+- Cold trace stage attribution (ms): ctor 9.15 (cache miss, rows=486), find_durable_message 5.10, enqueue 2.97, context build 27.70 (skills 21.22), append_root 1.25, save_history 28.87 + 14.24, terminal_commit 1.56, post_commit_lookup 2.54. `reload_history` was a cache hit (0.05). Warm: ctor 3.87 (cache miss after 488-row append), find_durable_message 2.65, save_history 11.89 + 11.28, post_commit_lookup 2.30.
+- Attribution: the health tail during admission comes from synchronous history/scan and save work on the daemon isolate (`save_history` ~23–43 ms, context build ~27 ms, two full-history reads in `_findDurableMessage`/`_findLatestDurableTurnId` ~5 ms); the isolated history-envelope change is a separate ~17 ms cold path and is not part of admission.
+
+Reference-host target set from this baseline: no admission or burst `/health` probe should block for a full synchronous durable persistence pass (baseline tail max 64.77 ms cold / 28.25 ms burst); after fixing the redundant full-history lookups, tail max during a single long-session admission stays bounded by the remaining synchronous write path and CI keeps deterministic ownership/parity assertions rather than wall-clock thresholds.
+
 ## Acceptance Criteria
 
 639a:
