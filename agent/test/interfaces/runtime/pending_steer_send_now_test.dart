@@ -7,6 +7,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -26,9 +28,12 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
+import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -291,6 +296,71 @@ class _ScriptedAdapter implements LLMAdapter {
   }
 }
 
+String _sseTextResponse(String content) =>
+    'data: ${jsonEncode({
+      'choices': [
+        {
+          'delta': {'content': content},
+          'finish_reason': 'stop',
+        },
+      ],
+    })}\n\ndata: [DONE]\n\n';
+
+String _sseGateToolCallResponse() =>
+    'data: ${jsonEncode({
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'gate-wire-call',
+                'type': 'function',
+                'function': {'name': 'gate_tool', 'arguments': '{}'},
+              },
+            ],
+          },
+          'finish_reason': null,
+        },
+      ],
+    })}\n\ndata: ${jsonEncode({
+      'choices': [
+        {
+          'delta': <String, dynamic>{},
+          'finish_reason': 'tool_calls',
+        },
+      ],
+    })}\n\ndata: [DONE]\n\n';
+
+List<Map<String, dynamic>> _wireMessages(Map<String, dynamic> body) =>
+    (body['messages'] as List<dynamic>)
+        .cast<Map>()
+        .map((message) => Map<String, dynamic>.from(message))
+        .toList(growable: false);
+
+List<Map<String, dynamic>> _wireContentParts(Map<String, dynamic> message) {
+  final content = message['content'];
+  if (content is! List) return const [];
+  return content
+      .cast<Map>()
+      .map((part) => Map<String, dynamic>.from(part))
+      .toList(growable: false);
+}
+
+List<Map<String, dynamic>> _wireImageParts(Map<String, dynamic> body) => [
+  for (final message in _wireMessages(body))
+    for (final part in _wireContentParts(message))
+      if (part['type'] == 'image_url') part,
+];
+
+List<int> _decodeWireImagePart(Map<String, dynamic> part) {
+  final imageUrl = Map<String, dynamic>.from(part['image_url'] as Map);
+  final url = imageUrl['url'] as String;
+  const prefix = 'data:image/png;base64,';
+  expect(url, startsWith(prefix));
+  return base64Decode(url.substring(prefix.length));
+}
+
 class _NoopMcpRuntimeManager extends McpRuntimeManager {
   _NoopMcpRuntimeManager()
     : super(settingsStore: const SanadSettingsStore(homeDirectoryPath: '/tmp'));
@@ -311,6 +381,7 @@ void main() {
   late PersistedRuntimeStateRepository runtime;
   late SessionManager sessions;
   late _ScriptedAdapter adapter;
+  late LLMAdapter activeAdapter;
   late _GateTool gateTool;
   late SessionRunOrchestrator orchestrator;
   AgentRunner? lastRunner;
@@ -375,16 +446,18 @@ void main() {
     );
 
     adapter = _ScriptedAdapter();
+    activeAdapter = adapter;
     gateTool = _GateTool();
     lastRunner = null;
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (runnerSessionId, _) {
         final registry = ToolsRegistry()..registerTool(gateTool);
         final runner = AgentRunner(
-          adapter,
+          activeAdapter,
           registry,
           sessions,
           existingSessionId: runnerSessionId,
+          attachmentStore: attachmentStore,
         );
         lastRunner = runner;
         return runner;
@@ -542,6 +615,52 @@ void main() {
           ),
         )
         .toList(growable: false);
+  }
+
+  BaseOpenAIAdapter installRealWireAdapter(
+    List<Map<String, dynamic>> outgoingRequests, {
+    required String finalAnswer,
+  }) {
+    final configFile = File('${tempDir.path}/config.yaml');
+    configFile.writeAsStringSync('''
+model_capabilities:
+  "$modelId":
+    supports_image_input: true
+''');
+    final wireConfig = Config(environment: {'SANAD_HOME': tempDir.path});
+    getIt.registerSingleton<Config>(wireConfig);
+    getIt.registerSingleton<RouteCapabilityResolver>(
+      RouteCapabilityResolver(
+        instances: getIt<ProviderInstanceRepository>(),
+        config: wireConfig,
+      ),
+    );
+    final wireAdapter = BaseOpenAIAdapter(
+      wireConfig,
+      ProviderRegistry.findByNameOrAlias(kCustomProviderTemplateId)!,
+      providerInstanceId: providerId,
+      defaultModelOverride: modelId,
+      apiKeyOverride: 'test-api-key',
+      baseUrlOverride: 'http://127.0.0.1:8088/v1',
+      requestClientFactory: () => MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        outgoingRequests.add(body);
+        if (outgoingRequests.length == 1) {
+          return http.Response(
+            _sseGateToolCallResponse(),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        }
+        return http.Response(
+          _sseTextResponse(finalAnswer),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+    activeAdapter = wireAdapter;
+    return wireAdapter;
   }
 
   Future<void> cancelPendingSteerViaHandler({
@@ -1782,16 +1901,26 @@ void main() {
   );
 
   test(
-    'queued file promoted through text-only Steer action reaches the provider once on its own row',
+    'queued file promoted through text-only Steer action serializes once on the provider wire',
     () async {
+      final outgoingRequests = <Map<String, dynamic>>[];
+      const queuedBytes = <int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x71, 0x75, 0x65, 0x75, 0x65, 0x64,
+      ];
+      installRealWireAdapter(
+        outgoingRequests,
+        finalAnswer: 'Queued file answered',
+      );
+
       final rootTurn = orchestrator.handleEvent(
         think('req-root-queued-file', message: 'Use gate tool'),
       );
       await gateTool.started.future.timeout(const Duration(seconds: 5));
       final queuedFile = await stageAttachment(
         admissionId: 'req-queued-file',
-        fileName: 'queued-request.txt',
-        bytes: utf8.encode('queued file payload'),
+        fileName: 'queued-file.png',
+        bytes: queuedBytes,
       );
       await orchestrator.handleEvent(
         think(
@@ -1809,13 +1938,8 @@ void main() {
             null,
         reason: 'queued file work item persisted',
       );
-      expect(adapter.calls, 1);
-      expect(
-        adapter.providerRequests.single
-            .expand((message) => message.attachments)
-            .map((attachment) => attachment.id),
-        isEmpty,
-      );
+      expect(outgoingRequests, hasLength(1));
+      expect(_wireImageParts(outgoingRequests.single), isEmpty);
 
       await orchestrator.handleEvent(
         GatewayEvent(
@@ -1855,66 +1979,61 @@ void main() {
         'req-queued-file',
       )!;
       expect(queuedPending.attachmentIds, [queuedFile.id]);
-      expect(adapter.calls, 1);
+      expect(outgoingRequests, hasLength(1));
 
       gateTool.release.complete();
       await rootTurn.timeout(const Duration(seconds: 5));
       await waitFor(
         () =>
+            outgoingRequests.length >= 2 &&
             runtime.pendingInputs.find(
-              sessionId,
-              'req-queued-file',
-            )?.state ==
+                  sessionId,
+                  'req-queued-file',
+                )?.state ==
                 PendingSteerState.delivered &&
             !orchestrator.isSessionBusy(sessionId),
         reason: 'queued file steer delivered and answered',
       );
 
-      expect(adapter.calls, 2);
-      final firstRequest = adapter.providerRequests[0];
+      expect(outgoingRequests, hasLength(2));
+      final initialWire = outgoingRequests[0];
+      expect(_wireImageParts(initialWire), isEmpty);
       expect(
-        firstRequest
-            .expand((message) => message.attachments)
-            .map((attachment) => attachment.id),
-        isEmpty,
+        jsonEncode(initialWire),
+        isNot(contains(base64Encode(queuedBytes))),
       );
+      final deliveredWire = outgoingRequests[1];
       expect(
-        firstRequest.any(
-          (message) => message.content?.contains('Queued file prompt') == true,
-        ),
-        isFalse,
+        outgoingRequests.where((body) => _wireImageParts(body).isNotEmpty).length,
+        1,
       );
-      final secondRequest = adapter.providerRequests[1];
-      final fileRows = secondRequest
-          .where(
-            (message) =>
-                message.role == MessageRole.user &&
-                message.attachments.isNotEmpty,
-          )
+      final deliveredRows = [
+        for (final message in _wireMessages(deliveredWire))
+          if (message['role'] == 'user' &&
+              _wireContentParts(message).any(
+                (part) => part['type'] == 'image_url',
+              ))
+            message,
+      ];
+      expect(deliveredRows, hasLength(1));
+      final deliveredParts = _wireContentParts(deliveredRows.single);
+      expect(
+        deliveredParts
+            .where((part) => part['type'] == 'text')
+            .map((part) => part['text'] as String)
+            .join('\n'),
+        contains('Queued file prompt'),
+      );
+      final deliveredImages = deliveredParts
+          .where((part) => part['type'] == 'image_url')
           .toList(growable: false);
-      expect(fileRows, hasLength(1));
-      expect(fileRows.single.content, 'Queued file prompt');
-      expect(fileRows.single.metadata?['request_id'], 'req-queued-file');
+      expect(deliveredImages, hasLength(1));
+      expect(_decodeWireImagePart(deliveredImages.single), equals(queuedBytes));
+      final allDeliveredImages = _wireImageParts(deliveredWire);
+      expect(allDeliveredImages, hasLength(1));
       expect(
-        fileRows.single.attachments.map((attachment) => attachment.id).toList(),
-        [queuedFile.id],
-      );
-      expect(
-        secondRequest
-            .expand((message) => message.attachments)
-            .where((attachment) => attachment.id == queuedFile.id)
-            .length,
-        1,
-      );
-      expect(
-        secondRequest
-            .where(
-              (message) =>
-                  message.role == MessageRole.user &&
-                  message.metadata?['request_id'] == 'req-queued-file',
-            )
-            .length,
-        1,
+        _decodeWireImagePart(allDeliveredImages.single),
+        equals(queuedBytes),
       );
       final persistedFinalAnswers = persistedMessages()
           .where(
@@ -1928,21 +2047,35 @@ void main() {
   );
 
   test(
-    'send-now two-root file batch reaches the provider once per file with no earlier disclosure',
+    'send-now two-root file batch serializes file parts once each in one provider wire request',
     () async {
+      final outgoingRequests = <Map<String, dynamic>>[];
+      const firstBytes = <int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x01, 0x02, 0x03, 0x04,
+      ];
+      const secondBytes = <int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x05, 0x06, 0x07, 0x08,
+      ];
+      installRealWireAdapter(
+        outgoingRequests,
+        finalAnswer: 'File batch answered',
+      );
+
       final rootTurn = orchestrator.handleEvent(
         think('req-root-file-batch', message: 'Use gate tool'),
       );
       await gateTool.started.future.timeout(const Duration(seconds: 5));
       final firstFile = await stageAttachment(
         admissionId: 'req-file-batch-1',
-        fileName: 'batch-first.txt',
-        bytes: utf8.encode('batch first file payload'),
+        fileName: 'batch-first.png',
+        bytes: firstBytes,
       );
       final secondFile = await stageAttachment(
         admissionId: 'req-file-batch-2',
-        fileName: 'batch-second.txt',
-        bytes: utf8.encode('batch second file payload'),
+        fileName: 'batch-second.png',
+        bytes: secondBytes,
       );
       await orchestrator.handleEvent(
         think(
@@ -1964,13 +2097,8 @@ void main() {
             runtime.pendingInputs.find(sessionId, 'req-file-batch-2') != null,
         reason: 'file batch pending rows persisted',
       );
-      expect(adapter.calls, 1);
-      expect(
-        adapter.providerRequests.single
-            .expand((message) => message.attachments)
-            .map((attachment) => attachment.id),
-        isEmpty,
-      );
+      expect(outgoingRequests, hasLength(1));
+      expect(_wireImageParts(outgoingRequests.single), isEmpty);
 
       final target = runtime.pendingInputs.find(
         sessionId,
@@ -1985,7 +2113,7 @@ void main() {
           .timeout(const Duration(seconds: 8));
       await waitFor(
         () =>
-            adapter.providerRequests.length >= 2 &&
+            outgoingRequests.length >= 2 &&
             !orchestrator.isSessionBusy(sessionId) &&
             runtime.pendingInputs.find(
                   sessionId,
@@ -1996,47 +2124,56 @@ void main() {
       );
       await rootTurn.timeout(const Duration(seconds: 5));
 
-      expect(adapter.calls, 2);
-      final initialRequest = adapter.providerRequests[0];
+      expect(outgoingRequests, hasLength(2));
+      final initialWire = outgoingRequests[0];
+      expect(_wireImageParts(initialWire), isEmpty);
       expect(
-        initialRequest
-            .expand((message) => message.attachments)
-            .map((attachment) => attachment.id),
-        isEmpty,
+        jsonEncode(initialWire),
+        isNot(contains(base64Encode(firstBytes))),
       );
       expect(
-        initialRequest.any(
-          (message) => message.content?.contains('Batch file first') == true,
-        ),
-        isFalse,
+        jsonEncode(initialWire),
+        isNot(contains(base64Encode(secondBytes))),
       );
-      final batchRequest = adapter.providerRequests[1];
-      final fileRows = batchRequest
-          .where(
-            (message) =>
-                message.role == MessageRole.user &&
-                message.attachments.isNotEmpty,
-          )
-          .toList(growable: false);
+      final batchWire = outgoingRequests[1];
+      expect(
+        outgoingRequests.where((body) => _wireImageParts(body).isNotEmpty).length,
+        1,
+      );
+      final fileRows = [
+        for (final message in _wireMessages(batchWire))
+          if (message['role'] == 'user' &&
+              _wireContentParts(message).any(
+                (part) => part['type'] == 'image_url',
+              ))
+            message,
+      ];
       expect(fileRows, hasLength(2));
-      expect(fileRows[0].content, 'Batch file first');
-      expect(fileRows[0].metadata?['request_id'], 'req-file-batch-1');
+      final firstParts = _wireContentParts(fileRows[0]);
       expect(
-        fileRows[0].attachments.map((attachment) => attachment.id).toList(),
-        [firstFile.id],
+        firstParts
+            .where((part) => part['type'] == 'text')
+            .map((part) => part['text'] as String)
+            .join('\n'),
+        contains('Batch file first'),
       );
-      expect(fileRows[1].content ?? '', isEmpty);
-      expect(fileRows[1].metadata?['request_id'], 'req-file-batch-2');
+      final firstRowImages = firstParts
+          .where((part) => part['type'] == 'image_url')
+          .toList(growable: false);
+      expect(firstRowImages, hasLength(1));
+      expect(_decodeWireImagePart(firstRowImages.single), equals(firstBytes));
+      final secondParts = _wireContentParts(fileRows[1]);
+      expect(secondParts.where((part) => part['type'] == 'text'), isEmpty);
+      final secondRowImages = secondParts
+          .where((part) => part['type'] == 'image_url')
+          .toList(growable: false);
+      expect(secondRowImages, hasLength(1));
+      expect(_decodeWireImagePart(secondRowImages.single), equals(secondBytes));
+      final allImages = _wireImageParts(batchWire);
+      expect(allImages, hasLength(2));
       expect(
-        fileRows[1].attachments.map((attachment) => attachment.id).toList(),
-        [secondFile.id],
-      );
-      expect(
-        batchRequest
-            .expand((message) => message.attachments)
-            .map((attachment) => attachment.id)
-            .toList(),
-        [firstFile.id, secondFile.id],
+        allImages.map(_decodeWireImagePart).toList(growable: false),
+        [firstBytes, secondBytes],
       );
       final finalAnswers = persistedMessages()
           .where(

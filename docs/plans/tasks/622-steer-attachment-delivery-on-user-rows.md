@@ -97,6 +97,10 @@ Owner decisions (12-15/16) and the studied recommendation:
   - Contract explanation: Plan 622 additively added the optional named `attachmentIds` parameter to `AgentRunner.steerEvent`; generated `MockAgentRunner` records that named argument on every invocation, so mock verifications must match it with `anyNamed('attachmentIds')`. No orchestrator production defect was involved. The companion `verifyNever` at `:2129` was updated as well so it continues to detect steer calls.
   - Additional cleanup: removed the trailing blank line from `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart` (`1033 -> 1031` lines) and lowered its file-size ratchet bound `1033 -> 1031`; synced `origin/main` (through `cb7eb849`) and extracted the refusal builder to `protocol/steer_attachment_refusal.dart` so the merged bridge stays under the 1000-line limit (`973` lines).
   - Green: `fvm dart analyze` clean; `interfaces_test.dart` 83 passed; `file_size_ratchet_guard_test.dart` 3 passed.
+- [x] Finding 4 re-check — capture real adapter outbound HTTP bodies: cover a queued file promoted through the text-only Steer action and a Send-now two-root batch with distinct files including an attachment-only root using a real `BaseOpenAIAdapter` with `MockClient`; assert decoded file parts appear once each, in order, on their own wire user rows, in one batch request, with no earlier disclosure.
+  - Coverage: the two provider-wire tests in `pending_steer_send_now_test.dart` capture outbound HTTP bodies through `BaseOpenAIAdapter` + `MockClient`; decoded `image_url` data URLs match each staged PNG file's bytes, each file appears once in row order, only the batch request carries files, and the initial root request discloses none.
+  - Mutation-red proof (temporary local mutation in `BaseOpenAIAdapter._messageToWire`, reverted and not committed): dropping the attachment-only user row's image part makes `pending_steer_send_now_test.dart:2151` fail with `Expected: an object with length of <2> / Actual: ... has length of <1>` (exit 1).
+  - Green: `fvm dart analyze` clean; `pending_steer_send_now_test.dart` 30 passed.
 
 ## Acceptance Criteria
 
@@ -130,4 +134,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-review** — G0–G5 closed; PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final G5 verification: agent analyzer clean, `interfaces_test.dart` 83 passed, ratchet guard 3 passed, and prior gate focused-test results remain recorded above. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
+Status: **in-review** — G0–G5 closed, including the Finding 4 re-check real-adapter outbound HTTP oracle (`pending_steer_send_now_test.dart` 30 passed; mutation-red line recorded above); PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final verification: agent analyzer clean, `interfaces_test.dart` 83 passed, ratchet guard 3 passed, and prior gate focused-test results remain recorded above. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
