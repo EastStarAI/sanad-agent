@@ -36,10 +36,13 @@ class SessionRecoverySendRouter {
     if (!recovery.hasActiveNotice(sessionId)) return false;
     final notice = recovery.activeNotice(sessionId);
     final heldProvider = notice?.providerInstanceId;
+    // Only a validated usage-window reset suppresses the wake: an ordinary
+    // throttle notice keeps its original wake-and-resume semantics.
     final staysOnHeldProvider =
         notice != null &&
         notice.status == RuntimeNoticeStatus.waiting &&
-        recovery.isProviderHeld(heldProvider) &&
+        notice.waitKind == RuntimeNotice.waitKindUsageWindowReset &&
+        recovery.isUsageWindowHeld(heldProvider) &&
         (requestedProviderInstanceId == null ||
             requestedProviderInstanceId == heldProvider);
     return !staysOnHeldProvider;

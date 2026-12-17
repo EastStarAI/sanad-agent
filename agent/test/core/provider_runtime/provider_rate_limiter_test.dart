@@ -27,19 +27,35 @@ void main() {
 
     test('a recorded reset hold blocks an RPM-0 instance until the reset', () {
       final limiter = buildLimiter();
-      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+      limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(seconds: 6593)),
+      );
 
       final blocked = limiter.tryAcquire('inst-a', 0);
       expect(blocked.granted, isFalse);
       expect(blocked.retryAfter, const Duration(seconds: 6593));
-      expect(limiter.activeHold('inst-a'), const Duration(seconds: 6593));
-      expect(limiter.activeHold('inst-b'), isNull);
+      expect(limiter.usageHold('inst-a'), const Duration(seconds: 6593));
+      expect(limiter.usageHold('inst-b'), isNull);
+    });
+
+    test('an ordinary throttle cooldown is in-memory only', () {
+      final limiter = buildLimiter();
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 60));
+
+      // It still throttles this process exactly as before.
+      expect(limiter.tryAcquire('inst-a', 1).granted, isFalse);
+      expect(limiter.usageHold('inst-a'), isNull);
+      // It is never durable provider state and never a usage-window hold.
+      final rebuilt = buildLimiter();
+      expect(rebuilt.tryAcquire('inst-a', 1).granted, isTrue);
+      expect(rebuilt.usageHoldUntil('inst-a'), isNull);
     });
 
     test('a reconstructed runtime restores the hold with no session notice', () {
-      buildLimiter().recordProviderCooldown(
+      buildLimiter().recordUsageHoldUntil(
         'inst-a',
-        const Duration(seconds: 6593),
+        now.add(const Duration(seconds: 6593)),
       );
 
       final restored = buildLimiter();
@@ -49,25 +65,33 @@ void main() {
         reason: 'the hold is provider state, not a session notice',
       );
       expect(
-        restored.activeHold('inst-a')!.inSeconds,
+        restored.usageHold('inst-a')!.inSeconds,
         inInclusiveRange(6592, 6594),
       );
     });
 
     test('a shorter hint never shortens the recorded hold', () {
       final limiter = buildLimiter();
-      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
-      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 60));
+      final later = now.add(const Duration(seconds: 6593));
+      limiter.recordUsageHoldUntil('inst-a', later);
+      final effective = limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(seconds: 60)),
+      );
 
+      expect(effective.toUtc(), later.toUtc());
       expect(
-        limiter.activeHold('inst-a')!.inSeconds,
+        limiter.usageHold('inst-a')!.inSeconds,
         inInclusiveRange(6592, 6594),
       );
     });
 
     test('a stop reset never clears the durable hold', () {
       final limiter = buildLimiter();
-      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+      limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(seconds: 6593)),
+      );
       limiter.reset('inst-a');
 
       expect(limiter.tryAcquire('inst-a', 0).granted, isFalse);
@@ -80,11 +104,14 @@ void main() {
 
     test('the hold expires at its deadline', () {
       final limiter = buildLimiter();
-      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+      limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(seconds: 6593)),
+      );
 
       now = now.add(const Duration(seconds: 6593));
       expect(limiter.tryAcquire('inst-a', 0).granted, isTrue);
-      expect(limiter.activeHold('inst-a'), isNull);
+      expect(limiter.usageHold('inst-a'), isNull);
       expect(buildLimiter().tryAcquire('inst-a', 0).granted, isTrue);
     });
   });

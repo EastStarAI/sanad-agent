@@ -148,7 +148,7 @@ void main() {
           now: () => clock,
           autoFailoverEnabled: false,
         );
-        limiterA.recordProviderHoldUntil(
+        limiterA.recordUsageHoldUntil(
           instance.id,
           clock.add(const Duration(seconds: 6593)),
         );

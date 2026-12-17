@@ -544,7 +544,7 @@ class RunnerRecoveryCoordinator {
     if (reason == RuntimeFailureReason.rateLimit ||
         reason == RuntimeFailureReason.upstreamRateLimit) {
       if (dueAt != null) {
-        recovery.recordProviderHoldUntil(providerInstanceId, dueAt);
+        recovery.recordUsageHoldUntil(providerInstanceId, dueAt);
       } else {
         recovery.recordProviderCooldown(providerInstanceId, retryAfter);
       }

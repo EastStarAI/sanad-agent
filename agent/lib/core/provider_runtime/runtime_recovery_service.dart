@@ -238,21 +238,30 @@ class RuntimeRecoveryService {
         }
         _ensureCancelToken(sessionId, runId: restoredNotice.runId);
 
-        // If it was waiting, we need to restore the cooldown wait and a real
-        // auto-resume callback rather than only recording provider cooldown.
+        // If it was waiting, we need to restore the wait and a real auto-resume
+        // callback. A validated usage-window hold is restored from its durable
+        // absolute instant by the provider limiter, never re-recorded from a
+        // notice; an ordinary throttle keeps its in-memory cooldown.
         if (statusVal == RuntimeNoticeStatus.waiting && resumeAt != null) {
+          final isUsageWindow =
+              restoredNotice.waitKind ==
+              RuntimeNotice.waitKindUsageWindowReset;
           if (resumeAt.isAfter(now)) {
             final remaining = resumeAt.difference(now);
-            _limiter.recordProviderCooldown(
-              restoredNotice.providerInstanceId ?? '',
-              remaining,
-            );
+            if (!isUsageWindow) {
+              _limiter.recordProviderCooldown(
+                restoredNotice.providerInstanceId ?? '',
+                remaining,
+              );
+            }
             _scheduleResume(restoredNotice, remaining);
           } else {
-            _limiter.recordProviderCooldown(
-              restoredNotice.providerInstanceId ?? '',
-              Duration.zero,
-            );
+            if (!isUsageWindow) {
+              _limiter.recordProviderCooldown(
+                restoredNotice.providerInstanceId ?? '',
+                Duration.zero,
+              );
+            }
             _scheduleResume(restoredNotice, Duration.zero);
           }
         }
@@ -709,15 +718,22 @@ class RuntimeRecoveryService {
     _limiter.recordProviderCooldown(providerInstanceId, retryAfter);
   }
 
-  /// Records the provider-instance hold until one canonical UTC instant.
-  void recordProviderHoldUntil(String providerInstanceId, DateTime until) {
-    _limiter.recordProviderHoldUntil(providerInstanceId, until);
+  /// Records the validated usage-window hold until one canonical UTC instant
+  /// and returns the effective (later of stored and new) instant.
+  DateTime recordUsageHoldUntil(String providerInstanceId, DateTime until) {
+    return _limiter.recordUsageHoldUntil(providerInstanceId, until);
   }
 
-  /// Whether the provider instance is currently held at dispatch.
-  bool isProviderHeld(String? providerInstanceId) {
+  /// The effective absolute UTC instant of the usage-window hold, or null.
+  DateTime? usageHoldUntil(String? providerInstanceId) {
+    if (providerInstanceId == null || providerInstanceId.isEmpty) return null;
+    return _limiter.usageHoldUntil(providerInstanceId);
+  }
+
+  /// Whether the provider instance is held by a validated usage-window reset.
+  bool isUsageWindowHeld(String? providerInstanceId) {
     if (providerInstanceId == null || providerInstanceId.isEmpty) return false;
-    return _limiter.activeHold(providerInstanceId) != null;
+    return _limiter.usageHold(providerInstanceId) != null;
   }
 
   /// The daemon-UTC instant every deadline calculation shares.

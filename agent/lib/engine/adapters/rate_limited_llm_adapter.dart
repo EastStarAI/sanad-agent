@@ -117,9 +117,10 @@ class RateLimitedLLMAdapter
     if (scope != null && !scope.isPublicationOpen) {
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
-    // A durable provider-instance hold is enforced even when the local RPM
-    // limit is disabled: a closed account window is not local throughput.
-    final hold = limiter.activeHold(providerInstanceId);
+    // A validated usage-window hold is durable provider state and is enforced
+    // even when the local RPM limit is disabled: a closed account window is
+    // not local throughput.
+    final hold = limiter.usageHold(providerInstanceId);
     if (hold == null &&
         !limiter.isLimited(providerInstanceId, requestsPerMinute)) {
       return;
