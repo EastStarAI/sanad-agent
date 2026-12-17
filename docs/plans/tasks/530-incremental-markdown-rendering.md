@@ -644,6 +644,21 @@ paired summary comparison; the writer only runs the short synthetic smoke.
       inspected or quoted; the summaries are generated build outputs and are
       not committed; G8 stays unchecked/open.
 
+- [ ] (18, re-check 5 finding 1) Harden standalone benchmark attribution
+      without running the paired measurement: predeclare a matched cadence
+      tolerance/exclusion rule in G8; record aggregate cadence lateness and
+      missed deadlines per run; emit separate streaming-frame and terminal
+      (settle)-frame aggregates from captured frame IDs; report measured
+      mounted/visible row counts instead of inferring them from a pumped frame.
+      Add focused harness unit tests.
+
+- [ ] (19, re-check 5 finding 2) Harden the external-fixture boundary without
+      running the paired measurement: replace free-text workload labels in JSON
+      with an allowlisted workload enum or numeric index and test that an
+      arbitrary label/object never reaches the summary; enforce offline
+      rendering for external fixtures by rejecting or neutralizing
+      network-backed media before rendering, with tests.
+
 ## Acceptance Criteria
 
 - [x] Given a safe streaming assistant answer split into multiple rendered
