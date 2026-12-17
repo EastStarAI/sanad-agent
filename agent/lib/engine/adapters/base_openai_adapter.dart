@@ -41,6 +41,7 @@ import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
 import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
+import 'chat_structured_reasoning.dart';
 import 'chat_reasoning_replay_policy.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../../evolution/attachments/attachment_store.dart';
@@ -577,7 +578,7 @@ class BaseOpenAIAdapter
       throw const FormatException('Chat completion choice has no message.');
     }
 
-    final structuredReasoning = _extractStructuredReasoning(choice);
+    final structuredReasoning = ChatStructuredReasoning.extract(choice);
     final tagged = splitTaggedReasoning(choice['content']?.toString() ?? '');
     final reasoning = structuredReasoning.visibleText ?? tagged.reasoning;
     var content = tagged.content;
@@ -782,7 +783,7 @@ class BaseOpenAIAdapter
             final delta = _asStringMap(choice?['delta']);
             if (delta == null) continue;
 
-            final structuredReasoning = _extractStructuredReasoning(delta);
+            final structuredReasoning = ChatStructuredReasoning.extract(delta);
             reasoningObservation = reasoningObservation.merge(
               ReasoningFieldObservation.of(delta),
             );
@@ -1368,54 +1369,6 @@ class BaseOpenAIAdapter
     );
   }
 
-  _StructuredReasoning _extractStructuredReasoning(
-    Map<String, dynamic> payload,
-  ) {
-    final details = <dynamic>[];
-    final visible = <String>[];
-
-    void collectVisible(dynamic value) {
-      if (value is String) {
-        if (value.trim().isNotEmpty) visible.add(value);
-        return;
-      }
-      if (value is List) {
-        for (final item in value) {
-          collectVisible(item);
-        }
-        return;
-      }
-      final map = _asStringMap(value);
-      if (map == null) return;
-      for (final key in const ['text', 'content', 'summary']) {
-        if (map.containsKey(key)) collectVisible(map[key]);
-      }
-    }
-
-    final rawDetails = payload['reasoning_details'];
-    if (rawDetails is List) {
-      details.addAll(rawDetails);
-    } else if (rawDetails != null) {
-      details.add(rawDetails);
-    }
-
-    final reasoningContent = payload['reasoning_content'];
-    final reasoning = payload['reasoning'];
-    if (reasoningContent != null) {
-      collectVisible(reasoningContent);
-    } else if (reasoning != null) {
-      collectVisible(reasoning);
-    } else if (rawDetails != null) {
-      collectVisible(rawDetails);
-    }
-
-    return _StructuredReasoning(
-      visibleText: visible.isEmpty ? null : visible.join(),
-      details: details,
-      providerContent: reasoningContent,
-    );
-  }
-
   List<ToolCall> _parseToolCalls(dynamic rawToolCalls) {
     if (rawToolCalls is! List) return const [];
     return rawToolCalls
@@ -1553,16 +1506,4 @@ class _PartialToolCall {
       argumentsBuffer.write(argumentsChunk);
     }
   }
-}
-
-class _StructuredReasoning {
-  final String? visibleText;
-  final List<dynamic> details;
-  final dynamic providerContent;
-
-  const _StructuredReasoning({
-    this.visibleText,
-    this.details = const [],
-    this.providerContent,
-  });
 }

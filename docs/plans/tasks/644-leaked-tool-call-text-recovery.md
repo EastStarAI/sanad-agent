@@ -49,9 +49,9 @@ A no-tool assistant response containing leaked execution-shaped tool markup must
 - [x] On any further leak in the turn, take the existing typed turn-failure path with a cause and manual retry guidance, no raw markup, and no transport recovery or extra automatic retry. (Verified: `test/engine/tool_call_leak_runner_test.dart` 5/5, existing `agent_runner_test.dart` 81/81.)
 
 ### G4 — Contracts, docs, verification
-- [ ] Update the owning provider-protocol paragraph and the nearest contracts only where a durable invariant changes.
-- [ ] Run `fvm dart analyze` and focused tests with bounded output, preserving exit statuses; refresh the graph with `graphify update .`.
-- [ ] Commit implementation, fixture, tests, and docs.
+- [x] Update the owning provider-protocol paragraph and the nearest contracts only where a durable invariant changes.
+- [x] Run `fvm dart analyze` and focused tests with bounded output, preserving exit statuses; refresh the graph with `graphify update .`.
+- [x] Commit implementation, fixture, tests, and docs. (Ratchet split: Chat payload reasoning extraction moved to `agent/lib/engine/adapters/chat_structured_reasoning.dart`; route-profile matching moved onto `RouteCapabilityProfile.matchesRoute`.)
 
 ### G5 — Delivery
 - [ ] Merge latest `origin/main` (never rebase), resolve conflicts, and rerun changed test files one per process plus ratchets and `fvm dart analyze`.

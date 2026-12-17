@@ -14,7 +14,6 @@ import '../capabilities/models/tool_schema.dart';
 import '../capabilities/tools/memory_tool.dart';
 import 'adapters/llm_adapter.dart';
 import 'adapters/llm_request_options.dart';
-import 'adapters/tool_call_leak.dart';
 import '../core/di.dart';
 import '../core/config.dart';
 import '../evolution/attachments/attachment_store.dart';
@@ -224,17 +223,6 @@ class AgentRunner
   /// True between turn admission and the end of that turn's entry point.
   /// Only an admitted turn may move [_turnCapabilityProfile] to a new route.
   bool _turnCapabilityProfileAdmitted = false;
-
-  static bool _profileMatchesRoute(
-    RouteCapabilityProfile? profile,
-    String? providerInstanceId,
-    String? modelId,
-  ) =>
-      profile != null &&
-      providerInstanceId != null &&
-      modelId != null &&
-      profile.providerInstanceId.trim() == providerInstanceId.trim() &&
-      profile.modelId.trim() == modelId.trim();
 
   /// Completes once the most recently cancelled turn stream has unwound.
   @visibleForTesting
@@ -891,7 +879,7 @@ class AgentRunner
     final mId = routing.model ?? _turnRoute.effectiveModel;
 
     final existingProfile = _turnCapabilityProfile;
-    final matchesRoute = _profileMatchesRoute(existingProfile, pId, mId);
+    final matchesRoute = existingProfile?.matchesRoute(pId, mId) ?? false;
 
     final profile = matchesRoute
         ? existingProfile
@@ -1044,7 +1032,6 @@ class AgentRunner
     String? runtimeSystemPrompt,
     bool preserveModelStepId = false,
     ResponseContinuationCoordinator? continuation,
-    bool leakRetryInstruction = false,
   }) async {
     continuation ??= ResponseContinuationCoordinator();
     if (!preserveModelStepId || currentModelStepId == null) {
@@ -1058,20 +1045,11 @@ class AgentRunner
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
-    var effectiveHistory = await _prepareProviderHistory(
-      runtimeSystemPrompt: runtimeSystemPrompt,
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    var effectiveHistory = await continuation.withLeakInstructionFrom(
+      () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+      applyLeakInstruction,
     );
-    List<Message> withLeakInstruction(List<Message> history) =>
-        leakRetryInstruction
-        ? [
-            ...history,
-            Message(
-              role: MessageRole.user,
-              content: ToolCallLeak.retryInstruction,
-            ),
-          ]
-        : history;
-    effectiveHistory = withLeakInstruction(effectiveHistory);
 
     final routing = _turnRoute.resolveTurnRouting();
     var model = routing.model;
@@ -1252,10 +1230,10 @@ class AgentRunner
           finalizeMissing('route_failover');
         }
         try {
-          effectiveHistory = await _prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = await continuation.withLeakInstructionFrom(
+            () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+            applyLeakInstruction,
           );
-          effectiveHistory = withLeakInstruction(effectiveHistory);
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
           rethrow;
@@ -1313,22 +1291,13 @@ class AgentRunner
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
-
-    final leakedToolCall =
-        responseMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
-        ToolCallLeak.causeMetadataValue;
-    if (leakedToolCall) {
+    if (continuation.claimLeakRetryFor(responseMessage)) {
       _settleProviderRequest();
-      if (continuation.claimLeakContinuation()) {
-        return await _getNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          continuation: continuation,
-          leakRetryInstruction: true,
-        );
-      }
-      throw const ToolCallLeakException();
+      return await _getNextResponse(
+        runtimeSystemPrompt: runtimeSystemPrompt,
+        continuation: continuation,
+      );
     }
-
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
       await pluginManager.notifyMessage(responseMessage);
@@ -1690,7 +1659,7 @@ class AgentRunner
     String? providerInstanceId,
     String? modelId,
   ) =>
-      _profileMatchesRoute(_turnCapabilityProfile, providerInstanceId, modelId);
+      _turnCapabilityProfile?.matchesRoute(providerInstanceId, modelId) ?? false;
 
   @override
   void resolveTurnCapabilityProfile({

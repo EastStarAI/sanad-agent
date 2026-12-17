@@ -535,6 +535,22 @@ continuations inside the same turn. This budget is separate from HTTP/network
 retries and remains shared across tool-loop calls in that turn. If the limit is
 exhausted, the last durable assistant message remains explicitly incomplete.
 
+Leaked textual tool-call markup in a no-tool assistant response is classified
+as incomplete by one shared adapter owner used by both Responses and Chat
+routes. The conservative patterns are the Codex/Harmony
+`to=functions.<name>` boundary form, a Codex-CLI shell-JSON call only after an
+action lead-in line, and the recorded DeepSeek DSML `invoke`/`calls` shape;
+fenced, inline, and clearly quoted mentions remain ordinary content. Streamed
+content is staged from the first ambiguous candidate until the final wire call
+list is known, so leaked bytes never reach the user, non-leak text is released
+unchanged, and a leaked response clears its visible text and drops provider
+message items so the leaked text is never replayed. A leaked response gets at
+most one leak re-request per top-level turn from clean history with an
+outbound-only structured-call instruction (independent of the three ordinary
+incomplete continuations); a further leak raises the typed `turn_failed` path
+with a markup-free manual retry cause and no transport recovery. Only
+structured wire tool calls execute.
+
 If an endpoint rejects replayed reasoning with `invalid_encrypted_content`, the
 adapter marks it as provider-state rejection only when encrypted replay was
 present on the failed wire request. The runtime may then remove only the

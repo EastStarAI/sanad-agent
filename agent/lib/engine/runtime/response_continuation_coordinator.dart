@@ -1,3 +1,6 @@
+import '../../core/models/message.dart';
+import '../adapters/tool_call_leak.dart';
+
 /// Turn-scoped budgets for semantic continuation and provider-state fallback.
 ///
 /// These counters are intentionally independent from transport retry budgets.
@@ -7,6 +10,7 @@ class ResponseContinuationCoordinator {
 
   int _incompleteContinuations = 0;
   int _leakReelicits = 0;
+  bool _leakInstructionPending = false;
   bool _providerStateFallbackUsed = false;
 
   int get incompleteContinuations => _incompleteContinuations;
@@ -22,6 +26,37 @@ class ResponseContinuationCoordinator {
     _leakReelicits += 1;
     return true;
   }
+
+  /// Claims the single leak re-request for [message] or throws the typed
+  /// failure when the turn already used it. The next request from this
+  /// continuation carries the outbound-only structured-call instruction.
+  bool claimLeakRetryFor(Message message) {
+    if (message.metadata?[ToolCallLeak.causeMetadataKey] !=
+        ToolCallLeak.causeMetadataValue) {
+      return false;
+    }
+    if (!claimLeakContinuation()) throw const ToolCallLeakException();
+    _leakInstructionPending = true;
+    return true;
+  }
+
+  bool takeLeakInstruction() {
+    final pending = _leakInstructionPending;
+    _leakInstructionPending = false;
+    return pending;
+  }
+
+  List<Message> withLeakInstruction(List<Message> history, bool apply) => apply
+      ? [
+          ...history,
+          Message(role: MessageRole.user, content: ToolCallLeak.retryInstruction),
+        ]
+      : history;
+
+  Future<List<Message>> withLeakInstructionFrom(
+    Future<List<Message>> Function() prepare,
+    bool apply,
+  ) async => withLeakInstruction(await prepare(), apply);
 
   bool claimProviderStateFallback() {
     if (_providerStateFallbackUsed) return false;

@@ -381,7 +381,6 @@ class RunnerStreamCoordinator {
     void Function()? onSteerContinuation,
     bool preserveModelStepId = false,
     ResponseContinuationCoordinator? continuation,
-    bool leakRetryInstruction = false,
     FutureOr<void> Function(String thought)? onThoughtDelta,
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
     StreamReservationHolder? streamReservationHolder,
@@ -401,17 +400,11 @@ class RunnerStreamCoordinator {
     var effectiveHistory = await host.prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
     );
-    List<Message> withLeakInstruction(List<Message> history) =>
-        leakRetryInstruction
-        ? [
-            ...history,
-            Message(
-              role: MessageRole.user,
-              content: ToolCallLeak.retryInstruction,
-            ),
-          ]
-        : history;
-    effectiveHistory = withLeakInstruction(effectiveHistory);
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    effectiveHistory = continuation.withLeakInstruction(
+      effectiveHistory,
+      applyLeakInstruction,
+    );
 
     // Streamed text is accumulated in growable buffers: a provider may emit
     // thousands of deltas per answer, and `+=` would copy the whole prefix on
@@ -694,10 +687,12 @@ class RunnerStreamCoordinator {
           finalizeMissingUnlessRecorded('route_failover');
         }
         try {
-          effectiveHistory = await host.prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = continuation.withLeakInstruction(
+            await host.prepareProviderHistory(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+            ),
+            applyLeakInstruction,
           );
-          effectiveHistory = withLeakInstruction(effectiveHistory);
         } catch (prepError) {
           finalizeMissingUnlessRecorded('no_provider_usage');
           rethrow;
@@ -713,13 +708,11 @@ class RunnerStreamCoordinator {
     if (host.admissionGate.stopRequested) return;
 
     if (lastMessage != null) {
-      final leakedToolCall =
-          accumulatedMessageMetadata[ToolCallLeak.causeMetadataKey] ==
-          ToolCallLeak.causeMetadataValue;
-      if (leakedToolCall) {
+      if (lastMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
+          ToolCallLeak.causeMetadataValue) {
         if (host.admissionGate.stopRequested) return;
         _settleProviderRequest();
-        if (!continuation.claimLeakContinuation()) {
+        if (!continuation.claimLeakRetryFor(lastMessage)) {
           throw const ToolCallLeakException();
         }
         yield* streamNextResponse(
@@ -730,7 +723,6 @@ class RunnerStreamCoordinator {
           onThoughtDelta: onThoughtDelta,
           onReasoningDelta: onReasoningDelta,
           streamReservationHolder: streamReservationHolder,
-          leakRetryInstruction: true,
         );
         return;
       }
