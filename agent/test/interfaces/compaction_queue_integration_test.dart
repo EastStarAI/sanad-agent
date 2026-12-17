@@ -11,6 +11,8 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
@@ -27,6 +29,8 @@ import 'compaction_queue_integration_test.mocks.dart';
 void main() {
   late MockAgentRunner mockAgentRunner;
   late MockSessionManager mockSessionManager;
+  late AgentStateDatabase state;
+  late SessionDB sessionDb;
   late SessionRunOrchestrator orchestrator;
 
   Future<void> pump() => Future<void>.delayed(const Duration(milliseconds: 50));
@@ -35,6 +39,9 @@ void main() {
     getIt.allowReassignment = true;
     mockAgentRunner = MockAgentRunner();
     mockSessionManager = MockSessionManager();
+    state = AgentStateDatabase.inMemory();
+    sessionDb = SessionDB.fromState(state);
+    when(mockSessionManager.db).thenReturn(sessionDb);
 
     when(mockAgentRunner.registry).thenReturn(ToolsRegistry());
     when(mockAgentRunner.accumulatedUsage).thenReturn(const {
@@ -81,6 +88,39 @@ void main() {
     when(mockAgentRunner.canPublishRunEvents).thenReturn(true);
     when(mockAgentRunner.setTurnRequestId(any)).thenReturn(null);
     when(mockAgentRunner.configureUserAttachments(any)).thenReturn(null);
+    when(mockAgentRunner.configureRootMessageCommitted(any)).thenReturn(null);
+    when(mockAgentRunner.admitCapabilityBeforeAcceptance()).thenAnswer(
+      (_) async {},
+    );
+    when(mockAgentRunner.applyTurnSwitchBeforeAcceptance()).thenReturn(null);
+    when(mockAgentRunner.markAttachmentsPreparedForTurn()).thenReturn(null);
+    when(
+      mockAgentRunner.commitRootForAcceptance(
+        userContent: anyNamed('userContent'),
+        requestId: anyNamed('requestId'),
+        receivedAt: anyNamed('receivedAt'),
+      ),
+    ).thenAnswer((invocation) {
+      final requestId = invocation.namedArguments[#requestId]?.toString();
+      return Message(
+        role: MessageRole.user,
+        content: invocation.namedArguments[#userContent]?.toString(),
+        metadata: {
+          'request_id': ?requestId,
+          'message_id': 'message-${requestId ?? 'legacy'}',
+          'turn_id': 'turn-${requestId ?? 'legacy'}',
+          'input_kind': 'root_turn',
+          'history_status': 'active',
+          'replay_eligible': requestId != null,
+        },
+      );
+    });
+    when(mockAgentRunner.emitRootCommittedForAcceptedRoot(any)).thenReturn(null);
+    when(mockAgentRunner.attachmentsPreparedForTurn).thenReturn(true);
+    when(mockAgentRunner.preparedUserAttachments).thenReturn(const []);
+    when(
+      mockAgentRunner.notifyAcceptedRootIfNeeded(),
+    ).thenAnswer((_) async {});
     when(
       mockAgentRunner.commitUserMessage(
         any,
@@ -166,6 +206,7 @@ void main() {
 
   tearDown(() async {
     await getIt.reset();
+    state.dispose();
   });
 
   test('queues user messages while compaction barrier is active', () async {
