@@ -533,20 +533,6 @@ class PersistedRuntimeStateRepository {
     assistantResult: assistantResult,
   );
 
-  TerminalCommitOutcome commitTerminal({
-    required String sessionId,
-    required String workItemId,
-    required String runId,
-    required int generation,
-    required Message assistantResult,
-  }) => commitTerminalResult(
-    sessionId: sessionId,
-    workItemId: workItemId,
-    runId: runId,
-    generation: generation,
-    assistantResult: assistantResult,
-  ).outcome;
-
   /// Performs an atomic state transition with validation.
   void transitionWorkItemState({
     required String workItemId,

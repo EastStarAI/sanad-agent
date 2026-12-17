@@ -841,7 +841,6 @@ class SessionTurnExecutor {
           recovery.clear(event.sessionId, runId: activeRun.runId);
         }
       }
-      agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
       sessionManager.clearInFlightSnapshot(event.sessionId);
       emitResponse(
         GatewayResponse(
@@ -900,19 +899,6 @@ class SessionTurnExecutor {
     sessionManager.saveSessionMetadata(sessionId, {
       ...?sessionManager.getSessionMetadata(sessionId),
       'context_usage': snapshot,
-    });
-    agentRunner.attachMetadataToLastAssistantMessage({
-      'usage': agentRunner.lastUsage,
-      'context_usage': snapshot,
-      if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-      if (agentRunner.activeModelDisplay != null)
-        'model_display': agentRunner.activeModelDisplay,
-      if (agentRunner.activeProvider != null)
-        'provider': agentRunner.activeProvider,
-      if (agentRunner.activeProviderInstanceId != null)
-        'provider_instance_id': agentRunner.activeProviderInstanceId,
-      if (snapshot['context_window_tokens'] != null)
-        'context_tokens': snapshot['context_window_tokens'],
     });
     return snapshot;
   }

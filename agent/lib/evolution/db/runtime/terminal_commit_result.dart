@@ -27,4 +27,12 @@ class TerminalCommitResult {
       TerminalCommitResult(outcome: outcome);
 
   bool get isCommitted => outcome == TerminalCommitOutcome.committed;
+
+  /// True only when the committed terminal row actually mutated persisted
+  /// history; an idempotent exact-row commit does not bump the revision.
+  bool get changed =>
+      isCommitted &&
+      baseRevision != null &&
+      committedRevision != null &&
+      committedRevision != baseRevision;
 }

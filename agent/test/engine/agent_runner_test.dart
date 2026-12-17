@@ -3401,14 +3401,14 @@ void main() {
           );
           expect(recovery.activeNotice(session.sessionId), isNull);
 
-          final terminal = runtimeStore.commitTerminal(
+          final terminal = runtimeStore.commitTerminalResult(
             sessionId: session.sessionId,
             workItemId: 'work-owned-retry',
             runId: 'run-owned-retry',
             generation: 3,
             assistantResult: response,
           );
-          expect(terminal, TerminalCommitOutcome.committed);
+          expect(terminal.outcome, TerminalCommitOutcome.committed);
           expect(
             runtimeStore.executionSnapshots
                 .getSnapshot(session.sessionId)
@@ -4046,14 +4046,14 @@ void main() {
           expect(adapter.modelOverrides, equals(['gpt-4o', 'gpt-4o-mini']));
           expect(executionStates, contains(SessionExecutionState.resuming));
 
-          final terminal = persisted.commitTerminal(
+          final terminal = persisted.commitTerminalResult(
             sessionId: session.sessionId,
             workItemId: workItemId,
             runId: runId,
             generation: generation,
             assistantResult: message,
           );
-          expect(terminal, TerminalCommitOutcome.committed);
+          expect(terminal.outcome, TerminalCommitOutcome.committed);
           expect(
             persisted.executionSnapshots.getSnapshot(session.sessionId).state,
             SessionExecutionState.idle,

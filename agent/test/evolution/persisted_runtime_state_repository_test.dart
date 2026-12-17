@@ -297,7 +297,7 @@ void main() {
         ),
       ]);
 
-      final outcome = repo.commitTerminal(
+      final outcome = repo.commitTerminalResult(
         sessionId: item.sessionId,
         workItemId: item.workItemId,
         runId: 'run-terminal',
@@ -309,7 +309,7 @@ void main() {
         ),
       );
 
-      expect(outcome, TerminalCommitOutcome.committed);
+      expect(outcome.outcome, TerminalCommitOutcome.committed);
       expect(
         repo.findWorkItem(item.workItemId)?.state,
         SessionWorkState.completed,
@@ -351,7 +351,7 @@ void main() {
           toState: recoveryState,
         );
 
-        final outcome = repo.commitTerminal(
+        final outcome = repo.commitTerminalResult(
           sessionId: sessionId,
           workItemId: item.workItemId,
           runId: 'run-${recoveryState.name}',
@@ -362,7 +362,7 @@ void main() {
           ),
         );
 
-        expect(outcome, TerminalCommitOutcome.recoveryOwnsState);
+        expect(outcome.outcome, TerminalCommitOutcome.recoveryOwnsState);
         expect(repo.findWorkItem(item.workItemId)?.state, recoveryState);
         expect(SessionDB.fromState(db).getMessages(sessionId), isEmpty);
       });
@@ -384,7 +384,7 @@ void main() {
         generation: 2,
       );
 
-      final outcome = repo.commitTerminal(
+      final outcome = repo.commitTerminalResult(
         sessionId: item.sessionId,
         workItemId: item.workItemId,
         runId: 'run-old',
@@ -395,7 +395,7 @@ void main() {
         ),
       );
 
-      expect(outcome, TerminalCommitOutcome.staleOwner);
+      expect(outcome.outcome, TerminalCommitOutcome.staleOwner);
       expect(
         repo.findWorkItem(item.workItemId)?.state,
         SessionWorkState.running,
@@ -420,7 +420,7 @@ void main() {
       );
       db.db.execute('DROP TABLE messages');
 
-      final outcome = repo.commitTerminal(
+      final outcome = repo.commitTerminalResult(
         sessionId: item.sessionId,
         workItemId: item.workItemId,
         runId: 'run-terminal-failure',
@@ -431,7 +431,7 @@ void main() {
         ),
       );
 
-      expect(outcome, TerminalCommitOutcome.persistenceFailed);
+      expect(outcome.outcome, TerminalCommitOutcome.persistenceFailed);
       expect(
         repo.findWorkItem(item.workItemId)?.state,
         SessionWorkState.running,

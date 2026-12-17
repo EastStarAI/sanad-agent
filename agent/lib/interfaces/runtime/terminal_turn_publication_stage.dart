@@ -73,7 +73,8 @@ class TerminalTurnPublicationStage {
     agentRunner.markProviderResponseTerminalCommitted();
     sessionManager.clearInFlightSnapshot(sessionId);
     final committedAssistant = terminalResult.committedAssistant;
-    if (committedAssistant != null &&
+    if (terminalResult.changed &&
+        committedAssistant != null &&
         terminalResult.baseRevision != null &&
         terminalResult.committedRevision != null) {
       sessionManager.applyCommittedHistoryDelta(

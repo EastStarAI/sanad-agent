@@ -730,7 +730,9 @@ class RunnerStreamCoordinator {
         await host.pluginManager.notifyMessage(assistantMessage);
         await host.pluginManager.runPostExecution(assistantMessage);
         host.saveHistory();
-        host.pruneProcessedHistoryImages();
+        if (!host.admissionGate.stopRequested) {
+          host.pruneProcessedHistoryImages();
+        }
       }
       if (isToolCall && assistantMessage.toolCalls != null) {
         if (host.admissionGate.stopRequested) return;

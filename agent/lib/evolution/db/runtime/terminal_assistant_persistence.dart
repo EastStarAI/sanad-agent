@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
@@ -9,12 +11,10 @@ import '../session_history_revision_repository.dart';
 const _uuid = Uuid();
 
 /// Persists or stamps the durable terminal assistant row for [workItemId].
-///
-/// Used by the terminal commit transaction; identical row lookup and revision
-/// bump rules are preserved from the coordinator owner.
 class TerminalAssistantWrite {
   final Message message;
   final bool inserted;
+  final bool changed;
   final int baseRevision;
   final int committedRevision;
   final String? targetMessageId;
@@ -22,6 +22,7 @@ class TerminalAssistantWrite {
   const TerminalAssistantWrite({
     required this.message,
     required this.inserted,
+    required this.changed,
     required this.baseRevision,
     required this.committedRevision,
     required this.targetMessageId,
@@ -46,22 +47,34 @@ TerminalAssistantWrite persistTerminalAssistantResult(
   final rows = transaction.db.select(
     '''
     SELECT id, data, message_id, turn_id, history_status, input_kind,
-           request_id, run_id, superseded_by_turn_id
+           request_id, run_id, superseded_by_turn_id, origin_message_id
     FROM messages
     WHERE session_id = ?
       AND (history_status = 'active' OR history_status IS NULL)
+      AND (
+        run_id = ?
+        OR (
+          run_id IS NULL
+          AND json_valid(data)
+          AND json_extract(data, '\$.metadata.run_id') = ?
+        )
+        OR (
+          json_valid(data)
+          AND json_extract(data, '\$.metadata.terminal_work_item_id') = ?
+        )
+      )
     ORDER BY id DESC
     ''',
-    [sessionId],
+    [sessionId, runId, runId, workItemId],
   );
   int? matchingMessageId;
   Message? matchingMessage;
   for (final row in rows) {
     final message = MessageHistoryIdentity.fromRow(row);
     if (message.role != MessageRole.assistant) continue;
-    // A tool-carrying assistant row is never overwritten or stamped as a
-    // terminal answer; the terminal result inserts its own final row.
-    if (message.toolCalls?.isNotEmpty == true) continue;
+    // A tool-carrying final assistant is never overwritten or stamped, and an
+    // older assistant row is not stamped in its place: insert a new row.
+    if (message.toolCalls?.isNotEmpty == true) break;
     final metadata = message.metadata;
     if (metadata?['terminal_work_item_id'] == workItemId ||
         metadata?['run_id'] == runId) {
@@ -81,22 +94,47 @@ TerminalAssistantWrite persistTerminalAssistantResult(
       'terminal_generation': generation,
     },
   );
-  final persisted = MessageHistoryIdentity.persist(
-    transaction.db,
-    sessionId,
-    durableResult,
-    sqliteId: matchingMessageId,
-  );
-  SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
+  final unchanged =
+      matchingMessage != null &&
+      jsonEncode(_canonicalValue(matchingMessage.toJson())) ==
+          jsonEncode(_canonicalValue(durableResult.toJson()));
+  final persisted = unchanged
+      ? matchingMessage
+      : MessageHistoryIdentity.persist(
+          transaction.db,
+          sessionId,
+          durableResult,
+          sqliteId: matchingMessageId,
+        );
+  if (!unchanged) {
+    SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
+  }
   return TerminalAssistantWrite(
     message: persisted,
     inserted: matchingMessageId == null,
+    changed: !unchanged,
     baseRevision: baseRevision,
-    committedRevision: baseRevision + 1,
+    committedRevision: unchanged ? baseRevision : baseRevision + 1,
     targetMessageId: matchingMessageId == null
         ? null
         : MessageHistoryIdentity.read(persisted).messageId,
   );
+}
+
+Object? _canonicalValue(Object? value) {
+  if (value is Map) {
+    final entries = value.entries.toList()
+      ..sort(
+        (left, right) =>
+            left.key.toString().compareTo(right.key.toString()),
+      );
+    return {
+      for (final entry in entries)
+        entry.key.toString(): _canonicalValue(entry.value),
+    };
+  }
+  if (value is List) return [for (final entry in value) _canonicalValue(entry)];
+  return value;
 }
 
 /// Persists one durable presentation-only failure answer row.
