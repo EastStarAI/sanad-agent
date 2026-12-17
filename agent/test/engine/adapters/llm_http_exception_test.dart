@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:test/test.dart';
 
@@ -176,6 +178,151 @@ void main() {
         now: oneMillisecondBefore,
       );
       expect(almostExpired, equals(const Duration(milliseconds: 1)));
+    });
+  });
+
+  group('LlmHttpException usage-window reset', () {
+    // The verbatim ChatGPT/Codex envelope from Issue #442. The fixture clock is
+    // the instant that makes `resets_at` and `resets_in_seconds` agree.
+    const payload =
+        '{"error":{"type":"usage_limit_reached","message":"The usage limit '
+        'has been reached","plan_type":"plus","resets_at":1794611691,'
+        '"eligible_promo":null,"limit_window_minutes":300,'
+        '"resets_in_seconds":6593}}';
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      (1794611691 - 6593) * 1000,
+      isUtc: true,
+    );
+
+    Duration? resolve(
+      String body, {
+      Map<String, String> headers = const {},
+      DateTime? at,
+    }) {
+      return LlmHttpException.resolveRetryAfter(
+        headers: headers,
+        body: body,
+        now: at ?? now,
+      );
+    }
+
+    test('reads the validated usage-window reset from the error envelope', () {
+      expect(resolve(payload), equals(const Duration(seconds: 6593)));
+      expect(
+        LlmHttpException.resolveUsageWindowReset(
+          headers: const {},
+          body: payload,
+          now: now,
+        ),
+        equals(const Duration(seconds: 6593)),
+      );
+    });
+
+    test('a shorter or zero throttle header never overrides the window', () {
+      expect(
+        resolve(payload, headers: const {'retry-after': '0'}),
+        equals(const Duration(seconds: 6593)),
+      );
+      expect(
+        resolve(payload, headers: const {'Retry-After': '12'}),
+        equals(const Duration(seconds: 6593)),
+      );
+      expect(
+        resolve(
+          payload,
+          headers: const {'x-ratelimit-remaining-requests': '0'},
+        ),
+        equals(const Duration(seconds: 6593)),
+      );
+    });
+
+    test('a separately valid later constraint wins over the window', () {
+      expect(
+        resolve(payload, headers: const {'retry-after': '9000'}),
+        equals(const Duration(seconds: 9000)),
+      );
+    });
+
+    test('the absolute reset wins over a conflicting relative value', () {
+      final absolute = now.add(const Duration(seconds: 7000));
+      final body =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":${absolute.millisecondsSinceEpoch ~/ 1000},'
+          '"resets_in_seconds":100}}';
+      expect(resolve(body), equals(const Duration(seconds: 7000)));
+    });
+
+    test('a rejected absolute falls back to the relative value', () {
+      final expired =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":${now.subtract(const Duration(seconds: 100)).millisecondsSinceEpoch ~/ 1000},'
+          '"resets_in_seconds":6593}}';
+      expect(resolve(expired), equals(const Duration(seconds: 6593)));
+
+      final malformed =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":"soon","resets_in_seconds":6593}}';
+      expect(resolve(malformed), equals(const Duration(seconds: 6593)));
+    });
+
+    test('no magnitude guessing and no out-of-bound reset is trusted', () {
+      // A millisecond epoch is not an epoch-seconds reset: it is out of bound.
+      final millis =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":${now.millisecondsSinceEpoch + 6593 * 1000}}}';
+      expect(resolve(millis), isNull);
+
+      final overBound =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":${now.add(const Duration(days: 8)).millisecondsSinceEpoch ~/ 1000}}}';
+      expect(resolve(overBound), isNull);
+
+      final overBoundRelative =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_in_seconds":${Duration(days: 8).inSeconds}}}';
+      expect(resolve(overBoundRelative), isNull);
+
+      for (final value in ['0', '-5', '0.0', '"NaN"', '"Infinity"']) {
+        final body =
+            '{"error":{"type":"usage_limit_reached",'
+            '"resets_in_seconds":$value}}';
+        expect(resolve(body), isNull, reason: 'resets_in_seconds=$value');
+        final absolute =
+            '{"error":{"type":"usage_limit_reached","resets_at":$value}}';
+        expect(resolve(absolute), isNull, reason: 'resets_at=$value');
+      }
+    });
+
+    test('translates a provider-clock reset through the response Date', () {
+      final providerNow = now.add(const Duration(hours: 1));
+      final resetsAt = providerNow.add(const Duration(seconds: 6593));
+      final body =
+          '{"error":{"type":"usage_limit_reached",'
+          '"resets_at":${resetsAt.millisecondsSinceEpoch ~/ 1000}}}';
+      final date = HttpDate.format(providerNow).toString();
+      expect(date, contains('GMT'));
+      expect(
+        resolve(body, headers: {'date': date}),
+        equals(const Duration(seconds: 6593)),
+      );
+    });
+
+    test('non-usage bodies and existing sources stay byte-identical', () {
+      expect(resolve('Too Many Requests'), isNull);
+      expect(resolve('Too Many Requests', headers: const {'retry-after': '7'}),
+          equals(const Duration(seconds: 7)));
+      // A different structured error never opts into the usage-window path.
+      final other =
+          '{"error":{"type":"rate_limit_exceeded","resets_in_seconds":6593}}';
+      expect(resolve(other), isNull);
+      expect(
+        LlmHttpException.resolveUsageWindowReset(
+          headers: const {},
+          body: other,
+          now: now,
+        ),
+        isNull,
+      );
     });
   });
 }

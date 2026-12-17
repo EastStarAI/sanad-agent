@@ -113,24 +113,26 @@ can last ~2 hours.
 - [x] Open a **draft** PR that closes #442 so CI runs on every push.
 
 ### G2 — Validated reset parser (adapter HTTP exception owner)
-- [ ] One validated usage-window reset on `LlmHttpException`: read
+- [x] One validated usage-window reset on `LlmHttpException`: read
       `error.resets_at` (epoch seconds) and `error.resets_in_seconds` (seconds)
       from the recognized `usage_limit_reached` envelope, bound 7 days,
       absolute-then-relative, rejected-not-clamped, provider-clock skew handled
       through a usable response `Date`.
-- [ ] Precedence: the validated usage-window reset beats a shorter or zero
+- [x] Precedence: the validated usage-window reset beats a shorter or zero
       generic header; if a separately valid later constraint exists, keep the
       later one. Existing header/prose sources and every other body shape stay
       byte-identical.
-- [ ] Insert after the full header block (`llm_http_exception.dart:141-150`)
+- [x] Insert after the full header block (`llm_http_exception.dart:141-150`)
       and before prose (`:152`), except the scoped Codex precedence above.
-- [ ] Red-first tests in `agent/test/engine/adapters/llm_http_exception_test.dart`
+- [x] Red-first tests in `agent/test/engine/adapters/llm_http_exception_test.dart`
       with `now = epoch(1794611691 - 6593)` for the verbatim fixture, separate
       conflicting-value fixtures for source precedence, shorter/zero header plus
       valid Codex reset, invalid/expired absolute with valid relative,
       invalid-only (zero, negative, non-finite, overflow, over bound), untouched
       existing header/prose cases, ordinary 429 vs known usage wall.
-- [ ] Record which checks fail on the baseline, then rerun green.
+- [x] Record which checks fail on the baseline, then rerun green.
+      Baseline: `resolveUsageWindowReset` missing and every usage-window
+      assertion red (`null`/60 s); after the fix 21/21 green.
 
 ### G3 — Classification and honest unavailable copy
 - [ ] `runtime_failure_reason.dart`: a recognized `usage_limit_reached` wall
