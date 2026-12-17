@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +77,29 @@ void main() {
         reason: 'operation $index ${operation.op} retained window',
       );
     }
+  });
+
+  test('absolute local fixture path loads without committing the fixture', () {
+    final dir = Directory.systemTemp.createTempSync('timeline_bench_local_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final localFixture = File('${dir.path}/real-data-window.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'name': 'local-real-data',
+          'phases': <Object?>[
+            <String, Object?>{
+              'operations': <Object?>[
+                <String, Object?>{'op': 'history', 'historyPairs': 2},
+              ],
+            },
+          ],
+        }),
+      );
+    expect(localFixture.path, startsWith('/'));
+    final fixture = loadTimelineBenchFixture(localFixture.path);
+    expect(fixture.name, 'local-real-data');
+    expect(fixture.operations, hasLength(1));
+    expect(fixture.expectedRetainedEvents, 4);
   });
 
   test('benchmark arm validation fails closed for unsupported requests', () {
