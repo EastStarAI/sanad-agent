@@ -78,6 +78,15 @@ function runNode(script, args, env = process.env) {
   return execFileSync(process.execPath, [script, ...args], { env, encoding: 'utf8' });
 }
 
+function runNodeThrows(script, args, env = process.env) {
+  try {
+    runNode(script, args, env);
+  } catch (error) {
+    return `${error.stdout ?? ''}${error.stderr ?? ''}`;
+  }
+  throw new Error('expected command to fail');
+}
+
 function readJsonFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
@@ -174,25 +183,43 @@ function writeFixtureImplementer(root) {
     const priorRuns = (() => {
       if (!log) return 0;
       try {
-        return readFileSync(log, 'utf8').split('\\n').filter(Boolean)
+        return readFileSync(log, 'utf8').split(String.fromCharCode(10)).filter(Boolean)
           .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run').length;
       } catch { return 0; }
     })();
+    const briefText = briefFile ? readFileSync(briefFile, 'utf8').trim() : '';
+    const exit78Prefix = 'exit78x';
+    const exit78Count = briefText.startsWith(exit78Prefix)
+      && /^[0-9]+$/.test(briefText.slice(exit78Prefix.length))
+      ? briefText.slice(exit78Prefix.length)
+      : null;
+    const exit78Directive = exit78Count ? [briefText, exit78Count] : null;
+    const prior78 = exit78Directive ? (() => {
+      if (!log) return 0;
+      try {
+        return readFileSync(log, 'utf8').split(String.fromCharCode(10)).filter(Boolean)
+          .map((line) => JSON.parse(line))
+          .filter((entry) => entry.kind === 'run' && entry.exit78 === true && entry.brief === briefText).length;
+      } catch { return 0; }
+    })() : 0;
+    const exit78Now = Boolean(exit78Directive && prior78 < Number(exit78Directive[1]));
     const sessionId = pinned || 'ses_mock_' + (priorRuns + 1);
     record({
       kind: 'run',
       session: sessionId,
       pinned,
-      brief: briefFile ? readFileSync(briefFile, 'utf8') : null,
+      brief: briefText,
       argv: args,
+      ...(exit78Directive ? {exit78: exit78Now} : {}),
     });
     mkdirSync(outDir, {recursive: true});
     const startedAt = new Date(Date.now() - 1000).toISOString();
     const emit = (entry) => appendFileSync(
       join(outDir, 'events.jsonl'),
-      JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + '\\n',
+      JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + String.fromCharCode(10),
     );
     emit({type: 'running', session_id: sessionId});
+    if (exit78Now) process.exit(78);
     if (process.env.MOCK_RUN_RESULT === 'completed') {      writeFileSync(join(outDir, 'result.json'), JSON.stringify({
         status: 'completed',
         exit_code: 0,
@@ -974,6 +1001,90 @@ test('2026-11-09/blocked-artifact-is-followed: a parked artifact is still follow
     20_000,
     'the cancelled task',
   );
+  closeRun(runDir, env);
+});
+
+// ===========================================================================
+// 2026-12-17 — a continued task inherited an exhausted launch-retry budget
+//
+// A task whose attempt 1 exited 78 four times spent its three lifetime relaunches
+// and settled failed. `continue` re-dispatched attempt 2 without resetting the
+// relaunch budget, so the very first exit 78 of the new attempt settled as failed
+// instead of relaunching. The promise: only an accepted continue starts a fresh
+// launch-retry budget (ordinal resets to 1) while attempt history and the journal
+// stay intact.
+// ===========================================================================
+test('2026-12-17/continue-restores-launch-budget: a continued attempt gets three fresh relaunches', async () => {
+  const root = incidentRoot('delegate-incident-continue-budget-');
+  const runDir = join(root, 'run');
+  const env = { ...fixtureEnv(root), MOCK_RUN_RESULT: 'completed' };
+  const command = writeFixtureImplementer(root);
+  const initialBrief = writeBrief(root, 'brief-first.md', 'exit78x4');
+  const task = outageTask(root, 'relaunch', command);
+  task.args[task.args.indexOf('--brief-file') + 1] = initialBrief;
+  const spec = writeSpec(root, [task], 'tasks-continue-budget.json');
+  const manifestPath = join(runDir, 'manifest.json');
+  const readRuns = () => {
+    if (!existsSync(env.MOCK_LOG)) return [];
+    return readFileSync(env.MOCK_LOG, 'utf8').split(/\r?\n/).filter(Boolean)
+      .flatMap((line) => {
+        try { return [JSON.parse(line)]; } catch { return []; }
+      })
+      .filter((entry) => entry.kind === 'run');
+  };
+
+  startRun(runDir, spec, env, ['--launch-retry-backoff-ms', '80']);
+  const exhausted = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.relaunch;
+    return state?.status === 'failed' && state.attempt === 1 && state.launchRetries?.length === 3
+      ? state
+      : null;
+  }, 20_000, 'attempt 1 launch budget exhaustion');
+  assert.equal(exhausted.exitCode, 78);
+  assert.equal(readRuns().length, 4, 'one initial spawn plus three relaunches');
+
+  const firstJournal = readJournal(runDir);
+  const firstRetries = firstJournal.filter((event) => event.taskId === 'relaunch' && event.kind === 'launch_retry');
+  assert.deepEqual(firstRetries.map((event) => event.attempt), [1, 2, 3]);
+  assert.deepEqual(firstRetries.map((event) => event.backoffMs), [80, 160, 320]);
+  assert.ok(firstRetries.every((event) => event.exitCode === 78));
+
+  // A rejected continue is not an accepted transition and must keep the spent budget.
+  const refusal = runNodeThrows(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'relaunch',
+    '--brief-file', join(root, 'missing-brief.md'),
+  ], env);
+  assert.match(refusal, /does not exist/);
+  assert.equal(readJsonFile(manifestPath).tasks.relaunch.launchRetries.length, 3);
+
+  const deltaBrief = writeBrief(root, 'brief-second.md', 'exit78x1');
+  const continued = JSON.parse(runNode(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'relaunch',
+    '--brief-file', deltaBrief, '--json', '--verify-sec', '10',
+  ], env));
+  assert.equal(continued.attempt, 2);
+
+  const completed = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.relaunch;
+    return state?.attempt === 2 && state.status === 'completed' ? state : null;
+  }, 20_000, 'the continued attempt to complete');
+  const journal = readJournal(runDir);
+  const continueEvent = journal.find((event) => event.taskId === 'relaunch'
+    && event.kind === 'continue_requested' && event.attempt === 2);
+  assert.ok(continueEvent, 'the accepted continue is journaled');
+  const secondRetries = journal.filter((event) => event.taskId === 'relaunch'
+    && event.kind === 'launch_retry' && event.seq > continueEvent.seq);
+  assert.equal(secondRetries.length, 1);
+  assert.equal(secondRetries[0].attempt, 1, 'relaunch ordinal resets for the new attempt');
+  assert.equal(secondRetries[0].backoffMs, 80);
+  assert.equal(secondRetries[0].exitCode, 78);
+
+  assert.equal(completed.launchRetries.length, 1);
+  assert.deepEqual(completed.launchRetries.map((entry) => entry.exitCode), [78]);
+  assert.deepEqual(completed.attempts.map((entry) => entry.attempt), [1, 2]);
+  assert.equal(completed.attempts[0].status, 'failed');
+  assert.equal(completed.attempts[1].status, 'completed');
+  assert.equal(readRuns().length, 6, 'attempt 2 spawned once with 78 and once after its relaunch');
   closeRun(runDir, env);
 });
 
