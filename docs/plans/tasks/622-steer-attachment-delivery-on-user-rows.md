@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in-review
-current_gate: G4
-remaining: ""
+status: in_progress
+current_gate: "Review fixes (review-624)"
+remaining: "Review fixes (review-624)"
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -77,6 +77,14 @@ Owner decisions (12-15/16) and the studied recommendation:
   - Green: analyzers clean in both packages; `agent_state_schema_snapshot_test.dart` 11 passed; agent and client `file_size_ratchet_guard_test.dart` 3 passed each; every changed focused test file green in its own process: `session_execution_state_coordinator_test.dart` 4, `attachment_store_test.dart` 12, `steer_coordinator_test.dart` 7, `pending_steer_send_now_coordinator_test.dart` 13, `pending_input_repository_test.dart` 13, `pending_steer_send_now_test.dart` 24, `sanad_bridge_test.dart` 55, `server_sanad_gateway_platform_security_test.dart` 35, `local_gateway_transport_test.dart` 25, `conversation_input_cubit_test.dart` 50. Ratchet allowlist bounds lowered for `session_execution_state_coordinator.dart` (1094 -> 1033) and `session_run_orchestrator.dart` (1453 -> 1452); no bound raised.
 - [x] Graph maintenance: `graphify-out/graph.json` is absent in this worktree (the `graphify` CLI exists, but there is no repository graph to update), so no graph update was applicable and no unrelated graph churn was introduced.
 - [x] Final verification sweep of all acceptance criteria, tick, commit and push the closing gate.
+
+### G5 — Review fixes (review-624)
+
+- [ ] Finding 1: stage late-steer assistant supersession in the same history transaction as delivery and restore the prior in-memory message on rollback; add a red-first test reading durable history immediately after the delivery commit.
+- [ ] Finding 2: isolate ordinary steer delivery failures per steer so a bad attachment steer cannot block valid text or attachment steers behind it; keep each steer transaction atomic and keep Send-now batch all-or-nothing; add red-first coverage for bad attachment steer followed by valid text and valid attachment steers.
+- [ ] Finding 3: buffer the durable pending record's attachment ids, reject conflicting same-request retries instead of reinterpreting them, and validate the persisted root against the reserved durable list inside the delivery transaction; add red-first reordered-list and short-list retry tests.
+- [ ] Finding 4: add captured-provider-request tests for a queued file promoted through the text-only Steer action and for a Send-now two-root batch with distinct files including an attachment-only root; assert each file appears once in order on its own user row, with one batch call/answer and no earlier disclosure.
+- [ ] Finding 5: run `agent/test/interfaces/interfaces_test.dart` locally first, fix the real failures (not the expectations unless the contract genuinely changed and is explained here), and require the stable CI aggregate green on the updated head; remove the trailing blank line at `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:1032`.
 
 ## Acceptance Criteria
 
