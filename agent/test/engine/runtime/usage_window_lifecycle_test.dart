@@ -128,10 +128,13 @@ class _Host extends Fake implements RunnerRecoveryHost {
   final String runId;
   final _WakeTurn _wakeTurn;
 
+  final bool Function()? claimOwned;
+
   _Host({
     this.sessionId = 's-a',
     this.runId = 'run-a',
     String requestId = 'turn-a',
+    this.claimOwned,
   }) : _wakeTurn = _WakeTurn(requestId);
 
   @override
@@ -143,7 +146,7 @@ class _Host extends Fake implements RunnerRecoveryHost {
   @override
   bool claimOwnedAutomaticRetry() {
     claims++;
-    return true;
+    return claimOwned?.call() ?? true;
   }
 
   @override
@@ -312,7 +315,17 @@ void main() {
   test(
     'the waiting turn retry is the only upstream call at reset',
     () async {
-      final host = _Host();
+      // The coordinator's wake claims the durable work item through the real
+      // repository compare-and-set: the exact durable owner must still match.
+      final host = _Host(
+        claimOwned: () => persisted.claimOwnedAutomaticRetry(
+          sessionId: 's-a',
+          workItemId: 'work-a',
+          runId: 'run-a',
+          generation: 7,
+          requestId: 'turn-a',
+        ),
+      );
       final due = base.add(const Duration(seconds: 2));
       final failure = LlmHttpException(
         statusCode: 429,
@@ -364,6 +377,24 @@ void main() {
       expect(active.message, isNot(contains('Retrying automatically in')));
       expect(timers.single.duration, const Duration(seconds: 2));
 
+      // The durable waiting work item is owned by the waiting run.
+      persisted.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-a',
+          sessionId: 's-a',
+          requestId: 'turn-a',
+          sequence: 1,
+          attempt: 0,
+          state: SessionWorkState.waiting,
+          continuationMetadata: const {
+            'owner_run_id': 'run-a',
+            'owner_generation': 7,
+          },
+          createdAt: base,
+          updatedAt: base,
+        ),
+      );
+
       // Reset minus one tick: production dispatch from another session on the
       // same instance is still held and makes no upstream call.
       clock = due.subtract(const Duration(milliseconds: 1));
@@ -396,6 +427,34 @@ void main() {
       );
       await timers.single.fire();
       expect(host.claims, 1, reason: 'no second wake claim');
+      // The real durable claim ran once and moved the work item to resuming.
+      expect(host.claims, 1);
+      expect(
+        persisted.findWorkItem('work-a')!.state,
+        SessionWorkState.resuming,
+        reason: 'the coordinator claim went through the durable CAS',
+      );
+      // A stale or competing owner is refused by that same durable CAS.
+      expect(
+        persisted.claimOwnedAutomaticRetry(
+          sessionId: 's-a',
+          workItemId: 'work-a',
+          runId: 'run-a',
+          generation: 7,
+          requestId: 'turn-a',
+        ),
+        isFalse,
+      );
+      expect(
+        persisted.claimOwnedAutomaticRetry(
+          sessionId: 's-a',
+          workItemId: 'work-a',
+          runId: 'run-intruder',
+          generation: 7,
+          requestId: 'turn-a',
+        ),
+        isFalse,
+      );
     },
   );
 

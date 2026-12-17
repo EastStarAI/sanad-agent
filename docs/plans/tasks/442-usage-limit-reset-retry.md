@@ -167,11 +167,12 @@ can last ~2 hours.
       path over the durable hold repository, recovery service and coordinator.
       The original turn's first attempt fails through that dispatch path and is
       handed to the coordinator; reset-minus-one-tick dispatch from another
-      session on the same instance makes zero upstream calls; at reset the
-      waiting turn's own retry is the one upstream call, with one wake claim and
-      no second claim. Baseline failures recorded at the reviewed head
-      `432e7ea8`: the scheduled message still carried relative seconds and the
-      streaming terminal notice was `waiting`. (6 wired lifecycle tests green.)
+      session on the same instance makes zero upstream calls; after the wake at
+      reset the test dispatches that same turn's retry once through the same
+      production admission path, with one durable wake claim and no second
+      claim. Baseline failures recorded at the reviewed head `432e7ea8`: the
+      scheduled message still carried relative seconds and the streaming
+      terminal notice was `waiting`. (6 wired lifecycle tests green.)
 
 ### G5 — One deadline: cancelable retry wait, ownership on wake, Send semantics
 - [x] The notice, the dispatch hold, and the persisted retry share one UTC due
@@ -181,40 +182,50 @@ can last ~2 hours.
       the deadline before claiming; overdue is claimed once.
 - [x] A same-provider Send during a provider-reset wait queues once without
       waking the waiting turn; an explicit provider switch resumes through
-      existing routing and leaves no timer that can fire.
+      existing routing and leaves no timer that can fire. The wired test drives
+      real queue insertion and the real route-switch handler plus abort; the
+      production runner's resumed-turn loop itself is follow-up (see below).
 - [x] Terminal usage-limit notice keeps only a trusted deadline, including when
       replay is unsafe; fallback time is never labelled as a provider reset.
 - [x] Wired-boundary tests in
       `agent/test/engine/runtime/usage_window_lifecycle_test.dart` with an
-      injected UTC clock, recorded timers and persisted state, and an extended
-      deadline published and persisted for the owning wait:
-      - the waiting turn's first attempt fails through production dispatch and
-        its retry is the upstream call at reset (reset-minus-one-tick dispatch
-        stays at zero calls; one wake claim and one eligible call at reset);
-      - matching persisted, active and hold due times, including after another
-        session extends the hold (visible and persisted `resume_at` move to the
-        extended instant for both the live wait and restored callbacks);
-      - Stop before the deadline and a daemon restart restored from durable
-        state: another run's durable ownership refuses the wake at the deadline,
-        the owner claims once, the restarted runtime dispatches the waiting
-        turn's retry once, and no stale or second claim occurs;
+      injected UTC clock, recorded timers and persisted state. These tests
+      prove the dispatch/admission, claim and routing bridges; they do not drive
+      the production `AgentRunner` resume loop (see follow-up):
+      - the turn's first attempt fails through production
+        `AgentRuntimeService.adapterForTurn` -> `RateLimitedLLMAdapter`; after
+        the coordinator wake returns, the test dispatches that turn's retry once
+        through the same production admission path (reset-minus-one-tick
+        dispatch stays at zero upstream calls; one eligible call at reset);
+      - matching persisted, active and hold due times, including the moment
+        another session extends the hold: the live waiting notice's visible and
+        persisted `resume_at` move to the extended instant immediately while the
+        old timer is still pending, and only matching-provider waits are updated;
+      - Stop before the deadline; a daemon restart restored from durable state
+        where another run's durable ownership refuses the restored wake, the
+        owner claims once through the real repository `claimOwnedAutomaticRetry`
+        compare-and-set, the test then dispatches the waiting turn's retry once
+        through a restarted runtime, and no stale or second claim occurs;
       - a real `SessionQueueCoordinator.enqueue` of a same-provider automatic
         Send queues exactly one request and schedules no wake, while a real
         `SessionRecoverySendRouter.routeSend` explicit switch rewrites the
-        session route, wakes the waiting turn once, and runs the resumed retry
-        on the new provider only;
+        session route, aborts the real wait to wake the turn once, and the
+        resumed retry runs on the new provider only (dispatched by the test);
       - a terminal blocked notice after streaming started with no timer.
       (6 wired lifecycle tests green; baseline failures recorded at `432e7ea8`.)
 - [x] Unit-boundary coverage that the wired suite complements: restored
       callback binding (a stale callback bound to a replaced run never claims;
-      an overdue wait is claimed once by its durable owner) and hold-extension
-      publication in `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
-      the Send predicate matrix in
+      an overdue wait is claimed once by its durable owner), restored hold
+      extension publication, and immediate live-wait publication on hold
+      extension in
+      `agent/test/core/provider_runtime/runtime_recovery_service_test.dart` and
+      `agent/test/engine/runtime/runner_recovery_coordinator_test.dart`, the
+      Send predicate matrix in
       `agent/test/interfaces/runtime/session_recovery_send_router_test.dart`,
       and parser skew/sub-resolution/overflow/conflicting-header plus
       status-scoped envelope fixtures in
       `agent/test/engine/adapters/llm_http_exception_test.dart`.
-      (17 coordinator + 36 recovery-service + 4 recovery-send-router + 24 parser
+      (18 coordinator + 36 recovery-service + 4 recovery-send-router + 24 parser
       tests green. The recovery-Send routing moved out of
       `session_run_orchestrator` into `session_recovery_send_router.dart`,
       which is the Send guard's owner.)
@@ -294,7 +305,7 @@ can last ~2 hours.
 - [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/provider_rate_limiter_test.dart 2>&1 | tail -5`
       (18 tests, 1 skipped)
 - [x] `cd agent && set -o pipefail; fvm dart test test/engine/runtime/runner_recovery_coordinator_test.dart 2>&1 | tail -5`
-      (17 tests)
+      (18 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_recovery_service_test.dart 2>&1 | tail -5`
       (36 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/interfaces/runtime/session_recovery_send_router_test.dart 2>&1 | tail -5`
@@ -327,3 +338,11 @@ can last ~2 hours.
       `runtime_recovery_service.dart` into `recovery_resume_scheduler.dart`,
       bringing the service from 1031 to 932 lines.)
 - [x] Owning documentation updated in the same change; `graphify update .` run.
+
+## Follow-up (not proven by this task)
+
+- The production resume-to-runner wiring is not driven end-to-end here: the
+  lifecycle suite dispatches the waiting turn's retry through production
+  admission after the coordinator wake, and records restored wakes through a
+  handler stub, instead of running the production `AgentRunner` resume handler
+  and its own retry loop. Driving that end-to-end remains a follow-up.
