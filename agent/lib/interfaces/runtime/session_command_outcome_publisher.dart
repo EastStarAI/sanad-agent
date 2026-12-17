@@ -252,28 +252,46 @@ class SessionCommandOutcomePublisher {
 
 
   /// Emits one bounded, request-correlated acceptance disposition (duplicate,
-  /// conflict or expired) on the existing typed `final_answer` refusal path:
-  /// no durable row, work item, provider call or live user echo is created.
+  /// conflict, expired or unresolved heal conflict) on the existing
+  /// `session.message_classified` command-result path: no durable row, work
+  /// item, provider call, timeline row or live user echo is created.
   void acceptanceDisposition({
     required String sessionId,
-    required String requestId,
+    required String? requestId,
     required String code,
     String? targetMessageId,
     String? targetTurnId,
+    String? platformId,
+    String? runId,
   }) {
+    final content = 'Request rejected: $code';
     _emit(
       GatewayResponse(
         sessionId: sessionId,
+        platformId: platformId,
         message: Message(
           role: MessageRole.system,
-          content: 'Request rejected: $code',
+          content: content,
           metadata: {
+            'canonical_event_type': 'session.message_classified',
+            'canonical_payload': {
+              'session_id': sessionId,
+              'classification': 'rejected',
+              'code': code,
+              'outcome': code,
+              'message': content,
+              'request_id': ?requestId,
+              'target_request_id': ?requestId,
+              'target_message_id': ?targetMessageId,
+              'target_turn_id': ?targetTurnId,
+            },
             'error_code': code,
-            'request_id': requestId,
+            'request_id': ?requestId,
             'origin_message_id': ?targetMessageId,
           },
         ),
         isComplete: true,
+        runId: runId,
         requestId: requestId,
         turnId: targetTurnId,
       ),

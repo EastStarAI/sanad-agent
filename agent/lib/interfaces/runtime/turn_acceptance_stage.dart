@@ -1,13 +1,12 @@
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/history_heal_repair_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/turn_acceptance_coordinator.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher.dart';
 
 /// Runs pre-accept validation, synchronous owner-checked root acceptance and
 /// the immediate producer echo before discovery and provider work. Returns
@@ -91,25 +90,16 @@ class TurnAcceptanceStage {
             toState: SessionWorkState.cancelled,
           );
         }
-        emitResponse(
-          GatewayResponse(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            message: Message(
-              role: MessageRole.system,
-              content: 'Request rejected: $code',
-              metadata: {
-                'error_code': code,
-                'request_id': ?requestId,
-                'origin_message_id': outcome.classification?.existingMessageId,
-              },
-            ),
-            isComplete: true,
-            runId: runId,
-            requestId: requestId,
-            turnId: outcome.classification?.turnId,
-          ),
-        );
+        SessionCommandOutcomePublisher(emit: emitResponse)
+            .acceptanceDisposition(
+              sessionId: event.sessionId,
+              platformId: event.platformId,
+              runId: runId,
+              requestId: requestId,
+              code: code,
+              targetMessageId: outcome.classification?.existingMessageId,
+              targetTurnId: outcome.classification?.turnId,
+            );
       }
       return false;
     }

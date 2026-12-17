@@ -32,6 +32,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 import 'package:sanad_agent/engine/runtime/history_heal_repair_coordinator.dart';
@@ -658,6 +659,13 @@ void main() {
         .toList();
     expect(disposition, hasLength(1));
     expect(disposition.single.message.metadata?['error_code'], 'duplicate_request');
+    final canonical = SanadProtocolBridge().translateResponse(disposition.single);
+    expect(canonical.type, 'session.message_classified');
+    expect(canonical.payload['code'], 'duplicate_request');
+    expect(canonical.payload['request_id'], 'req-dup');
+    expect(canonical.payload['target_request_id'], 'req-dup');
+    expect(canonical.payload['target_turn_id'], isNotEmpty);
+    expect(canonical.payload['target_message_id'], isNotEmpty);
     expect(sessions.getSession(sessionId)!.messages.length, messagesBefore);
     expect(
       sessions.getSessionRecord(sessionId)!.historyRevision,

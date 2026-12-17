@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
-import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -127,6 +128,9 @@ void main() {
     return draft!.pendingRequestId!;
   }
 
+  /// The wire envelope the gateway bridge emits for one acceptance
+  /// disposition: an existing request-correlated `session.message_classified`
+  /// command result, never a conversation-stream `final_answer`.
   Map<String, dynamic> dispositionEnvelope({
     required String requestId,
     required String code,
@@ -134,18 +138,19 @@ void main() {
     'device_id': agent.id,
     'hardware_id': agent.id,
     'type': 'event',
-    'event': 'final_answer',
+    'event': 'session.message_classified',
     'session_id': 'session-1',
-    'run_id': 'run-1',
     'request_id': requestId,
     'event_id': 'evt-disposition-$code',
     'payload': {
       'session_id': 'session-1',
-      'run_id': 'run-1',
       'request_id': requestId,
-      'content': 'Request rejected: $code',
-      'error_code': code,
-      'status': 'done',
+      'classification': 'rejected',
+      'code': code,
+      'outcome': code,
+      'target_request_id': requestId,
+      'target_turn_id': 'turn-disposition-$code',
+      'target_message_id': 'message-disposition-$code',
     },
   };
 
@@ -157,9 +162,27 @@ void main() {
     test('$code releases the matching waiter without an error timeline row', () async {
       final pendingRequestId = await sendFirstMessage();
 
-      sessionCubit.handleGlobalSessionEventForTesting(
-        dispositionEnvelope(requestId: pendingRequestId, code: code),
+      final envelope = dispositionEnvelope(
+        requestId: pendingRequestId,
+        code: code,
       );
+      final mapped = UnifiedDeviceMapper().mapLiveEvent(envelope);
+      expect(
+        mapped,
+        isNull,
+        reason: 'a command-result disposition is not a live timeline event',
+      );
+      final store = DeviceConversationStore()
+        ..adoptCreatedSession(createdSessionId: 'session-1', requestId: null);
+      if (mapped != null) store.apply(mapped);
+      store.setHistory(const []);
+      expect(
+        store.currentMessages,
+        isEmpty,
+        reason: 'no timeline row or retained refusal survives hydration',
+      );
+      store.dispose();
+      sessionCubit.handleGlobalSessionEventForTesting(envelope);
       await settle();
 
       final released = conversationCacheRepository.sessionDraft(
@@ -173,9 +196,15 @@ void main() {
       );
       expect(released?.text, text);
       expect(
-        messagesCubit.state.messages.where((m) => m.kind == EventKind.error),
+        messagesCubit.state.messages,
         isEmpty,
-        reason: 'no timeline error row is added for a disposition',
+        reason: 'no timeline row is added for a command-result disposition',
+      );
+      final hydrated = conversationRepository.currentMessages(agent);
+      expect(
+        hydrated,
+        isEmpty,
+        reason: 'no retained refusal survives hydration',
       );
     });
   }

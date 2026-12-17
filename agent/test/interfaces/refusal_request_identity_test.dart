@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
+import 'package:sanad_agent/interfaces/runtime/session_command_outcome_publisher.dart';
 import 'package:test/test.dart';
 
 import '../support/memory_agent_secret_store.dart';
@@ -89,6 +90,35 @@ void main() {
 
     final envelope = bridge.buildAgentEventEnvelope(canonical);
     expect(envelope['request_id'], 'req-blocked');
+  });
+
+  test('an acceptance disposition travels on the command-result wire path', () {
+    final emitted = <GatewayResponse>[];
+    SessionCommandOutcomePublisher(emit: emitted.add).acceptanceDisposition(
+      sessionId: 'session-1',
+      requestId: 'req-dup',
+      code: 'duplicate_request',
+      targetMessageId: 'message-1',
+      targetTurnId: 'turn-1',
+    );
+
+    final canonical = bridge.translateResponse(emitted.single);
+    expect(canonical.type, 'session.message_classified');
+    expect(canonical.type, isNot('final_answer'));
+    expect(canonical.payload['classification'], 'rejected');
+    expect(canonical.payload['code'], 'duplicate_request');
+    expect(canonical.payload['outcome'], 'duplicate_request');
+    expect(canonical.payload['request_id'], 'req-dup');
+    expect(canonical.payload['target_request_id'], 'req-dup');
+    expect(canonical.payload['target_message_id'], 'message-1');
+    expect(canonical.payload['target_turn_id'], 'turn-1');
+
+    final envelope = bridge.buildAgentEventEnvelope(canonical);
+    expect(envelope['event'], 'session.message_classified');
+    expect(envelope['request_id'], 'req-dup');
+    final payload = Map<String, dynamic>.from(envelope['payload'] as Map);
+    expect(payload['code'], 'duplicate_request');
+    expect(payload['target_turn_id'], 'turn-1');
   });
 
   test('an answer with no request identity advertises none', () {

@@ -205,7 +205,47 @@ class SessionCubit extends Cubit<SessionState> {
       }
     } else if (eventName == 'final_answer' || eventName == 'session.runtime_notice') {
       _releaseRefusedAcceptanceWait(eventName, deviceId, payload, event);
+    } else if (eventName == 'session.message_classified') {
+      _releaseAcceptanceCommandRefusal(deviceId, payload, event);
     }
+  }
+
+  static const Set<String> _acceptanceRefusalCodes = {
+    'duplicate_request',
+    'request_id_conflict',
+    'acceptance_evidence_expired',
+    'history_repair_conflict',
+  };
+
+  /// End an acceptance wait when the daemon answers a retried send with a
+  /// typed command-result disposition on the existing
+  /// `session.message_classified` path. The command result never enters the
+  /// conversation timeline or retained refusals; it only releases the matching
+  /// draft wait so the user can edit or retry instead of waiting forever.
+  void _releaseAcceptanceCommandRefusal(
+    String deviceId,
+    Map<String, dynamic> payload,
+    Map<String, dynamic> event,
+  ) {
+    final repository = conversationCacheRepository;
+    if (repository == null) return;
+    final code =
+        payload['code']?.toString() ?? payload['outcome']?.toString();
+    if (code == null || !_acceptanceRefusalCodes.contains(code)) return;
+    final sessionId =
+        payload['session_id']?.toString() ??
+        event['session_id']?.toString();
+    final requestId =
+        payload['target_request_id']?.toString() ??
+        payload['request_id']?.toString() ??
+        event['request_id']?.toString();
+    if (sessionId == null ||
+        sessionId.isEmpty ||
+        requestId == null ||
+        requestId.isEmpty) {
+      return;
+    }
+    repository.releaseRefusedDraft(deviceId, sessionId, requestId);
   }
 
   /// End an acceptance wait whose send the daemon refused before accepting it.
