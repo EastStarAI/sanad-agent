@@ -117,9 +117,11 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G7 — Owner live finding: RTL alignment with attachments
 
-- [ ] Red-first widget coverage for pending steer, delivered user, and queued presentations: Arabic text + image is right-aligned (text and attachment grid together), English text + image is left-aligned (text and grid together), and Arabic text-only remains right-aligned exactly as on main.
-- [ ] Restore main's message-direction alignment rule across attachment presentation: resolve the message's text direction and align the row, text, and `user_attachment_grid` together (Arabic → right, English → left) without changing any other visual behavior, covering pending steer rows, delivered steer user rows, and queued rows.
-- [ ] Focused changed tests, file-size ratchet guard, analyzer, owning docs, and final merge/push green.
+- [x] Red-first widget coverage for pending steer and delivered user rows: Arabic text + image right-aligns text and attachment grid together, English text + image left-aligns both, and Arabic text-only remains right-aligned as on main. Queued rows render preview text only and do not expose `UserAttachmentGrid` on main, so there is no queued attachment alignment surface to change.
+  - Red-before: `client/test/widget/pending_steer_attachments_test.dart` exited 1 with 9 passed and 2 failed (`pending steer Arabic text with image aligns text and grid right` and `delivered user Arabic text with image aligns text and grid right`): `Expected: a numeric value within <0.5> of <571.0> / Actual: <225.66666666666666> / RTL attachment grid starts at the right edge`.
+- [x] Restore main's message-direction alignment rule across attachment presentation: resolve the message's text direction and align the row, text, and `user_attachment_grid` together (Arabic → right, English → left) without changing any other visual behavior, covering pending steer and delivered steer user rows. Text-only rows keep their existing layout direction, and queued rows remain text-only.
+- [x] Focused changed tests, file-size ratchet guard, analyzer, owning docs, and final merge/push green.
+  - Green: `pending_steer_attachments_test.dart` 11 passed; `user_message_tile_test.dart` 27 passed; `pending_steer_event_tile_test.dart` 6 passed; `client/test/guards/file_size_ratchet_guard_test.dart` 3 passed with no bound raised; `fvm flutter analyze` clean in `client/`.
 
 ## Acceptance Criteria
 
@@ -155,4 +157,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-progress** — G0–G6 closed; G7 (owner live finding: RTL alignment with attachments) open. Arabic text with an image must align right (text and attachment grid together), English text with an image aligns left, and Arabic text-only stays unchanged; pending steer, delivered user, and queued presentations are covered. PR #624 remains Draft.
+Status: **done** — G0–G7 closed on `fix/513-steer-attachments` in draft PR #624. G7 restores per-message text-direction alignment for attachment-bearing pending and delivered user rows: Arabic text and the attachment grid align right together, English align left together, and text-only rows keep their existing layout; queued rows remain text-only. PR #624 remains Draft for coordinator review and merge.

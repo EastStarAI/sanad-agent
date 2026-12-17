@@ -128,6 +128,7 @@ metadata.
 | Press Enter or click Send during running/resuming | Both send `auto`; the tooltip reads `Press Enter to steer`. After the matching pending-steer lifecycle accepts the request, the sent text is cleared from the composer while any newer edit remains intact. |
 | Press Control+Enter or Command+Enter | The composer sends `queue`; no newline is inserted. |
 | Render pending steer | Image and file cards appear before text in admitted order through the shared user attachment grid, and authenticated loopback/hosted media lookups resolve exact-session staged rows without exposing paths. `Delete pending message` remains available. With `pending_steer_send_now_v1` the waiting label is the pressable localized `sendNow` action (`Send now`), disabled only while that target is in flight; without the capability the non-interactive `Pending` label remains. Cancellation progress disables only the cancellation action, and new tool activity stays above the unresolved projection. |
+| Render an attachment-bearing Arabic or English user row (pending steer or delivered) | Content follows the message's resolved text direction, not the ambient UI direction: Arabic text and the attachment grid align right together, English text and the grid align left together, and Arabic text-only rows keep their existing right alignment. Queued rows remain text-only previews without an attachment grid. |
 | Deliver a steer after later live activity | The delivered identity/revision replaces the temporary row once and moves it directly after its causal tool/message anchor; duplicate lifecycle and reconnect history preserve that order. |
 | Lifecycle-first delivery arrives before the canonical root row | After `delivered` with `delivery_mode: user_row`, the existing transient row and its attachment image/file grid remain visible (pending controls removed) with no blank frame or lost thumbnail; when the canonical root row arrives by raw request id it replaces the transient row exactly once, leaving one row and one ordered grid. Tests assert state between the two events for normal delivery and Send-now promotion. |
 | A pending steer changes state after the user opens another session | Its session-scoped lifecycle is retained, but neither the lifecycle nor its cancellation outcome inserts a bubble into the currently visible session. |
@@ -164,8 +165,10 @@ metadata.
   recovery attachment metadata; pending snapshot public descriptors and exact
   staged media resolution; and Client pending attachment grid, lifecycle-first
   delivery gap retention, hydration, duplicate-free canonical replacement,
-  text-only Delete draft return with composer file restoration explicitly out
-  of scope, and refused-send draft retention with localized feedback
+  per-message RTL/LTR alignment of text and attachment grids on pending and
+  delivered rows, text-only Delete draft return with composer file restoration
+  explicitly out of scope, and refused-send draft retention with localized
+  feedback
   (`attachment_store_test.dart`, `steer_coordinator_test.dart`,
   `pending_steer_send_now_coordinator_test.dart`, `pending_input_repository_test.dart`,
   `sanad_bridge_test.dart`, `server_sanad_gateway_platform_security_test.dart`,

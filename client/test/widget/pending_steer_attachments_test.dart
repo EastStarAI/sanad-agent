@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -308,6 +309,220 @@ void main() {
     expect(recovery.inputs.single.text, 'Steer with files');
     expect(store.currentMessages.where((event) => event.kind == EventKind.userMessage), isEmpty);
   });
+
+  testWidgets('pending steer Arabic text with image aligns text and grid right', (tester) async {
+    store.applyPendingSteer(
+      _pendingRecord(text: 'مرحبا بالعالم', attachments: [_attachments.first]),
+    );
+    final event = store.currentMessages.single;
+    await _pumpMessageTile(tester, event);
+
+    _expectImageAlignment(
+      tester,
+      eventId: event.id,
+      text: 'مرحبا بالعالم',
+      rtl: true,
+    );
+  });
+
+  testWidgets('pending steer English text with image aligns text and grid left', (tester) async {
+    store.applyPendingSteer(
+      _pendingRecord(text: 'Hello world', attachments: [_attachments.first]),
+    );
+    final event = store.currentMessages.single;
+    await _pumpMessageTile(tester, event);
+
+    _expectImageAlignment(
+      tester,
+      eventId: event.id,
+      text: 'Hello world',
+      rtl: false,
+    );
+  });
+
+  testWidgets('pending steer Arabic text-only keeps right alignment', (tester) async {
+    store.applyPendingSteer(_pendingRecord(text: 'مرحبا بالعالم'));
+    final event = store.currentMessages.single;
+    await _pumpMessageTile(tester, event);
+
+    _expectTextOnlyRight(tester, eventId: event.id, text: 'مرحبا بالعالم');
+  });
+
+  testWidgets('delivered user Arabic text with image aligns text and grid right', (tester) async {
+    final event = _deliveredEvent(text: 'مرحبا بالعالم');
+    await _pumpMessageTile(tester, event);
+
+    _expectImageAlignment(
+      tester,
+      eventId: event.id,
+      text: 'مرحبا بالعالم',
+      rtl: true,
+    );
+  });
+
+  testWidgets('delivered user English text with image aligns text and grid left', (tester) async {
+    final event = _deliveredEvent(text: 'Hello world');
+    await _pumpMessageTile(tester, event);
+
+    _expectImageAlignment(
+      tester,
+      eventId: event.id,
+      text: 'Hello world',
+      rtl: false,
+    );
+  });
+
+  testWidgets('delivered user Arabic text-only keeps right alignment', (tester) async {
+    final event = _deliveredEvent(
+      text: 'مرحبا بالعالم',
+      withImage: false,
+    );
+    await _pumpMessageTile(tester, event);
+
+    _expectTextOnlyRight(tester, eventId: event.id, text: 'مرحبا بالعالم');
+  });
+}
+
+CanonicalEvent _deliveredEvent({
+  required String text,
+  bool withImage = true,
+}) => CanonicalEvent(
+  id: 'history:session-1:10:user_message:1',
+  kind: EventKind.userMessage,
+  text: text,
+  timestamp: DateTime.utc(2026, 12, 17, 10),
+  sessionId: 'session-1',
+  runId: 'run-1',
+  metadata: {
+    'request_id': 'steer-1',
+    'message_id': 'message-1',
+    'turn_id': 'turn-1',
+    'input_kind': 'root_turn',
+    'replay_eligible': true,
+    if (withImage) 'attachments': [_attachments.first],
+  },
+);
+
+Future<void> _pumpMessageTile(
+  WidgetTester tester,
+  CanonicalEvent event,
+) async {
+  await tester.pumpWidget(
+    _localizedApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 600,
+          child: UserMessageTile(
+            event: event,
+            sessionId: 'session-1',
+            attachmentMediaLoader: _FakeAttachmentLoader(),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void _expectImageAlignment(
+  WidgetTester tester, {
+  required String eventId,
+  required String text,
+  required bool rtl,
+}) {
+  final gridFinder = find.byKey(const Key('user_attachment_grid'));
+  expect(gridFinder, findsOneWidget);
+  final cardFinder = find.byKey(const ValueKey('user_attachment_image-1'));
+  expect(cardFinder, findsOneWidget);
+  final gridRect = tester.getRect(gridFinder);
+  final cardRect = tester.getRect(cardFinder);
+  if (rtl) {
+    expect(
+      cardRect.right,
+      closeTo(gridRect.right, 0.5),
+      reason: 'RTL attachment grid starts at the right edge',
+    );
+  } else {
+    expect(
+      cardRect.left,
+      closeTo(gridRect.left, 0.5),
+      reason: 'LTR attachment grid starts at the left edge',
+    );
+  }
+
+  final richFinder = find.descendant(
+    of: find.byKey(Key('user_message_body:$eventId')),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is RichText && widget.text.toPlainText().contains(text),
+    ),
+  );
+  expect(richFinder, findsOneWidget);
+  final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+  final origin = tester.getTopLeft(richFinder);
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(
+      baseOffset: 0,
+      extentOffset: paragraph.text.toPlainText().length,
+    ),
+  );
+  expect(boxes, isNotEmpty);
+  if (rtl) {
+    final lineRight = origin.dx +
+        boxes.map((box) => box.right).reduce((a, b) => a > b ? a : b);
+    expect(
+      lineRight,
+      closeTo(gridRect.right, 2.0),
+      reason: 'RTL message text ends at the same right edge as the grid',
+    );
+  } else {
+    final lineLeft = origin.dx +
+        boxes.map((box) => box.left).reduce((a, b) => a < b ? a : b);
+    expect(
+      lineLeft,
+      closeTo(gridRect.left, 2.0),
+      reason: 'LTR message text starts at the same left edge as the grid',
+    );
+  }
+}
+
+void _expectTextOnlyRight(
+  WidgetTester tester, {
+  required String eventId,
+  required String text,
+}) {
+  expect(find.byKey(const Key('user_attachment_grid')), findsNothing);
+  final bodyRect = tester.getRect(
+    find.byKey(Key('user_message_body:$eventId')),
+  );
+  final richFinder = find.descendant(
+    of: find.byKey(Key('user_message_body:$eventId')),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is RichText && widget.text.toPlainText().contains(text),
+    ),
+  );
+  expect(richFinder, findsOneWidget);
+  final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+  final origin = tester.getTopLeft(richFinder);
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(
+      baseOffset: 0,
+      extentOffset: paragraph.text.toPlainText().length,
+    ),
+  );
+  expect(boxes, isNotEmpty);
+  final lineRight = origin.dx +
+      boxes.map((box) => box.right).reduce((a, b) => a > b ? a : b);
+  expect(
+    bodyRect.right,
+    greaterThan(tester.getRect(find.byType(UserMessageTile)).center.dx),
+  );
+  expect(
+    lineRight,
+    closeTo(bodyRect.right, 2.0),
+    reason: 'Arabic text-only remains right-aligned',
+  );
 }
 
 PendingSteerRecord _pendingRecord({
@@ -316,13 +531,14 @@ PendingSteerRecord _pendingRecord({
   String? messageId,
   String? turnId,
   String? deliveryMode,
+  String text = 'Steer with files',
   List<Map<String, dynamic>> attachments = const [],
 }) => PendingSteerRecord.fromJson({
   'session_id': 'session-1',
   'request_id': 'steer-1',
   'run_id': 'run-1',
   'generation': 2,
-  'text': 'Steer with files',
+  'text': text,
   'received_at': '2026-12-17T10:00:00.000Z',
   'updated_at': '2026-12-17T10:00:00.000Z',
   'state': state.name,
