@@ -1,9 +1,9 @@
 ---
 title: "460a — Provider failure closes the turn"
 description: "Plan 460a: a terminal provider or deterministic turn failure closes its work item, commits a durable display-only failed_turn row, clears any recovery notice, and admits the next message immediately; Retry re-runs the prompt as a new turn through latest-root replay."
-status: in_review
-current_gate: G4
-remaining: "Independent review, coordinator verification, exact-head CI green, merge"
+status: in_progress
+current_gate: "Review fixes (review-629)"
+remaining: "Review fixes (review-629); merge origin/main, final focused/ratchet/analyzer verification, push, review, CI, merge"
 depends_on: [566]
 ---
 
@@ -194,6 +194,15 @@ Locked owner decisions (Issue #460 comments, 2026-12-17):
 - [x] Audit G1–G3 Agent, wire, CLI, and Client changes against both decisions; always include `retry` in the `failed_turn` descriptor actions without altering the per-class presence or order of `change_provider`, and keep `FailedTurnTile` Retry independent of `retryable`/failure class (latest active root only).
 - [x] Red-first tests: a non-retryable class still shows and dispatches Retry on the latest failed-turn card; Agent descriptor includes Retry with Change provider unchanged for non-retryable classes; update assertions that expected Retry hidden.
 - [x] Run focused Agent/Client suites, ratchets, both analyzers, `git diff --check`, `graphify update .`, and `lint_wiki`; update owning docs/contracts where the decisions change statements.
+
+### Review fixes (review-629)
+
+Independent review of PR #629 at `366fb202` returned REQUEST-CHANGES with four blockers, all accepted as written.
+
+- [ ] F1 — reconcile positively identified legacy terminal-provider notices against their persisted owner before rebuilding suspended runs (close/anchor those turns, let FIFO drain; keep ambiguous/interactive checkpoints untouched); restart test seeded with old-schema blocked work item, notice, and queued message.
+- [ ] F2 — keep atomic rollback while retaining an explicit pending-close outcome, surface the storage failure, and retry the owner-checked close before admitting/queuing another send, restart-safe; test with a real injected SQLite write failure and recovery.
+- [ ] F3 — pass a failed-card/latest-root precondition through the existing replay command enforced in authoritative daemon admission (not bypassed on revision retry); stale-card test with a newer committed root; intentional earlier-message replay (#626) unchanged.
+- [ ] F4 — fix the `agent_runner.dart` debug probe for `RuntimeTurnFailed` so both `compaction_preflight_integration_test.dart` cases pass while production failures still propagate.
 
 ## Acceptance criteria
 
