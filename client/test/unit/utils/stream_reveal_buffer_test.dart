@@ -137,20 +137,20 @@ void main() {
       final buffer = StreamRevealBuffer(
         pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
       )..updateTarget('e');
-      _advanceUntilIdle(buffer);
+      buffer.flush();
       expect(buffer.revealedUtf16, 1);
-      buffer.updateTarget('e\u0301', append: true);
-      expect(buffer.targetGraphemes, 1);
+      buffer.updateTarget('e\u0301\n', append: true);
+      expect(buffer.targetGraphemes, 2);
       expect(buffer.revealedUtf16, 1);
       for (var i = 0; i < 10 && buffer.hasBacklog; i += 1) {
         buffer.advance(const Duration(milliseconds: 25));
       }
-      expect(buffer.revealedUtf16, 2);
-      expect(buffer.revealedGraphemes, 1);
+      expect(buffer.revealedUtf16, 3);
+      expect(buffer.revealedGraphemes, 2);
     });
 
     test('Arabic combining mark never exposes the base without its mark', () {
-      const source = 'بَ';
+      const source = 'بَ\n';
       final buffer = StreamRevealBuffer(
         pacing: const StreamRevealPacing(baseGraphemesPerSecond: 40),
       )..updateTarget(source);
@@ -161,7 +161,7 @@ void main() {
       }
       expect(seen.contains(1), isFalse, reason: 'base must not split before the Arabic mark');
       expect(buffer.revealedUtf16, source.length);
-      expect(buffer.revealedGraphemes, 1);
+      expect(buffer.revealedGraphemes, 2);
     });
   });
 
@@ -276,6 +276,31 @@ void main() {
       flushing.updateTarget('Name | Value\n--- | ---\nA | B', append: true);
       flushing.flush();
       expect(flushing.revealedUtf16, 'Name | Value\n--- | ---\nA | B'.length);
+    });
+
+    test('holds a one-grapheme pipe-less header prefix uncommitted', () {
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget('A');
+      final beforePipe = _advanceUntilIdle(buffer);
+      expect(beforePipe.every((offset) => offset == 0), isTrue);
+      expect(buffer.revealedUtf16, 0, reason: 'a one-grapheme header prefix may become a table');
+
+      buffer.updateTarget(
+        'A | B\n--- | ---\nX | Y\n\n',
+        append: true,
+      );
+      final offsets = _advanceUntilIdle(buffer);
+      const tableEnd = 'A | B\n--- | ---\nX | Y\n'.length;
+      expect(offsets.contains(tableEnd), isTrue);
+      expect(offsets.any((offset) => offset > 0 && offset < tableEnd), isFalse);
+
+      final flushing = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget('A');
+      flushing.updateTarget('A | B\n--- | ---\nX | Y', append: true);
+      flushing.flush();
+      expect(flushing.revealedUtf16, 'A | B\n--- | ---\nX | Y'.length);
     });
 
     test('prepares large structural span counts before the release tick', () {
