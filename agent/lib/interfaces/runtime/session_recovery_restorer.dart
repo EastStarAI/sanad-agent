@@ -18,6 +18,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'interrupted_tool_resolver.dart';
+import 'legacy_failed_turn_reconciler.dart';
 import 'session_run_orchestrator.dart';
 import 'session_queue_coordinator.dart';
 
@@ -119,6 +120,10 @@ class SessionRecoveryRestorer {
         }
       }
 
+      await const LegacyFailedTurnReconciler().reconcileSession(
+        store: store,
+        sessionId: sessionId,
+      );
       final allItems = store.findRestorableWorkItems(sessionId);
       if (allItems.isEmpty) continue;
       final resumableWorkItemIds = <String>{};

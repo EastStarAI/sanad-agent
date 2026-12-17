@@ -31,6 +31,7 @@ import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -728,6 +729,181 @@ void main() {
         reason: name,
       );
     }
+  });
+
+  test(
+    'a restart reconciles an old-schema blocked provider notice and drains '
+    'its queued message',
+    () async {
+      final session = sessions.createSession(modelId, providerId: providerId);
+      final sessionId = session.sessionId;
+      final rootCommit = sessions.appendRootUserMessage(
+        sessionId,
+        Message(
+          role: MessageRole.user,
+          content: 'legacy rejected prompt',
+          metadata: const {'request_id': 'req-legacy'},
+        ),
+      );
+      final root = rootCommit.message;
+      runtime.enqueueWorkItem(
+        workItemId: 'work-legacy',
+        sessionId: sessionId,
+        requestId: 'req-legacy',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {
+          'message': 'legacy rejected prompt',
+          'eventMetadata': <String, dynamic>{},
+          'runId': 'run-legacy',
+        },
+        state: SessionWorkState.blocked,
+        continuationMetadata: {
+          'owner_run_id': 'run-legacy',
+          'owner_generation': 1,
+          'checkpoint_kind': AgentRunner.checkpointKindInitialModelRequest,
+          'currently_executing_tools': const <String>[],
+        },
+      );
+      runtime.upsertNotice(
+        sessionId: sessionId,
+        requestId: 'req-legacy',
+        runId: 'run-legacy',
+        status: 'blocked',
+        reason: 'invalidRequest',
+        severity: 'error',
+        title: 'The request format was rejected by 460a provider.',
+        message: 'The request format was rejected by 460a provider.',
+        providerInstanceId: providerId,
+        providerDisplayName: '460a provider',
+        actions: const ['change_provider'],
+      );
+      runtime.enqueueWorkItem(
+        workItemId: 'work-legacy-next',
+        sessionId: sessionId,
+        requestId: 'req-next-legacy',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {
+          'message': 'queued after legacy',
+          'eventMetadata': <String, dynamic>{},
+          'runId': 'req-next-legacy',
+        },
+      );
+
+      final restored = SessionRunOrchestrator();
+      await responseSub.cancel();
+      orchestrator.dispose();
+      getIt.registerSingleton<SessionRunOrchestrator>(restored);
+      responses = [];
+      eventLog.clear();
+      responseSub = restored.responses.listen(responses.add);
+      await restored.restorePersistedState();
+
+      final next = await terminalFor('req-next-legacy');
+      expect(next.message.content, contains('ok'));
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-legacy')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(runtime.findNotice(sessionId), isNull);
+      expect(restored.hasSuspendedEvent(sessionId), isFalse);
+      final failed = failedRows(sessionId);
+      expect(failed, hasLength(1));
+      expect(failed.single.metadata?['request_id'], 'req-legacy');
+      expect(failed.single.metadata?['reason'], 'invalid_request');
+      expect(
+        failed.single.metadata?['replies_to_message_id'],
+        root.metadata?['message_id'],
+      );
+      expect(failed.single.metadata?['turn_id'], root.metadata?['turn_id']);
+      expect(adapter.calls, 1);
+      expect(
+        adapter.histories.single.map((message) => message.content),
+        contains('queued after legacy'),
+      );
+    },
+  );
+
+  test('a restart preserves an ambiguous legacy blocked owner', () async {
+    final session = sessions.createSession(modelId, providerId: providerId);
+    final sessionId = session.sessionId;
+    sessions.appendRootUserMessage(
+      sessionId,
+      Message(
+        role: MessageRole.user,
+        content: 'ambiguous interrupted prompt',
+        metadata: const {'request_id': 'req-ambiguous'},
+      ),
+    );
+    runtime.enqueueWorkItem(
+      workItemId: 'work-ambiguous',
+      sessionId: sessionId,
+      requestId: 'req-ambiguous',
+      providerInstanceId: providerId,
+      modelId: modelId,
+      payload: const {
+        'message': 'ambiguous interrupted prompt',
+        'eventMetadata': <String, dynamic>{},
+        'runId': 'run-ambiguous',
+      },
+      state: SessionWorkState.blocked,
+      continuationMetadata: {
+        'owner_run_id': 'run-ambiguous',
+        'owner_generation': 1,
+        'checkpoint_kind':
+            ContinuationCheckpointCoordinator.checkpointKindModelRequestInFlight,
+        'currently_executing_tools': const <String>[],
+      },
+    );
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: 'req-ambiguous',
+      runId: 'run-ambiguous',
+      status: 'blocked',
+      reason: 'unknown',
+      severity: 'error',
+      title: 'Provider request was interrupted',
+      message: 'The provider request outcome is unknown.',
+      providerInstanceId: providerId,
+      actions: const ['stop', 'retry', 'change_provider'],
+    );
+    runtime.enqueueWorkItem(
+      workItemId: 'work-ambiguous-next',
+      sessionId: sessionId,
+      requestId: 'req-ambiguous-next',
+      providerInstanceId: providerId,
+      modelId: modelId,
+      payload: const {
+        'message': 'queued behind ambiguous',
+        'eventMetadata': <String, dynamic>{},
+        'runId': 'req-ambiguous-next',
+      },
+    );
+
+    final restored = SessionRunOrchestrator();
+    await responseSub.cancel();
+    orchestrator.dispose();
+    getIt.registerSingleton<SessionRunOrchestrator>(restored);
+    responses = [];
+    responseSub = restored.responses.listen(responses.add);
+    await restored.restorePersistedState();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-ambiguous')?.state,
+      SessionWorkState.blocked,
+    );
+    expect(runtime.findNotice(sessionId)?.reason, 'unknown');
+    expect(failedRows(sessionId), isEmpty);
+    expect(adapter.calls, 0);
+    expect(
+      runtime.workItems
+          .findByRequestId(sessionId, 'req-ambiguous-next')
+          ?.state,
+      SessionWorkState.queued,
+    );
   });
 }
 

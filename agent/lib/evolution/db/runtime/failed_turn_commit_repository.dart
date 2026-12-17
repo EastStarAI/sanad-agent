@@ -51,16 +51,20 @@ class FailedTurnCommitRepository {
     required TerminalFailureRecord record,
     Map<String, Map<String, dynamic>> interruptedCheckpointOutputs = const {},
     Map<String, Message> interruptedHistoryMessages = const {},
+    bool allowLegacyBlockedOwner = false,
   }) {
     SessionExecutionSnapshotChange? executionChange;
     try {
       return _store.state.transaction((tx) {
         final active = _store.workItems.findActiveWorkItem(sessionId);
+        final validState = allowLegacyBlockedOwner
+            ? active?.state == SessionWorkState.blocked
+            : (active?.state == SessionWorkState.running ||
+                  active?.state == SessionWorkState.resuming ||
+                  active?.state == SessionWorkState.waiting);
         if (active == null ||
             active.workItemId != workItemId ||
-            (active.state != SessionWorkState.running &&
-                active.state != SessionWorkState.resuming &&
-                active.state != SessionWorkState.waiting) ||
+            !validState ||
             active.continuationMetadata['owner_run_id'] != runId ||
             active.continuationMetadata['owner_generation'] != generation) {
           return FailedTurnCommitResult.stale;

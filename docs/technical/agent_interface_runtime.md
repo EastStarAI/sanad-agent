@@ -66,6 +66,17 @@ result. The repair is persisted as `initial_model_request` with an audit marker.
 Every other missing or unknown checkpoint remains ambiguous and controllably
 blocked. A failed resume publishes no `final_answer`.
 
+Before rebuilding suspended runs, startup reconciles the narrow legacy upgrade
+trap where an old-schema `blocked` work item persists behind a positively
+identified terminal provider notice: status `blocked` or `fatal`, matching root
+request id, owner run id/generation and provider instance, a known non-`unknown`
+reason, a settled checkpoint (not `model_request_in_flight`), and no
+unresolved/unpaired tool calls. It commits the display-only `failed_turn` row
+anchored to the existing root through `FailedTurnCommitRepository`'s explicit
+legacy path, cancels that owner, deletes the notice, publishes the idle snapshot,
+and lets restored FIFO queued messages drain. Ambiguous checkpoints and
+interactive waits remain untouched.
+
 A terminal provider failure or deterministic local runner failure
 (`RuntimeTurnFailed`) is never an ambiguous checkpoint and never parks a
 blocked notice. `FailedTurnCloser` validates the exact work/run ownership,
