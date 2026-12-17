@@ -13,6 +13,7 @@ import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/provider_thinking/openai_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
+import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../../evolution/attachments/attachment_store.dart';
@@ -38,10 +39,6 @@ class CodexResponsesCodec {
 
   /// Provider-safe upper bound for `prompt_cache_key`.
   static const _maxPromptCacheKeyLength = 64;
-  static final _toolCallLeak = RegExp(
-    r'(?:assistant\s+)?to=functions\.[A-Za-z0-9_.-]+',
-    caseSensitive: false,
-  );
   static const _serverSideToolCallTypes = {
     'web_search_call',
     'file_search_call',
@@ -393,7 +390,7 @@ class CodexResponsesCodec {
     final leakedToolCall =
         content.isNotEmpty &&
         toolCalls.isEmpty &&
-        _toolCallLeak.hasMatch(content);
+        ToolCallLeak.isLeak(content);
     if (leakedToolCall) content = '';
 
     final thought = thoughtParts
@@ -404,14 +401,18 @@ class CodexResponsesCodec {
         .where((part) => part.trim().isNotEmpty)
         .join('\n\n')
         .trim();
-    final state = reasoningItems.isEmpty && messageItems.isEmpty
+    final replayableMessages = leakedToolCall
+        ? const <Map<String, dynamic>>[]
+        : messageItems;
+    final state = reasoningItems.isEmpty && replayableMessages.isEmpty
         ? null
         : LLMProviderState(
             namespace: providerStateNamespace,
             issuer: issuer,
             data: {
               if (reasoningItems.isNotEmpty) 'reasoning_items': reasoningItems,
-              if (messageItems.isNotEmpty) 'message_items': messageItems,
+              if (replayableMessages.isNotEmpty)
+                'message_items': replayableMessages,
             },
           );
 
@@ -442,6 +443,8 @@ class CodexResponsesCodec {
           'response_status': status,
           if (response['incomplete_details'] != null)
             'incomplete_details': response['incomplete_details'],
+          if (leakedToolCall)
+            ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
         },
       ),
       isToolCall: toolCalls.isNotEmpty,
