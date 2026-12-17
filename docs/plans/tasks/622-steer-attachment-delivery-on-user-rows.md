@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: done
+status: in_progress
 current_gate: G6
-remaining: ""
+remaining: "G6"
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -109,6 +109,8 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Carry public, path-free staged attachment descriptors on the pending steer snapshot/payload and Client projection, render the pending user row with the shared attachment UI, and keep delivery/hydration deduplicated without an agent-side change unless the snapshot lacks descriptors.
 - [x] Focused client/agent tests, analyzers, and file-size ratchet guards green; update owning docs; tick and commit/push.
   - Green: agent `pending_input_repository_test.dart` 14 passed; `pending_steer_send_now_test.dart` 30 passed; `pending_steer_send_now_coordinator_test.dart` 13 passed; `hosted_binary_relay_test.dart` 7 passed; `local_gateway_transport_test.dart` 26 passed; client `pending_steer_attachments_test.dart` 4 passed; `pending_steer_projection_test.dart` 4 passed; `device_conversation_event_handler_test.dart` 45 passed; `fvm dart analyze` and `fvm flutter analyze` clean; schema snapshot test 11 passed; agent and client file-size ratchet guards 4 and 3 passed with no bound raised. No graph is present in this worktree, so graph maintenance was not applicable; all generated pending descriptors are path-free public projections derived at read time, and staged preview media resolves only exact session/media scope.
+- [ ] Re-check 3 Finding 1: keep the transient pending row and attachment thumbnail visible after a `delivered` `delivery_mode: user_row` lifecycle event until the canonical user row replaces it by request identity; add lifecycle-first widget/projection coverage asserting between lifecycle and canonical events that the row and thumbnail never disappear, then after canonical arrival that exactly one row remains.
+- [ ] Re-check 3 Finding 2 (scope confirmation, no code change): Delete and Stop recovery restore text only to the target persisted draft; returning staged file attachments to the composer remains explicitly out of scope and belongs to the PR #538 one-use recovery follow-up. State this in the task record and QA matrix.
 
 ## Acceptance Criteria
 
@@ -121,7 +123,7 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] A queued message promoted to a steer keeps its files from the durable work-item payload (`eventMetadata.payload.attachment_ids`).
 - [x] An explicit attachment-bearing `steer`, `session.steer`, or `think` with `mode: steer` yields exactly one correlated typed refusal (`steer_attachments_unsupported`) on the wire; nothing is admitted, queued, or started.
 - [x] A refused Client send with attachments keeps the draft attachments and shows localized feedback (no silent removal).
-- [x] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends.
+- [x] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends and restores text only to the target persisted draft. Returning recovered files to the composer is explicitly out of scope for Plan 622 and remains the PR #538 follow-up.
 - [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` pass; focused tests, schema snapshots, and file-size ratchet guards pass; no ratchet bound was raised.
 - [x] Owning docs and protocol/schema/QA contracts describe the delivered behavior and the follow-up boundary.
 
@@ -136,10 +138,11 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Follow-ups
 
+- Restoring attachment files to the composer after Stop or pending-row Delete is explicitly out of scope for Plan 622: Delete restores text only, and recovered attachment metadata is never re-admitted.
 - Port PR #538's one-use attachment recovery grants (`attachment_recovery_grants`, `session.stop_recovery_ack_result`, metadata-only recovery admission, composer restored-file previews and pause window, hosted mixed restored+new bytes refusal) as a separate tracked plan.
 - Sweep expired recovery reservations / long-lived orphan `staged` `user_attachments` rows (Issue #513 out-of-scope note).
 - Consider acceptance-bound Client draft attachment clearing (clear only on canonical acceptance) if review finds the refused-send guard insufficient.
 
 ## Current status
 
-Status: **done** — G0–G6 closed, including the G6 owner live finding (pending steer rows render ordered image/file attachments before acceptance, preserve them through hydration/reconnect, and deduplicate them once after delivery while Delete recovery stays text-only draft return). PR #624 remains Draft for coordinator-owned review and merge; PR #538 remains open separately.
+Status: **in-progress** — G0–G5 closed and G6 reopened for Re-check 3: delivery must retain the transient pending row and attachment thumbnail until the canonical user row replaces it by request identity, and Delete attachment-return scope is explicitly text-only draft restoration (composer file restoration remains PR #538 follow-up). PR #624 remains Draft.
