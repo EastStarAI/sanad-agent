@@ -976,6 +976,21 @@ and first-mismatch fields documented above instead of frame/pass aggregates.
       splitter unit 19/19, analyzer clean, ratchet 3/3 (one test file per
       process); no matched measurement run; G8 remains unchecked/open.
 
+- [x] (25, Re-check 9 conservative setext/list boundary fix) Added both
+      synthetic every-prefix parity cases (`Title\n-\n- a\n\n` as an unsafe
+      sticky-fallback fixture and `- item\nTitle\n-\n\n` as a safe loose-list
+      fixture) red-first; the splitter oracle initially failed both. Applied
+      the owner-approved conservative-only fix: when a pending paragraph with
+      a setext underline that can parse as a list marker would split at an
+      interrupting boundary, switch to sticky whole-document fallback
+      (`setext_list_boundary`), and keep trailing-blank line semantics when
+      stripping tail terminators for lists so tight/loose parsing matches.
+      Safe existing list/setext fixtures remain incremental; no new incremental
+      cases; splitter unit 19/19, parity widget 11/11, incremental work 19/19,
+      analyzer clean, ratchet 3/3 (one test file per process). No paired
+      measurement run; G8 remains unchecked/open and the measured series stays
+      as is for the coordinator's real-data re-check.
+
 ## Acceptance Criteria
 
 - [x] Given a safe streaming assistant answer split into multiple rendered

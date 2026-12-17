@@ -78,7 +78,9 @@ class MarkdownBlock {
   ///
   /// A trailing line terminator produces no extra line in `LineSplitter`, so
   /// an unchanged tail that promotes to a committed block keeps an identical
-  /// parse source and does not reparse or rebuild.
+  /// parse source and does not reparse or rebuild. List sources retain a
+  /// trailing blank line's terminator so `LineSplitter` preserves that blank
+  /// line for tight/loose list parsing.
   final String parseSource;
 
   /// Verbatim blank-line separator text consumed after the block.
@@ -235,7 +237,10 @@ class MarkdownBlockSplitter {
       blocks: _blocks,
       tailStartLine: tailStartLine,
       tailSource: tailSource,
-      tailParseSource: _stripTrailingTerminator(tailSource),
+      tailParseSource: _parseSourceFor(
+        tailSource,
+        isList: _pendingKind == _PendingKind.list,
+      ),
       fallback: false,
       fallbackReason: null,
       visitedLines: _lastVisitedLines,
@@ -395,6 +400,10 @@ class MarkdownBlockSplitter {
             _isAtxHeading(line.content) ||
             MarkdownLineSafety.isThematicBreakLine(line.content) ||
             _listMarkerInterruptsParagraph(line.content)) {
+          if (_pendingParagraphContainsListSetextUnderline()) {
+            _triggerFallback('setext_list_boundary');
+            return;
+          }
           _commitPendingBlock();
           _handleLine(line);
           return;
@@ -472,7 +481,10 @@ class MarkdownBlockSplitter {
         startOffset: first.startOffset,
         endOffset: last.endOffset,
         source: source,
-        parseSource: _stripTrailingTerminator(source),
+        parseSource: _parseSourceFor(
+          source,
+          isList: _pendingKind == _PendingKind.list,
+        ),
       ),
     );
     _pending.clear();
@@ -497,6 +509,28 @@ class MarkdownBlockSplitter {
     _pendingKind = _PendingKind.none;
     _fence = null;
     _lineBuffer.clear();
+  }
+
+  bool _pendingParagraphContainsListSetextUnderline() {
+    for (final line in _pending) {
+      if (MarkdownLineSafety.isSetextUnderline(line.content) &&
+          _isListMarkerLine(line.content)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _parseSourceFor(String source, {required bool isList}) {
+    final stripped = _stripTrailingTerminator(source);
+    if (isList &&
+        stripped.length < source.length &&
+        (stripped.endsWith('\n') || stripped.endsWith('\r'))) {
+      // Stripping would collapse a trailing blank line because LineSplitter
+      // ignores one final terminator; keep it so list tightness matches.
+      return source;
+    }
+    return stripped;
   }
 
   static String _stripTrailingTerminator(String source) {

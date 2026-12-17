@@ -220,6 +220,7 @@ void main() {
       'Inline <br> tag and <https://example.com> link.\n\n- item <br> <mailto:a@b.com>\n\nAfter.',
       '```dart\nfinal values = <String>[]; // a | b\n---\n<https://example.com>\nTitle\n-\n```\n\nAfter.',
       '```\n[ref]: https://example.com\n```\n\nAfter.',
+      '- item\nTitle\n-\n\n',
     ];
 
     const unsafeFixtures = <String>[
@@ -239,6 +240,7 @@ void main() {
       '- item\n\n> quote',
       '    indented code',
       '\ttab code',
+      'Title\n-\n- a\n\n',
     ];
 
     List<String> boundedPartitions(String source) {
