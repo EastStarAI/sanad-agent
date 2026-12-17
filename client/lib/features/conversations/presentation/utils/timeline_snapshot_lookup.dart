@@ -1,22 +1,26 @@
 part of 'timeline_apply_plan.dart';
 
 class _SnapshotEventIndex {
-  const _SnapshotEventIndex.root(this._overrides)
-    : base = null,
-      entries = _overrides.length,
-      hasDuplicates = false;
+  const _SnapshotEventIndex.root(
+    this._overrides, {
+    this.hasDuplicates = false,
+  }) : base = null,
+       entries = _overrides.length,
+       depth = 0;
 
   const _SnapshotEventIndex.child({
     required _SnapshotEventIndex this.base,
     required Map<String, int> overrides,
     required this.entries,
     required this.hasDuplicates,
+    required this.depth,
   }) : _overrides = overrides;
 
   final _SnapshotEventIndex? base;
   final Map<String, int> _overrides;
   final int entries;
   final bool hasDuplicates;
+  final int depth;
 
   bool get isEmpty => entries == 0;
 
@@ -40,8 +44,7 @@ class _SnapshotEventIndex {
   }
 }
 
-final Expando<_SnapshotEventIndex> _snapshotEventIndexCache =
-    Expando<_SnapshotEventIndex>();
+final Expando<_SnapshotEventIndex> _snapshotEventIndexCache = Expando<_SnapshotEventIndex>();
 
 _SnapshotEventIndex _buildEventIndex(
   TimelineSnapshot<CanonicalEvent> snapshot,
@@ -68,15 +71,33 @@ _SnapshotEventIndex _buildEventIndex(
     work.previousIdSetRebuilt = true;
     work.previousIdSetSize = positions.length;
   }
-  final index = _SnapshotEventIndex.root(positions);
-  return hasDuplicates
-      ? _SnapshotEventIndex.child(
-          base: index,
-          overrides: positions,
-          entries: positions.length,
-          hasDuplicates: true,
-        )
-      : index;
+  return _SnapshotEventIndex.root(positions, hasDuplicates: hasDuplicates);
+}
+
+_SnapshotEventIndex _flattenEventIndex(
+  _SnapshotEventIndex previous,
+  Map<String, int> overrides,
+  bool hasDuplicates,
+  TimelineApplyWork work,
+) {
+  final layers = <_SnapshotEventIndex>[];
+  for (_SnapshotEventIndex? node = previous; node != null; node = node.base) {
+    layers.add(node);
+  }
+  final merged = <String, int>{};
+  var scans = 0;
+  for (var index = layers.length - 1; index >= 0; index--) {
+    final layer = layers[index]._overrides;
+    scans += layer.length;
+    merged.addAll(layer);
+  }
+  scans += overrides.length;
+  merged.addAll(overrides);
+  work.eventIdIndexBuilds += 1;
+  work.eventIdIndexScans += scans;
+  work.eventIdIndexEntries += merged.length;
+  work.allocationEntries += merged.length;
+  return _SnapshotEventIndex.root(merged, hasDuplicates: hasDuplicates);
 }
 
 _SnapshotEventIndex _eventIndexFor(
@@ -116,11 +137,15 @@ _SnapshotEventIndex _extendEventIndex(
     work.eventIdIndexEntries += overrides.length;
     work.allocationEntries += overrides.length;
   }
+  if (previous.depth >= timelineLookupChainMaxDepth) {
+    return _flattenEventIndex(previous, overrides, hasDuplicates, work);
+  }
   return _SnapshotEventIndex.child(
     base: previous,
     overrides: overrides,
     entries: previous.entries + overrides.length,
     hasDuplicates: hasDuplicates,
+    depth: previous.depth + 1,
   );
 }
 
@@ -161,21 +186,26 @@ class _ItemIndexResult {
 }
 
 class _ItemIndexView {
-  const _ItemIndexView.root(this._overrides, this.entries)
-    : base = null,
-      hasDuplicates = false;
+  const _ItemIndexView.root(
+    this._overrides,
+    this.entries, {
+    this.hasDuplicates = false,
+  }) : base = null,
+       depth = 0;
 
   const _ItemIndexView.child({
     required _ItemIndexView this.base,
     required Map<String, _CanonicalEventPosition> overrides,
     required this.entries,
     required this.hasDuplicates,
+    required this.depth,
   }) : _overrides = overrides;
 
   final _ItemIndexView? base;
   final Map<String, _CanonicalEventPosition> _overrides;
   final int entries;
   final bool hasDuplicates;
+  final int depth;
 
   bool get isEmpty => entries == 0;
 
@@ -275,11 +305,7 @@ void _attachItemIndexForNext({
   if (fastPath == TimelineFastPath.newItemAppend && appendChangedStart >= 0) {
     final overrides = <String, _CanonicalEventPosition>{};
     var newEntries = 0;
-    for (
-      var itemIndex = appendChangedStart;
-      itemIndex < nextItems.length;
-      itemIndex++
-    ) {
+    for (var itemIndex = appendChangedStart; itemIndex < nextItems.length; itemIndex++) {
       final item = nextItems[itemIndex];
       for (var memberIndex = 0; memberIndex < item.events.length; memberIndex++) {
         final id = item.events[memberIndex].id;
@@ -290,14 +316,42 @@ void _attachItemIndexForNext({
     work.itemIndexExtends += 1;
     work.itemIndexEntries += newEntries;
     work.allocationEntries += overrides.length;
-    _itemIndexCache[nextItems] = _ItemIndexResult(
-      _ItemIndexView.child(
-        base: previousLookup,
-        overrides: overrides,
-        entries: previousLookup.entries + newEntries,
-        hasDuplicates: previousLookup.hasDuplicates,
-      ),
-    );
+    if (previousLookup.depth >= timelineLookupChainMaxDepth) {
+      final layers = <_ItemIndexView>[];
+      for (_ItemIndexView? node = previousLookup; node != null; node = node.base) {
+        layers.add(node);
+      }
+      final merged = <String, _CanonicalEventPosition>{};
+      var scans = 0;
+      for (var index = layers.length - 1; index >= 0; index--) {
+        final layer = layers[index]._overrides;
+        scans += layer.length;
+        merged.addAll(layer);
+      }
+      scans += overrides.length;
+      merged.addAll(overrides);
+      work.itemIndexBuilds += 1;
+      work.itemIndexScans += scans;
+      work.itemIndexEntries += merged.length;
+      work.allocationEntries += merged.length;
+      _itemIndexCache[nextItems] = _ItemIndexResult(
+        _ItemIndexView.root(
+          merged,
+          merged.length,
+          hasDuplicates: previousLookup.hasDuplicates,
+        ),
+      );
+    } else {
+      _itemIndexCache[nextItems] = _ItemIndexResult(
+        _ItemIndexView.child(
+          base: previousLookup,
+          overrides: overrides,
+          entries: previousLookup.entries + newEntries,
+          hasDuplicates: previousLookup.hasDuplicates,
+          depth: previousLookup.depth + 1,
+        ),
+      );
+    }
   }
 }
 
@@ -306,4 +360,3 @@ class _CanonicalEventPosition {
   final int itemIndex;
   final int memberIndex;
 }
-

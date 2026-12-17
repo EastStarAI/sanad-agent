@@ -89,7 +89,7 @@ Independent re-check at `a3eb96d8` confirmed F1–F5 fixed and = REQUEST-CHANGES
 
 Independent re-check 2 at `f765baea` = APPROVE-WITH-CHANGES for composite lookup chain traversal/accounting and trailing diff whitespace, plus the G5 coordinator handoff. Fix each with evidence, then commit + push.
 
-- [ ] R5 Composite lookup chains: Flatten `_SnapshotEventIndex`/`_ItemIndexView` revisions periodically at a bounded depth; count flattening as real index/directory work (builds/scans/entries/allocation) and test the bound plus lookup correctness across flattening so G5 owner-work counters stay exact.
+- [x] R5 Composite lookup chains: Flatten `_SnapshotEventIndex`/`_ItemIndexView` revisions periodically at a bounded depth; count flattening as real index/directory work (builds/scans/entries/allocation) and test the bound plus lookup correctness across flattening so G5 owner-work counters stay exact. Red-first: after repeated appends `eventFlattenSteps` was `[]` (`Expected: non-empty Actual: []`). Verified: chains flatten at `timelineLookupChainMaxDepth = 8`, flattening records event/item index build/scan/entry/allocation work, old ids still resolve for duplicate detection and same-id updates after flattening; parity 21 green, analyze green.
 - [ ] R6 Diff hygiene + G5 coordinator handoff: Remove the trailing blank line at `client/lib/features/conversations/presentation/utils/timeline_snapshot_lookup.dart:309` so `git diff --check` is clean. In G5 state exact commands for both arms (pinned-base BEFORE checkout + AFTER) and the full fixture JSON schema expected from a local absolute-path real-data fixture.
 
 ## Acceptance Criteria

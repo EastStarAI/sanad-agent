@@ -32,12 +32,15 @@ class TimelineFallbackReason {
   static const String legacyArm = 'legacyArm';
 }
 
+/// Maximum composite lookup chain depth before extending a revision flattens
+/// the chain into a fresh root map. Flattening is real index/directory work
+/// and is recorded in the owning work counters.
+const int timelineLookupChainMaxDepth = 8;
+
 /// Compile-time benchmark-only legacy path. Default off and forced off in
 /// release builds; when enabled, every publication takes the full projection
 /// fallback instead of proof-gated fast paths.
-const bool kTimelineLegacyBenchmarkArm =
-    !kReleaseMode &&
-    bool.fromEnvironment('SANAD_TIMELINE_BENCH_LEGACY');
+const bool kTimelineLegacyBenchmarkArm = !kReleaseMode && bool.fromEnvironment('SANAD_TIMELINE_BENCH_LEGACY');
 
 /// Real work recorded by one apply-plan computation.
 class TimelineApplyWork {
@@ -115,18 +118,13 @@ class TimelineApplyPlan {
 /// Callers pass the view's stable lineage token so repeated adoption reuses
 /// the same lineage.
 TimelineSnapshot<T> adoptTimelineSnapshot<T>(List<T> values, Object lineage) =>
-    values is TimelineSnapshot<T>
-        ? values
-        : TimelineSnapshot<T>.fromList(values, lineage: lineage);
+    values is TimelineSnapshot<T> ? values : TimelineSnapshot<T>.fromList(values, lineage: lineage);
 
 /// Projection role predicate shared with the full projector.
-bool isHiddenReasoning(CanonicalEvent event) =>
-    event.kind == EventKind.reasoning;
+bool isHiddenReasoning(CanonicalEvent event) => event.kind == EventKind.reasoning;
 
 bool isRunningAskUser(CanonicalEvent event) =>
-    event.kind == EventKind.toolCall &&
-    event.toolName == 'system_ask_user' &&
-    event.status == EventStatus.running;
+    event.kind == EventKind.toolCall && event.toolName == 'system_ask_user' && event.status == EventStatus.running;
 
 /// Whether two events have the same single-item projection role for an
 /// in-place same-id replacement.
@@ -178,13 +176,11 @@ TimelineApplyPlan buildTimelineApplyPlan({
   final spans = diff.changedSpans;
 
   final previousWasEmpty = previousEvents.isEmpty;
-  final anchorPresentAfter = savedAnchorEventId != null &&
-      _snapshotContainsAnchor(nextEvents, savedAnchorEventId);
+  final anchorPresentAfter = savedAnchorEventId != null && _snapshotContainsAnchor(nextEvents, savedAnchorEventId);
   if (!anchorPresentAfter && savedAnchorEventId != null) {
     work.anchorScanVisits = nextEvents.length;
   }
-  final anchorBecameAvailable =
-      savedAnchorEventId != null && !anchorPresentBefore && anchorPresentAfter;
+  final anchorBecameAvailable = savedAnchorEventId != null && !anchorPresentBefore && anchorPresentAfter;
 
   final legacyArm = kTimelineLegacyBenchmarkArm;
   // Unchanged content: reuse previous items by identity, no scans or copies.
@@ -243,8 +239,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
         work,
         isPrevious: true,
       );
-      final duplicate = previousIndex.hasDuplicates ||
-          _hasDuplicateIdsInSpan(nextEvents, span);
+      final duplicate = previousIndex.hasDuplicates || _hasDuplicateIdsInSpan(nextEvents, span);
       if (sameIds && !duplicate) {
         var rolesOk = true;
         var runningDelta = 0;
@@ -256,8 +251,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
             break;
           }
           runningDelta +=
-              (newEvent.status == EventStatus.running ? 1 : 0) -
-              (oldEvent.status == EventStatus.running ? 1 : 0);
+              (newEvent.status == EventStatus.running ? 1 : 0) - (oldEvent.status == EventStatus.running ? 1 : 0);
           if (isHiddenReasoning(oldEvent)) {
             work.projectedEventCount += 1;
           } else if (oldEvent.kind == EventKind.toolCall) {
@@ -299,8 +293,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
         final event = nextEvents[index];
         if (event.status == EventStatus.running) appendDelta += 1;
         if (duplicate) continue;
-        if (previousIndex.containsKey(event.id) ||
-            !seenBatchIds.add(event.id)) {
+        if (previousIndex.containsKey(event.id) || !seenBatchIds.add(event.id)) {
           duplicate = true;
         }
       }
@@ -397,12 +390,10 @@ TimelineApplyPlan buildTimelineApplyPlan({
       includeActivityItem: includeActivityItem,
       recorder: projectionRecorder,
     );
-    final previousItemLineage =
-        previousItems is TimelineSnapshot<ConversationTimelineItem>
+    final previousItemLineage = previousItems is TimelineSnapshot<ConversationTimelineItem>
         ? previousItems.lineage
         : Object();
-    final previousItemRevision =
-        previousItems is TimelineSnapshot<ConversationTimelineItem>
+    final previousItemRevision = previousItems is TimelineSnapshot<ConversationTimelineItem>
         ? previousItems.revision
         : 0;
     final TimelineSnapshot<ConversationTimelineItem> projectedSnapshot =
@@ -414,8 +405,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
             revision: previousItemRevision + 1,
           );
     items = projectedSnapshot;
-    work.allocationEntries +=
-        projectedSnapshot.length + projectedSnapshot.directoryCopyEntries;
+    work.allocationEntries += projectedSnapshot.length + projectedSnapshot.directoryCopyEntries;
     work.projectedEventCount = projectionRecorder.projectedEventCount;
     work.projectionClassificationVisits += projectionRecorder.classificationVisits;
     work.previousItemLookupEntries += projectionRecorder.previousItemLookupEntries;
@@ -461,9 +451,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
         final projectedAnchor = items.indexWhere(
           (item) => item.events.any((event) => anchorIds.contains(event.id)),
         );
-        final resolved = projectedAnchor >= 0
-            ? projectedAnchor
-            : openAnchorIndex.clamp(0, items.length - 1).toInt();
+        final resolved = projectedAnchor >= 0 ? projectedAnchor : openAnchorIndex.clamp(0, items.length - 1).toInt();
         anchorRemapped = resolved != openAnchorIndex;
         nextAnchorIndex = resolved;
       }
@@ -472,8 +460,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
     // Fast paths retain the anchor when the item containing it kept its index.
     if (openAnchorIndex >= 0 && openAnchorIndex < previousItems.length) {
       final anchorItem = previousItems[openAnchorIndex];
-      if (openAnchorIndex < items.length &&
-          _itemPreservedAnchor(anchorItem, items[openAnchorIndex])) {
+      if (openAnchorIndex < items.length && _itemPreservedAnchor(anchorItem, items[openAnchorIndex])) {
         nextAnchorIndex = openAnchorIndex;
       } else {
         final remapped = items.indexWhere(
@@ -618,7 +605,8 @@ bool isHiddenAskUserAtBoundary(
   var previousEndsWithTool = false;
   if (previousItems.isNotEmpty) {
     final last = previousItems.last;
-    previousEndsWithTool = last.events.isNotEmpty &&
+    previousEndsWithTool =
+        last.events.isNotEmpty &&
         last.events.last.kind == EventKind.toolCall &&
         last.events.last.toolName != 'system_ask_user';
   }
@@ -664,18 +652,13 @@ List<ConversationTimelineItem>? _applySameIdUpdate({
     final itemIndex = position.itemIndex;
     final item = items[itemIndex];
     if (item.isToolGroup) {
-      if (position.memberIndex >= item.events.length ||
-          item.events[position.memberIndex].id != oldEvent.id) {
+      if (position.memberIndex >= item.events.length || item.events[position.memberIndex].id != oldEvent.id) {
         return null;
       }
       final members = <CanonicalEvent>[];
-      for (var memberIndex = 0;
-          memberIndex < item.events.length;
-          memberIndex++) {
+      for (var memberIndex = 0; memberIndex < item.events.length; memberIndex++) {
         members.add(
-          memberIndex == position.memberIndex
-              ? newEvent
-              : item.events[memberIndex],
+          memberIndex == position.memberIndex ? newEvent : item.events[memberIndex],
         );
         work.toolSummaryMemberVisits += 1;
       }
@@ -730,8 +713,7 @@ _AppendOutcome? _applyAppend({
     if (baseItems.isEmpty) return null;
     final last = baseItems.last;
     final expectedGroup = openRun.length > 1;
-    if (last.isToolGroup != expectedGroup ||
-        last.events.length != openRun.length) {
+    if (last.isToolGroup != expectedGroup || last.events.length != openRun.length) {
       return null;
     }
     for (var index = 0; index < openRun.length; index++) {
@@ -762,8 +744,7 @@ _AppendOutcome? _applyAppend({
   for (var index = previousEvents.length; index < nextEvents.length; index++) {
     final event = nextEvents[index];
     if (event.kind == EventKind.reasoning) continue;
-    final isAskUser =
-        event.kind == EventKind.toolCall && event.toolName == 'system_ask_user';
+    final isAskUser = event.kind == EventKind.toolCall && event.toolName == 'system_ask_user';
     if (isAskUser) {
       flushTools();
       if (event.status != EventStatus.running) {
@@ -794,7 +775,6 @@ _AppendOutcome? _applyAppend({
     openRun.isNotEmpty ? prefixLength : baseItems.length,
   );
 }
-
 
 /// Canonical open tool run at the tail of [events]: the contiguous ordinary
 /// tool calls after the last boundary, skipping reasoning (the only kind the

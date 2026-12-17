@@ -107,7 +107,8 @@ TimelineApplyPlan _plan({
     nextEvents,
     lineage: mismatchedLineage ? Object() : lineage,
   );
-  final items = previousItems ??
+  final items =
+      previousItems ??
       projectConversationTimeline(
         previousEvents,
         activityEligible: activityEligible,
@@ -594,8 +595,7 @@ void main() {
 
   test('append after an open tool tail shares prefix chunks without repacking', () {
     final events = <CanonicalEvent>[
-      for (var index = 0; index < 140; index += 1)
-        _answer('row-$index', 'answer-$index'),
+      for (var index = 0; index < 140; index += 1) _answer('row-$index', 'answer-$index'),
       _tool('tool-a', name: 'read_file'),
     ];
     final next = [...events, _tool('tool-b', name: 'read_file')];
@@ -640,8 +640,7 @@ void main() {
     final events = <CanonicalEvent>[
       _user('u1'),
       _answer('a1', 'first', status: EventStatus.running),
-      for (var index = 0; index < 398; index += 1)
-        _answer('row-$index', 'answer-$index'),
+      for (var index = 0; index < 398; index += 1) _answer('row-$index', 'answer-$index'),
     ];
     final next = [...events, _answer('a2', 'second', status: EventStatus.running)];
     final items = projectConversationTimeline(events, includeActivityItem: false);
@@ -675,6 +674,153 @@ void main() {
     expect(plan.work.eventIdIndexReuses, 1);
     expect(plan.work.runningScanVisits, 0);
     expect(plan.runningEventCount, 2);
+  });
+
+  test('composite lookup chains flatten at a bounded depth and preserve all ids', () {
+    final initialEvents = <CanonicalEvent>[
+      _user('root-0'),
+      _answer('base-0', 'base'),
+    ];
+    var previousEvents = _snapshot(initialEvents);
+    List<ConversationTimelineItem> previousItems = TimelineSnapshot<ConversationTimelineItem>.fromList(
+      projectConversationTimeline(
+        initialEvents,
+        includeActivityItem: false,
+      ),
+      lineage: Object(),
+    );
+    final eventFlattenSteps = <int>[];
+    final itemFlattenSteps = <int>[];
+    for (var step = 0; step < timelineLookupChainMaxDepth * 2 + 4; step++) {
+      final path = previousEvents;
+      final itemPath = previousItems;
+      final nextEvents = path.append(_answer('append-$step', 'append-$step'));
+      final plan = buildTimelineApplyPlan(
+        previousEvents: path,
+        nextEvents: nextEvents,
+        previousItems: itemPath,
+        openAnchorIndex: 0,
+        isOpeningSession: false,
+        isHistoricalAppend: false,
+        hasNewerHistory: false,
+        savedAnchorEventId: null,
+        anchorPresentBefore: false,
+        activityEligible: false,
+        includeActivityItem: false,
+        previousRunningEventCount: 0,
+      );
+      expect(
+        plan.work.fastPath,
+        TimelineFastPath.newItemAppend,
+        reason: 'step $step stays on append fast path',
+      );
+      if (step > 0 && plan.work.eventIdIndexBuilds > 0) {
+        expect(
+          plan.work.eventIdIndexScans,
+          greaterThan(0),
+          reason: 'event chain flatten counts index scans',
+        );
+        expect(
+          plan.work.eventIdIndexEntries,
+          greaterThan(0),
+          reason: 'event chain flatten counts index entries',
+        );
+        expect(
+          plan.work.allocationEntries,
+          greaterThan(0),
+          reason: 'event chain flatten counts allocation entries',
+        );
+        eventFlattenSteps.add(step);
+      }
+      if (step > 1 && plan.work.itemIndexBuilds > 0) {
+        expect(
+          plan.work.itemIndexScans,
+          greaterThan(0),
+          reason: 'item chain flatten counts index scans',
+        );
+        expect(
+          plan.work.itemIndexEntries,
+          greaterThan(0),
+          reason: 'item chain flatten counts index entries',
+        );
+        expect(
+          plan.work.allocationEntries,
+          greaterThan(0),
+          reason: 'item chain flatten counts allocation entries',
+        );
+        itemFlattenSteps.add(step);
+      }
+      previousEvents = plan.nextEvents;
+      previousItems = plan.items;
+    }
+    expect(
+      eventFlattenSteps,
+      isNotEmpty,
+      reason: 'event lookup chain must flatten periodically',
+    );
+    expect(
+      itemFlattenSteps,
+      isNotEmpty,
+      reason: 'item lookup chain must flatten periodically',
+    );
+    for (var index = 1; index < eventFlattenSteps.length; index++) {
+      expect(
+        eventFlattenSteps[index] - eventFlattenSteps[index - 1],
+        lessThanOrEqualTo(timelineLookupChainMaxDepth + 1),
+        reason: 'event flatten interval stays bounded',
+      );
+    }
+    for (var index = 1; index < itemFlattenSteps.length; index++) {
+      expect(
+        itemFlattenSteps[index] - itemFlattenSteps[index - 1],
+        lessThanOrEqualTo(timelineLookupChainMaxDepth + 1),
+        reason: 'item flatten interval stays bounded',
+      );
+    }
+    final duplicateNext = previousEvents.append(_answer('root-0', 'duplicate'));
+    final duplicatePlan = buildTimelineApplyPlan(
+      previousEvents: previousEvents,
+      nextEvents: duplicateNext,
+      previousItems: previousItems,
+      openAnchorIndex: 0,
+      isOpeningSession: false,
+      isHistoricalAppend: false,
+      hasNewerHistory: false,
+      savedAnchorEventId: null,
+      anchorPresentBefore: false,
+      activityEligible: false,
+      includeActivityItem: false,
+      previousRunningEventCount: 0,
+    );
+    expect(
+      duplicatePlan.work.fallbackReason,
+      TimelineFallbackReason.duplicateIds,
+      reason: 'flattened event index still finds the earliest id',
+    );
+    final replacedNext = previousEvents.replaceAt(
+      1,
+      _answer('base-0', 'updated'),
+    );
+    final updatePlan = buildTimelineApplyPlan(
+      previousEvents: previousEvents,
+      nextEvents: replacedNext,
+      previousItems: previousItems,
+      openAnchorIndex: 0,
+      isOpeningSession: false,
+      isHistoricalAppend: false,
+      hasNewerHistory: false,
+      savedAnchorEventId: null,
+      anchorPresentBefore: false,
+      activityEligible: false,
+      includeActivityItem: false,
+      previousRunningEventCount: 0,
+    );
+    expect(
+      updatePlan.work.fastPath,
+      TimelineFastPath.sameIdUpdate,
+      reason: 'flattened item index still finds an early id',
+    );
+    _expectParityMatchesFullProjection(updatePlan, replacedNext);
   });
 
   test('full fallback records tool member copies and summary scans', () {
