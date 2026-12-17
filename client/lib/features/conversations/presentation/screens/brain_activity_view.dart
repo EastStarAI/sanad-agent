@@ -146,7 +146,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
   double _visibleContentBottomInset = 0;
   ScrollMetrics? _lastScrollMetrics;
   bool _awaitingLocalUserMessage = false;
-  bool _hasPendingManualScrollAnchor = false;
+  int _nextManualScrollTokenId = 0;
+  ({int id, String? sessionId, int generation})? _manualScrollToken;
   bool _isOpeningSession = true;
   List<CanonicalEvent> _messages = [];
   List<ConversationTimelineItem> _timelineItems = [];
@@ -408,6 +409,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final sessionChanged =
         oldWidget.sessionId != widget.sessionId || oldWidget.composerSessionId != widget.composerSessionId;
     if (sessionChanged) {
+      _manualScrollToken = null;
+      _scrollGeneration++;
       _inlineEditor.cancel(notify: false);
       _attemptedAnchorEventId = null;
       _automaticOlderHistoryFillPages = 0;
@@ -836,17 +839,28 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
     if (notification is! ScrollNotification) return false;
     if (notification.depth == 0) _recordScrollMetrics(notification.metrics);
+    if (notification is ScrollStartNotification &&
+        notification.depth == 0 &&
+        notification.dragDetails == null) {
+      // A programmatic or other non-drag writer started; any pending manual
+      // end no longer belongs to this scroll gesture.
+      _manualScrollToken = null;
+    }
     if (notification is UserScrollNotification &&
         notification.depth == 0 &&
         notification.direction != ScrollDirection.idle) {
-      _hasPendingManualScrollAnchor = true;
+      _scrollGeneration++;
+      _manualScrollToken = (
+        id: ++_nextManualScrollTokenId,
+        sessionId: widget.sessionId,
+        generation: _scrollGeneration,
+      );
       _prefetchNearEdge(
         notification.metrics,
         towardOlder: notification.direction == ScrollDirection.forward,
       );
       _autoFollowEligible = false;
       _isFollowingTail = false;
-      _scrollGeneration++;
     }
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
@@ -863,21 +877,47 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
     if (notification is ScrollEndNotification &&
         notification.depth == 0 &&
-        _hasPendingManualScrollAnchor) {
-      _hasPendingManualScrollAnchor = false;
+        _manualScrollToken != null) {
+      final token = _manualScrollToken!;
+      _manualScrollToken = null;
+      if (token.sessionId != widget.sessionId ||
+          token.generation != _scrollGeneration) {
+        return false;
+      }
       final returnedToTail = _tailFollow.isWithinManualReturnTolerance();
       _autoFollowEligible = returnedToTail;
       _isFollowingTail = false;
       if (returnedToTail) {
         _reveal.activateTailFollowAtBoundary();
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) => _persistTopVisibleEvent());
+      final sessionId = token.sessionId;
+      final generation = token.generation;
+      final callback = widget.onViewportAnchorChanged;
+      if (sessionId != null && callback != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _persistTopVisibleEvent(
+            sessionId: sessionId,
+            generation: generation,
+            callback: callback,
+          );
+        });
+      }
     }
     return false;
   }
 
-  void _persistTopVisibleEvent() {
-    if (!mounted || widget.sessionId == null || widget.onViewportAnchorChanged == null) return;
+  void _persistTopVisibleEvent({
+    required String sessionId,
+    required int generation,
+    required ValueChanged<String> callback,
+  }) {
+    if (!mounted ||
+        widget.sessionId != sessionId ||
+        _scrollGeneration != generation ||
+        _manualScrollToken != null) {
+      return;
+    }
+    if (widget.onViewportAnchorChanged != callback) return;
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (viewport == null || !viewport.attached) return;
 
@@ -903,7 +943,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
 
     _eventViewportKeys.removeWhere((_, key) => key.currentContext == null);
-    if (topEventId != null) widget.onViewportAnchorChanged!(topEventId);
+    if (topEventId != null) callback(topEventId);
   }
 
   void _revealUserMessage(String eventId) {
