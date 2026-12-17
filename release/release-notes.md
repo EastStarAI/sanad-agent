@@ -17,6 +17,12 @@ dictation runtime, and every Agent timestamp travels as explicit UTC.
   user rows in the order received, one model call, one answer — and Stop returns
   unexecuted steers to the composer. Deleting a pending steer returns its text
   to the conversation draft.
+- A steer that carries images or files keeps them: it is delivered on its own
+  user row with its attachments, and a pending steer shows its image thumbnails
+  and file chips from the moment it is queued until the delivered row replaces
+  it. Text and attachments align by the message's own direction, so Arabic text
+  beside an image stays right-aligned; an explicit file-only steer request is
+  refused with a clear error instead of dropping its files.
 - A queued message offers **Copy** beside Steer and Delete, and the action row
   wraps on narrow widths instead of overflowing.
 - A pending steer that was delivered while its conversation was not open no

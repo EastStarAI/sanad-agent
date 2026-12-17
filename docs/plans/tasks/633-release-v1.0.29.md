@@ -40,7 +40,7 @@ against the deployed hosted Backend.
 - [x] Push branch and open `chore(release): prepare v1.0.29` PR.
 
 ### G7 — Follow-up merge
-- [ ] Include #513 (merged to main as cde9d43e)
+- [x] Include #513 (merged to main as cde9d43e)
 
 ## Acceptance criteria
 
