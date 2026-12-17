@@ -122,7 +122,7 @@ Prerequisites: T1/T2 comparable markers on both sides, viable read-only source c
 - [x] **Warning 3 — cache invalidation before failure idle publication:** commit failure answer returns the execution change without publishing; `deliverTurnFailureAnswer` invalidates cache/clears in-flight and publishes idle state before emitting the terminal response.
 - [x] **Warning 4 — corruption-typed acceptance classification:** select/filter root candidates without premature `LIMIT 2` hiding roots behind non-root rows; wrap candidate decode and return expired (`acceptance_evidence_expired`) on malformed required candidates in both classification and `verifyForWorkItem`.
 - [x] **Warning 5 — task-file status:** update frontmatter and current status to reflect G1/G2 completed and only G3 coordinator-run evidence remaining.
-- [ ] **Review verification and cross-PR note:** owning docs/AGENTS updated; changed tests rerun one file at a time; ratchets and analyzers clean; shared files with open PR #629 named in delivery report.
+- [x] **Review verification and cross-PR note:** owning docs/AGENTS updated; changed tests rerun one file at a time; ratchets and analyzers clean; shared files with open PR #629 named in delivery report. Merge conflict resolution split `SessionRunOrchestrator` drain gating/dispatch into `SessionQueueDrainCoordinator`, failure-persistence release into `SessionFailurePersistenceRelease`, `SessionTurnExecutor` persistence-failure responder into `TurnFailureDelivery.emitFailurePersistenceFailure`, and `SessionCubit` acceptance wait release into `AcceptanceWaitRelease`, lowering the recorded agent/client ratchet bounds.
 
 ## Acceptance Criteria
 
@@ -146,7 +146,7 @@ Prerequisites: T1/T2 comparable markers on both sides, viable read-only source c
 
 ## Current status
 
-This plan (design revision 3 with the critic's locked landing edits applied) is landed on the single T6 branch `docs/526-t6-plan` / PR #628 with the plan, `docs/llms.txt`, Gate 0 fix-up, G1 implementation/tests, G2 implementation/tests and the review-628 blocker/warning fixes. G0, G1 and G2 are **complete**; only **G3 coordinator-run evidence** remains pending as the final merge gate (coordinator-run, not executed by this update). No runtime start/stop, Test Home creation or primary-state access were performed for this update.
+This plan (design revision 3 with the critic's locked landing edits applied) is landed on the single T6 branch `docs/526-t6-plan` / PR #628 with the plan, `docs/llms.txt`, Gate 0 fix-up, G1 implementation/tests, G2 implementation/tests, the review-628 blocker/warning fixes and the latest `origin/main` merged into the branch with the required responsibility splits. G0, G1 and G2 are **complete**; only **G3 coordinator-run evidence** remains pending as the final merge gate (coordinator-run, not executed by this update). No runtime start/stop, Test Home creation or primary-state access were performed for this update.
 
 ## Revision 3 changelog — critic edits to locations
 
