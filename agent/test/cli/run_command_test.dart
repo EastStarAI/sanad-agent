@@ -159,10 +159,16 @@ Future<int> _runTargeted(SanadCommandRunner runner, List<String> arguments) {
 /// slower than the legacy 300 ms discovery deadline and completes one `think`
 /// turn over WebSocket.
 class DelayedHealthyGateway {
-  DelayedHealthyGateway._(this.server, this.healthDelay, this.finalAnswer);
+  DelayedHealthyGateway._(
+    this.server,
+    this.healthDelay,
+    this.healthDelays,
+    this.finalAnswer,
+  );
 
   final HttpServer server;
   final Duration healthDelay;
+  final List<Duration> healthDelays;
   final String finalAnswer;
 
   int healthRequests = 0;
@@ -175,22 +181,36 @@ class DelayedHealthyGateway {
   static Future<DelayedHealthyGateway> start({
     required String homeId,
     Duration healthDelay = const Duration(milliseconds: 450),
+    List<Duration> healthDelays = const [],
     String finalAnswer = 'attached gateway answer',
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final gateway = DelayedHealthyGateway._(server, healthDelay, finalAnswer);
+    final gateway = DelayedHealthyGateway._(
+      server,
+      healthDelay,
+      healthDelays,
+      finalAnswer,
+    );
 
     server.listen((request) async {
       if (request.uri.path == '/health') {
-        gateway.healthRequests++;
-        await Future<void>.delayed(gateway.healthDelay);
-        request.response
-          ..statusCode = HttpStatus.ok
-          ..headers.contentType = ContentType.json
-          // A real daemon reports the Home identity it serves; discovery now
-          // refuses a healthy answer that belongs to another Home.
-          ..write(jsonEncode({'status': 'ok', 'home_id': homeId}));
-        await request.response.close();
+        final index = gateway.healthRequests++;
+        final delay = index < gateway.healthDelays.length
+            ? gateway.healthDelays[index]
+            : gateway.healthDelay;
+        await Future<void>.delayed(delay);
+        try {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            // A real daemon reports the Home identity it serves; discovery now
+            // refuses a healthy answer that belongs to another Home.
+            ..write(jsonEncode({'status': 'ok', 'home_id': homeId}));
+          await request.response.close();
+        } catch (_) {
+          // A probe that timed out cancels its request; the late answer is
+          // irrelevant because that attempt already failed.
+        }
         return;
       }
 
@@ -1665,8 +1685,64 @@ void main() {
           expect(exitCode, 0);
           expect(err.toString(), isNot(contains('cannot use this Sanad Home')));
           expect(out.toString(), contains('attached gateway answer'));
-          // Mode resolution probes the targeted endpoint once; the transport
-          // then re-validates the same endpoint while attaching.
+          // Mode resolution verifies the endpoint once; the transport reuses
+          // that verified result instead of probing the daemon a second time.
+          expect(gateway.healthRequests, 1);
+          expect(gateway.socketConnections, 1);
+          expect(gateway.socketToken, 'home-token');
+          expect(gateway.receivedEnvelopes.single['command'], 'think');
+        } finally {
+          await gateway.close();
+          await home.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'attaches after retrying a targeted health probe that timed out once',
+      () async {
+        final home = await Directory.systemTemp.createTemp(
+          'sanad-cli-busy-gateway-',
+        );
+        final gateway = await DelayedHealthyGateway.start(
+          homeId: sanadHomeIdentity(home.path),
+          healthDelay: Duration.zero,
+          healthDelays: const [Duration(milliseconds: 2300)],
+        );
+        var standaloneFactoryCalled = false;
+        final out = StringBuffer();
+        final err = StringBuffer();
+
+        try {
+          _writeOwnerOnly(
+            '${home.path}/${LocalGatewayCredentials.relativePath}',
+            'home-token',
+          );
+
+          final runner = OneshotRunner(
+            stdinReader: () async => null,
+            standaloneClientFactory: ({sanadHomeOverride}) async {
+              standaloneFactoryCalled = true;
+              throw const SanadRuntimeOwnershipConflict();
+            },
+          );
+
+          final exitCode = await runner.run(
+            prompt: 'attach to the busy daemon',
+            sanadHome: home.path,
+            gatewayUrl: gateway.gatewayUrl,
+            stdoutSink: out,
+            stderrSink: err,
+            timeout: const Duration(seconds: 15),
+          );
+
+          expect(standaloneFactoryCalled, isFalse);
+          expect(exitCode, 0);
+          expect(err.toString(), isNot(contains('cannot use this Sanad Home')));
+          expect(err.toString(), contains('daemon busy; retrying'));
+          expect(out.toString(), contains('attached gateway answer'));
+          // One bounded attempt timed out, one retry verified the daemon, and
+          // the verified result carried into attach without another probe.
           expect(gateway.healthRequests, 2);
           expect(gateway.socketConnections, 1);
           expect(gateway.socketToken, 'home-token');

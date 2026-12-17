@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in-progress
-current_gate: "G1 (639a)"
-remaining: "639a: G1, G2, G3, G4, G6a, G7a; 639b: G5, G6b"
+current_gate: "G3 (639a)"
+remaining: "639a: G3, G4, G6a, G7a; 639b: G5, G6b"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -44,14 +44,14 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 ## Execution gates — 639a
 
 ### G1 — Commit the plan (639a)
-- [ ] Add `docs/plans/tasks/639-busy-daemon-launch.md` with the critic-approved content (one tracked file for both parts).
-- [ ] Regenerate `docs/llms.txt` and pass wiki lint; commit on `fix/639-busy-daemon-launch`, push, and open a Draft PR "639a" (`Part of #639`) with required labels.
+- [x] Add `docs/plans/tasks/639-busy-daemon-launch.md` with the critic-approved content (one tracked file for both parts).
+- [x] Regenerate `docs/llms.txt` and pass wiki lint; commit on `fix/639-busy-daemon-launch`, push, and open a Draft PR "639a" (`Part of #639`) with required labels.
 
 ### G2 — CLI: timeout-only bounded retry, startup attach carry, guard fix (639a)
-- [ ] In `agent/lib/cli/discovery/local_gateway_discovery.dart`, distinguish a health-request timeout from refusal/transport error/completed non-health response/invalid JSON/401/403/identity failures; add the named startup-attach intent/policy (2 s attempt, 15 s total monotonic deadline, 250 ms gap) applied only to timed-out targeted probes (explicit URL/port, selected-Home record, inherited port, honored no-Home inherited URL), with `min(2 s, remaining)` clamp, gap-skip, remaining recheck, timed-out client close, late-completion ignore, `probeTimeout != null` single-request override, opt-in stderr diagnostics (one line per retry begun, no URL/token), and exhaustion wording that health was not confirmed.
-- [ ] Carry the verified `GatewayDiscoveryResult` into the production client connect path (no second startup probe or WS after unverified result). Forced `--standalone` keeps single-probe first-probe evidence plus lease backstop and does not opt into attach retry. Reconnect, session/follow queries, and other discovery callers keep existing behavior. Use one shared run-scoped discovery in `oneshot_runner.dart` (remove the second construction without adding lines) and keep the named intent out of the runner's timeout constants.
-- [ ] Failing-first tests: injected-clock/timer or bounded probe seam for retry success (first timeout, second healthy), last-attempt clamp/no dispatch after deadline, no retries on refusal/auth-identity mismatch/malformed HTTP/answer/non-health HTTP, explicit override single request, speculative single attempt, selected-Home live runtime record path and explicit-target path. In the loopback run test hold the first `/health` until timeout and answer the second with correct Home proof; require a real WS turn, one retry diagnostic, no standalone factory call on green, and no third health request; capture exit 78 on the baseline/disabled-retry path with at most one real 2 s timeout. Add behavioral forced-standalone refusal test (slow >300 ms, ≤2 s) and run the existing guard (it fails at baseline; fix without weakening). Capture red-before lines.
-- [ ] Run that ONE test file plus the guard and ratchet tests; update the task checkboxes; commit and push.
+- [x] In `agent/lib/cli/discovery/local_gateway_discovery.dart`, distinguish a health-request timeout from refusal/transport error/completed non-health response/invalid JSON/401/403/identity failures; add the named startup-attach intent/policy (2 s attempt, 15 s total monotonic deadline, 250 ms gap) applied only to timed-out targeted probes (explicit URL/port, selected-Home record, inherited port, honored no-Home inherited URL), with `min(2 s, remaining)` clamp, gap-skip, remaining recheck, timed-out client close, late-completion ignore, `probeTimeout != null` single-request override, opt-in stderr diagnostics (one line per retry begun, no URL/token), and exhaustion wording that health was not confirmed.
+- [x] Carry the verified `GatewayDiscoveryResult` into the production client connect path (no second startup probe or WS after unverified result). Forced `--standalone` keeps single-probe first-probe evidence plus lease backstop and does not opt into attach retry. Reconnect, session/follow queries, and other discovery callers keep existing behavior. Use one shared run-scoped discovery in `oneshot_runner.dart` (remove the second construction without adding lines) and keep the named intent out of the runner's timeout constants.
+- [x] Failing-first tests: injected-clock/timer or bounded probe seam for retry success (first timeout, second healthy), last-attempt clamp/no dispatch after deadline, no retries on refusal/auth-identity mismatch/malformed HTTP/answer/non-health HTTP, explicit override single request, speculative single attempt, selected-Home live runtime record path and explicit-target path. In the loopback run test hold the first `/health` until timeout and answer the second with correct Home proof; require a real WS turn, one retry diagnostic, no standalone factory call on green, and no third health request; capture exit 78 on the baseline/disabled-retry path with at most one real 2 s timeout. Add behavioral forced-standalone refusal test (slow >300 ms, ≤2 s) and run the existing guard (it fails at baseline; fix without weakening). Capture red-before lines.
+- [x] Run that ONE test file plus the guard and ratchet tests; update the task checkboxes; commit and push.
 
 ### G3 — Supervisor: per-attempt budget, backoff schedule, queue-stall policy, cancel (639a)
 - [ ] Reset `launchRetries`/`launchRetryAt` only in the accepted `continue` transition (`scripts/supervisor-worker/requests.mjs`); keep attempt history/journal. Lock defaults at 15 s base / 60 s cap (15/30/60 s, three relaunches); update handshake/fixture assertions. Cancel clears/disposes the pending per-task launch-retry timer/timestamp while preserving settled/queued guards and existing statuses.
