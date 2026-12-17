@@ -147,19 +147,20 @@ can last ~2 hours.
       (59 classifier tests and 10 coordinator tests green.)
 
 ### G4 — Durable provider-instance hold enforced at dispatch
-- [ ] The accepted UTC reset is expiring provider-instance state owned by the
+- [x] The accepted UTC reset is expiring provider-instance state owned by the
       provider runtime, persisted in the shared agent-state database next to
       the provider tables, restored before admission (no notice needed), never
       shortened by another session's shorter hint, never cleared by Stop or a
       route change.
-- [ ] Enforced at actual dispatch in `RateLimitedLLMAdapter._acquire` before the
+- [x] Enforced at actual dispatch in `RateLimitedLLMAdapter._acquire` before the
       RPM-0 short-circuit, cancelable, scoped to the instance; a run waiting
       behind the hold surfaces the provider reset, not a fabricated local RPM
       delay.
-- [ ] Red-first tests: session A learns the reset, session B at RPM 0 cannot
+- [x] Red-first tests: session A learns the reset, session B at RPM 0 cannot
       dispatch before it (including after stopping A and reconstructing the
       runtime), a different instance can, B dispatches at/after expiry, with a
       counting upstream adapter and a fake clock.
+      (17 limiter tests + 2 adapter tests green.)
 
 ### G5 — One deadline: cancelable retry wait, ownership on wake, Send semantics
 - [ ] The notice, the dispatch hold, and the persisted retry share one UTC due

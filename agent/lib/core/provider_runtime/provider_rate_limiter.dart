@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'provider_dispatch_hold_repository.dart';
+
 /// Per-`provider_instance_id` sliding-window rate limiter (Plan 30 §6.3).
 ///
 /// Keeps a rolling list of request timestamps within the last minute for each
@@ -19,7 +21,15 @@ class ProviderRateLimiter {
   final Map<String, List<DateTime>> _windows = {};
 
   /// Per-instance provider-declared cooldowns observed from real upstream 429s.
+  ///
+  /// This map is only the in-process projection of the durable provider hold
+  /// kept by [holdRepository]; a reconstructed runtime restores the hold from
+  /// persistence and a session-level [reset] never clears it.
   final Map<String, DateTime> _cooldowns = {};
+
+  /// Durable provider-instance hold owner. When present, a recorded reset is
+  /// restored before admission and survives a stop or a daemon restart.
+  final ProviderDispatchHoldRepository? holdRepository;
 
   /// Optional override of the configured limit, keyed by instance id. Useful
   /// for tests and for forcing a synthetic ceiling.
@@ -28,9 +38,20 @@ class ProviderRateLimiter {
   final DateTime Function() _now;
   final Random _random;
 
-  ProviderRateLimiter({DateTime Function()? now, Random? random})
-    : _now = now ?? DateTime.now,
-      _random = random ?? Random();
+  ProviderRateLimiter({
+    DateTime Function()? now,
+    Random? random,
+    this.holdRepository,
+  }) : _now = now ?? DateTime.now,
+       _random = random ?? Random();
+
+  /// Remaining duration of the provider-instance hold, or null when none.
+  Duration? activeHold(String providerInstanceId) {
+    final until = _activeCooldown(providerInstanceId);
+    if (until == null) return null;
+    final remaining = until.difference(_now());
+    return remaining.isNegative ? null : remaining;
+  }
 
   /// Whether the instance is currently locally rate-limited (rpm > 0).
   bool isLimited(String providerInstanceId, int requestsPerMinute) {
@@ -112,6 +133,9 @@ class ProviderRateLimiter {
   /// whose cancellation completed synchronously (a closed publication scope)
   /// cannot slip through the first or a later slot check.
   ///
+  /// A provider-instance hold is enforced even when the configured RPM limit is
+  /// zero: unlimited local throughput never means an unlimited account window.
+  ///
   /// A small jitter (0–500 ms) is added to the wait to desynchronize multiple
   /// sessions hitting the same provider at the same instant (Plan 30 §7.2).
   Future<Permit> waitForSlot(
@@ -120,10 +144,6 @@ class ProviderRateLimiter {
     Future<void>? cancelToken,
     bool Function()? isCancelled,
   }) async {
-    final limit = effectiveLimit(providerInstanceId, requestsPerMinute);
-    if (limit <= 0) {
-      return Permit.granted(providerInstanceId);
-    }
     while (true) {
       if (isCancelled?.call() ?? false) {
         return Permit.cancelled(providerInstanceId);
@@ -162,22 +182,31 @@ class ProviderRateLimiter {
 
   /// Records a real provider-side rate limit so every session using the same
   /// provider instance waits locally before sending another request.
+  ///
+  /// The hold is durable provider state: it is never shortened by a later
+  /// shorter hint, never cleared by a session stop or route change, and is
+  /// restored before admission by a reconstructed runtime.
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
     final until = _now().add(retryAfter);
     final current = _activeCooldown(providerInstanceId);
     if (current == null || until.isAfter(current)) {
       _cooldowns[providerInstanceId] = until;
     }
+    if (holdRepository != null) {
+      holdRepository!.holdUntil(providerInstanceId, until);
+    }
   }
 
   DateTime? _activeCooldown(String providerInstanceId) {
     final until = _cooldowns[providerInstanceId];
-    if (until == null) return null;
-    if (!until.isAfter(_now())) {
+    if (until != null && !until.isAfter(_now())) {
       _cooldowns.remove(providerInstanceId);
-      return null;
     }
-    return until;
+    final inMemory = _cooldowns[providerInstanceId];
+    final persisted = holdRepository?.activeHoldUntil(providerInstanceId);
+    if (persisted == null) return inMemory;
+    if (inMemory == null || persisted.isAfter(inMemory)) return persisted;
+    return inMemory;
   }
 
   /// Clears all recorded timestamps (used on stop, failover, or tests).

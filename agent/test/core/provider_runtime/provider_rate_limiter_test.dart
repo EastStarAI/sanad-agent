@@ -1,9 +1,94 @@
 import 'dart:async';
 
 import 'package:test/test.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 
 void main() {
+  group('ProviderRateLimiter durable provider hold', () {
+    late AgentStateDatabase state;
+    late DateTime now;
+
+    setUp(() {
+      state = AgentStateDatabase.inMemory();
+      now = DateTime.utc(2026, 12, 17, 12);
+    });
+
+    tearDown(() => state.dispose());
+
+    ProviderRateLimiter buildLimiter() => ProviderRateLimiter(
+      now: () => now,
+      holdRepository: ProviderDispatchHoldRepository(
+        state.db,
+        now: () => now,
+      ),
+    );
+
+    test('a recorded reset hold blocks an RPM-0 instance until the reset', () {
+      final limiter = buildLimiter();
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+
+      final blocked = limiter.tryAcquire('inst-a', 0);
+      expect(blocked.granted, isFalse);
+      expect(blocked.retryAfter, const Duration(seconds: 6593));
+      expect(limiter.activeHold('inst-a'), const Duration(seconds: 6593));
+      expect(limiter.activeHold('inst-b'), isNull);
+    });
+
+    test('a reconstructed runtime restores the hold with no session notice', () {
+      buildLimiter().recordProviderCooldown(
+        'inst-a',
+        const Duration(seconds: 6593),
+      );
+
+      final restored = buildLimiter();
+      expect(
+        restored.tryAcquire('inst-a', 0).granted,
+        isFalse,
+        reason: 'the hold is provider state, not a session notice',
+      );
+      expect(
+        restored.activeHold('inst-a')!.inSeconds,
+        inInclusiveRange(6592, 6594),
+      );
+    });
+
+    test('a shorter hint never shortens the recorded hold', () {
+      final limiter = buildLimiter();
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 60));
+
+      expect(
+        limiter.activeHold('inst-a')!.inSeconds,
+        inInclusiveRange(6592, 6594),
+      );
+    });
+
+    test('a stop reset never clears the durable hold', () {
+      final limiter = buildLimiter();
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+      limiter.reset('inst-a');
+
+      expect(limiter.tryAcquire('inst-a', 0).granted, isFalse);
+      expect(
+        buildLimiter().tryAcquire('inst-a', 0).granted,
+        isFalse,
+        reason: 'a session-level clear is never a provider-level clear',
+      );
+    });
+
+    test('the hold expires at its deadline', () {
+      final limiter = buildLimiter();
+      limiter.recordProviderCooldown('inst-a', const Duration(seconds: 6593));
+
+      now = now.add(const Duration(seconds: 6593));
+      expect(limiter.tryAcquire('inst-a', 0).granted, isTrue);
+      expect(limiter.activeHold('inst-a'), isNull);
+      expect(buildLimiter().tryAcquire('inst-a', 0).granted, isTrue);
+    });
+  });
+
   group('ProviderRateLimiter', () {
     test('unlimited (rpm=0) always grants immediately', () {
       final limiter = ProviderRateLimiter();

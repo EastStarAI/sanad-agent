@@ -117,7 +117,11 @@ class RateLimitedLLMAdapter
     if (scope != null && !scope.isPublicationOpen) {
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
-    if (!limiter.isLimited(providerInstanceId, requestsPerMinute)) {
+    // A durable provider-instance hold is enforced even when the local RPM
+    // limit is disabled: a closed account window is not local throughput.
+    final hold = limiter.activeHold(providerInstanceId);
+    if (hold == null &&
+        !limiter.isLimited(providerInstanceId, requestsPerMinute)) {
       return;
     }
     // Fast path: if a slot is immediately available, take it without emitting.
@@ -129,7 +133,9 @@ class RateLimitedLLMAdapter
       await onRateLimited!(
         providerInstanceId: providerInstanceId,
         retryAfter: probe.retryAfter,
-        limit: requestsPerMinute,
+        // A hold describes the provider's own window, so no local
+        // requests-per-minute limit is claimed for it.
+        limit: hold == null ? requestsPerMinute : null,
       );
     }
     final scopeCancel = scope?.whenCancelled;
