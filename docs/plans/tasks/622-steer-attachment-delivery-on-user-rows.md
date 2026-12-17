@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
 status: in_progress
-current_gate: G3
-remaining: "G3-G4"
+current_gate: G4
+remaining: "G4"
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -62,11 +62,13 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G3 — Explicit steer refusal, recovery metadata, and Client retention
 
-- [ ] Red-first tests fail before implementation for: explicit `steer`, `session.steer`, and `think` + `mode: steer` with `attachment_ids` each return one correlated `error` with `code: steer_attachments_unsupported` and mutate nothing; stop, pending-delete, and restart recovery items include staged attachment descriptors and recovered pending rows keep `attachment_ids`; a refused Client send with attachments keeps `draftAttachments` and reports the localized failure.
-- [ ] Add `CanonicalToAgent.isAttachmentBearingSteer` and the single `steerAttachmentRefusal` owner invoked before translation at both gateway ingresses; share `SessionCommandOutcomePublisher.steerRefusalPayload` with `steerRejected`; keep `translate` returning `null` as the fail-closed guard.
-- [ ] Add `StopRecoveryAttachment` and `recoveryAttachmentsForAdmission`; attach additive metadata in `StopDraftRecoveryCapture` (Stop and pending-delete), `PendingInputRepository` recovered-item append, and `reconcileAfterRestart`.
-- [ ] Add the Client draft-retention regression test for a refused attachment send (existing behavior locked) and surface the localized failure; no unshipped recovery-grant/composer-restore UX.
-- [ ] Focused tests green; tick and commit/push.
+- [x] Red-first tests fail before implementation for: explicit `steer`, `session.steer`, and `think` + `mode: steer` with `attachment_ids` each return one correlated `error` with `code: steer_attachments_unsupported` and mutate nothing; stop, pending-delete, and restart recovery items include staged attachment descriptors and recovered pending rows keep `attachment_ids`; a refused Client send with attachments keeps `draftAttachments` and reports the localized failure.
+  - Red-before: `pending_input_repository_test.dart:513 The getter 'attachments' isn't defined for the type 'StopRecoveryItem'`; `sanad_bridge_test.dart` explicit attachment-bearing steer refusal (`Expected: true / Actual: <false>`); `server_sanad_gateway_platform_security_test.dart` cloud explicit steer ingress (`Expected: an object with length of <1> / Actual: []`); `local_gateway_transport_test.dart` attachment-bearing steer refused once over local WS (`Expected: an object with length of <1> / Actual: []`) (all exit 1). Client draft-retention assertion is a baseline lock for already-shipped behavior per the plan baseline.
+- [x] Add `CanonicalToAgent.isAttachmentBearingSteer` and the single `steerAttachmentRefusal` owner invoked before translation at both gateway ingresses; share `SessionCommandOutcomePublisher.steerRefusalPayload` with `steerRejected`; keep `translate` returning `null` as the fail-closed guard.
+- [x] Add `StopRecoveryAttachment` and `recoveryAttachmentsForAdmission`; attach additive metadata in `StopDraftRecoveryCapture` (Stop and pending-delete), `PendingInputRepository` recovered-item append, and `reconcileAfterRestart`.
+- [x] Add the Client draft-retention regression test for a refused attachment send (existing behavior locked) and surface the localized failure; no unshipped recovery-grant/composer-restore UX.
+- [x] Focused tests green; tick and commit/push.
+  - Green: `fvm dart analyze` targeted changes clean; `pending_input_repository_test.dart` 13 passed; `sanad_bridge_test.dart` 55 passed; `server_sanad_gateway_platform_security_test.dart` 35 passed; `local_gateway_transport_test.dart` 25 passed; `conversation_input_cubit_test.dart` 50 passed (client).
 
 ### G4 — Documentation, contracts, and verification
 
@@ -107,4 +109,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in_progress** — G0, G1, and G2 closed. Next: G3 explicit steer refusal, recovery metadata, and client draft retention.
+Status: **in_progress** — G0, G1, G2, and G3 closed. Next: G4 documentation, contracts, and verification.

@@ -1,19 +1,78 @@
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:test/test.dart';
 
 void main() {
   late AgentStateDatabase state;
   late PersistedRuntimeStateRepository runtime;
+  late Directory tempDir;
+  late AttachmentStore attachments;
 
-  setUp(() {
+  setUp(() async {
     state = AgentStateDatabase.inMemory();
     runtime = PersistedRuntimeStateRepository(state.db);
+    tempDir = await Directory.systemTemp.createTemp(
+      'pending-input-recovery-',
+    );
+    attachments = AttachmentStore(state, stateHome: tempDir.path);
+    await attachments.initialize();
   });
 
-  tearDown(() => state.dispose());
+  tearDown(() async {
+    state.dispose();
+    if (await tempDir.exists()) await tempDir.delete(recursive: true);
+  });
+
+  Future<String> stageAttachment(
+    String sessionId,
+    String admissionId,
+    String name, {
+    String? createdAt,
+  }) async {
+    final bytes = List<int>.generate(8, (i) => i + name.length);
+    final upload = await attachments.create(
+      fileName: name,
+      expectedSize: bytes.length,
+      expectedSha256: sha256.convert(bytes).toString(),
+    );
+    await attachments.write(upload, bytes);
+    final attachment = await attachments.commit(
+      upload,
+      sessionId: sessionId,
+      admissionId: admissionId,
+    );
+    if (createdAt != null) {
+      state.db.execute(
+        'UPDATE user_attachments SET created_at = ? '
+        'WHERE attachment_id = ?',
+        [createdAt, attachment.id],
+      );
+    }
+    return attachment.id;
+  }
+
+  void markAttachmentAttached(
+    String sessionId,
+    String attachmentId,
+    String messageId,
+  ) {
+    state.db.execute(
+      'INSERT INTO messages (session_id, data, message_id) VALUES (?, ?, ?)',
+      [sessionId, '{"role":"user","content":"prior"}', messageId],
+    );
+    state.db.execute(
+      "UPDATE user_attachments SET status = 'attached', message_id = ? "
+      'WHERE attachment_id = ?',
+      [messageId, attachmentId],
+    );
+  }
 
   void seedSession(String sessionId) {
     state.db.execute(
@@ -391,6 +450,262 @@ void main() {
         'queued',
         'queued',
       ]);
+    },
+  );
+
+  test(
+    'stop recovery attaches ordered staged files and omits attached files',
+    () async {
+      seedSession('session-stop-files');
+      final sketchId = await stageAttachment(
+        'session-stop-files',
+        'pending-a',
+        'sketch.png',
+        createdAt: '2026-07-15T07:00:00.000Z',
+      );
+      final notesId = await stageAttachment(
+        'session-stop-files',
+        'pending-a',
+        'notes.pdf',
+        createdAt: '2026-07-15T07:00:01.000Z',
+      );
+      final attachedId = await stageAttachment(
+        'session-stop-files',
+        'pending-a',
+        'already-sent.png',
+        createdAt: '2026-07-15T06:00:00.000Z',
+      );
+      final queuedId = await stageAttachment(
+        'session-stop-files',
+        'queued-c',
+        'queued.png',
+      );
+      markAttachmentAttached(
+        'session-stop-files',
+        attachedId,
+        'prior-message',
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-files',
+        requestId: 'pending-a',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'A',
+        receivedAt: DateTime.utc(2026, 7, 15, 8),
+        attachmentIds: [sketchId, notesId],
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-c',
+        sessionId: 'session-stop-files',
+        requestId: 'queued-c',
+        payload: const {'message': 'C'},
+      );
+
+      final outcome = runtime.executionState.captureStopRecovery(
+        sessionId: 'session-stop-files',
+        stopRequestId: 'stop-files',
+        recoveryOwnerToken: 'owner-files',
+      );
+
+      expect(outcome.items.map((item) => item.text), ['A', 'C']);
+      final pendingItem = outcome.items.first;
+      expect(
+        pendingItem.attachments.map((item) => item.id),
+        [sketchId, notesId],
+      );
+      expect(
+        pendingItem.attachments.map((item) => item.safeName),
+        ['sketch.png', 'notes.pdf'],
+      );
+      final queuedAttachment = outcome.items[1].attachments.single;
+      expect(queuedAttachment.id, queuedId);
+      expect(queuedAttachment.safeName, 'queued.png');
+      expect(queuedAttachment.mimeType, isNotEmpty);
+      expect(queuedAttachment.kind, isNotEmpty);
+      expect(queuedAttachment.byteSize, greaterThan(0));
+      final payloadItems = outcome.toPayload()['items'] as List;
+      final payloadPending = Map<String, dynamic>.from(
+        payloadItems.first as Map,
+      );
+      expect(payloadPending['attachments'], [
+        for (final attachment in pendingItem.attachments)
+          {
+            'attachment_id': attachment.id,
+            'safe_name': attachment.safeName,
+            'mime_type': attachment.mimeType,
+            'kind': attachment.kind,
+            'byte_size': attachment.byteSize,
+          },
+      ]);
+      expect(
+        runtime.pendingInputs
+            .find('session-stop-files', 'pending-a')!
+            .attachmentIds,
+        [sketchId, notesId],
+        reason: 'Stop recovery keeps the recovered row attachment ids',
+      );
+    },
+  );
+
+  test(
+    'pending-delete recovery carries staged files and keeps attachment ids',
+    () async {
+      seedSession('session-delete-files');
+      final deleteId = await stageAttachment(
+        'session-delete-files',
+        'pending-delete',
+        'delete.pdf',
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-delete-files',
+        requestId: 'pending-delete',
+        runId: 'run-delete',
+        generation: 1,
+        text: 'Delete me',
+        receivedAt: DateTime.utc(2026, 7, 15, 9),
+        attachmentIds: [deleteId],
+      );
+
+      final capture = runtime.executionState.stopDraftRecovery
+          .capturePendingSteerDelete(
+            sessionId: 'session-delete-files',
+            targetRequestId: 'pending-delete',
+            commandRequestId: 'cmd-pending-delete',
+            runId: 'run-delete',
+            generation: 1,
+            recoveryOwnerToken: 'owner-delete',
+          );
+
+      expect(capture.mutation.outcome, PendingSteerCancelOutcome.cancelled);
+      final outcome = capture.recoveryOutcome!;
+      expect(outcome.recoveryReason, 'pending_delete');
+      final item = outcome.items.single;
+      expect(item.attachments.single.id, deleteId);
+      expect(item.attachments.single.safeName, 'delete.pdf');
+      final payloadItems = outcome.toPayload()['items'] as List;
+      expect(
+        ((payloadItems.single as Map)['attachments'] as List)
+            .single['attachment_id'],
+        deleteId,
+      );
+      final cancelled = runtime.pendingInputs.find(
+        'session-delete-files',
+        'pending-delete',
+      )!;
+      expect(cancelled.state, PendingSteerState.cancelled);
+      expect(cancelled.attachmentIds, [deleteId]);
+    },
+  );
+
+  test(
+    'restart recovery carries staged files and keeps recovered attachment ids',
+    () async {
+      seedSession('session-restart-files');
+      final restartId = await stageAttachment(
+        'session-restart-files',
+        'pending-restart-files',
+        'restart.png',
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-restart-files',
+        requestId: 'pending-restart-files',
+        runId: 'old-run',
+        generation: 2,
+        text: 'recover my file',
+        receivedAt: DateTime.utc(2026, 7, 15, 13),
+        attachmentIds: [restartId],
+      );
+
+      final restarted = PersistedRuntimeStateRepository(state.db);
+      final outcomes = restarted.pendingInputs.reconcileAfterRestart();
+      expect(outcomes, hasLength(1));
+      final recovery = outcomes.single;
+      expect(recovery.recoveryReason, 'daemon_restart');
+      expect(recovery.items.single.attachments.single.id, restartId);
+      expect(
+        recovery.items.single.attachments.single.safeName,
+        'restart.png',
+      );
+      expect(recovery.toPayload()['items'], isEmpty);
+      final recovered = restarted.pendingInputs.find(
+        'session-restart-files',
+        'pending-restart-files',
+      )!;
+      expect(recovered.state, PendingSteerState.recovered);
+      expect(recovered.attachmentIds, [restartId]);
+
+      final claimed = restarted.pendingInputs.claimStopOutcome(
+        sessionId: 'session-restart-files',
+        stopRequestId: recovery.stopRequestId,
+        claimantId: 'client-1',
+      );
+      expect(claimed, isNotNull);
+      final payloadItem =
+          claimed!.toPayload()['items'] as List;
+      expect(
+        ((payloadItem.single as Map)['attachments'] as List)
+            .single['attachment_id'],
+        restartId,
+      );
+    },
+  );
+
+  test(
+    'failed delivery during stop appends attachments and preserves ids',
+    () async {
+      seedSession('session-stop-append');
+      final appendId = await stageAttachment(
+        'session-stop-append',
+        'pending-append',
+        'append.png',
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-append',
+        requestId: 'pending-append',
+        runId: 'run-append',
+        generation: 3,
+        text: 'failed delivery during stop',
+        receivedAt: DateTime.utc(2026, 7, 15, 14),
+        attachmentIds: [appendId],
+      );
+      runtime.pendingInputs.saveStopOutcome(
+        sessionId: 'session-stop-append',
+        stopRequestId: 'stop-append',
+        items: const [],
+        recoveryOwnerToken: 'owner-append',
+      );
+      final reserved = runtime.pendingInputs.reserve(
+        sessionId: 'session-stop-append',
+        requestId: 'pending-append',
+        runId: 'run-append',
+        generation: 3,
+      );
+      expect(reserved.outcome, PendingSteerReserveOutcome.reserved);
+      runtime.executionSnapshots.updateSnapshot(
+        sessionId: 'session-stop-append',
+        state: SessionExecutionState.stopping,
+        workItemId: 'root-work',
+        requestId: 'root-request',
+      );
+
+      final released = runtime.pendingInputs.releaseDeliveryAfterFailure(
+        sessionId: 'session-stop-append',
+        requestId: 'pending-append',
+        runId: 'run-append',
+        generation: 3,
+      )!;
+
+      expect(released.state, PendingSteerState.recovered);
+      expect(released.attachmentIds, [appendId]);
+      final outcome = runtime.pendingInputs.findStopOutcome('stop-append')!;
+      expect(outcome.items.single.requestId, 'pending-append');
+      expect(outcome.items.single.attachments.single.id, appendId);
+      final payloadItem =
+          (outcome.toPayload()['items'] as List).single as Map;
+      expect(
+        (payloadItem['attachments'] as List).single['attachment_id'],
+        appendId,
+      );
     },
   );
 

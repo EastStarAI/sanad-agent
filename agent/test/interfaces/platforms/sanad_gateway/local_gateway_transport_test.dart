@@ -1074,6 +1074,64 @@ void main() {
       await peerFrames.cancel();
     },
   );
+
+  test('attachment-bearing steer is refused once over local WS', () async {
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$port/ws',
+      headers: {LocalGatewayCredentials.headerName: token.value},
+    );
+    addTearDown(socket.close);
+    final frames = StreamIterator<dynamic>(socket);
+    addTearDown(frames.cancel);
+    expect(await frames.moveNext(), isTrue); // register_success
+
+    socket.add(
+      jsonEncode({
+        'type': 'execute_command',
+        'command': 'session.steer',
+        'request_id': 'req-local-steer',
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': 'req-local-steer',
+          'message': 'look at this',
+          'attachment_ids': ['att-1'],
+        },
+      }),
+    );
+    // A quick synchronous acknowledgement guarantees the stream advances even
+    // when the refusal is missing, so the regression fails without waiting for
+    // the suite timeout.
+    socket.add(
+      jsonEncode({
+        'type': 'client.hello',
+        'protocol': 'sanad.identity_presence',
+        'version': 1,
+        'client_instance_id': '00000000-0000-4000-8000-000000000003',
+      }),
+    );
+
+    final advanced = <Map<String, dynamic>>[];
+    while (true) {
+      expect(
+        await frames.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      final frame = jsonDecode(frames.current as String) as Map<String, dynamic>;
+      if (frame['type'] == 'client.hello_ack') break;
+      advanced.add(frame);
+    }
+
+    expect(advanced, hasLength(1));
+    final refusal = advanced.single;
+    expect(refusal['type'], 'device_event');
+    expect(refusal['event'], 'error');
+    expect(refusal['session_id'], 'session-1');
+    final payload = refusal['payload'] as Map<String, dynamic>;
+    expect(payload['session_id'], 'session-1');
+    expect(payload['request_id'], 'req-local-steer');
+    expect(payload['code'], 'steer_attachments_unsupported');
+    expect(payload['is_fatal'], isFalse);
+  });
 }
 
 Message _attachmentMediaMessage(String path) => Message(

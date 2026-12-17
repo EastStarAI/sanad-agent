@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
+import '../../attachments/recovery_attachments.dart';
 import '../../models/pending_steer_record.dart';
 import '../../models/pending_steer_send_now.dart';
 import '../../models/stop_recovery_outcome.dart';
@@ -419,6 +420,11 @@ class PendingInputRepository {
         source: 'pending_steer',
         text: record.text,
         receivedAt: record.receivedAt,
+        attachments: recoveryAttachmentsForAdmission(
+          transaction.db,
+          sessionId: record.sessionId,
+          admissionId: record.requestId,
+        ),
       ).toJson(),
     );
     transaction.db.execute(
@@ -616,6 +622,11 @@ class PendingInputRepository {
                   source: 'pending_steer',
                   text: record.text,
                   receivedAt: record.receivedAt,
+                  attachments: recoveryAttachmentsForAdmission(
+                    tx.db,
+                    sessionId: sessionId,
+                    admissionId: record.requestId,
+                  ),
                 ),
               )
               .toList(),

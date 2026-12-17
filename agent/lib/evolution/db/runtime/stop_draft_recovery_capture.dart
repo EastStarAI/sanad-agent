@@ -1,3 +1,4 @@
+import '../../attachments/recovery_attachments.dart';
 import '../../models/pending_steer_record.dart';
 import '../../models/session_execution_snapshot.dart';
 import '../../models/stop_recovery_outcome.dart';
@@ -80,13 +81,24 @@ class StopDraftRecoveryCapture {
             source: 'pending_steer',
             text: record.text,
             receivedAt: record.receivedAt,
+            attachments: recoveryAttachmentsForAdmission(
+              tx.db,
+              sessionId: sessionId,
+              admissionId: record.requestId,
+            ),
           ),
         ),
         ...queued
             .where(
               (item) => item.requestId != null && !_isPromotedBatchWork(item),
             )
-            .map(_queuedDraftItem),
+            .map(
+              (item) => _queuedDraftItem(
+                item,
+                transaction: tx,
+                sessionId: sessionId,
+              ),
+            ),
       ];
       _workItems.cancelWorkItems(
         queued.map((item) => item.workItemId),
@@ -152,6 +164,11 @@ class StopDraftRecoveryCapture {
                   source: 'pending_steer',
                   text: record.text,
                   receivedAt: record.receivedAt,
+                  attachments: recoveryAttachmentsForAdmission(
+                    tx.db,
+                    sessionId: sessionId,
+                    admissionId: record.requestId,
+                  ),
                 ),
               ],
               recoveryReason: 'pending_delete',
@@ -171,7 +188,11 @@ class StopDraftRecoveryCapture {
     return eventMetadata is Map && eventMetadata['root_precommitted'] == true;
   }
 
-  static StopRecoveryItem _queuedDraftItem(SessionWorkItem item) {
+  static StopRecoveryItem _queuedDraftItem(
+    SessionWorkItem item, {
+    required AgentStateTransaction transaction,
+    required String sessionId,
+  }) {
     return StopRecoveryItem(
       requestId: item.requestId!,
       source: 'queued',
@@ -183,6 +204,11 @@ class StopDraftRecoveryCapture {
                 '',
           )?.toUtc() ??
           item.createdAt.toUtc(),
+      attachments: recoveryAttachmentsForAdmission(
+        transaction.db,
+        sessionId: sessionId,
+        admissionId: item.requestId!,
+      ),
     );
   }
 }
