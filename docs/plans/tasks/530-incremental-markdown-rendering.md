@@ -496,6 +496,22 @@ items 10/12; **not run** here and G8 stays open):
       per-revision streaming updates emit nothing. Exact G8 profile commands and
       aggregate location are documented above; no measurement was run and G8
       remains unchecked.
+- [ ] (13, re-check 3 item 1) Qualify finished-row samples with a real
+      completion witness, not widget disposal: emit `marker=markdown.row` only
+      for an assistant Markdown row that reached its terminal/settled state
+      while mounted (including a measured distinct-ID settle), and drop or
+      separately classify running-row unmount (scroll-out, conversation switch)
+      and completed-history mounts/remounts so they never mix with finished
+      samples. Tests: red-first negative for running unmount and completed
+      history remount, positive for a measured distinct-ID settle.
+- [ ] (14, re-check 3 item 2) Make the G8 runbook runnable end-to-end in
+      isolation: per-arm disposable Test Home via
+      `./scripts/sanad-dev run --home <abs path> …` (launcher + preflight),
+      client bound to that local Agent only, cloud/outbound disabled (or
+      explicitly the local-only config the repo provides), then the define
+      flags. Verify those bindings before collecting either arm. If a step
+      cannot be expressed with existing tooling, state that precisely in G8
+      instead of inventing commands. Do not run the measurement; G8 stays open.
 
 ## Acceptance Criteria
 
