@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_apply_plan.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
@@ -20,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_me
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchor.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -145,8 +147,12 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   bool _awaitingLocalUserMessage = false;
   bool _hasPendingManualScrollAnchor = false;
   bool _isOpeningSession = true;
-  List<CanonicalEvent> _messages = [];
-  List<ConversationTimelineItem> _timelineItems = [];
+  TimelineSnapshot<CanonicalEvent> _messages = TimelineSnapshot<CanonicalEvent>.origin(lineage: Object());
+  TimelineSnapshot<ConversationTimelineItem> _timelineItems =
+      TimelineSnapshot<ConversationTimelineItem>.origin(lineage: Object());
+  final Object _messagesLineage = Object();
+  final Object _itemsLineage = Object();
+  int _runningEventCount = 0;
   StreamSubscription<List<CanonicalEvent>>? _messagesSubscription;
   final Set<String> _expandedEventIds = {};
   final Set<String> _explicitlyInteractedEventIds = {};
@@ -184,12 +190,16 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         if (mounted) setState(() {});
       },
     );
-    _messages = List.from(widget.initialMessages);
-    _timelineItems = projectConversationTimeline(
-      _messages,
-      activityEligible: widget.activityEligible,
-      includeActivityItem: false,
+    _messages = adoptTimelineSnapshot(widget.initialMessages, _messagesLineage);
+    _timelineItems = adoptTimelineSnapshot(
+      projectConversationTimeline(
+        _messages,
+        activityEligible: widget.activityEligible,
+        includeActivityItem: false,
+      ),
+      _itemsLineage,
     );
+    _runningEventCount = _messages.where((event) => event.status == EventStatus.running).length;
     _prepareInitialSessionPosition();
     _isOpeningSession = _timelineItems.isEmpty;
     _subscribeToMessages();
@@ -236,9 +246,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
     }
-    if (!_isRestorableHistoryAnchor(anchorEventId)) {
+    if (!TimelineHistoryAnchor.isRestorable(widget.sessionId, anchorEventId)) {
       _attemptedAnchorEventId = anchorEventId;
-      final replacement = _nearestRestorableHistoryAnchor();
+      final replacement = TimelineHistoryAnchor.nearestRestorable(
+        widget.sessionId,
+        _timelineItems,
+        _openAnchorIndex,
+      );
       if (replacement != null) {
         widget.onViewportAnchorChanged?.call(replacement);
       }
@@ -253,42 +267,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
     _attemptedAnchorEventId = anchorEventId;
     unawaited(widget.onLoadAnchoredHistory!(anchorEventId));
-  }
-
-  bool _isRestorableHistoryAnchor(String eventId) {
-    final sessionId = widget.sessionId;
-    return sessionId != null && eventId.startsWith('history:$sessionId:');
-  }
-
-  String? _restorableHistoryAnchorFor(ConversationTimelineItem item) {
-    for (final event in item.events) {
-      final eventId = event.eventId;
-      if (eventId != null && _isRestorableHistoryAnchor(eventId)) {
-        return eventId;
-      }
-    }
-    return null;
-  }
-
-  int? _nearestRestorableHistoryIndex(int origin) {
-    if (_timelineItems.isEmpty) return null;
-    final boundedOrigin = origin.clamp(0, _timelineItems.length - 1).toInt();
-    for (var distance = 0; distance < _timelineItems.length; distance++) {
-      final before = boundedOrigin - distance;
-      if (before >= 0 && _restorableHistoryAnchorFor(_timelineItems[before]) != null) {
-        return before;
-      }
-      final after = boundedOrigin + distance;
-      if (distance > 0 && after < _timelineItems.length && _restorableHistoryAnchorFor(_timelineItems[after]) != null) {
-        return after;
-      }
-    }
-    return null;
-  }
-
-  String? _nearestRestorableHistoryAnchor() {
-    final index = _nearestRestorableHistoryIndex(_openAnchorIndex);
-    return index == null ? null : _restorableHistoryAnchorFor(_timelineItems[index]);
   }
 
   void _maybeAutoFillHistory() {
@@ -390,14 +368,12 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       _newerHistoryFailureCount = 0;
       _newerHistoryRequestPending = false;
     }
-    final messagesChanged = !listEquals(oldWidget.initialMessages, widget.initialMessages);
+    final messagesChanged = !identical(widget.initialMessages, _messages) &&
+        !timelineSequenceEquals<CanonicalEvent>(widget.initialMessages, _messages);
     final activityChanged = oldWidget.activityEligible != widget.activityEligible;
     final savedAnchor = widget.initialViewportAnchorEventId;
-    final anchorBecameAvailable =
-        savedAnchor != null &&
-        !oldWidget.initialMessages.any(
-          (event) => event.id == savedAnchor || event.eventId == savedAnchor,
-        ) &&
+    final anchorBecameAvailable = savedAnchor != null &&
+        !_messages.any((event) => event.id == savedAnchor || event.eventId == savedAnchor) &&
         widget.initialMessages.any(
           (event) => event.id == savedAnchor || event.eventId == savedAnchor,
         );
@@ -422,7 +398,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       widget.activityEligible && widget.sessionId != null && widget.sessionId == widget.composerSessionId;
 
   void _syncClockTimer() {
-    final hasRunningWork = _activityEligible || _messages.any((m) => m.status == EventStatus.running);
+    final hasRunningWork = _activityEligible || _runningEventCount > 0;
     if (hasRunningWork) {
       if (_clockTimer == null || !_clockTimer!.isActive) {
         _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -475,47 +451,35 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     final previousMessages = _messages;
     final previousWasEmpty = previousMessages.isEmpty;
     final wasFollowingTail = _isFollowingTail;
-    final previousIds = previousMessages.map((message) => message.id).toSet();
-    final lastExistingIndex = previousIds.isEmpty
-        ? -1
-        : messages.lastIndexWhere((message) => previousIds.contains(message.id));
-    final appendedNewEvents = <CanonicalEvent>[];
-    for (var index = lastExistingIndex + 1; index < messages.length; index++) {
-      final message = messages[index];
-      if (!previousIds.contains(message.id)) appendedNewEvents.add(message);
-    }
-    if (isHistoricalAppend) appendedNewEvents.clear();
-    final containsNewUserMessage = appendedNewEvents.any(
-      (message) => message.kind == EventKind.userMessage,
-    );
-    final containsNewAgentEvent = appendedNewEvents.any(
-      (message) => message.kind != EventKind.userMessage,
-    );
-    final newUserIndex = containsNewUserMessage
-        ? messages.lastIndexWhere(
-            (message) => !previousIds.contains(message.id) && message.kind == EventKind.userMessage,
-          )
-        : -1;
-    final nextTimelineItems = projectConversationTimeline(
-      messages,
+    final nextMessages = adoptTimelineSnapshot(messages, _messagesLineage);
+    final savedAnchor = widget.initialViewportAnchorEventId;
+    final anchorPresentBefore = savedAnchor != null &&
+        previousMessages.any((event) => event.id == savedAnchor || event.eventId == savedAnchor);
+    final plan = buildTimelineApplyPlan(
+      previousEvents: previousMessages,
+      nextEvents: nextMessages,
       previousItems: _timelineItems,
+      openAnchorIndex: _openAnchorIndex,
+      isOpeningSession: isOpeningSession,
+      isHistoricalAppend: isHistoricalAppend,
+      hasNewerHistory: widget.hasNewerHistory,
+      savedAnchorEventId: savedAnchor,
+      anchorPresentBefore: anchorPresentBefore,
       activityEligible: widget.activityEligible,
-      includeActivityItem: false,
+      includeActivityItem: false, previousRunningEventCount: _runningEventCount,
     );
-    final previousAnchorEventIds = _openAnchorIndex >= 0 && _openAnchorIndex < _timelineItems.length
-        ? _timelineItems[_openAnchorIndex].events.map((event) => event.id).toSet()
-        : const <String>{};
+    final appendedNewEvents = plan.appendedNewEvents;
+    final containsNewUserMessage = plan.containsNewUserMessage;
+    final containsNewAgentEvent = plan.containsNewAgentEvent;
+    final newUserIndex = plan.newUserIndex;
+    final nextTimelineItems = adoptTimelineSnapshot(plan.items, _itemsLineage);
 
     setState(() {
-      _messages = List.from(messages);
+      _messages = nextMessages;
       _timelineItems = nextTimelineItems;
+      _runningEventCount = plan.runningEventCount;
       if (!isOpeningSession && _timelineItems.isNotEmpty) {
-        final projectedAnchor = _timelineItems.indexWhere(
-          (item) => item.events.any(
-            (event) => previousAnchorEventIds.contains(event.id),
-          ),
-        );
-        if (projectedAnchor >= 0) _openAnchorIndex = projectedAnchor;
+        _openAnchorIndex = plan.openAnchorIndex;
       }
       if (!isOpeningSession) {
         _pendingEntranceEventIds.addAll(
@@ -529,7 +493,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         if (previousWasEmpty) {
           _openAtTail = false;
           _openAnchorIndex = _timelineItems.indexWhere(
-            (item) => item.containsEventId(messages[newUserIndex].id),
+            (item) => item.containsEventId(nextMessages[newUserIndex].id),
           );
           if (_openAnchorIndex < 0) _openAnchorIndex = 0;
           _openingTailAnchorPixels = null;
@@ -559,7 +523,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       if (previousWasEmpty) {
         _scrollGeneration++;
       } else {
-        _revealUserMessage(messages[newUserIndex].id);
+        _revealUserMessage(nextMessages[newUserIndex].id);
       }
       return;
     }
@@ -618,11 +582,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
-    if (savedAnchorEventId != null && !_isRestorableHistoryAnchor(savedAnchorEventId)) {
+    if (savedAnchorEventId != null && !TimelineHistoryAnchor.isRestorable(widget.sessionId, savedAnchorEventId)) {
       final transientIndex = _timelineItems.indexWhere(
         (item) => item.containsEventId(savedAnchorEventId),
       );
-      final replacementIndex = _nearestRestorableHistoryIndex(
+      final replacementIndex = TimelineHistoryAnchor.nearestRestorableIndex(
+        widget.sessionId,
+        _timelineItems,
         transientIndex < 0 ? _timelineItems.length - 1 : transientIndex,
       );
       if (replacementIndex != null) {
@@ -630,7 +596,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         return;
       }
     }
-    final restoredIndex = savedAnchorEventId == null || !_isRestorableHistoryAnchor(savedAnchorEventId)
+    final restoredIndex = savedAnchorEventId == null || !TimelineHistoryAnchor.isRestorable(widget.sessionId, savedAnchorEventId)
         ? -1
         : _timelineItems.indexWhere(
             (item) => item.containsEventId(savedAnchorEventId),
@@ -807,7 +773,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final eventTop = eventBox.localToGlobal(Offset.zero).dy;
       final eventBottom = eventTop + eventBox.size.height;
       if (eventBottom <= viewportTop || eventTop >= viewportBottom) continue;
-      final anchorEventId = _restorableHistoryAnchorFor(item);
+      final anchorEventId = TimelineHistoryAnchor.restorableFor(widget.sessionId, item);
       if (anchorEventId == null) continue;
       final visibleTop = eventTop < viewportTop ? viewportTop : eventTop;
       if (topEventPosition == null || visibleTop < topEventPosition) {

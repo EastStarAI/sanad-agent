@@ -1,0 +1,22 @@
+import 'timeline_bench_work.dart';
+
+/// Pinned-base probe contract.
+///
+/// The QA pinned-base procedure copies this template over
+/// `integration_test/perf/timeline_bench_view_probe.dart` inside a checkout at
+/// the recorded base commit that predates plan/work instrumentation. It keeps
+/// the harness portable and explicitly reports that owner work was not
+/// instrumented instead of fabricating counters.
+class TimelineBenchViewProbe {
+  bool get isPinnedBase => true;
+  bool get supportsOwnerWork => false;
+  bool get legacyCompiled => false;
+
+  void start() {}
+
+  void stop() {}
+
+  int get observedPlans => 0;
+
+  TimelineBenchWork? latestWork() => null;
+}

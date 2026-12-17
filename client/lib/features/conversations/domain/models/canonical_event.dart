@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'llm_usage_snapshot.dart';
@@ -21,6 +22,42 @@ enum EventStatus {
   done,
   error,
   cancelled,
+}
+
+/// Read-only map view adopted once at canonical event construction.
+///
+/// Wraps the incoming map without copying; every mutator throws
+/// [UnsupportedError]. Immutable payloads read by cached timeline selectors
+/// therefore cannot be mutated through the event reference.
+class _FrozenEventMap extends UnmodifiableMapView<String, dynamic> {
+  _FrozenEventMap(super.map);
+}
+
+Map<String, dynamic>? _freezeEventMap(Map<String, dynamic>? map) {
+  if (map == null) return null;
+  if (map is _FrozenEventMap) return map;
+  final frozen = <String, dynamic>{};
+  map.forEach((key, value) {
+    frozen[key] = _freezePayloadValue(value);
+  });
+  return _FrozenEventMap(frozen);
+}
+
+Object? _freezePayloadValue(Object? value) {
+  if (value is Map) {
+    final frozen = <String, dynamic>{};
+    value.forEach((key, nested) {
+      frozen[key.toString()] = _freezePayloadValue(nested);
+    });
+    return _FrozenEventMap(frozen);
+  }
+  if (value is List) {
+    return List<dynamic>.unmodifiable(value.map(_freezePayloadValue));
+  }
+  if (value is Set) {
+    return Set<dynamic>.unmodifiable(value.map(_freezePayloadValue));
+  }
+  return value;
 }
 
 /// Canonical representation of a conversation event
@@ -139,8 +176,8 @@ class CanonicalEvent {
     required this.kind,
     this.status = EventStatus.done,
     String text = '',
-    this.tool,
-    this.plan,
+    Map<String, dynamic>? tool,
+    Map<String, dynamic>? plan,
     required this.timestamp,
     this.sessionId,
     this.runId,
@@ -156,11 +193,14 @@ class CanonicalEvent {
     this.contextTokens,
     this.thinkingMode,
     this.reasoningLevel,
-    this.metadata,
+    Map<String, dynamic>? metadata,
     this.streamSeq,
     this.isSnapshot = false,
   }) : _text = text,
-       _textView = null;
+       _textView = null,
+       tool = _freezeEventMap(tool),
+       plan = _freezeEventMap(plan),
+       metadata = _freezeEventMap(metadata);
 
   CanonicalEvent._copy({
     required CanonicalEvent source,
@@ -194,8 +234,8 @@ class CanonicalEvent {
        status = status ?? source.status,
        _text = textView != null ? '' : (text ?? source._text),
        _textView = textView ?? (text == null ? source._textView : null),
-       tool = tool ?? source.tool,
-       plan = plan ?? source.plan,
+       tool = tool != null ? _freezeEventMap(tool) : source.tool,
+       plan = plan != null ? _freezeEventMap(plan) : source.plan,
        timestamp = timestamp ?? source.timestamp,
        sessionId = sessionId ?? source.sessionId,
        runId = runId ?? source.runId,
@@ -211,7 +251,7 @@ class CanonicalEvent {
        contextTokens = contextTokens ?? source.contextTokens,
        thinkingMode = thinkingMode ?? source.thinkingMode,
        reasoningLevel = reasoningLevel ?? source.reasoningLevel,
-       metadata = metadata ?? source.metadata,
+       metadata = metadata != null ? _freezeEventMap(metadata) : source.metadata,
        streamSeq = streamSeq ?? source.streamSeq,
        isSnapshot = isSnapshot ?? source.isSnapshot;
 

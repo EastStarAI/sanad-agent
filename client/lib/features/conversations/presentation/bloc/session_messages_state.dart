@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
+import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
@@ -205,7 +206,7 @@ class SessionMessagesState extends Equatable {
 
   @override
   List<Object?> get props => [
-    messages,
+    TimelineSequenceEqualityProp<CanonicalEvent>(messages),
     queuedMessages,
     queuedMutationRequestIds,
     pendingSteerCancellationRequestIds,

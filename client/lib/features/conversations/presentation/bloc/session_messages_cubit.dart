@@ -29,12 +29,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:logging/logging.dart';
 
 import 'session_intervention_coordinator.dart';
+import 'session_messages_ingress.dart';
 import 'session_messages_state.dart';
 import 'session_resume_refresh_coordinator.dart';
 import 'session_route_context_coordinator.dart';
 import 'session_workspace_coordinator.dart';
 
 class SessionMessagesCubit extends Cubit<SessionMessagesState> {
+  final MessageTimelineAdopter _messageAdopter = MessageTimelineAdopter();
   static const defaultThinkingMode = 'balanced';
   static final _logger = Logger('SessionMessagesCubit');
   final DeviceCubit agentCubit;
@@ -126,13 +128,13 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       scheduleDelayedLoading: _scheduleDelayedLoading, cancelDelayedLoading: () => _delayedLoadingTimer?.cancel(),
       getNavigationGeneration: () => _requestGeneration);
     _agentStateSubscription = agentCubit.stream.listen(_handleDeviceStateChange);
-    _cacheSubscription = conversationCacheRepository?.snapshotStream.listen(_handleCacheSnapshot);
+    _cacheSubscription = conversationCacheRepository?.snapshotStream.listen(_workspaceCoordinator.handleCacheSnapshot);
     _sessionStateSubscription = sessionCubit.stream.listen(_handleSessionStateChange);
     // Initial check
     _handleDeviceStateChange(agentCubit.state);
     final cacheRepository = conversationCacheRepository;
     if (cacheRepository != null) {
-      _handleCacheSnapshot(cacheRepository.snapshot);
+      _workspaceCoordinator.handleCacheSnapshot(cacheRepository.snapshot);
     }
     _handleSessionStateChange(sessionCubit.state);
   }
@@ -142,10 +144,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   bool _isLoadingWorkspaces(String? agentId) =>
       agentId != null && _workspaceCoordinator.isLoadingWorkspaces(agentId);
-
-  void _handleCacheSnapshot(DeviceConversationCacheSnapshot snapshot) {
-    _workspaceCoordinator.handleCacheSnapshot(snapshot);
-  }
 
   void _handleDeviceStateChange(DeviceState agentState) {
     if (agentState is DeviceActive) {
@@ -211,7 +209,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         state.copyWith(
           messages: currentAgent == null
               ? const <CanonicalEvent>[]
-              : conversationRepository.currentMessages(currentAgent),
+              : _messageAdopter.adopt(conversationRepository.currentMessages(currentAgent)),
           queuedMessages: currentAgent == null
               ? const <CanonicalEvent>[]
               : conversationRepository.currentQueuedMessages(currentAgent),
@@ -274,7 +272,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       final attention = _attentionFor(agent, nextSessionId);
       emit(
         state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
+          messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
           queuedMessages: conversationRepository.currentQueuedMessages(agent),
           isProcessing: attention?.executionSnapshot.isExecuting ?? false,
           activeSessionId: nextSessionId,
@@ -387,7 +385,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       }
       emit(
         state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
+          messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
           hasOlderHistory: conversationRepository.historyHasMore(agent),
           hasNewerHistory: conversationRepository.historyHasNewer(agent),
           isOlderHistoryLoading: false,
@@ -438,7 +436,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       }
       emit(
         state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
+          messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
           hasNewerHistory: conversationRepository.historyHasNewer(agent),
           isNewerHistoryLoading: false,
           clearNewerHistoryError: true,
@@ -503,7 +501,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       _requestedHistoryAnchors.remove('${agent.id}:$sessionId');
       emit(
         state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
+          messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
           hasOlderHistory: conversationRepository.historyHasMore(agent),
           hasNewerHistory: conversationRepository.historyHasNewer(agent),
           isOlderHistoryLoading: false,
@@ -576,7 +574,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       final attention = _attentionFor(agent, sessionId);
       emit(
         state.copyWith(
-          messages: conversationRepository.currentMessages(agent),
+          messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
           queuedMessages: conversationRepository.currentQueuedMessages(agent),
           isProcessing: attention?.executionSnapshot.isExecuting ?? false,
           activeSessionId: sessionId,
@@ -721,7 +719,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
                 clearHistoryLoadError: true,
               )
             : state.copyWith(
-                messages: conversationRepository.currentMessages(agent),
+                messages: _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
                 queuedMessages: conversationRepository.currentQueuedMessages(agent),
                 isProcessing: initialAttention?.executionSnapshot.isExecuting ?? false,
                 activeSessionId: isFreshSession ? _selectedSessionId : null,
@@ -766,7 +764,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         final attention = _attentionFor(agent, activeSessionId);
         emit(
           state.copyWith(
-            messages: List.from(messages),
+            messages: _messageAdopter.adopt(messages),
             hasOlderHistory: conversationRepository.historyHasMore(agent), hasNewerHistory: conversationRepository.historyHasNewer(agent),
             pendingSteerCancellationRequestIds:
                 _interventionCoordinator.prunePendingSteerCancellations(messages),
@@ -809,7 +807,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
             .toSet();
         emit(
           state.copyWith(
-            queuedMessages: List.from(queuedMessages),
+            queuedMessages: queuedMessages.toList(growable: false),
             queuedMutationRequestIds: state.queuedMutationRequestIds.intersection(visibleIds),
           ),
         );
@@ -1300,7 +1298,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     final pendingModelId = _pendingModelForSession(activeSessionId);
     emit(
       state.copyWith(
-        messages: agent == null ? const <CanonicalEvent>[] : conversationRepository.currentMessages(agent),
+        messages: agent == null ? const <CanonicalEvent>[] : _messageAdopter.adopt(conversationRepository.currentMessages(agent)),
         queuedMessages: agent == null ? const <CanonicalEvent>[] : conversationRepository.currentQueuedMessages(agent),
         isProcessing: attention?.executionSnapshot.isExecuting ?? false,
         activeSessionId: activeSessionId,

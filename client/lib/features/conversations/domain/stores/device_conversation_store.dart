@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/domain/stores/session_route_
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_store_work.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
 import 'package:sanad_client/features/conversations/domain/stores/stream_delta_order_gate.dart';
 
@@ -93,6 +94,7 @@ class DeviceConversationStore {
   int? _displayedHistoryGeneration;
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
+  final ConversationStoreWork work = ConversationStoreWork();
 
   /// The latest typed refusal (`final_answer.error_code`) of each session.
   ///
@@ -194,7 +196,7 @@ class DeviceConversationStore {
   );
 
   DeviceConversationStoreSnapshot get snapshot => DeviceConversationStoreSnapshot(
-    messages: List<CanonicalEvent>.unmodifiable(_conversation.events),
+    messages: _conversation.events,
     currentSessionId: _currentSessionId,
     isDraftSession: _isDraftSession,
     isDraftProcessing: _isDraftProcessing,
@@ -278,8 +280,9 @@ class DeviceConversationStore {
       return;
     }
     _retainedSessionHistories.remove(sessionId);
+    work.retainedTimelineStores += 1;
     _retainedSessionHistories[sessionId] = _RetainedSessionHistory(
-      messages: List<CanonicalEvent>.from(_conversation.events),
+      messages: _conversation.events,
       hasMore: _historyHasMore,
       nextCursor: _historyNextCursor,
       hasNewer: _historyHasNewer,
@@ -288,6 +291,7 @@ class DeviceConversationStore {
     );
     while (_retainedSessionHistories.length > _maxRetainedSessionHistories) {
       _retainedSessionHistories.remove(_retainedSessionHistories.keys.first);
+      work.retainedTimelineEvictions += 1;
     }
   }
 
@@ -446,13 +450,18 @@ class DeviceConversationStore {
         _queuedMessages[existingIndex] = event;
       } else {
         _queuedMessages.add(event);
+        work.queuedAllocationEntries += 1;
       }
       _emitQueuedMessages();
     } else {
-      final reqId = event.metadata?['request_id'];
-      if (reqId != null) {
-        _queuedMessages.removeWhere((e) => e.metadata?['request_id'] == reqId);
-        _emitQueuedMessages();
+      final requestId = event.metadata?['request_id'];
+      if (requestId != null) {
+        if (_removeQueuedWhere(
+              (e) => e.metadata?['request_id'] == requestId,
+            ) >
+            0) {
+          _emitQueuedMessages();
+        }
       }
       _conversation.apply(event);
       _trackRefusedTurn(event);
@@ -647,19 +656,18 @@ class DeviceConversationStore {
   void setQueuedMessages(List<CanonicalEvent> events) {
     _queuedMessages.clear();
     _queuedMessages.addAll(events);
+    work.queuedAllocationEntries += events.length;
     _emitQueuedMessages();
   }
 
   void removeQueuedMessagesForSession(String? sessionId) {
     if (sessionId == null) return;
-    _queuedMessages.removeWhere((event) => event.sessionId == sessionId);
+    _removeQueuedWhere((event) => event.sessionId == sessionId);
     _emitQueuedMessages();
   }
 
   void removeQueuedMessage(String requestId) {
-    final before = _queuedMessages.length;
-    _queuedMessages.removeWhere((event) => event.requestId == requestId);
-    if (_queuedMessages.length != before) {
+    if (_removeQueuedWhere((event) => event.requestId == requestId) > 0) {
       _emitQueuedMessages();
     }
   }
@@ -930,14 +938,30 @@ class DeviceConversationStore {
 
   void _emitMessages() {
     if (!_messagesController.isClosed) {
+      work.messagePublications += 1;
       _messagesController.add(_conversation.events);
     }
   }
 
   void _emitQueuedMessages() {
     if (!_queuedMessagesController.isClosed) {
+      work.queuedPublications += 1;
+      work.queuedPublicationEntries += _queuedMessages.length;
       _queuedMessagesController.add(List.unmodifiable(_queuedMessages));
     }
+  }
+
+  int _removeQueuedWhere(bool Function(CanonicalEvent) predicate) {
+    var removed = 0;
+    for (var index = _queuedMessages.length - 1; index >= 0; index--) {
+      work.queuedPruneVisits += 1;
+      if (predicate(_queuedMessages[index])) {
+        _queuedMessages.removeAt(index);
+        removed += 1;
+      }
+    }
+    work.queuedRemovalEntries += removed;
+    return removed;
   }
 
   void _emitPendingSuspended() {
