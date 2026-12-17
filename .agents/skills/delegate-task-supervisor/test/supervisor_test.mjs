@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -2820,6 +2820,22 @@ function readJsonFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
+// A fixture-owned clock: the worker/read-only queue verdict reads this instant
+// instead of wall time, so eligibility cannot race a test assertion.
+function writeTestClock(path, nowMs) {
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, String(nowMs), 'utf8');
+  renameSync(temporary, path);
+}
+
+// A control request that calls `launchAvailable` synchronously before it is
+// acknowledged, used as a deterministic scheduler checkpoint.
+function schedulerCheckpoint(runDir, env) {
+  return JSON.parse(runNode(SUPERVISOR, [
+    'set-concurrency', '--run', runDir, '--max', '1', '--json',
+  ], env));
+}
+
 function waitForCondition(predicate, timeoutMs = 10_000, intervalMs = 50) {
   return new Promise((resolvePromise, reject) => {
     const deadline = Date.now() + timeoutMs;
@@ -4118,7 +4134,13 @@ test('cancel clears a pending launch-retry timer before eligibility and never re
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-cancel-test-')));
   const runDir = join(root, 'run');
   const logPath = join(root, 'mock.log');
-  const env = { ...process.env, MOCK_LOG: logPath };
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
   writeBrief(root, 'brief.md', 'exit78x99');
   const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-cancel-queue.json');
   runNode(SUPERVISOR, [
@@ -4127,14 +4149,22 @@ test('cancel clears a pending launch-retry timer before eligibility and never re
   ], env);
 
   const manifestPath = join(runDir, 'manifest.json');
-  const queued = await waitForCondition(() => {
-    const task = readJsonFile(manifestPath).tasks.flaky;
-    return task?.status === 'queued' && task.launchRetryAt ? task : null;
-  }, 10_000);
-  assert.equal(queued.launchRetries.length, 1);
-  // A monitor tick during backoff sees a scheduled wait, not a queue stall.
-  await sleep(300);
-  assert.equal(readJsonFile(manifestPath).tasks.flaky.status, 'queued');
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const state = queued.task;
+  assert.equal(state.launchRetries.length, 1);
+  assert.equal(state.launchRetries[0].backoffMs, 800);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 800);
+
+  // While the fixture clock is frozen inside the backoff, a monitor/status read
+  // sees a scheduled wait, not a queue stall.
   const duringBackoff = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--json'], env));
   assert.equal(duringBackoff.tasks.flaky.queue.reason, 'launch_backoff');
   assert.equal(duringBackoff.tasks.flaky.queue.stalled, false);
@@ -4150,9 +4180,11 @@ test('cancel clears a pending launch-retry timer before eligibility and never re
   assert.equal(aborted.status, 'aborted');
   assert.equal(aborted.launchRetryAt, null);
 
-  // Wait past the original eligibility deadline: the cleared timer must not fire
-  // a spawn into an aborted task.
-  await sleep(1_000);
+  // Release eligibility, then force a scheduler checkpoint: the cleared timer
+  // must not fire a spawn into an aborted task.
+  writeTestClock(clockPath, Date.parse(state.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
   const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
     .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
   assert.equal(runs.length, 1);
@@ -4164,7 +4196,14 @@ test('a launch retry eligible while the only slot is busy waits and cancel abort
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-barrier-test-')));
   const runDir = join(root, 'run');
   const logPath = join(root, 'mock.log');
-  const env = { ...process.env, MOCK_LOG: logPath, MOCK_RUN_MS: '50' };
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    MOCK_RUN_MS: '50',
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
   const flakyBrief = writeBrief(root, 'brief-flaky.md', 'exit78x99');
   const holderBrief = writeBrief(root, 'brief-holder.md', '30000');
   const specPath = writeSpec(root, [
@@ -4177,21 +4216,37 @@ test('a launch retry eligible while the only slot is busy waits and cancel abort
   ], env);
 
   const manifestPath = join(runDir, 'manifest.json');
-  const queued = await waitForCondition(() => {
-    const task = readJsonFile(manifestPath).tasks.flaky;
-    return task?.status === 'queued' && task.launchRetryAt ? task : null;
-  }, 10_000);
-  assert.equal(queued.launchRetries.length, 1);
-  const dueMs = Date.parse(queued.launchRetryAt);
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const flakyQueued = queued.task;
+  assert.equal(flakyQueued.launchRetries.length, 1);
+  assert.equal(flakyQueued.launchRetries[0].backoffMs, 150);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 150);
 
-  // Fill the only slot while the relaunch is still ineligible: enqueueing must not
-  // bypass flaky's future launchRetryAt, and it launches the next queued task.
-  runNode(SUPERVISOR, ['set-concurrency', '--run', runDir, '--max', '1', '--json'], env);
-  await waitForCondition(() => {
-    const manifest = readJsonFile(manifestPath);
-    return manifest.tasks.holder?.status === 'running' ? manifest : null;
-  }, 10_000, 'holder to occupy the slot');
-  await waitForCondition(() => Date.now() >= dueMs + 50, 5_000, 'launch retry eligibility');
+  // Fill the only slot while the clock-frozen relaunch is ineligible; the
+  // control request calls launchAvailable synchronously and acknowledges it.
+  const fill = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(fill.started, ['holder']);
+  const holder = await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'running',
+  });
+  assert.equal(holder.task.status, 'running');
+
+  // Acknowledge the holder before releasing the eligibility gate.
+  writeTestClock(clockPath, Date.parse(flakyQueued.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
 
   const barrier = readJsonFile(manifestPath);
   assert.equal(barrier.tasks.flaky.status, 'queued');
@@ -4209,10 +4264,15 @@ test('a launch retry eligible while the only slot is busy waits and cancel abort
 
   // Free the slot: the aborted relaunch must never start even though it is due.
   runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'holder', '--json'], env);
-  await waitForCondition(() => {
-    const task = readJsonFile(manifestPath).tasks.holder;
-    return TERMINAL_STATUSES.has(task?.status) ? task : null;
-  }, 10_000, 'holder cancellation');
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: holder.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => TERMINAL_STATUSES.has(event.to),
+  });
+  const afterSlotFreed = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(afterSlotFreed.started, []);
   const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
     .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
   const flakyRuns = runs.filter((entry) => Array.isArray(entry.argv)

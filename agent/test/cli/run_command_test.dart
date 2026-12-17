@@ -170,6 +170,7 @@ class DelayedHealthyGateway {
   final Duration healthDelay;
   final List<Duration> healthDelays;
   final String finalAnswer;
+  final Completer<void> _firstHealthReplyAttempted = Completer<void>();
 
   int healthRequests = 0;
   int socketConnections = 0;
@@ -199,6 +200,11 @@ class DelayedHealthyGateway {
             ? gateway.healthDelays[index]
             : gateway.healthDelay;
         await Future<void>.delayed(delay);
+        if (index > 0 && gateway.healthDelays.isNotEmpty) {
+          // Hold the retry's answer until the timed-out first handler has
+          // attempted its late reply, so the test observes one ordered race.
+          await gateway._firstHealthReplyAttempted.future;
+        }
         try {
           request.response
             ..statusCode = HttpStatus.ok
@@ -210,6 +216,10 @@ class DelayedHealthyGateway {
         } catch (_) {
           // A probe that timed out cancels its request; the late answer is
           // irrelevant because that attempt already failed.
+        } finally {
+          if (index == 0 && !gateway._firstHealthReplyAttempted.isCompleted) {
+            gateway._firstHealthReplyAttempted.complete();
+          }
         }
         return;
       }
@@ -1739,13 +1749,24 @@ void main() {
           expect(standaloneFactoryCalled, isFalse);
           expect(exitCode, 0);
           expect(err.toString(), isNot(contains('cannot use this Sanad Home')));
-          expect(err.toString(), contains('daemon busy; retrying'));
+          final retryLines = err
+              .toString()
+              .split(RegExp(r'\r?\n'))
+              .where((line) => line.contains('daemon busy; retrying'))
+              .toList();
+          expect(retryLines, hasLength(1));
+          expect(
+            retryLines.single,
+            contains('daemon busy; retrying health probe (attempt 2).'),
+          );
           expect(out.toString(), contains('attached gateway answer'));
-          // One bounded attempt timed out, one retry verified the daemon, and
-          // the verified result carried into attach without another probe.
+          // One bounded attempt timed out, one retry verified the daemon after
+          // the late reply attempt, and the verified result carried into attach
+          // without another probe.
           expect(gateway.healthRequests, 2);
           expect(gateway.socketConnections, 1);
           expect(gateway.socketToken, 'home-token');
+          expect(gateway.receivedEnvelopes, hasLength(1));
           expect(gateway.receivedEnvelopes.single['command'], 'think');
         } finally {
           await gateway.close();

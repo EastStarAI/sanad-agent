@@ -83,7 +83,7 @@ class StandaloneFallbackStrategy {
     }
 
     _logger.info(
-      'No running Sanad daemon detected; using standalone in-process fallback.',
+      'No healthy Sanad daemon was confirmed; checking standalone ownership.',
     );
     return null;
   }
