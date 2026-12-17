@@ -2,7 +2,7 @@
 title: "Task 442: Usage-limit reset schedules the retry at the reset"
 description: "Read the validated usage-window reset from the provider response and schedule the retry, the durable provider hold, and the Client notice at that reset instead of burning 60 s retries inside a closed window."
 status: "in_progress"
-current_gate: "G2"
+current_gate: "G8"
 priority: "high"
 issue: "EastStarAI/sanad-agent#442"
 depends_on: "origin/main @ 9cbc351d (worktree base d6ffe1ac)"
@@ -209,10 +209,10 @@ can last ~2 hours.
       after the code settles.
 
 ### G8 — Delivery
-- [ ] Merge the latest `origin/main` (never rebase), resolve conflicts, rerun
+- [x] Merge the latest `origin/main` (never rebase), resolve conflicts, rerun
       each changed test file one per process, the file-size ratchet guard, and
       `fvm dart analyze` / `fvm flutter analyze` on the touched packages.
-- [ ] Push and mark the draft PR ready.
+- [x] Push and mark the draft PR ready.
 
 ## Acceptance Criteria
 
@@ -252,16 +252,34 @@ can last ~2 hours.
 
 ## Definition of Done
 
-- [ ] `cd agent && set -o pipefail; fvm dart test test/engine/adapters/llm_http_exception_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_failure_reason_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/provider_rate_limiter_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/engine/runtime/runner_recovery_coordinator_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/engine/agent_runner_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/engine/adapters/rate_limited_llm_adapter_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && set -o pipefail; fvm dart test test/guards/file_size_ratchet_guard_test.dart 2>&1 | tail -5`
-- [ ] `cd client && fvm flutter gen-l10n && fvm flutter analyze`
-- [ ] `cd client && set -o pipefail; fvm flutter test test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart 2>&1 | tail -5`
-- [ ] `cd agent && fvm dart analyze`
-- [ ] No `lib/` file crosses the 1000-line ratchet and no allowlist entry is
-      added or raised; no new production subsystem.
-- [ ] Owning documentation updated in the same change; `graphify update .` run.
+- [x] `cd agent && set -o pipefail; fvm dart test test/engine/adapters/llm_http_exception_test.dart 2>&1 | tail -5`
+      (21 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_failure_reason_test.dart 2>&1 | tail -5`
+      (59 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/provider_rate_limiter_test.dart 2>&1 | tail -5`
+      (17 tests, 1 skipped)
+- [x] `cd agent && set -o pipefail; fvm dart test test/engine/runtime/runner_recovery_coordinator_test.dart 2>&1 | tail -5`
+      (11 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_recovery_service_test.dart 2>&1 | tail -5`
+      (32 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/interfaces/runtime/session_recovery_send_router_test.dart 2>&1 | tail -5`
+      (4 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/engine/agent_runner_test.dart 2>&1 | tail -5`
+      (81 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/cli/runtime_retry_state_test.dart 2>&1 | tail -5`
+      (2 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/interfaces/interfaces_test.dart 2>&1 | tail -5`
+      (83 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/engine/adapters/rate_limited_llm_adapter_test.dart 2>&1 | tail -5`
+      (2 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/guards/file_size_ratchet_guard_test.dart 2>&1 | tail -5`
+      (4 tests)
+- [x] `cd client && fvm flutter gen-l10n && fvm flutter analyze`
+- [x] `cd client && set -o pipefail; fvm flutter test test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart 2>&1 | tail -5`
+      (4 tests)
+- [x] `cd agent && fvm dart analyze`
+- [x] No `lib/` file crosses the 1000-line ratchet and no allowlist entry is
+      added or raised; no new production subsystem. (The recovery-Send routing
+      moved out of the orchestrator into `session_recovery_send_router.dart`,
+      which brings the allowlisted orchestrator from 1452 down to 1390.)
+- [x] Owning documentation updated in the same change; `graphify update .` run.
