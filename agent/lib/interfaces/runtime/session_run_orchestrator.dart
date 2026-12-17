@@ -700,13 +700,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
       final steerText = event.message.content?.trim() ?? '';
-      final steerAttachmentIds = steerFiles(
-        isQueuePromotionCommand && steerRequestId != null
-            ? persistedState?.workItems.findByRequestId(
-                event.sessionId,
-                steerRequestId,
-              )
-            : null,
+      final steerAttachmentIds = _steerAdmission.attachmentIdsFor(
+        event,
         turnRequest,
       );
       final disposition = _inputClassifier.classify(
