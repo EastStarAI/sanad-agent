@@ -185,25 +185,27 @@ can last ~2 hours.
       the adapter suite.)
 
 ### G6 — Client closed-window card (narrowed docs)
-- [ ] Truthful notice datum lets the Client distinguish a usage-reset wait
+- [x] Truthful notice datum lets the Client distinguish a usage-reset wait
       from an ordinary wait; daemon projection, persistence, and the Client DTO
       agree.
-- [ ] Localized absolute reset time in the display timezone: "retry scheduled
+- [x] Localized absolute reset time in the display timezone: "retry scheduled
       for" (`waiting`) and "limit resets at" (`blocked`); no seconds ticker or
       countdown copy for the closed-window card; ordinary short-throttle
       countdowns unchanged; rejected reset renders no deadline.
-- [ ] New `en`/`ar` keys only; `fvm flutter gen-l10n`; no Arabic literal in
+- [x] New `en`/`ar` keys only; `fvm flutter gen-l10n`; no Arabic literal in
       Dart sources. New widget test, run red first, covering scheduled, blocked,
-      missing-reset and ordinary retry rendering.
+      missing-reset and ordinary retry rendering. (4 widget tests green,
+      `fvm flutter analyze` clean.)
 
 ### G7 — Documentation and contracts
-- [ ] Short runtime/protocol note on trustworthy reset sources, the durable
+- [x] Short runtime/protocol note on trustworthy reset sources, the durable
       provider wait/hold, and `waiting` versus `blocked` in the owning
       contract (`agent/lib/engine/runtime/AGENTS.md` or the nearest owner) and
       `docs/technical/communication_protocols.md`.
-- [ ] Update `docs/technical/agent_runtime.md` only where a statement directly
-      contradicts the shipped behaviour.
-- [ ] Change an `AGENTS.md` only when its invariant changes; `graphify update .`
+- [x] Update `docs/technical/agent_runtime.md` only where a statement directly
+      contradicts the shipped behaviour. (No statement contradicts the shipped
+      behaviour; left unchanged.)
+- [x] Change an `AGENTS.md` only when its invariant changes; `graphify update .`
       after the code settles.
 
 ### G8 — Delivery
