@@ -9,16 +9,21 @@ description: "Regression coverage for daemon-owned delivery classification, pend
 
 This matrix verifies that the daemon, not the Flutter processing projection,
 classifies delivery; that queue and pending-steer mutations are durable and
-idempotent; that explicit send-now executes one atomic promotion into
-first-class user rows of one batch turn; and that Stop and pending-row Delete
-return unexecuted input to the correct persisted target draft without loss or
-duplication.
+idempotent; that attachment-bearing auto-intent steers deliver their files
+atomically on first-class root user rows while explicit attachment-bearing
+steer commands are refused once; that explicit send-now executes one atomic
+promotion into first-class user rows of one batch turn; and that Stop and
+pending-row Delete return unexecuted input to the correct persisted target
+draft without loss or duplication while recovery preserves staged attachment
+metadata.
 
 ## Delivery classification and identity
 
 | Scenario | Expected result |
 |---|---|
 | Send `auto` while one owned run is `running` or `resuming` | The daemon classifies the request as pending steer on that exact `ActiveRun.agentRunner`; no second active work item is created. |
+| Send an admitted `auto` `think` with ordered `attachment_ids` (including omitted/empty text) during an owned running turn | The daemon classifies it as pending steer and persists the ordered ids in `session_pending_steers.attachment_ids`; no second active work item is created. |
+| Send an explicit `steer`, `session.steer`, or `think` with `mode: steer` carrying non-empty or invalid `attachment_ids` | Both local and hosted ingresses emit exactly one correlated `error` (`code: steer_attachments_unsupported`, `is_fatal: false`) before translation; nothing is admitted, queued, started, or widened into a turn. Text-only steers remain unaffected, and the hosted wrong-device guard still wins first. |
 | The active run completes while `auto` is in transit | The same request starts once as a normal turn; its text and raw request id are preserved. |
 | Send `auto` while the durable state is waiting, blocked, queued, or stopping | No absent or stale runner receives it; the ordinary admission/recovery owner returns the authoritative classification. |
 | Send explicit `queue` behind older non-terminal work | One FIFO work item is created and its queued confirmation uses the raw request id. |
@@ -30,8 +35,11 @@ duplication.
 
 | Scenario | Expected result |
 |---|---|
-| Admit a new steer | The durable `pending` record is saved before confirmation and carries session, raw request, run, generation, receipt time, and revision. |
-| Repeat the same admission | No second record, buffer entry, or timeline bubble is created and revision does not advance. |
+| Admit a new steer | The durable `pending` record is saved before confirmation and carries session, raw request, run, generation, receipt time, revision, and any ordered `attachment_ids`. |
+| Repeated admission | No second record, buffer entry, or timeline bubble is created and revision does not advance. |
+| Deliver an attachment-bearing steer at the post-tool boundary | `user_attachments` rows become `attached` with the delivered `message_id`, the first-class `role: user`, `input_kind: root_turn`, `replay_eligible: true` row carries the attachments in admitted order, no `staged` row remains for that admission, and history projection returns `attachments`. |
+| Claim mismatch for an attachment-bearing steer | The whole delivery transaction rolls back, the steer stays pending with its ids, staged rows stay intact, and the active turn still answers. Text-only steer behavior stays unchanged. |
+| Queued message with admitted files promoted to steer | The pending row copies ordered ids from the durable work-item `eventMetadata.payload.attachment_ids`. |
 | Receive duplicate or older lifecycle events | The client retains the highest revision and never resurrects cancelled input. |
 | A long tool is executing | One `Pending` user bubble appears, but the text is absent from model context until a safe delivery boundary. |
 | Delivery reserves the input and history save succeeds | State advances `pending -> delivering -> delivered`; the same bubble loses its badge and delete action without duplication. |
@@ -58,6 +66,7 @@ duplication.
 | Press Send now on pending target M | Exactly one `session.pending_steer_send_now` command carries only `request_id`, `session_id`, and `message_id`; no text, attachments, flags, or resend fields. The button is disabled for that target while in flight. |
 | Active turn executes a slow tool when send-now arrives | Only the active turn is interrupted; executing tools terminalize as `cancelled` / `user_stop`, and ordinary FIFO queued messages remain intact. No stop-draft recovery outcome is created and the composer draft is untouched. |
 | Two pending steers A/B plus an older queued message exist | All pending rows promote in `received_at ASC, request_id ASC` order as separate `role: user`, `input_kind: root_turn`, `replay_eligible: true` rows reusing their admitted `message_id`s and own raw `request_id`s, sharing one fresh batch `turn_id`; the first receipt-order anchor owns the single promoted work item ahead of the older queued message, sibling rows never dispatch separately, and the batch produces one provider call and one assistant answer. |
+| Promote pending rows with staged files | Each row claims its ordered staged `user_attachments` rows into its root message inside the single promotion transaction; the anchor promoted work item's `eventMetadata.payload` carries `attachment_ids`; any claim mismatch rolls the whole transaction back, leaving pending and staged rows intact. |
 | Authoritative event order | Cancelled tool terminal(s) publish first, then `stopped` when an active turn existed (omitted when idle), then `session.pending_steer_changed` delivered updates, promoted canonical user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, and only then the single anchor-owned promoted batch turn dispatch. |
 | Exact retry with the same `(session_id, request_id)` | Returns the stored receipt outcome with no second interruption or promotion. |
 | Reuse a receipt `request_id` for another target | Returns `error` / `request_conflict` without mutating anything. |
@@ -107,6 +116,7 @@ duplication.
 | The winning client restarts between claim and recovered payload | Its draft-persisted claim id still matches `claimed_by`, so it applies the outcome once and acknowledges it. |
 | A delivering steer is already present in durable history at daemon restart | Reconciliation marks it delivered instead of returning the same text to a draft. |
 | Stop after send-now promotion contains promoted batch roots | Stop excludes already-promoted batch roots from recovered draft items while still cancelling their non-terminal promoted work and clearing `root_precommitted`; roots remain visible ordinary history, and only genuinely pending steers and ordinary queued work return to the initiating composer. |
+| Stop, pending-delete, or restart recovery includes an input with staged files | Each recovered item carries additive `attachments` descriptors (`attachment_id`, `safe_name`, `mime_type`, `kind`, `byte_size`) for `staged` rows only, ordered by `created_at` then `attachment_id`; attached rows are never offered, text-only items omit the field, and recovered pending rows keep `attachment_ids`. Recovery never claims staged rows or resends input; one-use recovery grants and composer restored-file previews remain follow-up scope. |
 | Recovery acknowledgement succeeds | The daemon timestamps the outcome and clears stored item text; repeating the acknowledgement is harmless. |
 
 ## Presentation and accessibility
@@ -138,9 +148,18 @@ duplication.
 - Agent persistence coverage owns lifecycle transitions, revision ordering,
   stale owners, queue mutation transactions, Stop outcome retention,
   first-writer restart claims plus acknowledgement idempotency, pending-delete
-  atomic capture, and send-now receipt/idempotency/conflict/rollback
-  transactions (`pending_input_repository_test.dart`,
-  `pending_steer_send_now_coordinator_test.dart`).
+  atomic capture, staged attachment recovery metadata, and send-now
+  receipt/idempotency/conflict/rollback transactions
+  (`pending_input_repository_test.dart`, `pending_steer_send_now_coordinator_test.dart`).
+- Plan 622 coverage owns explicit attachment-bearing steer refusal at the
+  bridge, hosted ingress, and local WebSocket ingress; attachment root-row
+  claim and rollback; Send-now attachment claims; recovery attachment metadata;
+  and Client refused-send draft retention with localized feedback
+  (`attachment_store_test.dart`, `steer_coordinator_test.dart`,
+  `pending_steer_send_now_coordinator_test.dart`, `pending_input_repository_test.dart`,
+  `sanad_bridge_test.dart`, `server_sanad_gateway_platform_security_test.dart`,
+  `local_gateway_transport_test.dart`, `pending_steer_send_now_test.dart`,
+  `conversation_input_cubit_test.dart`).
 - Agent orchestration coverage owns send-now command routing and atomic runtime
   behavior (`session_pending_steer_send_now_command_handler_test.dart`,
   `pending_steer_send_now_test.dart`, `task36_protocol_test.dart`,

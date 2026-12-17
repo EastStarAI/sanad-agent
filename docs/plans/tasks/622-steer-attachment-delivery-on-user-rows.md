@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in_progress
+status: in-review
 current_gate: G4
-remaining: "G4"
+remaining: ""
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -72,34 +72,35 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G4 — Documentation, contracts, and verification
 
-- [ ] Update owning documentation in the same PR: relevant `AGENTS.md` sections, `docs/technical/communication_protocols.md` (`session.pending_steer_changed` additive `attachment_ids`, `steer_attachments_unsupported` refusal, recovery item `attachments`), `docs/technical/agent_database_schema.md` (`session_pending_steers.attachment_ids`), `docs/technical/agent_runtime.md`, the task36 steer/queue/stop-recovery QA matrix, and `docs/plans/tasks/done/77e3-attachment-admission-and-model-projection.md` supersession note.
-- [ ] Run `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`; run each changed focused test file in its own process; run the schema snapshot test and both file-size ratchet guards; lower any allowlist bound for files that shrank and make no bound larger.
-- [ ] Graph maintenance: update the knowledge graph if `graphify-out/graph.json` exists and the CLI is available; otherwise record that it is absent.
-- [ ] Final verification sweep of all acceptance criteria, tick, commit and push the closing gate.
+- [x] Update owning documentation in the same PR: relevant `AGENTS.md` sections, `docs/technical/communication_protocols.md` (`session.pending_steer_changed` additive `attachment_ids`, `steer_attachments_unsupported` refusal, recovery item `attachments`), `docs/technical/agent_database_schema.md` (`session_pending_steers.attachment_ids`), `docs/technical/agent_runtime.md`, the task36 steer/queue/stop-recovery QA matrix, and `docs/plans/tasks/done/77e3-attachment-admission-and-model-projection.md` supersession note.
+- [x] Run `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`; run each changed focused test file in its own process; run the schema snapshot test and both file-size ratchet guards; lower any allowlist bound for files that shrank and make no bound larger.
+  - Green: analyzers clean in both packages; `agent_state_schema_snapshot_test.dart` 11 passed; agent and client `file_size_ratchet_guard_test.dart` 3 passed each; every changed focused test file green in its own process: `session_execution_state_coordinator_test.dart` 4, `attachment_store_test.dart` 12, `steer_coordinator_test.dart` 7, `pending_steer_send_now_coordinator_test.dart` 13, `pending_input_repository_test.dart` 13, `pending_steer_send_now_test.dart` 24, `sanad_bridge_test.dart` 55, `server_sanad_gateway_platform_security_test.dart` 35, `local_gateway_transport_test.dart` 25, `conversation_input_cubit_test.dart` 50. Ratchet allowlist bounds lowered for `session_execution_state_coordinator.dart` (1094 -> 1033) and `session_run_orchestrator.dart` (1453 -> 1452); no bound raised.
+- [x] Graph maintenance: `graphify-out/graph.json` is absent in this worktree (the `graphify` CLI exists, but there is no repository graph to update), so no graph update was applicable and no unrelated graph churn was introduced.
+- [x] Final verification sweep of all acceptance criteria, tick, commit and push the closing gate.
 
 ## Acceptance Criteria
 
-- [ ] An `auto`-intent warm `think` with attachments during an owned `running` turn is classified as a steer, and the `session_pending_steers` row carries its ordered attachment ids (`attachment_ids`).
-- [ ] An attachment-only (`message` empty) auto-intent input during an owned running turn is steer-actionable and keeps its ids.
-- [ ] Delivery produces one `role: user`, `input_kind: root_turn`, `replay_eligible: true` row carrying the admitted attachments in admitted order, with populated `message_id` on the steer record and matching `user_attachments.message_id`/`status = 'attached'`.
-- [ ] No `staged` `user_attachments` row keyed by that steer request remains after delivery; a claim mismatch rolls back the entire delivery commit, leaves the steer pending, and the active turn still answers.
-- [ ] Atomic Send-now promotion promotes every pending steer in receipt order with its attachments claimed in the same transaction; the anchor promoted work item carries `attachment_ids`; a promotion failure leaves pending rows and staged rows intact.
-- [ ] History projection returns `attachments` for the delivered steer root row; the Client's existing user-message mapping/render path handles them without a steer-specific suppressor.
-- [ ] A queued message promoted to a steer keeps its files from the durable work-item payload (`eventMetadata.payload.attachment_ids`).
-- [ ] An explicit attachment-bearing `steer`, `session.steer`, or `think` with `mode: steer` yields exactly one correlated typed refusal (`steer_attachments_unsupported`) on the wire; nothing is admitted, queued, or started.
-- [ ] A refused Client send with attachments keeps the draft attachments and shows localized feedback (no silent removal).
-- [ ] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends.
-- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` pass; focused tests, schema snapshots, and file-size ratchet guards pass; no ratchet bound was raised.
-- [ ] Owning docs and protocol/schema/QA contracts describe the delivered behavior and the follow-up boundary.
+- [x] An `auto`-intent warm `think` with attachments during an owned `running` turn is classified as a steer, and the `session_pending_steers` row carries its ordered attachment ids (`attachment_ids`).
+- [x] An attachment-only (`message` empty) auto-intent input during an owned running turn is steer-actionable and keeps its ids.
+- [x] Delivery produces one `role: user`, `input_kind: root_turn`, `replay_eligible: true` row carrying the admitted attachments in admitted order, with populated `message_id` on the steer record and matching `user_attachments.message_id`/`status = 'attached'`.
+- [x] No `staged` `user_attachments` row keyed by that steer request remains after delivery; a claim mismatch rolls back the entire delivery commit, leaves the steer pending, and the active turn still answers.
+- [x] Atomic Send-now promotion promotes every pending steer in receipt order with its attachments claimed in the same transaction; the anchor promoted work item carries `attachment_ids`; a promotion failure leaves pending rows and staged rows intact.
+- [x] History projection returns `attachments` for the delivered steer root row; the Client's existing user-message mapping/render path handles them without a steer-specific suppressor.
+- [x] A queued message promoted to a steer keeps its files from the durable work-item payload (`eventMetadata.payload.attachment_ids`).
+- [x] An explicit attachment-bearing `steer`, `session.steer`, or `think` with `mode: steer` yields exactly one correlated typed refusal (`steer_attachments_unsupported`) on the wire; nothing is admitted, queued, or started.
+- [x] A refused Client send with attachments keeps the draft attachments and shows localized feedback (no silent removal).
+- [x] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends.
+- [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` pass; focused tests, schema snapshots, and file-size ratchet guards pass; no ratchet bound was raised.
+- [x] Owning docs and protocol/schema/QA contracts describe the delivered behavior and the follow-up boundary.
 
 ## Definition of Done
 
-- [ ] Analyzer clean in both packages and every changed focused test file green in its own process; red-before evidence recorded for changed behavior.
-- [ ] Four agent schema snapshot fixtures regenerated and reviewed; no file-size ratchet bound raised (shrunk files' recorded bounds lowered).
-- [ ] Owning `AGENTS.md` files and `docs/` contracts updated in the same PR; `docs/llms.txt` updated if the plan's lifecycle state changes it.
-- [ ] Graph maintenance performed when available (recorded as not applicable when the graph is absent).
-- [ ] Commits and PR text carry no AI attribution lines; author identity is `Sanad Agent <sanad-agent@eaststarai.com>`; no absolute paths, secrets, or private infrastructure in tracked files.
-- [ ] Plan status/current gate updated as each gate closes; PR remains Draft for coordinator-owned review, merge, and closing of PR #538.
+- [x] Analyzer clean in both packages and every changed focused test file green in its own process; red-before evidence recorded for changed behavior.
+- [x] Four agent schema snapshot fixtures regenerated and reviewed; no file-size ratchet bound raised (shrunk files' recorded bounds lowered).
+- [x] Owning `AGENTS.md` files and `docs/` contracts updated in the same PR; `docs/llms.txt` updated if the plan's lifecycle state changes it.
+- [x] Graph maintenance performed when available (recorded as not applicable when the graph is absent).
+- [x] Commits and PR text carry no AI attribution lines; author identity is `Sanad Agent <sanad-agent@eaststarai.com>`; no absolute paths, secrets, or private infrastructure in tracked files.
+- [x] Plan status/current gate updated as each gate closes; PR remains Draft for coordinator-owned review, merge, and closing of PR #538.
 
 ## Follow-ups
 
@@ -109,4 +110,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in_progress** — G0, G1, G2, and G3 closed. Next: G4 documentation, contracts, and verification.
+Status: **in-review** — G0–G4 closed; PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final G4 verification: agent and client analyzers clean, schema snapshot 11, agent and client ratchet guards 3 each, and all changed focused test files green in their own processes. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
