@@ -140,12 +140,31 @@ class TurnAcceptanceCoordinator {
         expectedHistoryRevision: expectedHistoryRevision,
         isOwnerCurrent: isOwnerCurrent,
       );
+      if (repair.conflict && isOwnerCurrent()) {
+        // A concurrent history write may have moved the revision between the
+        // caller's capture and the guarded transaction. Reload once and retry
+        // the same owner/protection CAS before giving up.
+        final reloadedRevision = sessionManager
+            .getSessionRecord(sessionId)
+            ?.historyRevision;
+        if (reloadedRevision != null) {
+          repair = repairCoordinator.repairIfNeeded(
+            sessionId: sessionId,
+            workItemId: workItemId,
+            runId: runId,
+            generation: generation,
+            expectedHistoryRevision: reloadedRevision,
+            isOwnerCurrent: isOwnerCurrent,
+          );
+        }
+      }
       if (repair.conflict) {
         return TurnAcceptanceOutcome(
           disposition: isOwnerCurrent()
-              ? TurnAcceptanceDisposition.conflict
+              ? TurnAcceptanceDisposition.refused
               : TurnAcceptanceDisposition.stopped,
           repair: repair,
+          errorCode: isOwnerCurrent() ? 'history_repair_conflict' : null,
         );
       }
     }

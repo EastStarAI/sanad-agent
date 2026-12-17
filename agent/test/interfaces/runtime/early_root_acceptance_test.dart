@@ -34,7 +34,9 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/engine/runtime/history_heal_repair_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:test/test.dart';
 
 class _RecordingAdapter implements LLMAdapter {
@@ -728,4 +730,367 @@ void main() {
       isNull,
     );
   });
+
+  Future<({
+    List<GatewayResponse> emitted,
+    int completed,
+  })> runDirectTurn({
+    required String sessionId,
+    required String requestId,
+    required String workItemId,
+    required String message,
+  }) async {
+    final emitted = <GatewayResponse>[];
+    var completed = 0;
+    final executor = SessionTurnExecutor(
+      emitResponse: emitted.add,
+      getPersistedState: () => runtime,
+    );
+    await executor.runTurn(
+      event: think(sessionId, requestId, message: message),
+      turnRequest: request(sessionId, requestId, message: message),
+      agentRunner: getIt<AgentRunner>(param1: sessionId),
+      workItemId: workItemId,
+      onRecoveryRequired: (_, _, _, _) {},
+      onTurnComplete: () {
+        completed++;
+      },
+    );
+    return (emitted: emitted, completed: completed);
+  }
+
+  void seedAcceptedRoot({
+    required String sessionId,
+    required String requestId,
+    required String content,
+    String? messageId,
+    String? turnId,
+  }) {
+    final message = Message(
+      role: MessageRole.user,
+      content: content,
+      metadata: {
+        'message_id': messageId ?? 'root-$requestId',
+        'turn_id': turnId ?? 'turn-$requestId',
+        'request_id': requestId,
+        'input_kind': 'root_turn',
+        'history_status': 'active',
+      },
+    );
+    final evidence = RootAcceptanceEvidence.create(
+      db: state.db,
+      sessionId: sessionId,
+      message: message,
+      source: RootAcceptanceSource.ordinary,
+    );
+    sessions.appendRootUserMessage(
+      sessionId,
+      RootAcceptanceEvidence.attach(message, evidence),
+    );
+  }
+
+  test(
+    'duplicate request after work creation cancels the owned item and emits no provider',
+    () async {
+      const sessionId = 's-direct-duplicate';
+      await createSession(sessionId);
+      seedAcceptedRoot(
+        sessionId: sessionId,
+        requestId: 'req-direct-dup',
+        content: 'same',
+      );
+      runtime.admitWorkItem(
+        workItemId: 'work-direct-dup',
+        sessionId: sessionId,
+        requestId: 'req-direct-dup',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {'message': 'same'},
+      );
+
+      final result = await runDirectTurn(
+        sessionId: sessionId,
+        requestId: 'req-direct-dup',
+        workItemId: 'work-direct-dup',
+        message: 'same',
+      );
+
+      expect(result.emitted, hasLength(1));
+      expect(
+        result.emitted.single.message.metadata?['error_code'],
+        'duplicate_request',
+      );
+      expect(
+        runtime.findWorkItem('work-direct-dup')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(adapter.calls, 0);
+      expect(result.completed, 1);
+    },
+  );
+
+  test(
+    'conflicting request after work creation cancels the owned item and emits no provider',
+    () async {
+      const sessionId = 's-direct-conflict';
+      await createSession(sessionId);
+      seedAcceptedRoot(
+        sessionId: sessionId,
+        requestId: 'req-direct-conflict',
+        content: 'first',
+      );
+      runtime.admitWorkItem(
+        workItemId: 'work-direct-conflict',
+        sessionId: sessionId,
+        requestId: 'req-direct-conflict',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {'message': 'second'},
+      );
+
+      final result = await runDirectTurn(
+        sessionId: sessionId,
+        requestId: 'req-direct-conflict',
+        workItemId: 'work-direct-conflict',
+        message: 'second',
+      );
+
+      expect(result.emitted, hasLength(1));
+      expect(
+        result.emitted.single.message.metadata?['error_code'],
+        'request_id_conflict',
+      );
+      expect(
+        runtime.findWorkItem('work-direct-conflict')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(adapter.calls, 0);
+      expect(result.completed, 1);
+    },
+  );
+
+  test(
+    'expired evidence after work creation cancels the owned item and emits no provider',
+    () async {
+      const sessionId = 's-direct-expired';
+      await createSession(sessionId);
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'legacy',
+          metadata: const {
+            'message_id': 'root-direct-expired',
+            'turn_id': 'turn-direct-expired',
+            'request_id': 'req-direct-expired',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+            'root_acceptance': {'version': 999},
+          },
+        ),
+      ]);
+      runtime.admitWorkItem(
+        workItemId: 'work-direct-expired',
+        sessionId: sessionId,
+        requestId: 'req-direct-expired',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {'message': 'legacy'},
+      );
+
+      final result = await runDirectTurn(
+        sessionId: sessionId,
+        requestId: 'req-direct-expired',
+        workItemId: 'work-direct-expired',
+        message: 'legacy',
+      );
+
+      expect(result.emitted, hasLength(1));
+      expect(
+        result.emitted.single.message.metadata?['error_code'],
+        'acceptance_evidence_expired',
+      );
+      expect(
+        runtime.findWorkItem('work-direct-expired')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(adapter.calls, 0);
+      expect(result.completed, 1);
+    },
+  );
+
+  test(
+    'heal CAS conflict reloads current revision and retries once',
+    () async {
+      const sessionId = 's-heal-retry';
+      await createSession(sessionId);
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'heal me',
+          metadata: const {
+            'message_id': 'heal-user-1',
+            'turn_id': 'heal-turn-1',
+            'request_id': 'req-prior-heal-retry',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+          },
+        ),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'orphan-heal-retry', name: 'shell_execute', arguments: const {}),
+          ],
+          metadata: const {
+            'message_id': 'heal-assistant-1',
+            'turn_id': 'heal-turn-1',
+            'history_status': 'active',
+          },
+        ),
+      ]);
+      final item = runtime.admitWorkItem(
+        workItemId: 'work-heal-retry',
+        sessionId: sessionId,
+        requestId: 'req-heal-retry',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {'message': 'heal me'},
+      );
+      expect(
+        runtime.bindRunOwnership(
+          sessionId: sessionId,
+          workItemId: item.workItemId,
+          runId: 'run-heal-retry',
+          generation: 1,
+        ),
+        isTrue,
+      );
+      final currentRevision = sessions.getSessionRecord(sessionId)!.historyRevision;
+      final outcome = const TurnAcceptanceCoordinator().accept(
+        runner: getIt<AgentRunner>(param1: sessionId),
+        sessionManager: sessions,
+        persistedState: runtime,
+        sessionId: sessionId,
+        runId: 'run-heal-retry',
+        generation: 1,
+        workItemId: item.workItemId,
+        requestId: 'req-heal-retry',
+        content: 'heal me',
+        attachmentIds: const [],
+        isResume: false,
+        rootPrecommitted: false,
+        isOwnerCurrent: () => true,
+        emitEcho: (_) {},
+        expectedHistoryRevision: currentRevision - 1,
+        repairCoordinator: HistoryHealRepairCoordinator(
+          state: state,
+          persistedState: runtime,
+        ),
+      );
+
+      expect(outcome.shouldProceed, isTrue);
+      expect(outcome.repair?.conflict, isFalse);
+      expect(outcome.repair?.applied, isTrue);
+      expect(
+        sessions.getSession(sessionId)!.messages.any(
+          (m) =>
+              m.role == MessageRole.tool &&
+              m.toolCallId == 'orphan-heal-retry',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'unresolved heal conflict through the executor emits a typed refusal and cancels owned work',
+    () async {
+      const sessionId = 's-heal-conflict-executor';
+      await createSession(sessionId);
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'heal conflict',
+          metadata: const {
+            'message_id': 'heal-conflict-user',
+            'turn_id': 'heal-conflict-turn',
+            'request_id': 'req-prior-heal-conflict',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+          },
+        ),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'orphan-heal-conflict', name: 'shell_execute', arguments: const {}),
+          ],
+          metadata: const {
+            'message_id': 'heal-conflict-assistant',
+            'turn_id': 'heal-conflict-turn',
+            'history_status': 'active',
+          },
+        ),
+      ]);
+      runtime.admitWorkItem(
+        workItemId: 'work-heal-conflict',
+        sessionId: sessionId,
+        requestId: 'req-heal-conflict',
+        providerInstanceId: providerId,
+        modelId: modelId,
+        payload: const {'message': 'heal conflict'},
+      );
+      final emitted = <GatewayResponse>[];
+      var completed = 0;
+      final executor = SessionTurnExecutor(
+        emitResponse: emitted.add,
+        getPersistedState: () => runtime,
+      );
+      final turnFuture = executor.runTurn(
+        event: think(sessionId, 'req-heal-conflict', message: 'heal conflict'),
+        turnRequest: request(sessionId, 'req-heal-conflict', message: 'heal conflict'),
+        agentRunner: getIt<AgentRunner>(param1: sessionId),
+        workItemId: 'work-heal-conflict',
+        onRecoveryRequired: (_, _, _, _) {},
+        onTurnComplete: () {
+          completed++;
+        },
+      );
+      // runTurn is suspended at the metadata await after binding ownership;
+      // change the durable owner binding so both repair attempts see conflict.
+      final active = runtime.findWorkItem('work-heal-conflict')!;
+      runtime.workItems.updateWorkItem(
+        active.copyWith(
+          continuationMetadata: {
+            ...active.continuationMetadata,
+            'owner_run_id': 'moved-owner-run',
+          },
+        ),
+      );
+
+      await turnFuture;
+
+      expect(emitted, hasLength(1));
+      expect(
+        emitted.single.message.metadata?['error_code'],
+        'history_repair_conflict',
+      );
+      expect(
+        runtime.findWorkItem('work-heal-conflict')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(adapter.calls, 0);
+      expect(completed, 1);
+      expect(
+        sessions.getSession(sessionId)!.messages.any(
+          (m) =>
+              m.role == MessageRole.tool &&
+              m.toolCallId == 'orphan-heal-conflict',
+        ),
+        isFalse,
+      );
+    },
+  );
 }

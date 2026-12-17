@@ -3,6 +3,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/history_heal_repair_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/turn_acceptance_coordinator.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -79,6 +80,17 @@ class TurnAcceptanceStage {
     if (!outcome.shouldProceed) {
       final code = outcome.errorCode;
       if (code != null && isOwnerCurrent()) {
+        if (persistedState != null && workItemId != null) {
+          // A non-proceed acceptance after work-item creation (duplicate,
+          // conflict, expired, unresolved heal conflict) must release only the
+          // work item this run still owns. Stop/newer owners already own their
+          // cancellation, so never touch an item when ownership is stale.
+          persistedState.transitionOwnedWorkItem(
+            sessionId: event.sessionId,
+            workItemId: workItemId,
+            toState: SessionWorkState.cancelled,
+          );
+        }
         emitResponse(
           GatewayResponse(
             sessionId: event.sessionId,
