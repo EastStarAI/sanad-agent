@@ -28,6 +28,15 @@ This contract applies to `client/lib/features/conversations/domain/`.
 - A newer edit clears the previous pending marker so an older acceptance cannot discard new text.
 - Session deletion removes that session's draft; transfer the first New Conversation draft atomically when the runtime session is created.
 
+## Local Send Bubble and Composer Outbox
+- `OptimisticUserRow` (`domain/models/optimistic_user_row.dart`) owns the projected row: only `optimistic`, raw `request_id`, `local_send_state`, and the stable slot key `local_send_slot`. It is built only for idle+connected ordinary text `auto` sends in the active session; no message/turn id is ever fabricated and edit/retry/replay/fork stay unavailable.
+- `ComposerOutbox` (`domain/stores/composer_outbox.dart`) owns entries (`sending`, `sent`, `failed`), a synchronous in-memory journal, an ordered durable write queue (`flush`), tolerant startup `hydrate`, global cap (`globalCap`) and per-session bound, draft-marker callback (`onDraftPendingMarker`), and a change stream. No TTL and no auto-resend. `pending_composer_visibility.dart` owns the single visible surface rule.
+- Exact identity only: a projected row matches solely by raw `request_id` (and session when both name one). `CanonicalTimelineReconciler.matches`, generic state matching, and the legacy optimistic fallback never resolve a projected row. An ordinary-root echo for the same request upgrades the row in place and keeps the slot key; a same-request non-root user event (steer/queued) withdraws it and leaves the daemon-owned surface.
+- Pre-fold exclusion: local projected rows never enter durable folds, `setHistory`, retained histories, snapshots, or persisted history. `ConversationState.durableEvents` feeds folds; `restoreLocalRows` carries still-pending rows across history loads unless the page carries the durable row for the same request id.
+- Settlement is fail-closed: proven pre-dispatch refusal (`ComposerOutbox.isProvenPreAcceptRefusal`: same request id terminal error without `failure_answer`/`origin_message_id`), attributed `blocked` notice, same-request queued/steer row, or Stop recovery `inputs[].requestId` withdraws the row. A post-accept failure answer, ambiguous error, unattributed notice, disconnect, partial/failed history read, or session switch keeps it. Refusal/draft policy stays in `SessionCubit`/`AcceptanceWaitRelease`.
+- Startup: `AppBootstrap` hydrates the outbox beside the cache persistor before widget consumers decide pending-draft visibility; lifecycle flushes sit beside the cache flush. Authoritative `applySessionDeleted` retires only that session's entries; partial session lists never evict.
+- Mapper copies `failure_answer` and `origin_message_id` for both live and history rows.
+
 ## Queue, Steer, and Recovery
 - Project queue and pending-steer state only from daemon lifecycle/mutation outcomes.
 - Scope pending steers by session, raw request id, and monotonic revision, in the dedicated `PendingSteerProjection` owner.
