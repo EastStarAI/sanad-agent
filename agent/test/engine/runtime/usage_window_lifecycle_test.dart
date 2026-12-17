@@ -120,6 +120,7 @@ class _Timer implements Timer {
 
   _Timer(this.duration, this._callback);
 
+  @override
   bool get isActive => _active;
 
   Future<void> fire() async {
@@ -338,7 +339,8 @@ void main() {
     'restart restores the absolute wait and a route switch leaves no wake',
     () async {
       final host = _Host();
-      final future = failWithReset(host, resetsInSeconds: 30);
+      // The daemon goes away mid-wait; the pending wait is never completed.
+      unawaited(failWithReset(host, resetsInSeconds: 30));
       await _pump();
       final due = base.add(const Duration(seconds: 30));
       expect(recovery.activeNotice('s-a')!.resumeAt!.toUtc(), due);

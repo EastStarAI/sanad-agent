@@ -83,9 +83,10 @@ class _WakeTurnRoute extends _TurnRoute {
 /// A host that records how many times a scheduled wake claimed the turn.
 class _WakeHost extends _Host {
   int claims = 0;
+  final _WakeTurnRoute _wakeTurnRoute = _WakeTurnRoute();
 
   @override
-  final _WakeTurnRoute turnRoute = _WakeTurnRoute();
+  _WakeTurnRoute get turnRoute => _wakeTurnRoute;
 
   @override
   bool claimOwnedAutomaticRetry() {

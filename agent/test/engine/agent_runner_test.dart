@@ -5824,6 +5824,7 @@ class _ImmediateRetryRecoveryService extends RuntimeRecoveryService {
     Duration delay, {
     bool addJitter = true,
     String? runId,
+    DateTime? dueAt,
   }) async => true;
 }
 

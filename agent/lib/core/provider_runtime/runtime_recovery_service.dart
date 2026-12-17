@@ -8,6 +8,7 @@ import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
+import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
 import 'runtime_notice.dart';
 
@@ -40,18 +41,6 @@ class RuntimeRecoveryService {
   /// callers without a run id resolve to the current run for the session.
   final Map<String, Completer<void>> _cancelTokens = {};
   final Map<String, String> _currentRunIds = {};
-
-  /// Auto-resume timers restored from persisted `resume_at` values after a
-  /// daemon restart. Only the latest timer for a session is kept.
-  final Map<String, Timer> _resumeTimers = {};
-
-  /// Sessions currently executing an automatic resume callback. Prevents
-  /// duplicate callbacks when restore/bootstrap paths overlap.
-  final Set<String> _resumeInFlight = <String>{};
-
-  /// Deadline already claimed per session, so a restored callback that fires
-  /// more than once claims the overdue wait only once.
-  final Map<String, String> _claimedResumeDeadlines = {};
 
   /// Track the last clear reason per session to help runner distinguish
   /// between stop and resume/retry when a wait is aborted.
@@ -114,9 +103,8 @@ class RuntimeRecoveryService {
   /// can restore the active banner via `get_session_history`.
   PersistedRuntimeStateRepository? _persistedState;
 
-  /// Callback invoked when a restored waiting notice reaches its `resume_at`
-  /// boundary after a daemon restart.
-  Future<void> Function(RuntimeNotice notice)? _resumeHandler;
+  /// Owns the cancelable retry wait and the restored auto-resume timers.
+  late final RecoveryResumeScheduler _scheduler;
 
   RuntimeRecoveryService(
     this._repo,
@@ -129,7 +117,16 @@ class RuntimeRecoveryService {
   }) : _noticeSink = noticeSink,
        _random = random ?? Random(),
        _now = now ?? DateTime.now,
-       _scheduleTimer = scheduleTimer ?? Timer.new;
+       _scheduleTimer = scheduleTimer ?? Timer.new {
+    _scheduler = RecoveryResumeScheduler(
+      now: _now,
+      scheduleTimer: _scheduleTimer,
+      usageHoldUntil: _limiter.usageHoldUntil,
+      activeNotice: (sessionId) => _active[sessionId],
+      ownsWait: _ownsRestoredWait,
+      random: _random,
+    );
+  }
 
   /// Injectable clock for deadline arithmetic and restore rechecks.
   final DateTime Function() _now;
@@ -154,7 +151,7 @@ class RuntimeRecoveryService {
   void attachResumeHandler(
     Future<void> Function(RuntimeNotice notice)? handler,
   ) {
-    _resumeHandler = handler;
+    _scheduler.attachResumeHandler(handler);
   }
 
   /// Restores active notices from the database during startup (Gate E.1).
@@ -264,7 +261,7 @@ class RuntimeRecoveryService {
               remaining,
             );
           }
-          _scheduleResume(restoredNotice, remaining);
+          _scheduler.scheduleResume(restoredNotice, remaining);
         }
 
         // Gate F.2 — re-broadcast the restored notice to the gateway so
@@ -644,9 +641,7 @@ class RuntimeRecoveryService {
     final existing = runId == null || current?.runId == runId
         ? _active.remove(sessionId)
         : null;
-    _cancelResumeTimer(sessionId);
-    _resumeInFlight.remove(sessionId);
-    _claimedResumeDeadlines.remove(sessionId);
+    _scheduler.forgetSession(sessionId);
     _cancelTokens.remove(_runKey(sessionId, runId));
     if (reasonOverride != null) {
       _lastClearReason[_runKey(sessionId, runId)] = reasonOverride;
@@ -693,7 +688,7 @@ class RuntimeRecoveryService {
   /// Aborts any active wait/retry for [sessionId] (Plan 30 §3.18). Used by
   /// `session.runtime_stop` and by provider changes.
   void abort(String sessionId, {String? runId}) {
-    _cancelResumeTimer(sessionId);
+    _scheduler.cancelResumeTimer(sessionId);
     final token = _cancelTokens[_runKey(sessionId, runId)];
     if (token != null && !token.isCompleted) {
       token.complete();
@@ -707,35 +702,13 @@ class RuntimeRecoveryService {
     bool addJitter = true,
     String? runId,
     DateTime? dueAt,
-  }) async {
-    final token = cancelToken(sessionId, runId: runId);
-    final jitterMs = addJitter ? _random.nextInt(500) : 0;
-    final wait = delay + Duration(milliseconds: jitterMs);
-    // A genuinely cancelable timer: stopping the turn cancels the scheduled
-    // retry instead of leaving a timer that can fire later. A provider reset
-    // deadline is waited for exactly: no jitter shifts it and an elapsed timer
-    // is rechecked against the UTC due instant before it wakes the turn.
-    final completer = Completer<bool>();
-    Timer? timer;
-    late void Function() schedule;
-    schedule = () {
-      final now = _now().toUtc();
-      final target = dueAt?.toUtc() ?? now.add(wait);
-      final remaining = target.difference(now);
-      timer = _scheduleTimer(remaining.isNegative ? Duration.zero : remaining, () {
-        if (dueAt != null && _now().toUtc().isBefore(dueAt.toUtc())) {
-          schedule();
-          return;
-        }
-        if (!completer.isCompleted) completer.complete(true);
-      });
-    };
-    schedule();
-    token.whenComplete(() {
-      timer?.cancel();
-      if (!completer.isCompleted) completer.complete(false);
-    });
-    return completer.future;
+  }) {
+    return _scheduler.waitForRetry(
+      cancelToken(sessionId, runId: runId),
+      delay,
+      addJitter: addJitter,
+      dueAt: dueAt,
+    );
   }
 
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
@@ -931,78 +904,6 @@ class RuntimeRecoveryService {
       return actions;
     }
     return [RuntimeNoticeAction.stop, ...actions];
-  }
-
-  void _cancelResumeTimer(String sessionId) {
-    _resumeTimers.remove(sessionId)?.cancel();
-  }
-
-  /// The effective absolute deadline of a waiting notice: its own due time, or
-  /// a later validated provider hold extension, whichever is later.
-  DateTime? _effectiveDeadline(RuntimeNotice notice) {
-    final resumeAt = notice.resumeAt?.toUtc();
-    final providerId = notice.providerInstanceId;
-    final holdUntil = providerId == null || providerId.isEmpty
-        ? null
-        : _limiter.usageHoldUntil(providerId);
-    if (holdUntil == null) return resumeAt;
-    if (resumeAt == null || holdUntil.isAfter(resumeAt)) return holdUntil;
-    return resumeAt;
-  }
-
-  void _scheduleResume(RuntimeNotice notice, Duration delay) {
-    final handler = _resumeHandler;
-    if (handler == null) return;
-    _cancelResumeTimer(notice.sessionId);
-    final safeDelay = delay.isNegative ? Duration.zero : delay;
-    // The callback is bound to the run, work request and deadline it was
-    // scheduled for, never to whatever notice the session happens to hold by
-    // the time it fires.
-    final scheduledRunId = notice.runId;
-    final scheduledRequestId = notice.requestId;
-    final scheduledDeadline = notice.resumeAt?.toUtc();
-    _resumeTimers[notice.sessionId] = _scheduleTimer(safeDelay, () async {
-      _resumeTimers.remove(notice.sessionId);
-      final active = _active[notice.sessionId];
-      if (active == null || active.status != RuntimeNoticeStatus.waiting) {
-        return;
-      }
-      final now = _now().toUtc();
-      final deadline = _effectiveDeadline(active);
-      final superseded =
-          active.runId != scheduledRunId ||
-          active.requestId != scheduledRequestId ||
-          active.resumeAt?.toUtc() != scheduledDeadline;
-      if (superseded) {
-        final remaining = deadline != null && deadline.isAfter(now)
-            ? deadline.difference(now)
-            : Duration.zero;
-        _scheduleResume(active, remaining);
-        return;
-      }
-      // The deadline is rechecked at claim time: a restored or rescheduled
-      // callback that fires early waits for the remaining interval instead of
-      // claiming the turn, including a later provider hold extension.
-      if (deadline != null && deadline.isAfter(now)) {
-        _scheduleResume(active, deadline.difference(now));
-        return;
-      }
-      // Only the run that durably owns the waiting work may claim the wake, so
-      // an overdue wait is claimed once rather than once per restored callback.
-      if (!_ownsRestoredWait(active)) return;
-      final deadlineKey = deadline?.toIso8601String() ?? 'none';
-      if (_claimedResumeDeadlines[notice.sessionId] == deadlineKey) return;
-      if (_resumeInFlight.contains(notice.sessionId)) {
-        return;
-      }
-      _claimedResumeDeadlines[notice.sessionId] = deadlineKey;
-      _resumeInFlight.add(notice.sessionId);
-      try {
-        await handler(active);
-      } finally {
-        _resumeInFlight.remove(notice.sessionId);
-      }
-    });
   }
 
   /// Whether [notice] still names the durable work item that owns its wait.

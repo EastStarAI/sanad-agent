@@ -438,12 +438,11 @@ class RunnerRecoveryCoordinator {
     final usageWindowEnvelope = hint?.isUsageWindowEnvelope ?? false;
     final usageWindowReset =
         (hint?.isUsageWindowReset ?? false) ? hint!.retryAfter : null;
-    final httpRetryAfter = hint?.retryAfter;
     // A zero or short generic throttle header never makes a closed usage
     // window temporary: only a validated usage-window reset is trusted there.
     final hasTrustedReset =
         hint != null && (!usageWindowEnvelope || usageWindowReset != null);
-    final trustedRetryAfter = hasTrustedReset ? hint!.retryAfter : null;
+    final trustedRetryAfter = hasTrustedReset ? hint.retryAfter : null;
     final reason = RuntimeFailureReason.classify(
       statusCode: httpFailure?.statusCode,
       body: providerBody,

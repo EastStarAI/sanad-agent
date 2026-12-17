@@ -284,6 +284,11 @@ Consequently a late retry, failure, or notice from A cannot replace B's recovery
 state, and B cannot erase the stopped reason that A needs to exit its own retry
 loop. `AgentRunner` receives the orchestrator-owned run id once and preserves it
 across provider retries, tool continuations, and recursive model calls.
+`RecoveryResumeScheduler` owns when a waiting turn may be woken: the cancelable
+retry wait (exact UTC deadline, no jitter on a validated provider reset, UTC
+recheck and later-hold recheck on fire) and the restored auto-resume timers
+(bound to the scheduled run, request and deadline, claiming an overdue wait
+once through the durable work-ownership check).
 
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
