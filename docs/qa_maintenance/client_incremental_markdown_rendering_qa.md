@@ -165,6 +165,8 @@ Tests were committed and run against the pre-fix base before implementation:
   exact selection/clipboard parity (LTR-first/RTL-first, completed/tail and
   distinct-ID settle), separate semantics label/order parity, locked-arm probe
   parse/build counts, and canonical-read materialization accounting.
+- `test/unit/conversations/markdown_perf_harness_test.dart`: 3/3 (standalone
+  profile harness fixture/aggregate/schema coverage).
 - Regression files (one file per process): `markdown_code_direction_test.dart`
   10/10, `message_body_inspection_test.dart` 3/3,
   `user_message_tile_test.dart` 27/27, `pending_steer_event_tile_test.dart`
@@ -206,9 +208,11 @@ define; there is no live Agent, provider, or network. Metrics: UI build and
 raster time per frame, frames over refresh budget, frame span, completed-block
 parse/build counts, settle work, peak memory; ≥5 paired counterbalanced runs with
 predeclared warm-up/exclusions. The in-app finished-row trace instrumentation was
-removed by Re-check 4 item 15. G8 remains open until the coordinator runs the
-full matched measurement with the real fixture; the writer only smoke-proves the
-harness and reports no performance numbers.
+removed by Re-check 4 item 15. The harness has been smoke-proved once per arm on
+macOS with the synthetic fixture (both runs exited 0; valid aggregates-only
+summaries written, no performance numbers inspected or quoted). G8 remains
+open/unchecked until the coordinator runs the full matched measurement with the
+real fixture.
 
 Harness: `client/integration_test/perf/markdown_perf_benchmark_test.dart`
 (profile target) + `markdown_perf_benchmark_driver.dart` (`flutter drive`
@@ -230,10 +234,14 @@ objects `{"workload": "<short label>", "cadenceMs": <positive int>,
 `short_control`. No private/real content is committed.
 
 Exact commands (from `client/`; `-d macos` or the matched device;
-`SANAD_MD_BENCH_SUMMARY` is the required per-run JSON output path):
+`SANAD_MD_BENCH_SUMMARY` is the required per-run JSON output path). On macOS 27
+/ Xcode 27 with Rust 1.92, prefix with `CARGO_PROFILE_RELEASE_STRIP=none` so
+Cargokit's `super_native_extensions` release build does not produce stripped
+Rust proc-macro dylibs that dyld rejects (`mis-aligned LINKEDIT string pool`):
 
 - AFTER/incremental arm:
   ```
+  CARGO_PROFILE_RELEASE_STRIP=none \
   SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/after-1.json" \
   fvm flutter drive --profile -d macos \
     --target=integration_test/perf/markdown_perf_benchmark_test.dart \
@@ -250,4 +258,8 @@ The driver writes aggregates-only JSON (`schema`, `arm`, `refresh_budget_us`,
 `over_budget_frames`, `probe` counters, and `settle_work` counters); no content,
 paths, or raw ids. Coordinator protocol: one discarded warm-up per arm, ≥5
 paired counterbalanced runs per arm on one SHA with identical window/fixture
-and predeclared exclusions; writer runs only the synthetic smoke.
+and predeclared exclusions; writer runs only the synthetic smoke. Smoke
+record: one run per arm (AFTER/incremental and BEFORE/locked) succeeded on macOS
+with the synthetic fixture, each writing a valid `sanad.markdown_bench.v1`
+aggregates-only summary under `client/build/markdown-bench/`; G8 stays
+unchecked and no performance values are quoted.

@@ -1,6 +1,6 @@
 # 530 — Incremental Assistant Markdown Rendering (Epic #526 T5)
 
-Status: G0–G7 and G9 review fixes complete; G8 is a standalone profile benchmark pending the coordinator's matched measurement (unchecked, merge withheld).
+Status: G0–G7 and G9 review fixes complete; G8 is a standalone profile benchmark smoke-proved on macOS and pending the coordinator's matched measurement (unchecked, merge withheld).
 
 ## Goal
 
@@ -357,9 +357,15 @@ supplied only through this define.
 
 Exact commands (run from `client/`; use the matched macOS device from `-d`;
 `SANAD_MD_BENCH_SUMMARY` is required and names the per-run output JSON; the
-driver writes aggregates only):
+driver writes aggregates only). On a macOS 27 / Xcode 27 host with Rust 1.92,
+prefix with `CARGO_PROFILE_RELEASE_STRIP=none` to keep the Cargokit
+`super_native_extensions` build loadable: cargo's release profile otherwise
+strips Rust proc-macro dylibs, which dyld rejects with
+`mis-aligned LINKEDIT string pool`. The variable changes only dependency debug
+stripping, not app Dart code, benchmark settings, or the measurement window.
 - AFTER/incremental arm:
   ```
+  CARGO_PROFILE_RELEASE_STRIP=none \
   SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/after-1.json" \
   fvm flutter drive --profile -d macos \
     --target=integration_test/perf/markdown_perf_benchmark_test.dart \
@@ -368,6 +374,7 @@ driver writes aggregates only):
   ```
 - BEFORE/locked arm:
   ```
+  CARGO_PROFILE_RELEASE_STRIP=none \
   SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/before-1.json" \
   fvm flutter drive --profile -d macos \
     --target=integration_test/perf/markdown_perf_benchmark_test.dart \
@@ -623,6 +630,19 @@ paired summary comparison; the writer only runs the short synthetic smoke.
       `fixtures/synthetic_markdown_benchmark.json` added; harness unit test
       3/3, analyzer clean, ratchet 3/3, each test file in its own process. G8
       commands and fixture format updated above; no performance numbers.
+
+- [x] (17, owner decision D9; re-check 4 smoke) Smoke-prove the standalone
+      benchmark on macOS without running the coordinator's matched measurement.
+      Ran one synthetic-fixture `flutter drive --profile -d macos` run per arm on
+      one SHA: AFTER/incremental and BEFORE/locked (`SANAD_MARKDOWN_ARM=locked`)
+      with the `CARGO_PROFILE_RELEASE_STRIP=none` Rust 1.92/Xcode 27 build
+      workaround documented above. Both runs exited 0, printed `markdown
+      benchmark summary written`, and produced valid aggregates-only summaries
+      at `client/build/markdown-bench/after-1.json` and
+      `client/build/markdown-bench/before-1.json` (`schema=sanad.markdown_bench.v1`,
+      matching `arm`, 8 cold/warm passes each). No performance numbers were
+      inspected or quoted; the summaries are generated build outputs and are
+      not committed; G8 stays unchecked/open.
 
 ## Acceptance Criteria
 
