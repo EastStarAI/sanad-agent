@@ -1,0 +1,4 @@
+{
+  "provenance": "Reconstruction from the Issue #644 excerpt, not a recorded wire capture. Preserves the observed fullwidth DSML delimiters and invoke/parameter/calls shape.",
+  "text": "<｜DSML｜ invoke name=\"shell_command\" string=\"true\">\n<｜DSML｜ parameter name=\"command\" string=\"true\">ls -la</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"description\" string=\"true\">List workspace</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"shell_command\" string=\"true\">\n<｜DSML｜ parameter name=\"command\" string=\"true\">git status</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"description\" string=\"true\">Show status</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+}
