@@ -78,8 +78,12 @@ display-only assistant `failed_turn` row
 Publication order is notice cleared, authoritative idle execution snapshot,
 canonical `failed_turn`, then FIFO drain. The closed turn registers no
 suspended run and emits no `final_answer`. A new message is admitted
-immediately before and after daemon restart; Retry is a new turn through
-latest-root `session.turn_replay`. The display-only row is stripped from
+immediately before and after daemon restart; manual Retry is always present on
+the `failed_turn` row for every failure class and is a new turn through
+latest-root `session.turn_replay`. Classification changes only the primary
+action and whether automatic retries run, never Retry visibility, and Change
+provider keeps each class's existing `uiActions` behavior and order. The
+display-only row is stripped from
 provider history, compaction, terminal classification, fork terminality,
 search, and replay-root selection, and soft rewind supersedes it with the
 replaced tail.

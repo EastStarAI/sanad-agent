@@ -76,6 +76,7 @@ CanonicalEvent _failedEvent({
   String id = 'failed-1',
   bool retryable = true,
   List<String> actions = const ['retry', 'change_provider'],
+  String reason = 'invalid_request',
   String? title = 'Provider request failed',
   String message = 'The provider rejected the request.',
   String? providerMessage = 'Rate limit exceeded for this model.',
@@ -98,7 +99,7 @@ CanonicalEvent _failedEvent({
       'provider_instance_id': 'provider-1',
       'provider_display_name': 'Provider One',
       'model': 'model-1',
-      'reason': 'invalid_request',
+      'reason': reason,
       'retryable': retryable,
       'title': ?title,
       'message': message,
@@ -251,30 +252,73 @@ void main() {
       },
     );
 
-    testWidgets('hides Retry when the descriptor is not retryable', (
-      tester,
-    ) async {
-      await pumpTestApp(
-        tester,
-        child: FailedTurnTile(
-          event: _failedEvent(retryable: false, actions: const []),
-          isLatestRoot: true,
-          onRetry: () async {},
-          onChangeModelProvider: () async {},
-        ),
-      );
+    testWidgets(
+      'shows and dispatches Retry for a non-retryable failure class',
+      (tester) async {
+        var retries = 0;
+        await pumpTestApp(
+          tester,
+          child: FailedTurnTile(
+            event: _failedEvent(
+              reason: 'auth',
+              retryable: false,
+              actions: const ['change_provider', 'open_provider_settings'],
+            ),
+            isLatestRoot: true,
+            onRetry: () async {
+              retries += 1;
+            },
+            onChangeModelProvider: () async {},
+          ),
+        );
 
-      expect(
-        find.byKey(const Key('failed_turn_retry_button_failed-1')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(
-          const Key('failed_turn_change_provider_button_failed-1'),
-        ),
-        findsNothing,
-      );
-    });
+        expect(
+          find.byKey(const Key('failed_turn_retry_button_failed-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('failed_turn_change_provider_button_failed-1'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('failed_turn_retry_button_failed-1')),
+        );
+        await tester.pump();
+        expect(retries, 1);
+      },
+    );
+
+    testWidgets(
+      'shows Retry without adding Change provider when its action is absent',
+      (tester) async {
+        await pumpTestApp(
+          tester,
+          child: FailedTurnTile(
+            event: _failedEvent(
+              reason: 'auth',
+              retryable: false,
+              actions: const [],
+            ),
+            isLatestRoot: true,
+            onRetry: () async {},
+            onChangeModelProvider: () async {},
+          ),
+        );
+
+        expect(
+          find.byKey(const Key('failed_turn_retry_button_failed-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('failed_turn_change_provider_button_failed-1'),
+          ),
+          findsNothing,
+        );
+      },
+    );
 
     testWidgets('renders Arabic localized labels', (tester) async {
       await pumpTestApp(
@@ -504,11 +548,36 @@ void main() {
         findsNothing,
       );
       expect(
-        find.byKey(
-          const Key('failed_turn_actions_unavailable_failed-1'),
-        ),
+        find.byKey(const Key('failed_turn_actions_unavailable_failed-1')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('non-retryable failed root still dispatches Retry', (
+      tester,
+    ) async {
+      await pumpFailedView(
+        tester,
+        messages: [
+          _rootEvent(),
+          _failedEvent(
+            reason: 'auth',
+            retryable: false,
+            actions: const ['change_provider', 'open_provider_settings'],
+          ),
+        ],
+      );
+
+      await tester.tap(
+        find.byKey(const Key('failed_turn_retry_button_failed-1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(conversationRepository.replayRequests, hasLength(1));
+      final request = conversationRepository.replayRequests.single;
+      expect(request['target_request_id'], 'req-root-1');
+      expect(request['target_message_id'], 'msg-root-1');
+      expect(request['action'], TurnReplayAction.retry);
     });
   });
 }

@@ -1122,13 +1122,18 @@ history row. The additive row carries `metadata.display_kind = failed_turn`,
 the committed `message_id`/`turn_id`, and top-level `request_id`,
 `replies_to_message_id`, `provider_instance_id`, `provider_display_name`,
 `model`, `reason`, `retryable`, `title`, `message`, optional sanitized
-`provider_message`, filtered `actions`, and UTC `created_at`. Event order is
+`provider_message`, `actions` (snake_case, preserving each class's existing
+relative action order with `stop`/`continue_with_provider` omitted and `retry`
+always included for every failure class; `change_provider` is added, removed,
+or reordered only as the class's existing `uiActions` allow), and UTC
+`created_at`. Event order is
 notice cleared → authoritative idle execution snapshot → canonical `failed_turn`
 → FIFO drain. The turn registers no suspended run, emits no `final_answer`,
 and writes no interrupted-tool replay. A new message is admitted immediately
-before and after restart; Retry replays the latest root through
-`session.turn_replay` as a new turn, and Change model/provider updates the
-session route first and replays with the selected
+before and after restart; manual Retry is always available for every failure
+class and replays the latest root through `session.turn_replay` as a new turn.
+Change model/provider follows each class's existing `uiActions` behavior and
+updates the session route first and then replays with the selected
 `provider_instance_id`/`model_id` (cancelling changes nothing).
 
 ### 4.6.1. When a refusal names no request

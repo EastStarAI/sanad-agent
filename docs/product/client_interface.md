@@ -404,9 +404,11 @@ not silently substitute a different model.
 
 Failed-turn cards are durable terminal error cards in the timeline: they render
 the daemon's message as primary text and any provider message as secondary
-labeled text, with localized action labels. Retry and Change model/provider
-appear only on the latest active root's card (subject to the descriptor's
-retryable flag and `change_provider` action); older failed cards stay read-only
+labeled text, with localized action labels. Retry appears on the latest active
+root's card for every failure class and is never gated by the descriptor's
+retryable flag; Change model/provider appears only when that class's existing
+`change_provider` action is present (unchanged per-class `uiActions`
+behavior); older failed cards stay read-only
 with a localized unavailable label. A failed-turn card is never rendered in the
 composer and is removed with its superseded tail after accepted replay.
 

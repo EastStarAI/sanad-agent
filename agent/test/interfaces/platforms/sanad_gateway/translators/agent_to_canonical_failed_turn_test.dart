@@ -31,7 +31,7 @@ void main() {
               'message': 'Provider request failed.',
               'provider_message':
                   'Invalid request: the request envelope was rejected.',
-              'actions': ['change_provider'],
+              'actions': ['change_provider', 'retry'],
               'created_at': '2026-12-17T10:00:00+02:00',
             },
           ),
@@ -61,7 +61,7 @@ void main() {
         payload['provider_message'],
         'Invalid request: the request envelope was rejected.',
       );
-      expect(payload['actions'], ['change_provider']);
+      expect(payload['actions'], ['change_provider', 'retry']);
       expect(payload['message_id'], 'failed-1');
       expect(payload['turn_id'], 'turn-1');
       expect(payload['run_id'], 'run-1');

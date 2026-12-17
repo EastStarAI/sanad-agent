@@ -1406,7 +1406,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
               )
             : null,
         onRetry: event.isFailedTurn
-            ? (failedLatestRoot && event.failedTurnRetryable
+            ? (failedLatestRoot
                   ? () => _handleFailedTurnAction(event, changeRoute: false)
                   : null)
             : (canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null),

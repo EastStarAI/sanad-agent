@@ -64,11 +64,12 @@ displayed when the final replay request is submitted.
 A terminal provider or deterministic local failure closes the turn as a durable
 `failed_turn` card, not a blocked recovery notice. The daemon's message is the
 primary card text; an optional provider message appears as secondary labeled
-text and is never translated. Retry appears only when the descriptor is
-retryable and its root is the latest active root, and it replays the prompt as
-a new turn through `session.turn_replay` instead of resuming a suspended run.
-Change model/provider appears only when the descriptor actions include
-`change_provider` on that latest root; it updates the session route and then
+text and is never translated. Retry appears on the latest active root for
+every failure class and is never gated by the descriptor's retryable flag; it
+replays the prompt as a new turn through `session.turn_replay` instead of
+resuming a suspended run. Change model/provider appears only when the
+descriptor actions include `change_provider`, preserving each failure class's
+existing `uiActions` behavior; it updates the session route and then
 replays with the selected provider instance and model, while cancelling
 changes nothing. Older failed cards stay read-only with the localized
 unavailable label/tooltip. Accepted replay soft-rewinds the failed card with

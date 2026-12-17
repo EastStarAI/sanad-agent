@@ -32,7 +32,7 @@ class FailedTurnTile extends StatelessWidget {
     final title = event.failedTurnTitle.isNotEmpty ? event.failedTurnTitle : l10n.failedTurnTitle;
     final message = event.failedTurnMessage.isNotEmpty ? event.failedTurnMessage : event.text;
     final providerMessage = event.failedTurnProviderMessage;
-    final canRetry = isLatestRoot && event.failedTurnRetryable && onRetry != null;
+    final canRetry = isLatestRoot && onRetry != null;
     final canChangeProvider =
         isLatestRoot && event.failedTurnActions.contains('change_provider') && onChangeModelProvider != null;
     final showsActions = canRetry || canChangeProvider;

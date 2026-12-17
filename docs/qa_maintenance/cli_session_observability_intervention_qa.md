@@ -240,7 +240,7 @@ restart), all daemon-free.
 
 | Scenario | CLI Command | Expected Output / State | Exit Code |
 |---|---|---|---|
-| Show a closed failed session | `sanad session show <session-id> --json` | `latest_failed_turn` carries the bounded descriptor (`message`, optional sanitized `provider_message`, `title`, `retryable`, `actions`, provider/model/reason, root identity) and `summary.failed_turns` counts it; text mode prints the bounded failed-turn summary/descriptor without exposing provider secrets or full content. | 0 |
+| Show a closed failed session | `sanad session show <session-id> --json` | `latest_failed_turn` carries the bounded descriptor (`message`, optional sanitized `provider_message`, `title`, `retryable`, `actions`, provider/model/reason, root identity) and `summary.failed_turns` counts it; `actions` always includes `retry` for every failure class while `change_provider` keeps the class's existing `uiActions` behavior, and text mode prints the bounded failed-turn summary/descriptor without exposing provider secrets or full content. | 0 |
 | Run a scripted terminal provider or local failure | `sanad run "<prompt>"` | Exits 1 immediately with one bounded `Error:` line preferring the provider message over the daemon message; no timeout wait, no blocked notice, and no final answer. | 1 |
 | Retry a closed failed turn from CLI | `sanad session retry <failed-session-id>` | Refused as not blocked; the CLI does not resume or resend a closed failed turn. Client Retry uses latest-root `session.turn_replay` as a new turn. | 3 |
 | Waiting or ambiguous blocked session retry | `sanad session retry <waiting-or-blocked-id>` | Existing waiting/ambiguous blocked recovery behavior remains unchanged and continues to dispatch `session.runtime_retry`. | 0 |

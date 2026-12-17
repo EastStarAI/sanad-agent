@@ -77,9 +77,11 @@ class TerminalFailureRecord {
       if (wireName == 'stop' || wireName == 'continue_with_provider') {
         continue;
       }
-      if (wireName == 'retry' && !retryable) continue;
       if (!actions.contains(wireName)) actions.add(wireName);
     }
+    // Manual Retry is always available for a closed failed turn, regardless of
+    // the failure class's automatic-retry or per-class action decision.
+    if (!actions.contains('retry')) actions.add('retry');
     return TerminalFailureRecord(
       sessionId: sessionId,
       requestId: requestId,

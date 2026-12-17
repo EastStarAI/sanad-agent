@@ -120,7 +120,7 @@ void main() {
     state.dispose();
   });
 
-  test('projection rejection is blocked with no failover or retry', () async {
+  test('projection rejection is blocked with no failover or automatic retry', () async {
     final coordinator = RunnerRecoveryCoordinator(_Host());
     final failed = <String>{};
 
@@ -144,7 +144,7 @@ void main() {
       expect(record.title, 'Conversation history not supported by this model');
       expect(record.retryable, isFalse);
       expect(record.providerMessage, isNull);
-      expect(record.actions, ['change_provider']);
+      expect(record.actions, ['change_provider', 'retry']);
       expect(record.message, contains('provider-1'));
     }
 
@@ -300,8 +300,10 @@ void main() {
         expect(record.title, isNotEmpty);
         expect(record.providerMessage, 'Invalid API key');
         expect(record.message, contains('Invalid API key'));
-        expect(record.actions, contains('change_provider'));
-        expect(record.actions, isNot(contains('retry')));
+        expect(
+          record.actions,
+          ['change_provider', 'open_provider_settings', 'retry'],
+        );
         expect(record.actions, isNot(contains('stop')));
         expect(record.actions, isNot(contains('continue_with_provider')));
       }

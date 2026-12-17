@@ -318,8 +318,10 @@ void main() {
     expect(metadata['provider_message'], 'Invalid API key');
     expect(metadata['message'], contains('Invalid API key'));
     expect(metadata['title'], isNotEmpty);
-    expect(metadata['actions'], contains('change_provider'));
-    expect(metadata['actions'], isNot(contains('retry')));
+    expect(
+      metadata['actions'],
+      ['change_provider', 'open_provider_settings', 'retry'],
+    );
     expect(metadata['actions'], isNot(contains('stop')));
     expect(metadata['actions'], isNot(contains('continue_with_provider')));
     expect(metadata['request_id'], 'req-fails');
@@ -714,6 +716,7 @@ void main() {
         reason: name,
       );
       expect(metadata['title'], title, reason: name);
+      expect(metadata['actions'], contains('retry'), reason: name);
       expect(metadata['provider_message'], isNull, reason: name);
       expect(metadata['error_code'], isNull, reason: name);
       expect(runtime.findNotice(sessionId), isNull, reason: name);
