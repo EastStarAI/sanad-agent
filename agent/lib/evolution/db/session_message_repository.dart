@@ -710,6 +710,71 @@ class SessionMessageRepository {
     return rows.isEmpty ? null : rows.first['id'] as int;
   }
 
+  /// Newest active message of [role] matching [requestId] or [runId].
+  ///
+  /// A bounded single-row lookup for turn admission: it never decodes the
+  /// session's full history. `COALESCE(NULLIF(...))` matches
+  /// [MessageHistoryIdentity.overlayFromRow], so a non-empty identity column
+  /// wins over the JSON metadata copy and a legacy row whose column is unset
+  /// still matches its stored metadata field.
+  Message? latestActiveDurableMessage({
+    required String sessionId,
+    required MessageRole role,
+    String? requestId,
+    String? runId,
+  }) {
+    if (requestId == null && runId == null) return null;
+    final matches = <String>[];
+    final params = <Object?>[sessionId, role.name];
+    void match(String column, String field, String value) {
+      matches.add(
+        "COALESCE(NULLIF($column, ''), "
+        "json_extract(data, '\$.metadata.$field')) = ?",
+      );
+      params.add(value);
+    }
+
+    if (requestId != null) match('request_id', 'request_id', requestId);
+    if (runId != null) match('run_id', 'run_id', runId);
+    final rows = _db.select(
+      '''
+      SELECT * FROM messages
+      WHERE session_id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+        AND json_extract(data, '\$.role') = ?
+        AND (${matches.join(' OR ')})
+      ORDER BY id DESC
+      LIMIT 1
+      ''',
+      params,
+    );
+    return rows.isEmpty ? null : MessageHistoryIdentity.fromRow(rows.first);
+  }
+
+  /// `turn_id` of the newest active row carrying a non-empty turn id.
+  ///
+  /// Uses the same column-over-metadata precedence as
+  /// [latestActiveDurableMessage] and reads at most one row.
+  String? latestActiveTurnId(String sessionId) {
+    const resolved =
+        "COALESCE(NULLIF(turn_id, ''), "
+        "json_extract(data, '\$.metadata.turn_id'))";
+    final rows = _db.select(
+      '''
+      SELECT $resolved AS turn_id FROM messages
+      WHERE session_id = ?
+        AND (history_status = 'active' OR history_status IS NULL)
+        AND $resolved IS NOT NULL
+        AND $resolved != ''
+      ORDER BY id DESC
+      LIMIT 1
+      ''',
+      [sessionId],
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['turn_id']?.toString();
+  }
+
   /// Row id of the active root user row that accepted [requestId].
   int? activeRootRowIdForRequest(String sessionId, String requestId) {
     final rows = _db.select(

@@ -888,14 +888,8 @@ class SessionTurnExecutor {
     );
   }
 
-  String? _findLatestDurableTurnId(String sessionId) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      final turnId = MessageHistoryIdentity.read(message).turnId;
-      if (turnId.isNotEmpty) return turnId;
-    }
-    return null;
-  }
+  String? _findLatestDurableTurnId(String sessionId) =>
+      getIt<SessionManager>().latestActiveTurnId(sessionId);
 
   Message? _findDurableMessage({
     required String sessionId,
@@ -906,25 +900,17 @@ class SessionTurnExecutor {
   }) {
     final trace = TurnStageTrace.current;
     final watch = trace?.begin();
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    Message? found;
-    for (final message in messages.reversed) {
-      if (message.role != role) continue;
-      final metadata = message.metadata;
-      if (requestId != null && metadata?['request_id'] == requestId) {
-        found = message;
-        break;
-      }
-      if (runId != null && metadata?['run_id'] == runId) {
-        found = message;
-        break;
-      }
-    }
+    final found = getIt<SessionManager>().latestActiveDurableMessage(
+      sessionId: sessionId,
+      role: role,
+      requestId: requestId,
+      runId: runId,
+    );
     recordDurableMessageLookupTrace(
       trace,
       watch,
       stage,
-      messages,
+      found == null ? 0 : 1,
       found != null,
     );
     return found;

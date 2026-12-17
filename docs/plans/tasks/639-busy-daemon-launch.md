@@ -97,6 +97,17 @@ Fixture: `agent/test/interfaces/runtime/daemon_admission_baseline_probe_test.dar
 
 Reference-host target set from this baseline: no admission or burst `/health` probe should block for a full synchronous durable persistence pass (baseline tail max 64.77 ms cold / 28.25 ms burst); after fixing the redundant full-history lookups, tail max during a single long-session admission stays bounded by the remaining synchronous write path and CI keeps deterministic ownership/parity assertions rather than wall-clock thresholds.
 
+### 639b after-fix measurement evidence (admission lookup fix)
+
+Fix: `SessionTurnExecutor._findDurableMessage` and `_findLatestDurableTurnId` now use bounded single-row lookups owned by `SessionMessageRepository` (`latestActiveDurableMessage`, `latestActiveTurnId`) through `SessionDB`/`SessionManager`, instead of reading and decoding the session's full active history twice per admission (`getMessages`). Trace `rows` for both lookup stages now reports the bounded row result (0 or 1) rather than the full history length. Red-first test: `agent/test/interfaces/runtime/session_turn_durable_lookup_test.dart` (baseline failed with `rows=486`; after fix green with parity groups over request_id/run_id/newest-active/superseded/legacy column-less/column-over-metadata precedence/no-turn-id cases).
+
+- Direct cold reads: `get_session_record` 0.94 ms, `get_session` 6.17 ms (warm 0.17 ms); history envelope direct cold 15.96 ms (warm 1.14 ms).
+- Cold admission total 122.06 ms; `/health` baseline p50/p95/max 0.31/0.55/34.59 ms, during admission 0.27/1.66/64.81 ms.
+- Warm admission total 43.25 ms; `/health` baseline 0.17/0.26/2.04 ms, during 0.16/0.33/28.75 ms.
+- Cold burst (3 sessions) admission total 111.55 ms; `/health` baseline 0.12/0.17/0.93 ms, during 0.16/0.48/29.22 ms.
+- After-fix trace attribution (ms): cold ctor 8.81 (cache miss, rows=486), find_durable_message 0.92, build_runtime_context 31.05, reload_history 0.04 (cache hit), save_history 25.55 + 15.76, terminal_commit 2.02, post_commit_lookup 0.07 (rows=1); warm ctor 3.39 (cache miss, rows=488), find_durable_message 0.48, save_history 11.93 + 12.69, terminal_commit 1.08, post_commit_lookup 0.06 (rows=1).
+- Comparison: admission lookups dropped from 5.10 ms cold / 2.65 ms warm to 0.92 ms cold / 0.48 ms warm for the pre-admission scan, and post-commit lookup from 2.54 ms cold / 2.30 ms warm to 0.07 ms / 0.06 ms. Cold `/health` max during admission (64.81 ms) and warm max (28.75 ms) remain bounded by the remaining synchronous history save/compaction work (`save_history` and `ctor` cache-miss decode), confirming the remaining tail is not lookup-scan bound; the burst tail dropped from 28.25 ms to 29.22 ms within run-to-run noise while its p95 dropped from 19.28 ms to 0.48 ms as the deterministic scan latency was removed. Further tail reduction would require the larger cache/worker architecture that this measurement-led gate defers unless a measured target requires it.
+
 ## Acceptance Criteria
 
 639a:

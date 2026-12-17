@@ -50,7 +50,8 @@ List<Message> _fixedLongHistory({String prefix = 'seed'}) =>
       final isUser = index.isEven;
       return Message(
         role: isUser ? MessageRole.user : MessageRole.assistant,
-        content: '${isUser ? 'u' : 'a'}$turn:' + ('x' * (_contentChars - 12)),
+        content:
+            '${isUser ? 'u' : 'a'}$turn:${'x' * (_contentChars - 12)}',
         finishReason: LLMFinishReason.stop,
         metadata: {
           'message_id': '$prefix-${isUser ? 'u' : 'a'}-$turn',
