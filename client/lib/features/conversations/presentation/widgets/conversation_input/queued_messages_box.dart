@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 class QueuedMessagesBox extends StatelessWidget {
   final List<CanonicalEvent> messages;
@@ -116,6 +117,11 @@ Text(
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                            ),
+                            CopyButton(
+                              text: msg.text,
+                              successMessage: AppLocalizations.of(context)!.messageCopiedToClipboard,
+                              errorMessage: AppLocalizations.of(context)!.copyFailedToClipboard,
                             ),
                             Semantics(
                               label: AppLocalizations.of(context)!.deleteQueuedMessage,
