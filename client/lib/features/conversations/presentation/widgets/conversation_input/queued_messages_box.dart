@@ -3,6 +3,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 class QueuedMessagesBox extends StatelessWidget {
   final List<CanonicalEvent> messages;
@@ -83,51 +84,11 @@ Text(
                     final isPending = requestId != null && pendingRequestIds.contains(requestId);
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              msg.text,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: colorScheme.onSurface,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (isPending)
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: AppProgressIndicator(strokeWidth: 2),
-                            )
-                          else ...[
-                            TextButton.icon(
-                              onPressed: requestId == null ? null : () => onSteer(msg.text, requestId: requestId),
-                              icon: const Icon(Icons.explore_outlined, size: 13),
-                              label: Text(AppLocalizations.of(context)!.steer),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                textStyle: AppTypography.text(context,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Semantics(
-                              label: AppLocalizations.of(context)!.deleteQueuedMessage,
-                              child: IconButton(
-                                tooltip: AppLocalizations.of(context)!.deleteQueuedMessage,
-                                onPressed: requestId == null ? null : () => onDelete(requestId: requestId),
-                                icon: const Icon(Icons.delete_outline, size: 16),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ),
-                          ],
-                        ],
+                      child: QueuedMessageRow(
+                        message: msg,
+                        isPending: isPending,
+                        onSteer: onSteer,
+                        onDelete: onDelete,
                       ),
                     );
                   },
@@ -137,6 +98,118 @@ Text(
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Minimum row width that keeps the queued-message actions inline beside the
+/// preview; narrower rows move the actions beneath the preview and let them
+/// wrap instead of overflowing.
+const double _inlineQueuedActionsMinWidth = 280;
+
+/// One queued-message preview with its Steer, Copy, and Delete actions.
+class QueuedMessageRow extends StatelessWidget {
+  final CanonicalEvent message;
+  final bool isPending;
+  final void Function(String text, {required String requestId}) onSteer;
+  final void Function({required String requestId}) onDelete;
+
+  const QueuedMessageRow({
+    super.key,
+    required this.message,
+    required this.isPending,
+    required this.onSteer,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
+    final msg = message;
+    final requestId = msg.requestId;
+    final preview = Text(
+      msg.text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        color: colorScheme.onSurface,
+      ),
+    );
+
+    if (isPending) {
+      return Row(
+        children: [
+          Expanded(child: preview),
+          const SizedBox(width: 8),
+          const SizedBox(
+            width: 18,
+            height: 18,
+            child: AppProgressIndicator(strokeWidth: 2),
+          ),
+        ],
+      );
+    }
+
+    final actions = <Widget>[
+      TextButton.icon(
+        onPressed: requestId == null ? null : () => onSteer(msg.text, requestId: requestId),
+        icon: const Icon(Icons.explore_outlined, size: 13),
+        label: Text(l10n.steer),
+        style: TextButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          textStyle: AppTypography.text(context,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      CopyButton(
+        text: msg.text,
+        successMessage: l10n.messageCopiedToClipboard,
+        errorMessage: l10n.copyFailedToClipboard,
+      ),
+      Semantics(
+        label: l10n.deleteQueuedMessage,
+        child: IconButton(
+          tooltip: l10n.deleteQueuedMessage,
+          onPressed: requestId == null ? null : () => onDelete(requestId: requestId),
+          icon: const Icon(Icons.delete_outline, size: 16),
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= _inlineQueuedActionsMinWidth) {
+          return Row(
+            children: [
+              Expanded(child: preview),
+              const SizedBox(width: 8),
+              ...actions,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            preview,
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actions,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
