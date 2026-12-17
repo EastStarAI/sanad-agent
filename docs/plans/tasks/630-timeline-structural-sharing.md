@@ -4,8 +4,8 @@ issue: 528
 epic: 526
 title: Owned immutable timeline snapshot, lineage-aware diff, and incremental projection
 status: in-progress
-current_gate: G5 (coordinator-run measurement pending)
-remaining_percent: 5
+current_gate: Review fixes (review-631)
+remaining_percent: 50
 ---
 
 ## Goal
@@ -62,6 +62,18 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 - [x] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: synthetic fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, compile-time default-off/release-forced-off arm define, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.
 - [x] Document the benchmark procedure, controls, windows, scenarios, and output schema in `docs/qa_maintenance/client_timeline_structural_sharing_qa.md`.
 - [ ] **Coordinator-run:** execute matched BEFORE (pinned base commit with the same harness, or arm define off) and AFTER (base + #528 only) runs; attach JSON aggregates and analysis; report blocked/UNMEASURED where applicable.
+
+### Review fixes (review-631)
+
+Independent review at `c385405b` = REQUEST-CHANGES. All findings accepted as written; correctness before speed. Each finding is fixed with a red-first test reproducing its counterexample, then commit + push.
+
+- [ ] F1: Derive the open tool run from the canonical tail (stopping at a running ask-user) or fall back with a reason.
+- [ ] F2: Reuse legacy reveal classification (before visibility filtering; historical publications suppressed), remap anchor before opening/new-user overrides, keep the #630 final clamp, preserve #626 per-row replay eligibility.
+- [ ] F3: Gate fast-path edits on compatible lineage + publication intent, prove canonical-ID uniqueness across snapshot and batch, map exact positions via the owned index.
+- [ ] F4: Freeze nested payload collections at ingress, use a private trusted-chunk path with consumed editor, and snapshot-adopt plain lists at cubit ingress.
+- [ ] F5: Clear replay side-state unconditionally in `ConversationState.clear`.
+- [ ] F6: No prefix repack on append, no hot-path old-ID set rebuild, running state from proven spans, instrument real copy/scan/allocation sites, fix the 64-row boundary copy.
+- [ ] F7: Benchmark drives the real device store → cubit stream → view with offline fakes, stable-ID running deltas + history page + replay fixture, verified retained windows, genuine BEFORE arm that fails closed, real work counters + sampled peak memory + frame aggregates; fix QA doc contradiction; remove two trailing spaces. Measurement stays coordinator-run.
 
 ## Acceptance Criteria
 
