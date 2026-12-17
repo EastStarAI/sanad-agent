@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in-progress
-current_gate: "G7a (639a)"
-remaining: "639a: G7a; 639b: G5, G6b"
+current_gate: "G5 (639b)"
+remaining: "639b: G5, G6b"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -69,9 +69,9 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 - [x] Update the tracked task checkboxes/status; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
 
 ### G7a — Final verification and delivery for 639a
-- [ ] Merge latest `origin/main` into `fix/639-busy-daemon-launch` (never rebase) and resolve conflicts.
-- [ ] Rerun changed test files one at a time, the ratchet guard, the standalone probe guard, `fvm dart analyze`, and focused supervisor tests (one file per process); capture bounded outputs.
-- [ ] Update task status/checkboxes; commit; push; mark the Draft PR ready. Stop there (639b follows later in the same tracked file).
+- [x] Merge latest `origin/main` into `fix/639-busy-daemon-launch` (never rebase) and resolve conflicts.
+- [x] Rerun changed test files one at a time, the ratchet guard, the standalone probe guard, `fvm dart analyze`, and focused supervisor tests (one file per process); capture bounded outputs.
+- [x] Update task status/checkboxes; commit; push; mark the Draft PR ready. Stop there (639b follows later in the same tracked file).
 
 ## Execution gates — 639b
 
