@@ -39,6 +39,7 @@ import 'package:crypto/crypto.dart';
 
 import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
+import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
 import 'chat_reasoning_replay_policy.dart';
 import 'user_attachment_wire_discloser.dart';
@@ -579,13 +580,19 @@ class BaseOpenAIAdapter
     final structuredReasoning = _extractStructuredReasoning(choice);
     final tagged = splitTaggedReasoning(choice['content']?.toString() ?? '');
     final reasoning = structuredReasoning.visibleText ?? tagged.reasoning;
-    final content = tagged.content;
+    var content = tagged.content;
     final toolCalls = _parseToolCalls(choice['tool_calls']);
     final usage = _asStringMap(data?['usage']);
-    final finishReason = _normalizeFinishReason(
+    var finishReason = _normalizeFinishReason(
       choiceEnvelope['finish_reason'],
       hasToolCalls: toolCalls.isNotEmpty,
     );
+    final leakedToolCall =
+        toolCalls.isEmpty && ToolCallLeak.isLeak(content ?? '');
+    if (leakedToolCall) {
+      content = '';
+      finishReason = LLMFinishReason.incomplete;
+    }
     final providerState = _providerStateForReasoning(
       details: structuredReasoning.details,
       reasoningContent: structuredReasoning.providerContent,
@@ -602,6 +609,11 @@ class BaseOpenAIAdapter
         toolCalls: toolCalls.isEmpty ? null : toolCalls,
         reasoning: reasoning,
         providerState: providerState,
+        metadata: leakedToolCall
+            ? const {
+                ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
+              }
+            : null,
       ),
       isToolCall: toolCalls.isNotEmpty,
       usage: usage,
@@ -700,6 +712,8 @@ class BaseOpenAIAdapter
       final tagFallback = TaggedReasoningStreamParser();
       var emittedProviderState = false;
       final contentBuffer = StringBuffer();
+      final rawContentBuffer = StringBuffer();
+      final leakStage = ToolCallLeakStage();
       final reasoningBuffer = StringBuffer();
       final providerReasoningContentBuffer = StringBuffer();
       var hasProviderReasoningContent = false;
@@ -783,8 +797,12 @@ class BaseOpenAIAdapter
             final taggedChunk = contentChunk == null
                 ? const TaggedReasoningText()
                 : tagFallback.add(contentChunk);
+            String? visibleContent;
             if (taggedChunk.content != null) {
-              contentBuffer.write(taggedChunk.content);
+              rawContentBuffer.write(taggedChunk.content);
+              final visible = leakStage.feed(taggedChunk.content!);
+              visibleContent = visible.isEmpty ? null : visible;
+              if (visibleContent != null) contentBuffer.write(visibleContent);
             }
             if (taggedChunk.reasoning != null) {
               reasoningBuffer.write(taggedChunk.reasoning);
@@ -836,7 +854,7 @@ class BaseOpenAIAdapter
                   );
             if (providerState != null) emittedProviderState = true;
 
-            if (taggedChunk.content != null ||
+            if (visibleContent != null ||
                 taggedChunk.reasoning != null ||
                 structuredReasoning.visibleText != null ||
                 usage != null ||
@@ -844,7 +862,7 @@ class BaseOpenAIAdapter
               yield AgentResponse(
                 message: Message(
                   role: MessageRole.assistant,
-                  content: taggedChunk.content,
+                  content: visibleContent,
                   reasoning:
                       structuredReasoning.visibleText ?? taggedChunk.reasoning,
                   providerState: providerState,
@@ -860,17 +878,21 @@ class BaseOpenAIAdapter
         }
 
         final pendingTagged = tagFallback.finish();
-        if (pendingTagged.content != null || pendingTagged.reasoning != null) {
-          if (pendingTagged.content != null) {
-            contentBuffer.write(pendingTagged.content);
-          }
+        String? pendingVisible;
+        if (pendingTagged.content != null) {
+          rawContentBuffer.write(pendingTagged.content);
+          final visible = leakStage.feed(pendingTagged.content!);
+          pendingVisible = visible.isEmpty ? null : visible;
+          if (pendingVisible != null) contentBuffer.write(pendingVisible);
+        }
+        if (pendingVisible != null || pendingTagged.reasoning != null) {
           if (pendingTagged.reasoning != null) {
             reasoningBuffer.write(pendingTagged.reasoning);
           }
           yield AgentResponse(
             message: Message(
               role: MessageRole.assistant,
-              content: pendingTagged.content,
+              content: pendingVisible,
               reasoning: pendingTagged.reasoning,
             ),
             model: resolvedModel,
@@ -894,6 +916,24 @@ class BaseOpenAIAdapter
               name: partial.name ?? '',
               arguments: decodedArguments,
             ),
+          );
+        }
+
+        final releasedContent = leakStage.finish(
+          fullText: rawContentBuffer.toString(),
+          hasWireToolCalls: completedToolCalls.isNotEmpty,
+        );
+        final leaked = leakStage.leaked;
+        if (releasedContent.isNotEmpty && !leaked) {
+          contentBuffer.write(releasedContent);
+          yield AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: releasedContent,
+            ),
+            model: resolvedModel,
+            provider: _providerForModel(resolvedModel),
+            finishReason: streamFinishReason,
           );
         }
 
@@ -945,10 +985,27 @@ class BaseOpenAIAdapter
           );
         }
 
+        if (leaked) {
+          yield AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: '',
+              metadata: const {
+                ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
+              },
+            ),
+            model: resolvedModel,
+            provider: _providerForModel(resolvedModel),
+            finishReason: LLMFinishReason.incomplete,
+          );
+        }
+
         if (LLMRequestDumper.isEnabled) {
-          final effectiveFinishReason = completedToolCalls.isNotEmpty
-              ? LLMFinishReason.toolCalls
-              : streamFinishReason;
+          final effectiveFinishReason = leaked
+              ? LLMFinishReason.incomplete
+              : completedToolCalls.isNotEmpty
+                  ? LLMFinishReason.toolCalls
+                  : streamFinishReason;
           await LLMRequestDumper.dumpResponse({
             'status_code': response.statusCode,
             'message': {
