@@ -4,8 +4,8 @@ issue: 528
 epic: 526
 title: Owned immutable timeline snapshot, lineage-aware diff, and incremental projection
 status: in-progress
-current_gate: G4
-remaining_percent: 40
+current_gate: G5
+remaining_percent: 25
 ---
 
 ## Goal
@@ -54,9 +54,9 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 - [x] Update the ratchet allowlist only downward / remove entries at or below 1000; keep `event_tile.dart` and `home_screen.dart` edits empty unless an immutable type needs no-API-change adjustment. (`brain_activity_view.dart` lowered 1426 -> 1409.)
 
 ### G4 — Contracts and documentation
-- [ ] Update `client/lib/features/conversations/domain/AGENTS.md` and `client/lib/features/conversations/presentation/AGENTS.md` with only the durable laws changed (owned snapshot/lineage/revision/ingress freeze/equality law, apply-plan proof/fallback, canonical keys, T4/T5 seam, single-pass pruning, work-accounting owner); keep #570/#594 text intact.
-- [ ] Add `docs/qa_maintenance/client_timeline_structural_sharing_qa.md` (automated regression matrix, failing-first evidence, measurement procedure and result slot, boundaries) and index it in `docs/llms.txt`; update `docs/technical/client_conversation_navigation.md` and `docs/qa_maintenance/conversation_tool_groups_and_compact_window_qa.md` only where the durable behavior changed.
-- [ ] Keep changes to any parallel-writer file (`event_tile.dart`, `home_screen.dart`, `canonical_event.dart` surface, three shared tests) minimal and conflict-free.
+- [x] Update `client/lib/features/conversations/domain/AGENTS.md` and `client/lib/features/conversations/presentation/AGENTS.md` with only the durable laws changed (owned snapshot/lineage/revision/ingress freeze/equality law, apply-plan proof/fallback, canonical keys, T4/T5 seam, single-pass pruning, work-accounting owner); keep #570/#594 text intact.
+- [x] Add `docs/qa_maintenance/client_timeline_structural_sharing_qa.md` (automated regression matrix, failing-first evidence, measurement procedure and result slot, boundaries) and index it in `docs/llms.txt`; update `docs/technical/client_conversation_navigation.md` and `docs/qa_maintenance/conversation_tool_groups_and_compact_window_qa.md` only where the durable behavior changed.
+- [x] Keep changes to any parallel-writer file (`event_tile.dart`, `home_screen.dart`, `canonical_event.dart` surface, three shared tests) minimal and conflict-free.
 
 ### G5 — Standalone profile benchmark harness (coordinator-run; last gate, not run by writer)
 - [ ] Add `client/integration_test/perf/` benchmark driver and `--dart-define` seams: synthetic fixture under the repository (fixture loaded from `SANAD_TIMELINE_BENCH_FIXTURE=<abs path>`), fixed-cadence 100–400 retained-event script (streaming appends, history page, replay) through store → cubit → view, compile-time default-off/release-forced-off arm define, JSON-only aggregates (per-frame build/raster, over-budget frames, §2.4 copy/allocation counters, peak memory), no live Agent/provider/network.

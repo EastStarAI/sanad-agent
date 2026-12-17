@@ -19,6 +19,12 @@ description: "Technical design for device-scoped sidebar projection, atomic hist
 - `SessionSidebarCubit` is a read-only projection of the active cache device.
 - `SessionSearchCubit` owns transient debounced search presentation, request generations, and search pagination; it never mutates sidebar cache pages.
 
+## Owned Timeline Snapshots and Incremental Presentation
+
+- `ConversationState` owns one immutable chunked `TimelineSnapshot<CanonicalEvent>` behind a copy-on-write `TimelineEditor`; `SessionMessagesCubit` and `DeviceConversationStore` forward that owned snapshot without per-publication list copies. Retained timelines stay bounded (current plus at most two visited timelines).
+- Timeline equality is exact element-sequence equality (`TimelineSequenceEqualityProp`) with only identical/shared-chunk/identical-element shortcuts; snapshots with equal element content compare equal across revisions/lineage, and non-message state fields still notify normally.
+- `BrainActivityView` applies updates through `buildTimelineApplyPlan` with immutable structural items: unchanged, same-id same-role replacement, proven-new append, and suffix recomposition are proof-gated, and any ambiguity takes the exact full-projection fallback with recorded reasons. The replayable root is resolved once per snapshot and passed to tiles; anchors remap by item identity and the saved-anchor availability case is checked on widget updates. See `docs/qa_maintenance/client_timeline_structural_sharing_qa.md` for the verification matrix.
+
 ## Navigation Tracing
 
 Conversation back/forward decisions emit `[NavTrace]` diagnostics through
