@@ -86,8 +86,8 @@ class MarkdownBlockCache {
   final LinkedHashMap<int, MarkdownParseEntry> _lru = LinkedHashMap<int, MarkdownParseEntry>();
   final Map<int, List<MarkdownParseEntry>> _buckets = <int, List<MarkdownParseEntry>>{};
   final Map<String, MarkdownParseEntry> _tailSlots = <String, MarkdownParseEntry>{};
-  final Map<String, int> _evictedSignatures = <String, int>{};
-  final Queue<String> _evictedOrder = Queue<String>();
+  final Map<int, int> _evictedSignatures = <int, int>{};
+  final Queue<int> _evictedOrder = Queue<int>();
   int _nextId = 1;
   int _useClock = 0;
   int _admissionCounter = 0;
@@ -100,7 +100,14 @@ class MarkdownBlockCache {
   int get tailSlotCount => _tailSlots.length;
   List<MarkdownParseEntry> get entries => List<MarkdownParseEntry>.unmodifiable(_lru.values);
 
-  static int _defaultHasher(String source, String configFingerprint) => Object.hash(source, configFingerprint);
+  static int _defaultHasher(String source, String configFingerprint) =>
+      Object.hash(source, configFingerprint);
+
+  static int _evictionSignature(
+    int hash,
+    String configFingerprint,
+    String source,
+  ) => Object.hash(hash, configFingerprint, source);
 
   int _hash(String source, MarkdownParserConfig config) => _hasher(source, config.fingerprint);
 
@@ -160,7 +167,7 @@ class MarkdownBlockCache {
     }
 
     String reason = missNew;
-    final signature = '$hash|${config.fingerprint}|$source';
+    final signature = _evictionSignature(hash, config.fingerprint, source);
     if (_evictedSignatures.containsKey(signature)) {
       reason = missEvicted;
     }
@@ -204,7 +211,11 @@ class MarkdownBlockCache {
       probe: activeProbe,
       forceParse: forceParse,
     );
-    _tailSlots[slot] = result.entry;
+    // Bypassed (oversize/budget) parses are never admitted to the cache and
+    // must not be indexed as a retained tail slot.
+    if (_lru.containsKey(result.entry.id)) {
+      _tailSlots[slot] = result.entry;
+    }
     return result;
   }
 
@@ -346,7 +357,11 @@ class MarkdownBlockCache {
       _tailSlots.remove(slot);
     }
     if (rememberSignature) {
-      final signature = '$hash|${entry.config.fingerprint}|${entry.source}';
+      final signature = _evictionSignature(
+        hash,
+        entry.config.fingerprint,
+        entry.source,
+      );
       if (!_evictedSignatures.containsKey(signature)) {
         _evictedSignatures[signature] = _useClock;
         _evictedOrder.addLast(signature);

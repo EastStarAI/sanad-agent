@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_s
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/incremental_markdown_body.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
@@ -676,5 +677,34 @@ void main() {
       ),
       findsNothing,
     );
+  });
+
+  testWidgets('repeated unsafe fallback replacements retain only the current fallback entry', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    final sources = <String>[
+      '> quote alpha [one](https://example.com/one)',
+      '> quote beta [two](https://example.com/two)',
+      '> quote gamma [three](https://example.com/three)',
+      '> quote delta [four](https://example.com/four)',
+    ];
+    for (final source in sources) {
+      await _pumpAssistant(
+        tester,
+        probe: probe,
+        cache: cache,
+        event: _event(text: source),
+      );
+      final state = tester.state<MarkdownBlockBodyState>(
+        find.byType(MarkdownBlockBody),
+      );
+      expect(state.debugEntryCount, 1, reason: 'source: $source');
+      expect(state.debugFallbackEntryCount, 1, reason: 'source: $source');
+      expect(_assistantText(tester, 'thinking_step-1'), contains(source.substring(2, 12)));
+    }
+    expect(probe.fallbackRevisions, sources.length);
+    expect(probe.parseCalls, sources.length);
   });
 }

@@ -38,7 +38,7 @@ class MarkdownBlockBody extends StatefulWidget {
   final MarkdownParserConfig config;
 
   @override
-  State<MarkdownBlockBody> createState() => _MarkdownBlockBodyState();
+  State<MarkdownBlockBody> createState() => MarkdownBlockBodyState();
 }
 
 class _RenderSignature {
@@ -146,7 +146,7 @@ class _MarkdownBlockBuilderDelegate implements MarkdownBuilderDelegate {
   }
 }
 
-class _MarkdownBlockBodyState extends State<MarkdownBlockBody> {
+class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
   static int _ownerCounter = 0;
 
   final String _owner = 'markdown-row-${_ownerCounter++}';
@@ -169,6 +169,13 @@ class _MarkdownBlockBodyState extends State<MarkdownBlockBody> {
   MarkdownBlockCache get _cache => _scope?.cache ?? (_localCache ??= MarkdownBlockCache());
 
   MarkdownRenderProbe? get _probe => _scope?.probe;
+
+  @visibleForTesting
+  int get debugEntryCount => _entries.length;
+
+  @visibleForTesting
+  int get debugFallbackEntryCount =>
+      _entries.keys.where((key) => key.startsWith('fallback:')).length;
 
   @override
   void didChangeDependencies() {
@@ -467,18 +474,19 @@ class _MarkdownBlockBodyState extends State<MarkdownBlockBody> {
       _cache.releaseTailSlot(_owner);
       _tailSlotActive = false;
     }
-    // Abandon committed block entries when the document falls back.
+    final fallbackKey = 'fallback:$_generation';
+    // Fallback owns a single whole-document entry; dispose every other
+    // retained generation/block entry before building the replacement.
     for (final key in _entries.keys.toList(growable: false)) {
-      if (!key.startsWith('fallback:')) {
-        final entry = _entries.remove(key)!;
-        entry.disposeRecognizers();
+      if (key != fallbackKey) {
+        _entries.remove(key)!.disposeRecognizers();
       }
     }
-    final fallbackKey = 'fallback:$_generation';
     var entry = _entries[fallbackKey];
     if (entry == null || entry.parseSource != data) {
       if (entry != null) {
         entry.disposeRecognizers();
+        _entries.remove(fallbackKey);
       }
       _probe?.recordParse(data.length);
       final ast = parseMarkdownSource(data, config: widget.config);

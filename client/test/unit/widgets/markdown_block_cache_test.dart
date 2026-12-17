@@ -171,6 +171,56 @@ void main() {
       expect(probe.parseCalls, 2);
     });
 
+    test('oversize and budget-bypassed tails are never indexed as tail slots', () {
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(
+        maxSourceChars: 10,
+        maxNodes: 100,
+        maxEntries: 2,
+        probe: probe,
+      );
+      const longSource = 'This source is longer than ten characters.';
+      final oversize = cache.acquireTail(
+        slot: 'row-oversize',
+        source: longSource,
+        config: config,
+        owner: 'row-oversize',
+        probe: probe,
+      );
+      expect(oversize.missReason, MarkdownBlockCache.missOversize);
+      expect(cache.entryCount, 0);
+      expect(cache.tailSlotCount, 0);
+
+      final again = cache.acquireTail(
+        slot: 'row-oversize',
+        source: longSource,
+        config: config,
+        owner: 'row-oversize',
+        probe: probe,
+      );
+      expect(again.hit, isFalse);
+      expect(probe.parseCalls, 2);
+
+      final pinned = cache.acquire(
+        source: '1111111111',
+        config: config,
+        owner: 'active',
+        probe: probe,
+      );
+      expect(pinned.hit, isFalse);
+      expect(cache.tailSlotCount, 0);
+      final budgetTail = cache.acquireTail(
+        slot: 'row-budget',
+        source: '2222222222',
+        config: config,
+        owner: 'row-budget',
+        probe: probe,
+      );
+      expect(budgetTail.missReason, MarkdownBlockCache.missBudget);
+      expect(cache.tailSlotCount, 0);
+      expect(cache.entryCount, 1);
+    });
+
     test('LRU evicts least recently used unpinned entries and reports eviction misses', () {
       final probe = MarkdownRenderProbe();
       final cache = MarkdownBlockCache(

@@ -353,9 +353,14 @@ parity against today's single-document renderer.
       (expected `b` inside `pre/code`, actual outside). Evidence: splitter
       14/14 green after mirroring `FencedCodeBlockSyntax` close grammar
       (`info.trim().isEmpty`, same fence marker prefix).
-- [ ] (3) Only admitted tails are indexed, fixed-size eviction metadata,
+- [x] (3) Only admitted tails are indexed, fixed-size eviction metadata,
       obsolete fallback entries disposed on replacement; tests on actual
-      retained state.
+      retained state. Red-before:
+      `markdown_block_cache_test.dart:192` expected `tailSlotCount == 0`, got 1
+      for an oversize bypassed tail; `incremental_markdown_work_test.dart:703`
+      expected one retained fallback entry after the second unsafe replacement,
+      got 2. Evidence: cache 14/14, work 9/9 after indexing only admitted tails,
+      int eviction signatures, and disposing obsolete fallback entries.
 - [ ] (4) Forced parsing isolated from shared pinned entries, tail vs
       completed ownership tracked separately, scope epoch change publishes a
       fresh handle/cache (real ownership generation, same-ID reset test).
