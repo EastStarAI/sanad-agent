@@ -70,6 +70,7 @@ class ImageWorker {
     Uint8List bytes, {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async {
     if (cancellation?.isCancelled == true) {
       throw const ImageProcessingCancelled();
@@ -86,7 +87,7 @@ class ImageWorker {
         message: 'Image exceeds the 20 MiB input limit.',
       );
     }
-    final mimeType = ImagePolicy.sniffMimeType(bytes);
+    final mimeType = sourceMimeType ?? ImagePolicy.sniffMimeType(bytes);
     if (mimeType == null) {
       return const ImagePolicyFailure(
         code: ToolResultErrorCode.unsupportedFormat,

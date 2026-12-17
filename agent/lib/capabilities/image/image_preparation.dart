@@ -91,6 +91,15 @@ abstract interface class LocalAttachmentFailure implements Exception {
   String get safeMessage;
 }
 
+/// Verified attachment bytes did not match their declared image format.
+final class ImageFormatMismatchException extends FormatException
+    implements LocalAttachmentFailure {
+  ImageFormatMismatchException(String message) : super(message);
+
+  @override
+  String get safeMessage => message;
+}
+
 /// Raised when an image cannot be prepared for the model wire. This is a local,
 /// actionable, non-retryable failure carrying safe policy text only.
 final class ImagePreparationException implements LocalAttachmentFailure {
@@ -116,23 +125,35 @@ class ImagePreparation {
 
   final ImageWorker _worker;
 
-  static bool _isGifSignature(Uint8List bytes) =>
-      bytes.length >= 6 &&
-      bytes[0] == 0x47 &&
-      bytes[1] == 0x49 &&
-      bytes[2] == 0x46 &&
-      bytes[3] == 0x38;
-
   Future<ImagePreparationResult> prepareBytes(
     Uint8List bytes, {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
-    bool allowGifWireCompatibility = false,
+    String? declaredMime,
   }) async {
     if (cancellation?.isCancelled == true) {
       throw const ImageProcessingCancelled();
     }
-    if (allowGifWireCompatibility && _isGifSignature(bytes)) {
+    final actualMime = ImagePolicy.sniffMimeType(bytes);
+    final declared = declaredMime?.toLowerCase().trim();
+    if (declared != null) {
+      final matches = actualMime == 'image/jpeg'
+          ? (declared == 'image/jpeg' || declared == 'image/jpg')
+          : (actualMime != null && declared == actualMime);
+      if (!matches) {
+        throw ImageFormatMismatchException(
+          'Attachment bytes do not match declared $declaredMime format.',
+        );
+      }
+    }
+    if (actualMime == 'image/gif') {
+      if (declared != 'image/gif') {
+        return const ImagePreparationFailure(
+          code: ToolResultErrorCode.unsupportedFormat,
+          message:
+              'Image format is unsupported or does not match valid magic bytes.',
+        );
+      }
       if (!ImagePolicy.isBase64WithinLimitForBytes(bytes.length)) {
         return const ImagePreparationFailure(
           code: ToolResultErrorCode.tooLarge,
@@ -149,10 +170,18 @@ class ImagePreparation {
         ),
       );
     }
+    if (actualMime == null) {
+      return const ImagePreparationFailure(
+        code: ToolResultErrorCode.unsupportedFormat,
+        message:
+            'Image format is unsupported or does not match valid magic bytes.',
+      );
+    }
     final processed = await _worker.process(
       bytes,
       detail: detail,
       cancellation: cancellation,
+      sourceMimeType: actualMime,
     );
     if (cancellation?.isCancelled == true) {
       throw const ImageProcessingCancelled();

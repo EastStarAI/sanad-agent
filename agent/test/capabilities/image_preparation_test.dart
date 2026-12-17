@@ -587,6 +587,55 @@ void main() {
     expect(gifResult.errorCode, ToolResultErrorCode.unsupportedFormat);
   });
 
+  test('Task 635: non-standard GIF prefix never qualifies for wire passthrough', () async {
+    final bytes = Uint8List.fromList([
+      0x47, 0x49, 0x46, 0x38, 0x7a, 0x7a, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    final attachment = _createAttachment(
+      scratchPath: scratch.path,
+      id: 'gif-invalid-prefix',
+      safeName: 'fake.gif',
+      mimeType: 'image/gif',
+      bytes: bytes,
+    );
+    final adapter = BaseOpenAIAdapter(
+      getIt<Config>(),
+      const ProviderProfile(name: 'openai', apiMode: 'chat'),
+      baseUrlOverride: 'https://example.test/v1',
+      apiKeyOverride: 'test',
+      defaultModelOverride: 'vision-model',
+    );
+    const options = LLMRequestOptions(
+      sessionId: 'session-635',
+      routeCapabilityProfile: RouteCapabilityProfile(
+        providerInstanceId: 'openai',
+        modelId: 'vision-model',
+        imageSupport: RouteImageSupport.supported,
+        evidenceSource: 'test_fixture',
+      ),
+    );
+    await expectLater(
+      adapter.buildRequestBody(
+        [
+          Message(
+            role: MessageRole.user,
+            content: 'fake gif',
+            attachments: [attachment],
+          ),
+        ],
+        resolvedModel: 'vision-model',
+        options: options.copyWith(attachmentStore: store),
+      ),
+      throwsA(
+        isA<LocalAttachmentFailure>().having(
+          (e) => e.safeMessage,
+          'safeMessage',
+          contains('declared image/gif format'),
+        ),
+      ),
+    );
+  });
+
   test('Task 635: missing verified attachment fails before HTTP', () async {
     final missing = UserAttachment(
       id: 'missing-635',

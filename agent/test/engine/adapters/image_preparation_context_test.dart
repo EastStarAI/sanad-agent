@@ -27,7 +27,7 @@ final class _RecordingPreparation extends ImagePreparation {
     Uint8List bytes, {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
-    bool allowGifWireCompatibility = false,
+    String? declaredMime,
   }) async {
     prepareCalls++;
     lastCancellation = cancellation;

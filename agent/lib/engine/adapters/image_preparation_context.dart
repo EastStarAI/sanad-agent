@@ -1,4 +1,3 @@
-import '../../capabilities/image/image_policy.dart';
 import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/image/image_worker.dart';
 import '../../core/models/tool_execution_result.dart';
@@ -15,15 +14,6 @@ import '../runtime/run_cancellation_scope.dart';
 final class AttachmentVerificationException extends StateError
     implements LocalAttachmentFailure {
   AttachmentVerificationException(String message) : super(message);
-
-  @override
-  String get safeMessage => message;
-}
-
-/// Verified attachment bytes did not match their declared image format.
-final class AttachmentFormatException extends FormatException
-    implements LocalAttachmentFailure {
-  AttachmentFormatException(String message) : super(message);
 
   @override
   String get safeMessage => message;
@@ -112,20 +102,11 @@ final class ImagePreparationContext {
         'attachment is missing, unavailable, corrupted, or outside private storage.',
       );
     }
-    if (!ImagePolicy.matchesDeclaredImageMagicBytes(
-      bytes,
-      attachment.mimeType,
-    )) {
-      throw AttachmentFormatException(
-        'Attachment bytes do not match declared ${attachment.mimeType} format.',
-      );
-    }
     final result = await _preparation.prepareBytes(
       bytes,
       detail: detail,
       cancellation: _cancellation,
-      allowGifWireCompatibility:
-          attachment.mimeType.toLowerCase() == 'image/gif',
+      declaredMime: attachment.mimeType,
     );
     if (_cancellation.isCancelled) {
       throw const ImageProcessingCancelled();

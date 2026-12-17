@@ -1960,6 +1960,7 @@ class _TestImageWorker extends ImageWorker {
     Uint8List bytes, {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async =>
       ImagePolicySuccess(
         bytes: Uint8List.fromList(imageBytes),

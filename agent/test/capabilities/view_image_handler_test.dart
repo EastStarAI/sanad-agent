@@ -20,6 +20,7 @@ final class _FakeImageWorker extends ImageWorker {
     Uint8List bytes, {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async =>
       failure ??
       ImagePolicySuccess(
