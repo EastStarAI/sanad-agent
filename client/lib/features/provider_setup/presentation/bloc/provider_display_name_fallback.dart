@@ -37,10 +37,16 @@ class ProviderDisplayNameFallback {
 
   bool isInFlight(String logicalKey) => _inFlight.containsKey(logicalKey);
 
-  /// Records an Offline->Online edge: clears failure suppression and schedules
-  /// one post-flight retry when a fallback request is already pending.
-  void noteDeviceCameOnline(String logicalKey) {
+  /// Records an Offline->Online edge: clears failure suppression and, when
+  /// [armPendingRetry] is true, schedules one post-flight retry if a fallback
+  /// request is already pending. Thinking recovery defers list retry itself, so
+  /// it disarms the pending flight's immediate retry until it re-evaluates.
+  void noteDeviceCameOnline(String logicalKey, {bool armPendingRetry = true}) {
     _suppressed.remove(logicalKey);
+    if (!armPendingRetry) {
+      _retryAfterFlight.remove(logicalKey);
+      return;
+    }
     if (_inFlight.containsKey(logicalKey)) _retryAfterFlight.add(logicalKey);
   }
 

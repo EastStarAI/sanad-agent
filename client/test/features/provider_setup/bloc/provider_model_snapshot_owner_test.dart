@@ -671,6 +671,81 @@ void main() {
     expect(client.listInstancesCalls, 2, reason: 'the failed retry is suppressed again');
   });
 
+  test('Offline->Online defers a pending list retry until pending thinking settles with names', () async {
+    final client = _FakeOwnerClient();
+    final entries = <String, ProviderModelSnapshotState?>{};
+    final owner = _owner(
+      client,
+      isClosed: () => false,
+      onEntry: (key, entry) => entries[key] = entry,
+    );
+    addTearDown(owner.dispose);
+
+    const emptySnapshot = ModelCacheSnapshotDto(instances: [], recent: []);
+    client.snapshotResult = emptySnapshot;
+    await owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+    );
+    expect(client.modelSnapshotCalls, 1);
+
+    final listGate = Completer<List<ProviderInstanceDto>>();
+    var listCallIndex = 0;
+    client.listInstancesLatency = () {
+      listCallIndex += 1;
+      if (listCallIndex == 1) return listGate.future;
+      return Future.value(const <ProviderInstanceDto>[]);
+    };
+    final listLoad = owner.ensureDisplayNames(agent: _device('device-1'));
+    await pumpEventQueue();
+    expect(client.listInstancesCalls, 1);
+    expect(entries['device-1']?.displayNames, isEmpty);
+
+    final thinkingGate = Completer<ModelCacheSnapshotDto>();
+    client.modelSnapshotLatency = () => thinkingGate.future;
+    final thinkingRefresh = owner.ensureModelSnapshot(
+      agent: _device('device-1'),
+      providerId: 'provider',
+      modelId: 'model',
+      force: true,
+    );
+    await pumpEventQueue();
+    expect(client.modelSnapshotCalls, 2);
+    expect(entries['device-1']?.isLoading, isTrue);
+
+    owner.noteDeviceCameOnline(agent: _device('device-1'));
+    await pumpEventQueue();
+
+    listGate.complete(const []);
+    await listLoad;
+    expect(
+      client.listInstancesCalls,
+      1,
+      reason: 'deferring to thinking recovery must not arm the pending list flight immediate retry',
+    );
+
+    const namedSnapshot = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider',
+          displayName: 'Provider',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'model')],
+        ),
+      ],
+      recent: [],
+    );
+    thinkingGate.complete(namedSnapshot);
+    await thinkingRefresh;
+    await pumpEventQueue();
+
+    expect(client.listInstancesCalls, 1, reason: 'thinking names satisfy the catalog without a list retry');
+    expect(entries['device-1']?.displayNames, {'provider': 'Provider'});
+  });
+
 
   test('publication accepted by the owner updates projected display names', () async {
     final client = _FakeOwnerClient();

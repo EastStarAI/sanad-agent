@@ -214,7 +214,16 @@ class ProviderModelSnapshotOwner {
     if (slot == null) return;
     final fallbackSuppressed = _fallback.isSuppressed(logicalKey);
     final fallbackInFlight = _fallback.isInFlight(logicalKey);
-    _fallback.noteDeviceCameOnline(logicalKey);
+    final activeTarget = slot.targetKey != null &&
+        slot.providerId != null &&
+        slot.modelId != null;
+    final thinkingPending = slot.snapshotState.isLoading || slot.pendingLookups > 0;
+    final thinkingFailed = slot.snapshotState.hasError && !thinkingPending;
+    final thinkingRecoveryEligible = activeTarget && (thinkingPending || thinkingFailed);
+    _fallback.noteDeviceCameOnline(
+      logicalKey,
+      armPendingRetry: !thinkingRecoveryEligible,
+    );
     final retriesEmptySnapshotNames = slot.snapshotState.snapshot != null &&
         slot.snapshotState.displayNames.isEmpty &&
         (fallbackSuppressed || fallbackInFlight);
@@ -245,12 +254,7 @@ class ProviderModelSnapshotOwner {
       });
       return;
     }
-    final activeTarget = slot.targetKey != null &&
-        slot.providerId != null &&
-        slot.modelId != null;
-    final thinkingPending = slot.snapshotState.isLoading || slot.pendingLookups > 0;
-    final thinkingFailed = slot.snapshotState.hasError && !thinkingPending;
-    if (activeTarget && (thinkingPending || thinkingFailed)) {
+    if (thinkingRecoveryEligible) {
       if (retriesEmptySnapshotNames) {
         _fallbackReevaluationPending.add(logicalKey);
       }
