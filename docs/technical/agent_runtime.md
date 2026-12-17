@@ -632,12 +632,13 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (813 lines after the SRP Tier 2 split, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (956 lines after the SRP Tier 2 split and status-command addition, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
 | `ProviderCommandHandler` | provider templates/instances/credentials/auth/model commands | ~974 |
-| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~683 |
+| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~912 |
+| `SessionStatusHandler` | bounded `get_session_status` / `session_status` projection: session payload identity/route/timestamps, execution snapshot, in-flight snapshot, runtime notice, pending request, narrow streaming whole-session summary counts (including visible synthetic history rows), visible compaction count, latest visible compaction; never bulk-decodes/retains message rows, reads a history page, or returns messages | ~149 |
 | `SessionRecoveryCommandHandler` | Plan 30 `runtime_retry` / `runtime_stop` / `runtime_continue_with_provider`; route confirmation (single consumer, therefore kept inside this handler). When a resumed owner is rate-limit waiting, a new recovery command reroutes and wakes that same owner rather than attempting a second claim. | ~330 |
 | `WorkspaceCommandHandler` | workspace list/create/remove/tree, relocation, folder mutations, workspace security policy | ~541 |
 | `McpCommandHandler` | MCP configuration CRUD, import/export, Advanced JSON, OAuth, inspection; sole owner of the MCP confirmation-token salt | ~527 |
@@ -652,7 +653,7 @@ Handlers receive `orchestrator`, `runtimeRecovery`, `config`, `agentRuntime`, `p
 
 Wire-name translation is its own owner. `protocol/canonical_command_translator.dart` holds the accepted command set and the canonical event each accepted command produces — the payload-only, session-scoped, and device-directed tables plus the envelope merge of `device_id` / `request_id` — and `SanadProtocolBridge.handleCommand` only dispatches the event it returns (`null` means no owner handles the command). An accepted command's canonical type is its own wire name, so adding a command touches exactly one translator table or branch instead of the bridge.
 
-Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope.
+Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
 
 #### AgentRunner (`agent/lib/engine/`)
 
