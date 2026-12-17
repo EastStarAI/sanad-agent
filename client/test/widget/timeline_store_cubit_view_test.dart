@@ -190,6 +190,15 @@ void main() {
       final afterSecondTool = plans.last;
       expect(afterSecondTool.work.fastPath, TimelineFastPath.newItemAppend);
       expect(afterSecondTool.work.fallbackReason, isNull);
+      expect(afterSecondTool.work.eventIdIndexBuilds, 0);
+      expect(afterSecondTool.work.eventIdIndexExtends, greaterThan(0));
+      expect(afterSecondTool.work.itemIndexExtends, greaterThan(0));
+      expect(afterSecondTool.work.previousIdSetRebuilt, isFalse);
+      expect(
+        afterSecondTool.work.snapshotDirectoryCopies,
+        afterSecondTool.work.nextSnapshotLogicalDirectoryEntries,
+      );
+      expect(afterSecondTool.work.snapshotDirectoryCopies, greaterThan(0));
       final secondItems =
           afterSecondTool.items as TimelineSnapshot<ConversationTimelineItem>;
       expect(secondItems.length, 66);
@@ -201,7 +210,37 @@ void main() {
       expect(afterSecondTool.work.itemSnapshotDirectoryCopies, 2);
       expect(afterSecondTool.work.itemSnapshotElementCopies, lessThanOrEqualTo(2));
       expect(afterSecondTool.work.itemSnapshotLogicalDirectoryEntries, 2);
-      expect(afterSecondTool.work.snapshotDirectoryCopies, 0);
+
+      final countBeforeThird = plans.length;
+      await deliver(() => store.apply(_tool('tool-3')));
+      expect(plans.length, greaterThan(countBeforeThird));
+      final afterThirdTool = plans.last;
+      expect(afterThirdTool.work.fastPath, TimelineFastPath.newItemAppend);
+      expect(afterThirdTool.work.eventIdIndexBuilds, 0);
+      expect(afterThirdTool.work.itemIndexBuilds, 0);
+      expect(afterThirdTool.work.previousIdSetRebuilt, isFalse);
+
+      final countBeforeFirstUpdate = plans.length;
+      await deliver(
+        () => store.apply(_tool('tool-2', status: EventStatus.done)),
+      );
+      expect(plans.length, greaterThan(countBeforeFirstUpdate));
+      final afterFirstUpdate = plans.last;
+      expect(afterFirstUpdate.work.fastPath, TimelineFastPath.sameIdUpdate);
+      expect(afterFirstUpdate.work.itemIndexBuilds, 0);
+      expect(afterFirstUpdate.work.eventIdIndexBuilds, 0);
+
+      final countBeforeSecondUpdate = plans.length;
+      await deliver(
+        () => store.apply(_tool('tool-3', status: EventStatus.done)),
+      );
+      expect(plans.length, greaterThan(countBeforeSecondUpdate));
+      final afterSecondUpdate = plans.last;
+      expect(afterSecondUpdate.work.fastPath, TimelineFastPath.sameIdUpdate);
+      expect(afterSecondUpdate.work.itemIndexBuilds, 0);
+      expect(afterSecondUpdate.work.itemIndexReuses, 1);
+      expect(afterSecondUpdate.work.eventIdIndexBuilds, 0);
+      expect(afterSecondUpdate.work.previousIdSetRebuilt, isFalse);
 
       final beforeReplace = plans.length;
       await deliver(

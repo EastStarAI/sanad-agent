@@ -332,6 +332,9 @@ void main() {
     expect(insertPlan.work.fallbackReason, TimelineFallbackReason.interiorInsert);
     expect(insertPlan.work.previousItemLookupEntries, 2);
     expect(insertPlan.work.projectedEventCount, 3);
+    expect(insertPlan.work.snapshotDirectoryCopies, greaterThan(0));
+    expect(insertPlan.work.itemSnapshotDirectoryCopies, greaterThan(0));
+    expect(insertPlan.work.itemSnapshotLogicalDirectoryEntries, greaterThan(0));
     _expectParityMatchesFullProjection(insertPlan, interiorInsert);
 
     final removed = [baseUser];
@@ -629,7 +632,7 @@ void main() {
     expect(plan.work.memberCopyEntries, 3);
     expect(plan.work.toolSummaryMemberVisits, 2);
     expect(plan.work.nextSnapshotLogicalDirectoryEntries, 3);
-    expect(plan.work.snapshotDirectoryCopies, 0);
+    expect(plan.work.snapshotDirectoryCopies, 3);
     _expectParityMatchesFullProjection(plan, next);
   });
 

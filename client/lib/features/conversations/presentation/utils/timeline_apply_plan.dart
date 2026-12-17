@@ -58,10 +58,12 @@ class TimelineApplyWork {
   int eventIdIndexEntries = 0;
   int eventIdIndexScans = 0;
   int eventIdIndexReuses = 0;
+  int eventIdIndexExtends = 0;
   int itemIndexBuilds = 0;
   int itemIndexEntries = 0;
   int itemIndexScans = 0;
   int itemIndexReuses = 0;
+  int itemIndexExtends = 0;
   int allocationEntries = 0;
   int nextSnapshotLogicalDirectoryEntries = 0;
   int itemSnapshotLogicalDirectoryEntries = 0;
@@ -190,6 +192,11 @@ TimelineApplyPlan buildTimelineApplyPlan({
       hasNewerHistory,
       work,
     );
+    _recordSnapshotWork(work, nextEvents, previousItems);
+    if (!identical(previousEvents, nextEvents)) {
+      final cached = _snapshotEventIndexCache[previousEvents];
+      if (cached != null) _snapshotEventIndexCache[nextEvents] = cached;
+    }
     return TimelineApplyPlan(
       items: previousItems,
       work: work,
@@ -287,7 +294,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
         final event = nextEvents[index];
         if (event.status == EventStatus.running) appendDelta += 1;
         if (duplicate) continue;
-        if (previousIndex.positions.containsKey(event.id) ||
+        if (previousIndex.containsKey(event.id) ||
             !seenBatchIds.add(event.id)) {
           duplicate = true;
         }
@@ -322,6 +329,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
   List<ConversationTimelineItem> items = previousItems;
   var anchorRemapped = false;
   var nextAnchorIndex = openAnchorIndex;
+  var appendChangedStart = -1;
 
   if (fastPath == TimelineFastPath.sameIdUpdate) {
     final updated = _applySameIdUpdate(
@@ -340,7 +348,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
   }
 
   if (fastPath == TimelineFastPath.newItemAppend) {
-    final updated = _applyAppend(
+    final outcome = _applyAppend(
       previousItems: previousItems,
       previousEvents: previousEvents,
       nextEvents: nextEvents,
@@ -348,12 +356,13 @@ TimelineApplyPlan buildTimelineApplyPlan({
       isHistoricalAppend: isHistoricalAppend,
       work: work,
     );
-    if (updated == null) {
+    if (outcome == null) {
       fastPath = TimelineFastPath.fullFallback;
       fallbackReason = TimelineFallbackReason.unprovenGrouping;
     } else {
       final span = spans.single;
-      items = updated;
+      items = outcome.items;
+      appendChangedStart = outcome.changedStartIndex;
       if (!isHistoricalAppend) {
         for (var index = span.newStart; index < span.newEnd; index++) {
           final event = nextEvents[index];
@@ -383,7 +392,25 @@ TimelineApplyPlan buildTimelineApplyPlan({
       includeActivityItem: includeActivityItem,
       recorder: projectionRecorder,
     );
-    items = nextItems;
+    final previousItemLineage =
+        previousItems is TimelineSnapshot<ConversationTimelineItem>
+        ? previousItems.lineage
+        : Object();
+    final previousItemRevision =
+        previousItems is TimelineSnapshot<ConversationTimelineItem>
+        ? previousItems.revision
+        : 0;
+    final TimelineSnapshot<ConversationTimelineItem> projectedSnapshot =
+        nextItems is TimelineSnapshot<ConversationTimelineItem>
+        ? nextItems
+        : TimelineSnapshot<ConversationTimelineItem>.fromList(
+            nextItems,
+            lineage: previousItemLineage,
+            revision: previousItemRevision + 1,
+          );
+    items = projectedSnapshot;
+    work.allocationEntries +=
+        projectedSnapshot.length + projectedSnapshot.directoryCopyEntries;
     work.projectedEventCount = projectionRecorder.projectedEventCount;
     work.projectionClassificationVisits += projectionRecorder.classificationVisits;
     work.previousItemLookupEntries += projectionRecorder.previousItemLookupEntries;
@@ -398,16 +425,15 @@ TimelineApplyPlan buildTimelineApplyPlan({
       work,
       isPrevious: true,
     );
-    final previousPositions = previousIndex.positions;
-    final lastExistingIndex = previousPositions.isEmpty
+    final lastExistingIndex = previousIndex.isEmpty
         ? -1
         : nextEvents.lastIndexWhere(
-            (event) => previousPositions.containsKey(event.id),
+            (event) => previousIndex.containsKey(event.id),
           );
     final collected = <CanonicalEvent>[];
     for (var index = lastExistingIndex + 1; index < nextEvents.length; index++) {
       final event = nextEvents[index];
-      if (!previousPositions.containsKey(event.id)) collected.add(event);
+      if (!previousIndex.containsKey(event.id)) collected.add(event);
     }
     if (isHistoricalAppend) {
       appended = const <CanonicalEvent>[];
@@ -417,7 +443,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
       containsNewAgent = appended.any((e) => e.kind != EventKind.userMessage);
       if (containsNewUser) {
         newUserIndex = nextEvents.lastIndexWhere(
-          (event) => !previousPositions.containsKey(event.id) && event.kind == EventKind.userMessage,
+          (event) => !previousIndex.containsKey(event.id) && event.kind == EventKind.userMessage,
         );
       }
     }
@@ -471,14 +497,20 @@ TimelineApplyPlan buildTimelineApplyPlan({
 
   work.fastPath = fastPath;
   work.fallbackReason = fastPath == TimelineFastPath.fullFallback ? work.fallbackReason : null;
-  work.nextSnapshotLogicalDirectoryEntries = nextEvents.directoryCopyEntries;
-  work.snapshotDirectoryCopies = 0;
-  work.snapshotElementCopies = 0;
-  if (items is TimelineSnapshot<ConversationTimelineItem>) {
-    work.itemSnapshotLogicalDirectoryEntries = items.directoryCopyEntries;
-    work.itemSnapshotDirectoryCopies = items.directoryStagingEntries;
-    work.itemSnapshotElementCopies = items.elementCopyEntries;
-  }
+  _recordSnapshotWork(work, nextEvents, items);
+  _attachEventIndexForNext(
+    previousEvents: previousEvents,
+    nextEvents: nextEvents,
+    fastPath: fastPath,
+    work: work,
+  );
+  _attachItemIndexForNext(
+    previousItems: previousItems,
+    nextItems: items,
+    fastPath: fastPath,
+    appendChangedStart: appendChangedStart,
+    work: work,
+  );
   final plan = TimelineApplyPlan(
     items: items,
     work: work,
@@ -498,25 +530,53 @@ TimelineApplyPlan buildTimelineApplyPlan({
 }
 
 class _SnapshotEventIndex {
-  const _SnapshotEventIndex(this.positions, this.hasDuplicates);
-  final Map<String, int> positions;
+  const _SnapshotEventIndex.root(this._overrides)
+    : base = null,
+      entries = _overrides.length,
+      hasDuplicates = false;
+
+  const _SnapshotEventIndex.child({
+    required _SnapshotEventIndex this.base,
+    required Map<String, int> overrides,
+    required this.entries,
+    required this.hasDuplicates,
+  }) : _overrides = overrides;
+
+  final _SnapshotEventIndex? base;
+  final Map<String, int> _overrides;
+  final int entries;
   final bool hasDuplicates;
+
+  bool get isEmpty => entries == 0;
+
+  bool containsKey(String id) {
+    _SnapshotEventIndex? node = this;
+    while (node != null) {
+      if (node._overrides.containsKey(id)) return true;
+      node = node.base;
+    }
+    return false;
+  }
+
+  int? operator [](String id) {
+    _SnapshotEventIndex? node = this;
+    while (node != null) {
+      final value = node._overrides[id];
+      if (value != null) return value;
+      node = node.base;
+    }
+    return null;
+  }
 }
 
 final Expando<_SnapshotEventIndex> _snapshotEventIndexCache =
     Expando<_SnapshotEventIndex>();
 
-_SnapshotEventIndex _eventIndexFor(
+_SnapshotEventIndex _buildEventIndex(
   TimelineSnapshot<CanonicalEvent> snapshot,
   TimelineApplyWork work, {
   required bool isPrevious,
 }) {
-  final cached = _snapshotEventIndexCache[snapshot];
-  if (cached != null) {
-    work.eventIdIndexReuses += 1;
-    if (isPrevious) work.previousIdSetSize = cached.positions.length;
-    return cached;
-  }
   final positions = <String, int>{};
   var hasDuplicates = false;
   var scans = 0;
@@ -537,9 +597,106 @@ _SnapshotEventIndex _eventIndexFor(
     work.previousIdSetRebuilt = true;
     work.previousIdSetSize = positions.length;
   }
-  final built = _SnapshotEventIndex(positions, hasDuplicates);
+  final index = _SnapshotEventIndex.root(positions);
+  return hasDuplicates
+      ? _SnapshotEventIndex.child(
+          base: index,
+          overrides: positions,
+          entries: positions.length,
+          hasDuplicates: true,
+        )
+      : index;
+}
+
+_SnapshotEventIndex _eventIndexFor(
+  TimelineSnapshot<CanonicalEvent> snapshot,
+  TimelineApplyWork work, {
+  required bool isPrevious,
+}) {
+  final cached = _snapshotEventIndexCache[snapshot];
+  if (cached != null) {
+    work.eventIdIndexReuses += 1;
+    if (isPrevious) work.previousIdSetSize = cached.entries;
+    return cached;
+  }
+  final built = _buildEventIndex(snapshot, work, isPrevious: isPrevious);
   _snapshotEventIndexCache[snapshot] = built;
   return built;
+}
+
+_SnapshotEventIndex _extendEventIndex(
+  _SnapshotEventIndex previous,
+  TimelineSnapshot<CanonicalEvent> nextEvents,
+  int oldLength,
+  TimelineApplyWork work,
+) {
+  final overrides = <String, int>{};
+  var hasDuplicates = previous.hasDuplicates;
+  for (var index = oldLength; index < nextEvents.length; index++) {
+    final id = nextEvents[index].id;
+    if (previous.containsKey(id) || overrides.containsKey(id)) {
+      hasDuplicates = true;
+      continue;
+    }
+    overrides[id] = index;
+  }
+  if (overrides.isNotEmpty) {
+    work.eventIdIndexExtends += 1;
+    work.eventIdIndexEntries += overrides.length;
+    work.allocationEntries += overrides.length;
+  }
+  return _SnapshotEventIndex.child(
+    base: previous,
+    overrides: overrides,
+    entries: previous.entries + overrides.length,
+    hasDuplicates: hasDuplicates,
+  );
+}
+
+void _attachEventIndexForNext({
+  required TimelineSnapshot<CanonicalEvent> previousEvents,
+  required TimelineSnapshot<CanonicalEvent> nextEvents,
+  required TimelineFastPath fastPath,
+  required TimelineApplyWork work,
+}) {
+  if (identical(previousEvents, nextEvents)) return;
+  if (_snapshotEventIndexCache[nextEvents] != null) return;
+  final previousIndex = _snapshotEventIndexCache[previousEvents];
+  if (fastPath == TimelineFastPath.sameIdUpdate && previousIndex != null) {
+    _snapshotEventIndexCache[nextEvents] = previousIndex;
+    return;
+  }
+  if (fastPath == TimelineFastPath.newItemAppend && previousIndex != null) {
+    _snapshotEventIndexCache[nextEvents] = _extendEventIndex(
+      previousIndex,
+      nextEvents,
+      previousEvents.length,
+      work,
+    );
+    return;
+  }
+  if (fastPath == TimelineFastPath.fullFallback) {
+    _snapshotEventIndexCache[nextEvents] = _buildEventIndex(
+      nextEvents,
+      work,
+      isPrevious: false,
+    );
+  }
+}
+
+void _recordSnapshotWork(
+  TimelineApplyWork work,
+  TimelineSnapshot<CanonicalEvent> nextEvents,
+  List<ConversationTimelineItem> items,
+) {
+  work.nextSnapshotLogicalDirectoryEntries = nextEvents.directoryCopyEntries;
+  work.snapshotDirectoryCopies = nextEvents.directoryCopyEntries;
+  work.snapshotElementCopies = nextEvents.elementCopyEntries;
+  if (items is TimelineSnapshot<ConversationTimelineItem>) {
+    work.itemSnapshotLogicalDirectoryEntries = items.directoryCopyEntries;
+    work.itemSnapshotDirectoryCopies = items.directoryStagingEntries;
+    work.itemSnapshotElementCopies = items.elementCopyEntries;
+  }
 }
 
 bool _snapshotContainsAnchor(
@@ -695,14 +852,54 @@ List<ConversationTimelineItem>? _applySameIdUpdate({
 
 class _ItemIndexResult {
   const _ItemIndexResult(this.positions);
-  final Map<String, _CanonicalEventPosition>? positions;
+  final _ItemIndexView? positions;
+}
+
+class _ItemIndexView {
+  const _ItemIndexView.root(this._overrides, this.entries)
+    : base = null,
+      hasDuplicates = false;
+
+  const _ItemIndexView.child({
+    required _ItemIndexView this.base,
+    required Map<String, _CanonicalEventPosition> overrides,
+    required this.entries,
+    required this.hasDuplicates,
+  }) : _overrides = overrides;
+
+  final _ItemIndexView? base;
+  final Map<String, _CanonicalEventPosition> _overrides;
+  final int entries;
+  final bool hasDuplicates;
+
+  bool get isEmpty => entries == 0;
+
+  bool containsKey(String id) {
+    _ItemIndexView? node = this;
+    while (node != null) {
+      if (node._overrides.containsKey(id)) return true;
+      node = node.base;
+    }
+    return false;
+  }
+
+  _CanonicalEventPosition? operator [](String id) {
+    _ItemIndexView? node = this;
+    while (node != null) {
+      final value = node._overrides[id];
+      if (value != null) return value;
+      node = node.base;
+    }
+    return null;
+  }
 }
 
 final Expando<_ItemIndexResult> _itemIndexCache = Expando<_ItemIndexResult>();
 
 /// Owned lookup from canonical event id to (item index, member index), cached
-/// per previous-items object. Alias `eventId`s are ignored; duplicate canonical
-/// ids invalidate the index so callers fall back rather than guessing.
+/// per previous-items object and extended across fast-path revisions. Alias
+/// `eventId`s are ignored; duplicate canonical ids invalidate the index so
+/// callers fall back rather than guessing.
 _ItemIndexResult _itemIndexFor(
   List<ConversationTimelineItem> items,
   TimelineApplyWork work,
@@ -711,9 +908,18 @@ _ItemIndexResult _itemIndexFor(
   if (cached != null) {
     work.itemIndexReuses += 1;
     final positions = cached.positions;
-    if (positions != null) work.canonicalIndexEntries = positions.length;
+    if (positions != null) work.canonicalIndexEntries = positions.entries;
     return cached;
   }
+  final result = _buildItemIndex(items, work);
+  _itemIndexCache[items] = result;
+  return result;
+}
+
+_ItemIndexResult _buildItemIndex(
+  List<ConversationTimelineItem> items,
+  TimelineApplyWork work,
+) {
   final positions = <String, _CanonicalEventPosition>{};
   var duplicate = false;
   var scans = 0;
@@ -733,17 +939,61 @@ _ItemIndexResult _itemIndexFor(
   work.itemIndexBuilds += 1;
   work.itemIndexScans += scans;
   if (duplicate) {
-    work.itemIndexEntries += 0;
-    final result = const _ItemIndexResult(null);
-    _itemIndexCache[items] = result;
-    return result;
+    return const _ItemIndexResult(null);
   }
   work.itemIndexEntries += positions.length;
   work.canonicalIndexEntries = positions.length;
   work.allocationEntries += positions.length;
-  final result = _ItemIndexResult(positions);
-  _itemIndexCache[items] = result;
-  return result;
+  return _ItemIndexResult(_ItemIndexView.root(positions, positions.length));
+}
+
+void _attachItemIndexForNext({
+  required List<ConversationTimelineItem> previousItems,
+  required List<ConversationTimelineItem> nextItems,
+  required TimelineFastPath fastPath,
+  required int appendChangedStart,
+  required TimelineApplyWork work,
+}) {
+  if (identical(previousItems, nextItems)) return;
+  if (previousItems is! TimelineSnapshot<ConversationTimelineItem>) return;
+  if (nextItems is! TimelineSnapshot<ConversationTimelineItem>) return;
+  if (_itemIndexCache[nextItems] != null) return;
+  final previousLookup = _itemIndexCache[previousItems]?.positions;
+  if (previousLookup == null) {
+    _itemIndexCache[nextItems] = _buildItemIndex(nextItems, work);
+    return;
+  }
+  if (fastPath == TimelineFastPath.sameIdUpdate) {
+    _itemIndexCache[nextItems] = _ItemIndexResult(previousLookup);
+    return;
+  }
+  if (fastPath == TimelineFastPath.newItemAppend && appendChangedStart >= 0) {
+    final overrides = <String, _CanonicalEventPosition>{};
+    var newEntries = 0;
+    for (
+      var itemIndex = appendChangedStart;
+      itemIndex < nextItems.length;
+      itemIndex++
+    ) {
+      final item = nextItems[itemIndex];
+      for (var memberIndex = 0; memberIndex < item.events.length; memberIndex++) {
+        final id = item.events[memberIndex].id;
+        overrides[id] = _CanonicalEventPosition(itemIndex, memberIndex);
+        if (!previousLookup.containsKey(id)) newEntries += 1;
+      }
+    }
+    work.itemIndexExtends += 1;
+    work.itemIndexEntries += newEntries;
+    work.allocationEntries += overrides.length;
+    _itemIndexCache[nextItems] = _ItemIndexResult(
+      _ItemIndexView.child(
+        base: previousLookup,
+        overrides: overrides,
+        entries: previousLookup.entries + newEntries,
+        hasDuplicates: previousLookup.hasDuplicates,
+      ),
+    );
+  }
 }
 
 class _CanonicalEventPosition {
@@ -752,7 +1002,13 @@ class _CanonicalEventPosition {
   final int memberIndex;
 }
 
-List<ConversationTimelineItem>? _applyAppend({
+class _AppendOutcome {
+  const _AppendOutcome(this.items, this.changedStartIndex);
+  final List<ConversationTimelineItem> items;
+  final int changedStartIndex;
+}
+
+_AppendOutcome? _applyAppend({
   required List<ConversationTimelineItem> previousItems,
   required TimelineSnapshot<CanonicalEvent> previousEvents,
   required TimelineSnapshot<CanonicalEvent> nextEvents,
@@ -827,12 +1083,17 @@ List<ConversationTimelineItem>? _applyAppend({
     work.projectedEventCount += 1;
   }
   flushTools();
-  if (appendedItems.isEmpty) return baseItems;
-  work.allocationEntries += appendedItems.length;
-  if (openRun.isNotEmpty) {
-    return baseItems.replaceSuffix(prefixLength, appendedItems);
+  if (appendedItems.isEmpty) {
+    return _AppendOutcome(baseItems, openRun.isNotEmpty ? prefixLength : baseItems.length);
   }
-  return baseItems.appendAll(appendedItems);
+  work.allocationEntries += appendedItems.length;
+  final updated = openRun.isNotEmpty
+      ? baseItems.replaceSuffix(prefixLength, appendedItems)
+      : baseItems.appendAll(appendedItems);
+  return _AppendOutcome(
+    updated,
+    openRun.isNotEmpty ? prefixLength : baseItems.length,
+  );
 }
 
 

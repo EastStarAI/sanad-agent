@@ -32,10 +32,12 @@ class TimelineBenchMetrics {
   int _eventIdIndexEntries = 0;
   int _eventIdIndexScans = 0;
   int _eventIdIndexReuses = 0;
+  int _eventIdIndexExtends = 0;
   int _itemIndexBuilds = 0;
   int _itemIndexEntries = 0;
   int _itemIndexScans = 0;
   int _itemIndexReuses = 0;
+  int _itemIndexExtends = 0;
   int _allocationEntries = 0;
   int _previousItemLookupEntries = 0;
   int _toolGroupBuilds = 0;
@@ -123,10 +125,12 @@ class TimelineBenchMetrics {
     _eventIdIndexEntries += work.eventIdIndexEntries;
     _eventIdIndexScans += work.eventIdIndexScans;
     _eventIdIndexReuses += work.eventIdIndexReuses;
+    _eventIdIndexExtends += work.eventIdIndexExtends;
     _itemIndexBuilds += work.itemIndexBuilds;
     _itemIndexEntries += work.itemIndexEntries;
     _itemIndexScans += work.itemIndexScans;
     _itemIndexReuses += work.itemIndexReuses;
+    _itemIndexExtends += work.itemIndexExtends;
     _allocationEntries += work.allocationEntries;
     _previousItemLookupEntries += work.previousItemLookupEntries;
     _toolGroupBuilds += work.toolGroupBuilds;
@@ -243,10 +247,12 @@ class TimelineBenchMetrics {
           'eventIdIndexEntries': _eventIdIndexEntries,
           'eventIdIndexScans': _eventIdIndexScans,
           'eventIdIndexReuses': _eventIdIndexReuses,
+          'eventIdIndexExtends': _eventIdIndexExtends,
           'itemIndexBuilds': _itemIndexBuilds,
           'itemIndexEntries': _itemIndexEntries,
           'itemIndexScans': _itemIndexScans,
           'itemIndexReuses': _itemIndexReuses,
+          'itemIndexExtends': _itemIndexExtends,
           'allocationEntries': _allocationEntries,
           'previousItemLookupEntries': _previousItemLookupEntries,
           'toolGroupBuilds': _toolGroupBuilds,
