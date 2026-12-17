@@ -113,6 +113,8 @@ class RunnerCompactionOrchestrator {
   RequestPressureSnapshot? lastPreflightPressure;
   DateTime? lastCompactionCompletedAt;
   bool autoCompactionBlockedForRun = false;
+  String? _confirmedPostBoundaryCompactionId;
+  String? _confirmedPostBoundaryRequestId;
 
   RunnerCompactionOrchestrator(this.host);
 
@@ -124,6 +126,8 @@ class RunnerCompactionOrchestrator {
   /// A new authoritative run is eligible for automatic compaction again.
   void resetRunFlags() {
     autoCompactionBlockedForRun = false;
+    _confirmedPostBoundaryCompactionId = null;
+    _confirmedPostBoundaryRequestId = null;
   }
 
   void setConfirmedInputUsageBaseline(ConfirmedInputUsageBaseline? baseline) {
@@ -145,6 +149,10 @@ class RunnerCompactionOrchestrator {
     required String? providerId,
     required String? modelId,
   }) async {
+    // Every provider dispatch (including same-step retries) clears the
+    // successful-confirmation cache key before it can consult the repository.
+    _confirmedPostBoundaryCompactionId = null;
+    _confirmedPostBoundaryRequestId = null;
     if (providerId == null ||
         modelId == null ||
         !getIt.isRegistered<AgentRuntimeService>()) {
@@ -220,14 +228,25 @@ class RunnerCompactionOrchestrator {
     if (activeBoundary != null &&
         pending?.routeSignature != null &&
         getIt.isRegistered<CompactionCoordinator>()) {
-      getIt<CompactionCoordinator>().reconcilePostBoundaryUsage(
-        compactionId: activeBoundary.compactionId,
-        requestId: stepRequestId(),
-        observedAt: now,
-        inputTokens: inputTokens,
-        cachedTokens: snapshot.cachedTokens,
-        routeSignature: pending!.routeSignature,
-      );
+      final requestId = stepRequestId();
+      final alreadyConfirmed =
+          _confirmedPostBoundaryCompactionId == activeBoundary.compactionId &&
+          _confirmedPostBoundaryRequestId == requestId;
+      if (!alreadyConfirmed) {
+        final confirmed = getIt<CompactionCoordinator>()
+            .reconcilePostBoundaryUsage(
+              compactionId: activeBoundary.compactionId,
+              requestId: requestId,
+              observedAt: now,
+              inputTokens: inputTokens,
+              cachedTokens: snapshot.cachedTokens,
+              routeSignature: pending!.routeSignature,
+            );
+        if (confirmed) {
+          _confirmedPostBoundaryCompactionId = activeBoundary.compactionId;
+          _confirmedPostBoundaryRequestId = requestId;
+        }
+      }
     }
   }
 

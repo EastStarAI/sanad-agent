@@ -88,28 +88,30 @@ class CompactionCoordinator {
     required String compactionId,
     required int inputTokens,
   }) {
-    final record = _boundaries.reconcileProviderUsage(
+    final reconciliation = _boundaries.reconcileProviderUsage(
       compactionId: compactionId,
       inputTokens: inputTokens,
     );
-    if (record == null ||
-        record.metrics == null ||
-        record.completedAt == null) {
+    if (reconciliation == null) return false;
+    final record = reconciliation.record;
+    if (record.metrics == null || record.completedAt == null) {
       return false;
     }
-    _emit(
-      CompactionLifecycleEvent(
-        compactionId: record.compactionId,
-        sessionId: record.sessionId,
-        trigger: record.trigger,
-        status: CompactionStatus.completed,
-        metrics: record.metrics,
-        providerInstanceId: record.routeSignature.providerInstanceId,
-        modelId: record.routeSignature.modelId,
-        startedAt: record.startedAt,
-        completedAt: record.completedAt,
-      ),
-    );
+    if (reconciliation.changed) {
+      _emit(
+        CompactionLifecycleEvent(
+          compactionId: record.compactionId,
+          sessionId: record.sessionId,
+          trigger: record.trigger,
+          status: CompactionStatus.completed,
+          metrics: record.metrics,
+          providerInstanceId: record.routeSignature.providerInstanceId,
+          modelId: record.routeSignature.modelId,
+          startedAt: record.startedAt,
+          completedAt: record.completedAt,
+        ),
+      );
+    }
     return true;
   }
 
@@ -123,7 +125,7 @@ class CompactionCoordinator {
     int? cachedTokens,
     required RouteSignature routeSignature,
   }) {
-    final record = _boundaries.reconcilePostBoundaryUsage(
+    final reconciliation = _boundaries.reconcilePostBoundaryUsage(
       compactionId: compactionId,
       requestId: requestId,
       observedAt: observedAt,
@@ -131,24 +133,26 @@ class CompactionCoordinator {
       cachedTokens: cachedTokens,
       routeSignature: routeSignature,
     );
-    if (record == null ||
-        record.metrics == null ||
-        record.completedAt == null) {
+    if (reconciliation == null) return false;
+    final record = reconciliation.record;
+    if (record.metrics == null || record.completedAt == null) {
       return false;
     }
-    _emit(
-      CompactionLifecycleEvent(
-        compactionId: record.compactionId,
-        sessionId: record.sessionId,
-        trigger: record.trigger,
-        status: CompactionStatus.completed,
-        metrics: record.metrics,
-        providerInstanceId: record.routeSignature.providerInstanceId,
-        modelId: record.routeSignature.modelId,
-        startedAt: record.startedAt,
-        completedAt: record.completedAt,
-      ),
-    );
+    if (reconciliation.changed) {
+      _emit(
+        CompactionLifecycleEvent(
+          compactionId: record.compactionId,
+          sessionId: record.sessionId,
+          trigger: record.trigger,
+          status: CompactionStatus.completed,
+          metrics: record.metrics,
+          providerInstanceId: record.routeSignature.providerInstanceId,
+          modelId: record.routeSignature.modelId,
+          startedAt: record.startedAt,
+          completedAt: record.completedAt,
+        ),
+      );
+    }
     return true;
   }
 
