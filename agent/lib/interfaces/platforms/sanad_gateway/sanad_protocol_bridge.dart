@@ -61,6 +61,7 @@ import 'handlers/session_status/session_status_handler.dart';
 import 'handlers/session_recovery_command_handler.dart';
 import 'handlers/session_compact_command_handler.dart';
 import 'handlers/session_control_command_handler.dart';
+import 'handlers/session_pending_steer_send_now_command_handler.dart';
 import 'handlers/session_turn_replay_command_handler.dart';
 import 'handlers/capability_discovery_command_handler.dart';
 import 'handlers/computer_use_command_handler.dart';
@@ -95,6 +96,7 @@ class SanadProtocolBridge {
   AppearanceCommandHandler? __appearanceHandler;
   RemoteCliCommandHandler? __remoteCliHandler;
   SessionControlCommandHandler? __sessionControlHandler;
+  SessionPendingSteerSendNowCommandHandler? __pendingSteerSendNowHandler;
   SecretCommandHandler? __secretHandler;
   ScheduleCommandHandler? __scheduleCommandHandler;
   ScheduleQueryHandler? __scheduleQueryHandler;
@@ -402,6 +404,13 @@ class SanadProtocolBridge {
             : null,
       );
 
+  SessionPendingSteerSendNowCommandHandler get _pendingSteerSendNowHandler =>
+      __pendingSteerSendNowHandler ??= SessionPendingSteerSendNowCommandHandler(
+        orchestrator: getIt.isRegistered<SessionRunOrchestrator>()
+            ? getIt<SessionRunOrchestrator>()
+            : null,
+      );
+
   SessionForkCommandHandler? get _forkHandler =>
       __forkHandler ??= getIt.isRegistered<SessionManager>()
       ? SessionForkCommandHandler(
@@ -481,6 +490,9 @@ class SanadProtocolBridge {
       case CanonicalEventTypes.sessionStopRecoveryAck:
       case CanonicalEventTypes.sessionStopRecoveryClaim:
         await _sessionControlHandler.handle(event, emitEnvelope);
+        return;
+      case CanonicalEventTypes.sessionPendingSteerSendNow:
+        await _pendingSteerSendNowHandler.handle(event, emitEnvelope);
         return;
       case CanonicalEventTypes.getSessions:
         await emitEnvelope(_sessionQueryHandler.buildThreadsEnvelope(event));

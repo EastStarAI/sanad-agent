@@ -12,8 +12,12 @@ operation. It is distinct from `session.runtime_retry`, which resumes a
 suspended provider request.
 
 The durable target is the latest **active** user message whose
-`input_kind` is `root_turn`. A steer is never a replay boundary, even when it
-appears as a user timeline event and carries its own `request_id`.
+`input_kind` is `root_turn`. First-class send-now promoted and normal steered
+rows are `role: user`, `input_kind: root_turn`, `replay_eligible: true` root
+messages, so they participate in latest-root edit/retry like any other root
+turn. Legacy embedded steer rows (`input_kind: steer` or `steer_messages`
+metadata) remain read-only and are never replay boundaries; no history rewrite
+or backfill converts legacy rows.
 
 Task 49 truncated the target turn from durable history. Task 51 replaces that
 mutation with **soft rewind**: superseded records remain stored and inactive.
@@ -118,8 +122,14 @@ An unconfirmed `unsafe|unknown` request returns `confirmation_required` without
 changing execution or history.
 
 `contains_steers` is true when the active tail of that root turn includes any
-delivered or embedded steer. Those steers are superseded with the turn and are
-not re-injected into the replacement attempt.
+legacy delivered/embedded steer metadata. Legacy steers are superseded with the
+turn and are not re-injected into the replacement attempt;
+`confirmed_drop_steers` remains a legacy-only confirmation. New promoted and
+steered user rows are separate root rows, not attached steer metadata: promoted
+rows of one send-now batch share that batch's `turn_id` but remain distinct
+latest-root candidates in receipt order, so latest-root soft rewind applies to
+the row selected as the latest active root without re-injecting dropped later
+rows and without removing sibling rows in the same batch turn.
 
 ## Idle boundary and history mutation
 
@@ -159,20 +169,28 @@ resurrected by reconnect, cache hydration, or late live events.
 
 Clients reconcile by `message_id`, `turn_id`, `run_id`, and
 `history_revision`. They must not optimistically delete the original turn from
-local cache before `accepted`. After `accepted`, they remove the visible tail
-from the matched root boundary, retain turn/run/message tombstones against late
-stream and tool events, and wait for the durable replacement user echo. Legacy
+local cache before `accepted`. After `accepted`, they remove the superseded
+visible tail by matching the exact root row identity (`request_id`/`message_id`;
+a null session id is still eligible) from that row through the tail, and never
+widen the boundary by `turn_id`. Earlier retained rows that share the same
+batch `turn_id` stay visible and are exempt from turn/run tombstones via the
+retained replay keys, while the tombstones still block late stream and tool
+events against removed rows. They wait for the durable replacement user echo.
+Boundary matching considers only root user rows and prefers the supplied
+`message_id` over `request_id`. When the local root boundary is absent or
+ambiguous, they add only a message tombstone and request authoritative tail
+hydration instead of guessing from text, timestamps, or a local list index;
+the exact boundary application result is the sole hydration authority. Legacy
 late events lacking both turn and run identity are blocked for that session.
-If the local boundary is absent (for example because pagination excluded it),
-the transport requests authoritative tail hydration instead of guessing from
-text, timestamps, or a local list index.
 
 ## Input classification
 
 Every user-originated history record carries `input_kind`:
 
-- `root_turn`: starts an execution attempt and is the only legal replay target
-- `steer`: mid-turn guidance belonging to an existing `turn_id`
+- `root_turn`: starts an execution attempt and is the only legal replay target;
+  new normal steers and send-now promoted rows are written with this value
+- `steer`: legacy mid-turn guidance belonging to an existing `turn_id`, kept
+  read-only compatible and never written for new input
 
 Classification is daemon-owned and uses persisted markers, never “last user
 event” or the mere presence of `request_id`:
@@ -184,7 +202,19 @@ event” or the mere presence of `request_id`:
    values inside that metadata so hydration does not invent indexes.
 5. Any other persisted `role=user` record is `root_turn`.
 
-Pending steers keep Cancel/Delete. They never expose Edit/Retry.
+Pending steers keep Cancel/Delete (and the capability-gated Send now action).
+They never expose Edit/Retry. A promoted or normally steered first-class
+`root_turn` row receives the normal Edit/Retry controls once authoritative
+identity arrives **only while it is the session's latest replayable root**
+(latest-root soft rewind); once a later replayable root exists, earlier root
+rows stay ordinary readable rows without Edit/Retry controls. Normal steer
+delivery publishes its canonical user row after commit (with `request_id`,
+`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`, and
+`history_revision`), so the live timeline and history reload agree without
+duplicate row echo. Live rows carrying a `turn_id` whose root user row is
+already visible render in that root's turn block ahead of any later root, so
+the live timeline matches history order even when one promotion publishes
+every root before any promoted turn runs. Legacy `steer` rows stay excluded.
 
 ## Compatibility
 
@@ -192,4 +222,7 @@ Messages created before durable user `request_id` persistence, or whose
 `input_kind` / `message_id` / `turn_id` cannot be recovered without guessing
 from text or timestamp, are non-replayable. The daemon returns
 `identity_incomplete` or `turn_boundary_not_found` instead of matching by
-content.
+content. Legacy embedded steer markers in tool results and `steer_messages`
+metadata remain readable in history, keep `input_kind: steer`, and are excluded
+from replay; new writes never inject steer text into tool results and never
+stamp `steer: true` on new steered/send-now rows.

@@ -77,6 +77,85 @@ void main() {
   );
 
   test(
+    'reserve and markPromoted resolve to one CAS winner in both orders',
+    () {
+      seedSession('session-cas-reserve-first');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+        text: 'reserve first',
+        receivedAt: DateTime.utc(2026, 7, 15, 10),
+      );
+      final reserveFirstOriginal = runtime.pendingInputs.find(
+        'session-cas-reserve-first',
+        'request-cas',
+      )!;
+      final reserved = runtime.pendingInputs.reserve(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+      );
+      expect(reserved.outcome, PendingSteerReserveOutcome.reserved);
+      final promotedAfterReserve = runtime.pendingInputs.markPromoted(
+        sessionId: 'session-cas-reserve-first',
+        requestId: 'request-cas',
+        commandRequestId: 'cmd-cas-reserve-first',
+        messageId: 'promoted-message-should-not-win',
+        turnId: 'promoted-turn-should-not-win',
+        historyRevision: 2,
+      );
+      expect(promotedAfterReserve, isNull);
+      final reserveWinner = runtime.pendingInputs.find(
+        'session-cas-reserve-first',
+        'request-cas',
+      )!;
+      expect(reserveWinner.state, PendingSteerState.delivering);
+      expect(reserveWinner.revision, 2);
+      expect(reserveWinner.messageId, reserveFirstOriginal.messageId);
+      expect(reserveWinner.sendNowRequestId, isNull);
+      expect(reserveWinner.deliveryMode, isNull);
+
+      seedSession('session-cas-promote-first');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+        text: 'promote first',
+        receivedAt: DateTime.utc(2026, 7, 15, 10),
+      );
+      final promoted = runtime.pendingInputs.markPromoted(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        commandRequestId: 'cmd-cas-promote-first',
+        messageId: 'promoted-message',
+        turnId: 'promoted-turn',
+        historyRevision: 3,
+      );
+      expect(promoted, isNotNull);
+      expect(promoted!.state, PendingSteerState.delivered);
+      expect(promoted.deliveryMode, 'user_row');
+      expect(promoted.messageId, 'promoted-message');
+      expect(promoted.turnId, 'promoted-turn');
+      expect(promoted.historyRevision, 3);
+      expect(promoted.sendNowRequestId, 'cmd-cas-promote-first');
+      final reserveAfterPromote = runtime.pendingInputs.reserve(
+        sessionId: 'session-cas-promote-first',
+        requestId: 'request-cas',
+        runId: 'run-cas',
+        generation: 1,
+      );
+      expect(reserveAfterPromote.outcome, PendingSteerReserveOutcome.alreadyDelivered);
+      expect(reserveAfterPromote.record!.state, PendingSteerState.delivered);
+      expect(reserveAfterPromote.record!.messageId, 'promoted-message');
+      expect(reserveAfterPromote.record!.revision, promoted.revision);
+    },
+  );
+
+  test(
     'delivery placement rolls back with its owning aggregate transaction',
     () {
       seedSession('session-atomic');
@@ -118,7 +197,8 @@ void main() {
         'request-atomic',
       )!;
       expect(record.state, PendingSteerState.delivering);
-      expect(record.messageId, isNull);
+      expect(record.messageId, isNotNull);
+      expect(record.messageId, isNotEmpty);
       expect(record.historyRevision, isNull);
     },
   );
@@ -258,6 +338,59 @@ void main() {
         isTrue,
       );
       expect(runtime.pendingInputs.findStopOutcome('stop-1')!.items, isEmpty);
+    },
+  );
+
+  test(
+    'stop capture orders out-of-timestamp pending steers by receipt before FIFO queue',
+    () {
+      seedSession('session-stop-order');
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-order',
+        requestId: 'pending-late',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'Later receipt',
+        receivedAt: DateTime.utc(2026, 7, 15, 8, 5),
+      );
+      runtime.pendingInputs.insertPending(
+        sessionId: 'session-stop-order',
+        requestId: 'pending-early',
+        runId: 'run-stop',
+        generation: 1,
+        text: 'Earlier receipt',
+        receivedAt: DateTime.utc(2026, 7, 15, 8, 1),
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-first',
+        sessionId: 'session-stop-order',
+        requestId: 'queued-first',
+        payload: const {'message': 'Queued first'},
+      );
+      runtime.executionState.enqueueWorkItem(
+        workItemId: 'queued-second',
+        sessionId: 'session-stop-order',
+        requestId: 'queued-second',
+        payload: const {'message': 'Queued second'},
+      );
+
+      final outcome = runtime.executionState.captureStopRecovery(
+        sessionId: 'session-stop-order',
+        stopRequestId: 'stop-order',
+        recoveryOwnerToken: 'owner-stop-order',
+      );
+      expect(outcome.items.map((item) => item.text).toList(), [
+        'Earlier receipt',
+        'Later receipt',
+        'Queued first',
+        'Queued second',
+      ]);
+      expect(outcome.items.map((item) => item.source).toList(), [
+        'pending_steer',
+        'pending_steer',
+        'queued',
+        'queued',
+      ]);
     },
   );
 

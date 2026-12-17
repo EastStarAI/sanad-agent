@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Canonical terminal status for one tool call.
 enum ToolTerminalStatus {
   running,
@@ -107,6 +109,38 @@ class ToolTerminalRecord {
     );
   }
 
+  bool get _isStopClass =>
+      status == ToolTerminalStatus.cancelled ||
+      status == ToolTerminalStatus.interrupted;
+
+  String get _stopClassTerminalReason {
+    switch (status) {
+      case ToolTerminalStatus.cancelled:
+        return 'cancelled_by_user';
+      case ToolTerminalStatus.interrupted:
+        return 'agent_interrupted';
+      default:
+        return reason;
+    }
+  }
+
+  /// Canonical tool result content for this terminal record.
+  ///
+  /// Stop-class terminals project one uniform JSON envelope
+  /// `{isError, output, duration_ms, terminal_reason}` so the model receives
+  /// elapsed time and the typed reason. Every other status keeps its plain
+  /// [message].
+  String get resultContent {
+    if (!_isStopClass) return message;
+    final elapsedMs = terminalAt.difference(startedAt).inMilliseconds;
+    return jsonEncode({
+      'isError': isError,
+      'output': message,
+      'duration_ms': elapsedMs < 0 ? 0 : elapsedMs,
+      'terminal_reason': _stopClassTerminalReason,
+    });
+  }
+
   Map<String, dynamic> toCheckpointOutput({
     required Map<String, dynamic> arguments,
   }) {
@@ -115,7 +149,7 @@ class ToolTerminalRecord {
       'tool_call_id': toolCallId,
       'tool_name': toolName,
       'arguments': arguments,
-      'result': message,
+      'result': resultContent,
       'is_error': isError,
       'sent_to_provider': false,
       'status': status.name,
@@ -173,7 +207,7 @@ class ToolTerminalRecord {
           : int.tryParse(raw['revision']?.toString() ?? '') ?? 0,
       status: status,
       reason: raw['reason']?.toString() ?? '',
-      message: raw['result']?.toString() ?? '',
+      message: _restoreMessage(status, raw['result']),
       isError: raw['is_error'] == true,
       startedAt:
           DateTime.tryParse(raw['started_at']?.toString() ?? '') ??
@@ -184,6 +218,32 @@ class ToolTerminalRecord {
           DateTime.now().toUtc(),
       cleanupOutcome: raw['cleanup_outcome']?.toString(),
     );
+  }
+
+  /// Restores the durable phrase from a Stop-class result envelope.
+  ///
+  /// Legacy plain-string records and non-Stop statuses keep their result
+  /// untouched, so ordinary JSON tool payloads are never re-read as an
+  /// envelope.
+  static String _restoreMessage(ToolTerminalStatus status, dynamic result) {
+    final text = result?.toString() ?? '';
+    if (status != ToolTerminalStatus.cancelled &&
+        status != ToolTerminalStatus.interrupted) {
+      return text;
+    }
+    if (result is! String) return text;
+    try {
+      final decoded = jsonDecode(result);
+      if (decoded is Map &&
+          decoded['output'] is String &&
+          decoded.containsKey('duration_ms') &&
+          decoded.containsKey('terminal_reason')) {
+        return decoded['output'] as String;
+      }
+    } catch (_) {
+      return text;
+    }
+    return text;
   }
 
   bool get isTerminalCancelled => status == ToolTerminalStatus.cancelled;

@@ -2052,6 +2052,7 @@
   "readMore": "Read more",
   "seeLess": "See less",
   "pendingLabel": "Pending",
+  "sendNow": "Send now",
   "deletePendingMessage": "Delete pending message",
   "editMessage": "Edit message",
   "retryMessage": "Retry message",

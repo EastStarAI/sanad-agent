@@ -601,6 +601,12 @@ class ConversationCacheRepository {
     return true;
   }
 
+  /// Retries persisting an already-applied recovery draft without prepending
+  /// again; callers must only acknowledge after this flush succeeds.
+  Future<void> flushStopRecoveryDraft() async {
+    await _flushPersistence?.call();
+  }
+
   void markStopRecoveryPending(
     String deviceId,
     String sessionId,

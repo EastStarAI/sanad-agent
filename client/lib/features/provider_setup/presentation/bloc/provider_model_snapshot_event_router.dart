@@ -105,9 +105,7 @@ class ProviderModelSnapshotEventRouter {
       final hasAnyTarget = slot.targetKey != null || slot.providerId != null;
       if (hasAnyTarget && !_slotMatchesProvider(slot, providerId)) continue;
       if (hasAnyTarget ||
-          slot.snapshotState.snapshot != null ||
-          slot.snapshotState.isLoading ||
-          slot.snapshotState.hasError ||
+          slot.snapshotState.hasCatalogState ||
           slot.hasActiveWork) {
         matches.add(slot);
       }
@@ -143,8 +141,6 @@ class ProviderModelSnapshotEventRouter {
         startSequence: publication.startSequence,
       ),
       order: _cache.allocateOrder(),
-      rowKey: null,
-      updateDisplayNames: false,
     );
     if (decision.accepted) {
       _cache.evictIdleSlotsIfNeeded();

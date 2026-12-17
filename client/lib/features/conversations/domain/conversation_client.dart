@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -30,6 +31,10 @@ abstract class ConversationClient {
   Stream<DeviceSuspendedRequest?> get pendingSuspendedRequest;
   Stream<RuntimeNotice?> get runtimeNotice;
   Stream<StopDraftRecovery> get stopRecoveries;
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
+      const Stream<PendingSteerSendNowResult>.empty();
   Stream<Map<String, SessionAttentionState>> get attentionStates =>
       const Stream<Map<String, SessionAttentionState>>.empty();
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots =>
@@ -79,6 +84,13 @@ abstract class ConversationClient {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  });
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
   });
   Future<String?> stop({
     String? sessionId,
@@ -90,7 +102,7 @@ abstract class ConversationClient {
     required String stopRequestId,
     String? commandRequestId,
   });
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,

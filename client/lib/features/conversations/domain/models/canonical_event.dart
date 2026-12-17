@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'llm_usage_snapshot.dart';
 import 'stream_text_accumulator.dart';
 
@@ -219,8 +221,17 @@ class CanonicalEvent {
   /// The input parameters of the tool
   dynamic get toolInput => tool?['input'];
 
-  /// The output/result of the tool
-  dynamic get toolOutput => tool?['output'];
+  /// The output/result of the tool.
+  ///
+  /// Non-shell tiles render tool output as text, so a Stop-class result
+  /// envelope (`{isError, output, duration_ms, terminal_reason}`) is unwrapped
+  /// to its `output` phrase instead of exposing raw JSON. `shell_execute`
+  /// keeps the raw envelope because `TerminalToolTile` parses it directly.
+  dynamic get toolOutput {
+    final raw = tool?['output'];
+    if (toolName == 'shell_execute') return raw;
+    return unwrapStopClassResultOutput(raw);
+  }
 
   /// Whether this event represents an explicit canonical or typed error
   bool get isError {
@@ -466,4 +477,37 @@ LlmUsageSnapshot? _completedCompactionContextUsage(CanonicalEvent event) {
     providerInstanceId: metadata?['provider_instance_id']?.toString(),
     observedAt: event.timestamp,
   );
+}
+
+/// Returns the human `output` phrase of a Stop-class tool result envelope, or
+/// [raw] unchanged for every other shape.
+///
+/// The Agent projects Stop-class terminals as one uniform JSON envelope
+/// `{isError, output, duration_ms, terminal_reason}`. Non-shell tiles render
+/// tool output as text, so this reduces that envelope to its `output` string
+/// instead of displaying raw JSON.
+dynamic unwrapStopClassResultOutput(dynamic raw) {
+  dynamic decoded = raw;
+  if (raw is String) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('{')) return raw;
+    // Cheap substring precheck keeps ordinary JSON tool outputs (which can be
+    // large) from being fully decoded on every tile build.
+    if (!trimmed.contains('"terminal_reason"') ||
+        !trimmed.contains('"duration_ms"')) {
+      return raw;
+    }
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      return raw;
+    }
+  }
+  if (decoded is! Map) return raw;
+  final output = decoded['output'];
+  if (output is! String) return raw;
+  if (decoded['isError'] is! bool) return raw;
+  if (decoded['duration_ms'] is! num) return raw;
+  if (decoded['terminal_reason'] is! String) return raw;
+  return output;
 }

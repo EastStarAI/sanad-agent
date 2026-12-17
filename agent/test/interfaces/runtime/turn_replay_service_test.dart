@@ -762,6 +762,46 @@ void main() {
       expect(active.first.metadata?['message_id'], 'msg-orig-1');
     },
   );
+
+  test('first-class steered and promoted root rows are replayable latest roots', () {
+    for (final entry in const <(String, Map<String, dynamic>)>[
+      ('steered', {'request_id': 'steer-1'}),
+      ('promoted', {'request_id': 'steer-2', 'delivery_mode': 'user_row'}),
+    ]) {
+      final label = entry.$1;
+      final targetSession = sessions.createSession('model').sessionId;
+      sessions.saveSessionHistory(targetSession, [
+        user('root-$label', 'root'),
+        Message(role: MessageRole.assistant, content: 'root answer'),
+        Message(
+          role: MessageRole.user,
+          content: label,
+          metadata: {...entry.$2, 'input_kind': 'root_turn'},
+        ),
+      ]);
+      final stored = sessions.getMessages(targetSession).last;
+      final service = TurnReplayService(
+        sessionManager: sessions,
+        persistedState: runtime,
+      );
+
+      final inspection = service.inspect(
+        sessionId: targetSession,
+        targetRequestId: entry.$2['request_id'] as String,
+        targetMessageId: stored.metadata?['message_id']?.toString(),
+        targetTurnId: stored.metadata?['turn_id']?.toString(),
+        expectedHistoryRevision:
+            sessions.getSession(targetSession)!.historyRevision,
+      );
+
+      expect(inspection.canReplay, isTrue, reason: label);
+      expect(inspection.safety, TurnReplaySafety.safe, reason: label);
+      expect(inspection.containsSteers, isFalse, reason: label);
+      final identity = MessageHistoryIdentity.read(stored);
+      expect(identity.inputKind, MessageHistoryIdentity.rootTurn, reason: label);
+      expect(identity.replayEligible, isTrue, reason: label);
+    }
+  });
 }
 
 void _insertCompletedCompaction(

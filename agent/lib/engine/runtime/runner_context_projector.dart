@@ -219,7 +219,7 @@ class RunnerContextProjector {
         );
         activeProjectionBoundary = projection.activeBoundary;
         return HistoryImagePruner.projectForModel(
-          projection.conversationMessages,
+          _withoutPendingPrecommittedRoots(projection.conversationMessages),
         );
       } catch (error) {
         _logger.warning(
@@ -228,7 +228,26 @@ class RunnerContextProjector {
       }
     }
     activeProjectionBoundary = null;
-    return HistoryImagePruner.projectForModel(host.history);
+    return HistoryImagePruner.projectForModel(
+      _withoutPendingPrecommittedRoots(host.history),
+    );
+  }
+
+  List<Message> _withoutPendingPrecommittedRoots(List<Message> messages) {
+    if (!messages.any(
+      (message) =>
+          message.role == MessageRole.user &&
+          message.metadata?['root_precommitted'] == true,
+    )) {
+      return messages;
+    }
+    return messages
+        .where(
+          (message) =>
+              !(message.role == MessageRole.user &&
+                  message.metadata?['root_precommitted'] == true),
+        )
+        .toList(growable: false);
   }
 
   String? contextProviderTemplate() {
