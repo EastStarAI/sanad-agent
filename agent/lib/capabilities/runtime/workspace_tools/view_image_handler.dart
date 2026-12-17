@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/models/tool_execution_result.dart';
 import '../../../core/provider_runtime/route_capability_resolver.dart';
 import '../../image/image_policy.dart';
+import '../../image/image_preparation.dart';
 import '../../image/image_worker.dart';
 import '../../tools/base_tool.dart';
 import '../workspace_path_resolver.dart';
@@ -24,11 +24,11 @@ class ViewImageHandler {
     this._pathResolver, {
     ImageWorker? imageWorker,
     ImageByteReader? readBytes,
-  }) : _imageWorker = imageWorker ?? ImageWorker(),
+  }) : _preparation = ImagePreparation(worker: imageWorker ?? ImageWorker()),
        _readBytes = readBytes ?? _readFileBytes;
 
   final WorkspacePathResolver _pathResolver;
-  final ImageWorker _imageWorker;
+  final ImagePreparation _preparation;
   final ImageByteReader _readBytes;
 
   Future<ToolExecutionResult> executeResult(
@@ -142,25 +142,25 @@ class ViewImageHandler {
         );
       }
       final bytes = await _readBytes(resolution.resolvedPath);
-      final processed = await _imageWorker.process(
+      final processed = await _preparation.prepareBytes(
         Uint8List.fromList(bytes),
         detail: detail,
       );
-      if (processed is ImagePolicyFailure) {
+      if (processed is ImagePreparationFailure) {
         return _failure(processed.code, processed.message);
       }
-      final success = processed as ImagePolicySuccess;
+      final prepared = (processed as ImagePreparationSuccess).image;
       return ToolExecutionResult(
         blocks: [
           ToolTextBlock(
             text:
-                'Image loaded (${success.width}×${success.height}, ${success.mimeType}, ${detail.name}).',
+                'Image loaded (${prepared.width}×${prepared.height}, ${prepared.mimeType}, ${detail.name}).',
           ),
           ToolImageBlock(
-            dataBase64: base64.encode(success.bytes),
-            mimeType: success.mimeType,
-            width: success.width,
-            height: success.height,
+            dataBase64: prepared.base64,
+            mimeType: prepared.mimeType,
+            width: prepared.width!,
+            height: prepared.height!,
             detail: detail,
           ),
         ],

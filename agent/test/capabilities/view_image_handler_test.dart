@@ -19,6 +19,7 @@ final class _FakeImageWorker extends ImageWorker {
   Future<ImagePolicyResult> process(
     Uint8List bytes, {
     required ToolImageDetail detail,
+    ImageProcessingCancellation? cancellation,
   }) async =>
       failure ??
       ImagePolicySuccess(

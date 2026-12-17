@@ -129,7 +129,11 @@ Removing `ContextEngine` does **not** alter these independent paths:
   bounded, and a fitted thin side that rounds to zero keeps one pixel instead
   of producing a non-finite scale. An image without recorded dimensions is
   bounded by the same per-image ceiling instead of its transport size, and
-  declared `media_bytes` keep byte-based accounting. The estimate therefore never charges
+  declared `media_bytes` keep byte-based accounting. The shared
+  `ImageMediaAccounting` owner (`agent/lib/capabilities/image/image_media_accounting.dart`)
+  owns the image pricing constants and formula and classifies encoded media
+  with bounded prefix parsing and iterative scans rather than payload regexes;
+  estimators delegate to it. The estimate therefore never charges
   the serialized transport for opaque replay or encoded media, and confirmed
   baseline deltas reuse that same basis. Ordering fingerprints are unchanged,
   so a baseline measured on a different (for example pre-repair) pricing basis

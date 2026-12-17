@@ -7,6 +7,48 @@ import 'package:image/image.dart' as img;
 import '../../core/models/tool_execution_result.dart';
 import 'image_policy.dart';
 
+/// Thrown when an image preparation or processing operation was cancelled.
+///
+/// Cancellation is deliberately not a policy failure: callers propagate it and
+/// must never emit a late prepared result or dispatch an HTTP request.
+final class ImageProcessingCancelled implements Exception {
+  const ImageProcessingCancelled();
+
+  @override
+  String toString() => 'Image processing cancelled.';
+}
+
+/// Cancellation token shared by the request preparation context and the image
+/// worker FIFO/isolate path.
+final class ImageProcessingCancellation {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) {
+    _listeners.remove(listener);
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final listeners = List<void Function()>.of(_listeners);
+    _listeners.clear();
+    for (final listener in listeners) {
+      listener();
+    }
+  }
+}
+
 class ImageWorker {
   ImageWorker({Duration timeout = ImagePolicy.processingTimeout})
     : _timeout = timeout;
@@ -17,7 +59,11 @@ class ImageWorker {
   Future<ImagePolicyResult> process(
     Uint8List bytes, {
     required ToolImageDetail detail,
+    ImageProcessingCancellation? cancellation,
   }) async {
+    if (cancellation?.isCancelled == true) {
+      throw const ImageProcessingCancelled();
+    }
     if (bytes.isEmpty) {
       return const ImagePolicyFailure(
         code: ToolResultErrorCode.unsupportedFormat,
@@ -40,7 +86,13 @@ class ImageWorker {
     }
 
     return _semaphore.withPermit(
-      () => _runKillable(bytes, detail: detail, mimeType: mimeType),
+      () => _runKillable(
+        bytes,
+        detail: detail,
+        mimeType: mimeType,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
     );
   }
 
@@ -48,42 +100,75 @@ class ImageWorker {
     Uint8List bytes, {
     required ToolImageDetail detail,
     required String mimeType,
+    ImageProcessingCancellation? cancellation,
   }) async {
+    if (cancellation?.isCancelled == true) {
+      throw const ImageProcessingCancelled();
+    }
     final receivePort = ReceivePort();
     Isolate? isolate;
     Timer? timer;
+    var cancelled = false;
     final completer = Completer<ImagePolicyResult>();
+    void onCancel() {
+      cancelled = true;
+      isolate?.kill(priority: Isolate.immediate);
+      timer?.cancel();
+      if (!completer.isCompleted) {
+        completer.completeError(const ImageProcessingCancelled());
+      }
+    }
+
+    cancellation?.addListener(onCancel);
     try {
-      isolate = await Isolate.spawn<List<Object>>(_processImageInIsolate, [
-        receivePort.sendPort,
-        TransferableTypedData.fromList([bytes]),
-        detail.index,
-        mimeType,
-      ], errorsAreFatal: true);
-      timer = Timer(_timeout, () {
-        isolate?.kill(priority: Isolate.immediate);
+      final spawned = await Isolate.spawn<List<Object>>(
+        _processImageInIsolate,
+        [
+          receivePort.sendPort,
+          TransferableTypedData.fromList([bytes]),
+          detail.index,
+          mimeType,
+        ],
+        errorsAreFatal: true,
+      );
+      isolate = spawned;
+      if (cancelled || cancellation?.isCancelled == true) {
+        isolate.kill(priority: Isolate.immediate);
         if (!completer.isCompleted) {
-          completer.complete(
-            const ImagePolicyFailure(
-              code: ToolResultErrorCode.timedOut,
-              message: 'Image processing timed out after 15 seconds.',
-            ),
-          );
+          completer.completeError(const ImageProcessingCancelled());
         }
-      });
-      receivePort.listen((message) {
-        if (!completer.isCompleted) {
-          completer.complete(_resultFromMessage(message));
-        }
-      });
+      } else {
+        timer = Timer(_timeout, () {
+          isolate?.kill(priority: Isolate.immediate);
+          if (!completer.isCompleted) {
+            completer.complete(
+              const ImagePolicyFailure(
+                code: ToolResultErrorCode.timedOut,
+                message: 'Image processing timed out after 15 seconds.',
+              ),
+            );
+          }
+        });
+        receivePort.listen((message) {
+          if (!completer.isCompleted) {
+            completer.complete(_resultFromMessage(message));
+          }
+        });
+      }
       return await completer.future;
+    } on ImageProcessingCancelled {
+      rethrow;
     } catch (_) {
+      if (cancelled || cancellation?.isCancelled == true) {
+        throw const ImageProcessingCancelled();
+      }
       return const ImagePolicyFailure(
         code: ToolResultErrorCode.processingFailed,
         message: 'Image processing failed.',
       );
     } finally {
       timer?.cancel();
+      cancellation?.removeListener(onCancel);
       isolate?.kill(priority: Isolate.immediate);
       receivePort.close();
     }
@@ -259,14 +344,28 @@ void _sendFailure(SendPort sendPort, ToolResultErrorCode code, String message) {
   sendPort.send({'ok': false, 'code': code.name, 'message': message});
 }
 
+final class _Waiter {
+  _Waiter(this.cancellation);
+  final ImageProcessingCancellation? cancellation;
+  final completer = Completer<bool>();
+  void Function()? cancelListener;
+}
+
 final class _AsyncSemaphore {
   _AsyncSemaphore(this._available);
 
   int _available;
-  final List<Completer<void>> _waiters = [];
+  final List<_Waiter> _waiters = [];
 
-  Future<T> withPermit<T>(Future<T> Function() operation) async {
-    await _acquire();
+  Future<T> withPermit<T>(
+    Future<T> Function() operation, {
+    ImageProcessingCancellation? cancellation,
+  }) async {
+    final acquired = await _acquire(cancellation);
+    if (!acquired || cancellation?.isCancelled == true) {
+      if (acquired) _release();
+      throw const ImageProcessingCancelled();
+    }
     try {
       return await operation();
     } finally {
@@ -274,19 +373,38 @@ final class _AsyncSemaphore {
     }
   }
 
-  Future<void> _acquire() {
+  Future<bool> _acquire(ImageProcessingCancellation? cancellation) {
+    if (cancellation?.isCancelled == true) return Future.value(false);
     if (_available > 0) {
       _available--;
-      return Future.value();
+      return Future.value(true);
     }
-    final completer = Completer<void>();
-    _waiters.add(completer);
-    return completer.future;
+    final waiter = _Waiter(cancellation);
+    _waiters.add(waiter);
+    if (cancellation != null) {
+      void listener() {
+        if (_waiters.remove(waiter) && !waiter.completer.isCompleted) {
+          waiter.completer.complete(false);
+        }
+      }
+
+      waiter.cancelListener = listener;
+      cancellation.addListener(listener);
+    }
+    return waiter.completer.future;
   }
 
   void _release() {
     if (_waiters.isNotEmpty) {
-      _waiters.removeAt(0).complete();
+      final waiter = _waiters.removeAt(0);
+      final cancellation = waiter.cancellation;
+      final listener = waiter.cancelListener;
+      if (cancellation != null && listener != null) {
+        cancellation.removeListener(listener);
+      }
+      if (!waiter.completer.isCompleted) {
+        waiter.completer.complete(true);
+      }
     } else {
       _available++;
     }

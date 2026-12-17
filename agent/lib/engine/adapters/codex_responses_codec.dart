@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:crypto/crypto.dart';
 
 import '../../capabilities/image/image_policy.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../core/media/canonical_base64.dart';
 import '../../core/models/agent_response.dart';
@@ -131,7 +132,7 @@ class CodexResponsesCodec {
     required LLMRequestOptions options,
     List<ToolSchema>? tools,
     bool stream = false,
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
   }) {
     if (model.trim().isEmpty) {
       throw const FormatException(
@@ -453,7 +454,7 @@ class CodexResponsesCodec {
 
   List<Map<String, dynamic>> _historyToInput(
     List<Message> history, {
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     final input = <Map<String, dynamic>>[];
@@ -488,16 +489,16 @@ class CodexResponsesCodec {
           {'type': 'input_text', 'text': effectiveText},
         ];
         for (final att in partition.safeImages) {
-          final b64 =
+          final prepared =
               preloadedAttachments?[att.id] ??
-              ToolResultWireCodec.userAttachmentBase64(
+              ToolResultWireCodec.userAttachmentPrepared(
                 att,
-                preloadedBase64: preloadedAttachments,
+                preloaded: preloadedAttachments,
               );
-          if (b64 != null) {
+          if (prepared != null) {
             content.add({
               'type': 'input_image',
-              'image_url': 'data:${att.mimeType};base64,$b64',
+              'image_url': prepared.dataUri,
             });
           }
         }
