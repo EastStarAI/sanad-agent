@@ -39,6 +39,9 @@ against the deployed hosted Backend.
 - [x] Run focused validators/tests from the release-delivery SOP; review the full diff.
 - [x] Push branch and open `chore(release): prepare v1.0.29` PR.
 
+### G7 — Follow-up merge
+- [ ] Include #513 (merged to main as cde9d43e)
+
 ## Acceptance criteria
 
 - [x] Both packages are `1.0.29+29`, contract/tag/artifact filenames are consistent, and the contract validator passes.
