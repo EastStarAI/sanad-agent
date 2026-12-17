@@ -18,14 +18,15 @@ On a Client with no stored per-device route values, opening **New Conversation**
 5. **Keep one focused cold success/send test and one no-default send case**; use existing selector/label unit coverage for unsupported and UUID rules rather than duplicating cold fixtures. Keep the pre-resolution UUID assertion in the cold replay.
 6. **Unchanged behavior:** existing-conversation rendering, route-change/borrowing behavior, Task 122 draft admission rules (in-memory only), and unchanged same-target zero-request guarantees (including no connect/presence work on hits) stay intact.
 7. **Issue drift:** the Issue trace references pre-#612/#614 symbols; evidence and tests target the current owner/scheduler/cache/fallback architecture.
+8. **Cold send while unresolved — owner decision 2026-12-17 (no send gate):** The first send of a cold New Conversation is not blocked while the route is unresolved. While the route is unresolved the send omits `thinking_mode` (the provider's own default applies), and the composer header keeps its truthful pending state (`Loading...`/retry) rather than showing a tier that was not sent. Focused test coverage proves a send during pending resolution omits `thinking_mode` and that after resolution the admitted mode is sent.
 
 Out of scope: adding display name or thinking selection to `provider.runtime_check`/`ProviderReadinessDto`; ARB copy changes; new fallback requests or timers; provider setup UI changes; live runtime launches; speculative C2 production retry (one-line follow-up only if evidence warrants).
 
 ## Gates
 
 ### G1 — Plan intake and commit
-- [ ] Create `docs/plans/tasks/416-cold-new-conversation-header.md` with goal, locked decisions, ordered gates, acceptance, and DoD.
-- [ ] Commit the task file in `fix/416-cold-new-conversation`, push, and open a Draft PR closing #416.
+- [x] Create `docs/plans/tasks/416-cold-new-conversation-header.md` with goal, locked decisions, ordered gates, acceptance, and DoD.
+- [x] Commit the task file in `fix/416-cold-new-conversation`, push, and open a Draft PR closing #416 (PR #647).
 
 ### G2 — Cold timeline reproduction (failing first)
 - [ ] Run one cold composer timeline with real request targeting (real `ProviderSetupClientImpl` plus controlled coordinator/transport, or equivalent endpoint-recording seam). Mount with no session, route, or cache. Allow an agentless catalog snapshot A to become authoritative in the local logical slot; apply the readiness pair and active agent B in the cold ordering. Keep the logical key equal but give A and B demonstrably different wire bindings. Record elapsed ordering, logical key, actual endpoint/generation, readiness provider UUID (from Client state, not request payload), returned instance membership and route descriptor, owner acceptance, and fallback outcome/count. Make list fallback neutral (empty on both); only B's snapshot has the seeded instance/name and descriptor. Red is the missing B snapshot request and the settled model-only/`Not reported` state, not a pending future or a fixture handing the first request a good result. Green is one B snapshot and both projections, without a session visit.
@@ -34,6 +35,7 @@ Out of scope: adding display name or thinking selection to `provider.runtime_che
 - [ ] If the replay changes binding while the explicit device and pair remain equal, exercise the actual arrival callback in the replay so the existing owner intent wakes; do not add a widget cache or polling.
 - [ ] Keep pre-resolution cold assertions: provider UUID never rendered; thinking control renders an explicit state (`Loading…`/existing unknown) rather than an invented level.
 - [ ] Add focused cold send success (explicit `high` carried) and no-default send case (resolved no-default route omits the key). Do not duplicate unsupported/UUID cases already covered by selector/label unit tests.
+- [ ] Add focused owner-decision send tests: a send during pending resolution omits `thinking_mode`, and after resolution the admitted mode is sent (no send gate; header keeps truthful pending state).
 
 ### G3 — Minimal client fix
 - [ ] Add accepted transport provenance storage at the owner cache/slot from actual response/publication provenance and a side-effect-free current binding identity read from existing endpoint resolution (not the connect-capable lookup).
@@ -55,11 +57,11 @@ Out of scope: adding display name or thinking selection to `provider.runtime_che
 ### G6 — Delivery
 - [ ] Commit changes in the worktree with repository identity and no attribution lines, then merge latest `origin/main` into the branch (never rebase) and resolve conflicts.
 - [ ] Rerun the changed test files one per process, analyzer on touched files, and ratchets after the merge; confirm green (bounded output).
-- [ ] Push `fix/416-cold-new-conversation`; keep the PR draft while the owner gate is open; update PR with problem/goal, technical changes, responsibility moves if any, red-before lines, exact verification results, and `Closes #416.`.
+- [ ] Push `fix/416-cold-new-conversation`; keep the PR draft only while an owner gate is open; update PR with problem/goal, technical changes, responsibility moves if any, red-before lines, exact verification results, and `Closes #416.`.
 - [ ] Mark task checkboxes/current gate and report remaining estimate; remove the worktree only after merge or owner instruction.
 
-### G7 — Cold send blocking (Open — owner decision before implementation)
-- [ ] **Open — owner decision before implementation.** Do not implement until the coordinator instructs. Proposed decision 5 for a cold New Conversation on the readiness-seeded model-thinking route: do not dispatch the first turn until the matching owner authority has resolved and the in-memory admission for that pair is applied. Block the send action (preserve the draft; no queued auto-send) while pending or failed; retain existing retry. After successful resolution send the admitted declared default if present; omit `thinking_mode` for a resolved no-default, unsupported, or genuinely unreported route, with the existing truthful label. Existing conversations and explicit route choices are unchanged. If approved, add tests for a send attempt during pending resolution and on failure (no create/send; draft intact), then after matching acceptance/admission (explicit `high` in outgoing turn), and verify a resolved no-default turn omits the key; gate the actual send, not only the button or snapshot-loading boolean, since publishing the snapshot and admitting a mode are separate steps.
+### G7 — Cold send blocking (closed — not implemented — owner decision)
+- [x] **Not implemented — owner decision 2026-12-17.** The owner decided not to block the first send of a cold New Conversation. While the route is still unresolved, the send omits `thinking_mode` (the provider's own default applies) and the header keeps showing its truthful pending state (`Loading...`/retry), never a tier that was not sent. The focused send tests live in G2.
 
 ## Acceptance Criteria
 
@@ -80,5 +82,5 @@ Out of scope: adding display name or thinking selection to `provider.runtime_che
 - [ ] File-size ratchet, locale, and no-hardcoded-strings guards pass in `client/`.
 - [ ] Contracts/docs listed in G5 updated in the same change.
 - [ ] Graphify updated.
-- [ ] Branch merged with latest `origin/main` (never rebase), changed tests rerun one per process after merge, pushed; PR updated with `Closes #416.` and evidence; left Draft while G7 owner decision remains open.
+- [ ] Branch merged with latest `origin/main` (never rebase), changed tests rerun one per process after merge, pushed; PR updated with `Closes #416.` and evidence; PR left Draft only while an owner gate remains open (G7 was closed by owner decision on 2026-12-17).
 - [ ] No out-of-scope changes included; C2 speculative retry absent unless evidence warrants a one-line follow-up.
