@@ -9,6 +9,7 @@ import '../../core/models/message.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/tool_call.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
 import 'llm_adapter.dart';
 import '../../core/provider_thinking/aggregator_thinking_wire_codec.dart';
@@ -1081,6 +1082,7 @@ class BaseOpenAIAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
     final body = <String, dynamic>{
       'model': resolvedModel,
@@ -1166,7 +1168,7 @@ class BaseOpenAIAdapter
   Map<String, dynamic> _messageToWire(
     Message message,
     ChatReasoningReplay reasoningReplay, {
-    Map<String, String>? verifiedAttachments,
+    Map<String, PreparedImage>? verifiedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     dynamic content = message.role == MessageRole.tool
@@ -1187,16 +1189,11 @@ class BaseOpenAIAdapter
         parts.add({'type': 'text', 'text': effectiveText});
       }
       for (final att in partition.safeImages) {
-        final b64 =
-            verifiedAttachments?[att.id] ??
-            ToolResultWireCodec.userAttachmentBase64(
-              att,
-              preloadedBase64: verifiedAttachments,
-            );
-        if (b64 != null) {
+        final prepared = verifiedAttachments?[att.id];
+        if (prepared != null) {
           parts.add({
             'type': 'image_url',
-            'image_url': {'url': 'data:${att.mimeType};base64,$b64'},
+            'image_url': {'url': prepared.dataUri},
           });
         }
       }
