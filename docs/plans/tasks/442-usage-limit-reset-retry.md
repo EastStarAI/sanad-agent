@@ -267,40 +267,42 @@ can last ~2 hours.
 - [ ] Given a recognized `usage_limit_reached` wall, when it carries a trusted
       reset it classifies `rateLimit`; when it does not, it is non-retryable
       `billing` with "reset unavailable" copy and no fabricated deadline.
-- [ ] Given session A learned a reset, when session B on the same instance
+- [x] Given session A learned a reset, when session B on the same instance
       dispatches at RPM 0 before it (including after stopping A and rebuilding
       the runtime), then no upstream call is made; a different instance is
       unaffected; at/after expiry B dispatches.
-- [ ] Given a 6,593 s reset, when the turn runs, then exactly one upstream call
+- [x] Given a 6,593 s reset, when the turn runs, then exactly one upstream call
       happens through reset minus one tick and exactly one eligible call at
       reset, with matching persisted and visible deadline.
-- [ ] Given the deadline passed while the daemon was down, when recovery runs,
+- [x] Given the deadline passed while the daemon was down, when recovery runs,
       then the overdue wait is claimed once and stays owned by the same run.
-- [ ] Given a same-provider Send during the wait, then the message queues once
+- [x] Given a same-provider Send during the wait, then the message queues once
       and the waiting turn is not woken; an explicit switch resumes through
       existing routing with no leftover timer.
-- [ ] Given a usage-window notice, when the Client card renders, then it shows
+- [x] Given a usage-window notice, when the Client card renders, then it shows
       the localized absolute reset time with the waiting/blocked distinction
       and no seconds ticker; a rejected reset renders no deadline.
-- [ ] `fvm dart analyze`, `fvm flutter analyze`, l10n generation, the file-size
+- [x] `fvm dart analyze`, `fvm flutter analyze`, l10n generation, the file-size
       ratchet guard, and every changed test file pass.
 
 ## Definition of Done
 
 - [x] `cd agent && set -o pipefail; fvm dart test test/engine/adapters/llm_http_exception_test.dart 2>&1 | tail -5`
-      (21 tests)
+      (24 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_failure_reason_test.dart 2>&1 | tail -5`
-      (59 tests)
+      (60 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/provider_rate_limiter_test.dart 2>&1 | tail -5`
-      (17 tests, 1 skipped)
+      (18 tests, 1 skipped)
 - [x] `cd agent && set -o pipefail; fvm dart test test/engine/runtime/runner_recovery_coordinator_test.dart 2>&1 | tail -5`
-      (11 tests)
+      (17 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/runtime_recovery_service_test.dart 2>&1 | tail -5`
-      (32 tests)
+      (36 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/interfaces/runtime/session_recovery_send_router_test.dart 2>&1 | tail -5`
       (4 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/engine/agent_runner_test.dart 2>&1 | tail -5`
-      (81 tests)
+      (81 tests; the retry-resolution seam migrated to
+      `LlmHttpException.resolveRetryHint` and the file was rerun green in the
+      re-check 1 pass)
 - [x] `cd agent && set -o pipefail; fvm dart test test/cli/runtime_retry_state_test.dart 2>&1 | tail -5`
       (2 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/interfaces/interfaces_test.dart 2>&1 | tail -5`
@@ -309,12 +311,19 @@ can last ~2 hours.
       (2 tests)
 - [x] `cd agent && set -o pipefail; fvm dart test test/guards/file_size_ratchet_guard_test.dart 2>&1 | tail -5`
       (4 tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/engine/runtime/usage_window_lifecycle_test.dart 2>&1 | tail -5`
+      (6 wired lifecycle tests)
+- [x] `cd agent && set -o pipefail; fvm dart test test/core/provider_runtime/provider_hold_admission_test.dart 2>&1 | tail -5`
+      (2 tests)
 - [x] `cd client && fvm flutter gen-l10n && fvm flutter analyze`
 - [x] `cd client && set -o pipefail; fvm flutter test test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart 2>&1 | tail -5`
-      (4 tests)
+      (5 tests)
 - [x] `cd agent && fvm dart analyze`
 - [x] No `lib/` file crosses the 1000-line ratchet and no allowlist entry is
       added or raised; no new production subsystem. (The recovery-Send routing
       moved out of the orchestrator into `session_recovery_send_router.dart`,
-      which brings the allowlisted orchestrator from 1452 down to 1390.)
+      which brings the allowlisted orchestrator from 1452 down to 1390; the
+      retry-wait/restored-wake ownership moved out of
+      `runtime_recovery_service.dart` into `recovery_resume_scheduler.dart`,
+      bringing the service from 1031 to 932 lines.)
 - [x] Owning documentation updated in the same change; `graphify update .` run.
