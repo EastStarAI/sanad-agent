@@ -862,8 +862,12 @@ class _MainContent extends StatelessWidget {
     );
 
     final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
-      final state = auth?.state;
-      return state is AuthAuthenticated ? 'user:${state.userId}' : 'anonymous';
+      if (auth == null) return 'anonymous';
+      final ownership = auth.ownershipGeneration;
+      final state = auth.state;
+      return state is AuthAuthenticated
+          ? 'user:${state.userId}:$ownership'
+          : 'anonymous:$ownership';
     });
     final markdownScopeKey =
         '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'

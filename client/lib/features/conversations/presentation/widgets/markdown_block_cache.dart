@@ -75,6 +75,7 @@ class MarkdownBlockCache {
   static const String missOversize = 'oversize';
   static const String missBudget = 'budget';
   static const String missOutOfScope = 'out_of_scope';
+  static const String missIsolated = 'isolated';
 
   final int maxSourceChars;
   final int maxNodes;
@@ -129,6 +130,19 @@ class MarkdownBlockCache {
               (entry) => entry.source == source && entry.config == config,
             )
             .toList(growable: false);
+        final shared = matches.any(
+          (entry) =>
+              entry.inSettleGrace ||
+              entry.pinOwners.any((pinOwner) => pinOwner != owner),
+        );
+        if (shared) {
+          return _parseIsolated(
+            source: source,
+            config: config,
+            owner: owner,
+            probe: activeProbe,
+          );
+        }
         for (final entry in matches) {
           _evictEntry(entry, rememberSignature: false);
         }
@@ -247,6 +261,32 @@ class MarkdownBlockCache {
     entry.lastUsed = _useClock;
     _lru.remove(entry.id);
     _lru[entry.id] = entry;
+  }
+
+  MarkdownParseAcquisition _parseIsolated({
+    required String source,
+    required MarkdownParserConfig config,
+    required String owner,
+    required MarkdownRenderProbe? probe,
+  }) {
+    probe?.recordParse(source.length);
+    final ast = parseMarkdownSource(source, config: config);
+    final nodeCount = countMarkdownNodes(ast);
+    final entry = MarkdownParseEntry(
+      id: _nextId,
+      source: source,
+      config: config,
+      ast: ast,
+      nodeCount: nodeCount,
+    );
+    _nextId += 1;
+    _pin(entry, owner);
+    probe?.recordMiss(missIsolated);
+    return MarkdownParseAcquisition(
+      entry: entry,
+      hit: false,
+      missReason: missIsolated,
+    );
   }
 
   MarkdownParseAcquisition _parseAndAdmit({

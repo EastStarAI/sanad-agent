@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/markdown_block_splitter.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/incremental_markdown_body.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_block_cache.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
@@ -300,6 +301,73 @@ void main() {
       );
     });
 
+    test('forced parsing does not evict another row shared pinned entry', () {
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(probe: probe);
+      final active = cache.acquire(
+        source: 'Shared block',
+        config: config,
+        owner: 'row-a',
+        probe: probe,
+      );
+      expect(active.entry.isPinned, isTrue);
+      final parsesBefore = probe.parseCalls;
+
+      final forced = cache.acquire(
+        source: 'Shared block',
+        config: config,
+        owner: 'row-b',
+        probe: probe,
+        forceParse: true,
+      );
+      expect(forced.hit, isFalse);
+      expect(identical(forced.entry, active.entry), isFalse);
+      expect(probe.parseCalls, parsesBefore + 1);
+      expect(cache.entryCount, 1);
+      expect(active.entry.isPinned, isTrue);
+      expect(active.entry.pinOwners, contains('row-a'));
+
+      final activeAgain = cache.acquire(
+        source: 'Shared block',
+        config: config,
+        owner: 'row-a',
+        probe: probe,
+      );
+      expect(activeAgain.hit, isTrue);
+      expect(identical(activeAgain.entry, active.entry), isTrue);
+      expect(probe.parseCalls, parsesBefore + 1);
+    });
+
+    test('settle grace survives a competing admission for terminal lookup', () {
+      final probe = MarkdownRenderProbe();
+      final cache = MarkdownBlockCache(probe: probe);
+      final thinking = cache.acquire(
+        source: 'Completed paragraph',
+        config: config,
+        owner: 'thinking-row',
+        probe: probe,
+      );
+      cache.retainForSettle('thinking-row');
+      final competing = cache.acquire(
+        source: 'Other block',
+        config: config,
+        owner: 'other-row',
+        probe: probe,
+      );
+      expect(competing.hit, isFalse);
+      expect(competing.entry.isPinned, isTrue);
+
+      final terminal = cache.acquire(
+        source: 'Completed paragraph',
+        config: config,
+        owner: 'answer-row',
+        probe: probe,
+      );
+      expect(terminal.hit, isTrue);
+      expect(identical(terminal.entry, thinking.entry), isTrue);
+      expect(probe.parseCalls, 2);
+    });
+
     test('forced hash collisions verify exact source and configuration', () {
       final probe = MarkdownRenderProbe();
       final cache = MarkdownBlockCache(
@@ -522,6 +590,55 @@ void main() {
       expect(cache.entryCount, 1);
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
       expect(cache.entryCount, 0);
+    });
+
+    testWidgets('scope epoch change publishes a fresh cache and resets mounted consumer', (
+      tester,
+    ) async {
+      final probe = MarkdownRenderProbe();
+      final bodyKey = GlobalKey<MarkdownBlockBodyState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MarkdownRenderScope(
+            scopeKey: 'device-1|session-1|0|user-1:1',
+            probe: probe,
+            child: MarkdownBlockBody(
+              key: bodyKey,
+              data: 'First\n\nSecond',
+              isFinal: true,
+            ),
+          ),
+        ),
+      );
+      final handle1 = MarkdownRenderScope.maybeOf(bodyKey.currentContext!)!;
+      final generation1 = bodyKey.currentState!.debugGeneration;
+      expect(handle1.cache.entryCount, 2);
+
+      // Same user/device/session IDs, new ownership generation.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MarkdownRenderScope(
+            scopeKey: 'device-1|session-1|0|user-1:2',
+            probe: probe,
+            child: MarkdownBlockBody(
+              key: bodyKey,
+              data: 'First\n\nSecond',
+              isFinal: true,
+            ),
+          ),
+        ),
+      );
+      final handle2 = MarkdownRenderScope.maybeOf(bodyKey.currentContext!)!;
+      expect(identical(handle1, handle2), isFalse);
+      expect(identical(handle1.cache, handle2.cache), isFalse);
+      expect(handle1.cache.entryCount, 0);
+      expect(handle2.cache.entryCount, 2);
+      expect(bodyKey.currentState!.debugGeneration, greaterThan(generation1));
+      expect(bodyKey.currentState!.debugEntryCount, 2);
+      expect(
+        MarkdownRenderScope.maybeOf(bodyKey.currentContext!)?.scopeKey,
+        'device-1|session-1|0|user-1:2',
+      );
     });
 
     testWidgets('scope exposes its handle and clears on dispose', (tester) async {

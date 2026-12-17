@@ -150,9 +150,13 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
   static int _ownerCounter = 0;
 
   final String _owner = 'markdown-row-${_ownerCounter++}';
+  String get _completedOwner => '$_owner:c';
+  String get _tailOwner => '$_owner:t';
   final MarkdownBlockSplitter _splitter = MarkdownBlockSplitter();
   final Map<String, _BlockEntry> _entries = <String, _BlockEntry>{};
-  final Set<MarkdownParseEntry> _pinnedEntries = <MarkdownParseEntry>{};
+  final Set<MarkdownParseEntry> _pinnedCompletedEntries =
+      <MarkdownParseEntry>{};
+  final Set<MarkdownParseEntry> _pinnedTailEntries = <MarkdownParseEntry>{};
   MarkdownBlockCache? _localCache;
   MarkdownRenderScopeHandle? _scope;
   bool _scopeInitialized = false;
@@ -169,6 +173,9 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
   MarkdownBlockCache get _cache => _scope?.cache ?? (_localCache ??= MarkdownBlockCache());
 
   MarkdownRenderProbe? get _probe => _scope?.probe;
+
+  @visibleForTesting
+  int get debugGeneration => _generation;
 
   @visibleForTesting
   int get debugEntryCount => _entries.length;
@@ -197,13 +204,19 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
         cache.releaseTailSlot(_owner);
         _tailSlotActive = false;
       }
-      if (_pinnedEntries.isNotEmpty) {
-        cache.retainForSettle(_owner);
+      if (_pinnedCompletedEntries.isNotEmpty) {
+        cache.retainForSettle(_completedOwner);
       } else {
-        cache.releaseOwner(_owner);
+        cache.releaseOwner(_completedOwner);
+      }
+      if (_pinnedTailEntries.isNotEmpty) {
+        cache.retainForSettle(_tailOwner);
+      } else {
+        cache.releaseOwner(_tailOwner);
       }
     }
-    _pinnedEntries.clear();
+    _pinnedCompletedEntries.clear();
+    _pinnedTailEntries.clear();
     super.dispose();
   }
 
@@ -212,11 +225,13 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
       if (_tailSlotActive) {
         releaseOnCache.releaseTailSlot(_owner);
       }
-      releaseOnCache.releaseOwner(_owner);
+      releaseOnCache.releaseOwner(_completedOwner);
+      releaseOnCache.releaseOwner(_tailOwner);
     }
     _tailSlotActive = false;
     _disposeEntries();
-    _pinnedEntries.clear();
+    _pinnedCompletedEntries.clear();
+    _pinnedTailEntries.clear();
     _splitter.reset();
     _entries.clear();
     _generation += 1;
@@ -237,20 +252,36 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
 
   void _syncPins(Iterable<_BlockEntry> entries) {
     final cache = _cache;
-    final desired = <MarkdownParseEntry>{
+    final desiredCompleted = <MarkdownParseEntry>{
       for (final entry in entries)
-        if (entry.cacheEntry != null) entry.cacheEntry!,
+        if (entry.cacheEntry != null && !entry.isTail) entry.cacheEntry!,
     };
-    for (final entry in _pinnedEntries.toList(growable: false)) {
-      if (!desired.contains(entry)) {
-        cache.unpin(entry: entry, owner: _owner);
-        _pinnedEntries.remove(entry);
+    final desiredTail = <MarkdownParseEntry>{
+      for (final entry in entries)
+        if (entry.cacheEntry != null && entry.isTail) entry.cacheEntry!,
+    };
+    for (final entry in _pinnedCompletedEntries.toList(growable: false)) {
+      if (!desiredCompleted.contains(entry)) {
+        cache.unpin(entry: entry, owner: _completedOwner);
+        _pinnedCompletedEntries.remove(entry);
       }
     }
-    for (final entry in desired) {
-      if (!_pinnedEntries.contains(entry)) {
-        cache.pin(entry: entry, owner: _owner);
-        _pinnedEntries.add(entry);
+    for (final entry in desiredCompleted) {
+      if (!_pinnedCompletedEntries.contains(entry)) {
+        cache.pin(entry: entry, owner: _completedOwner);
+        _pinnedCompletedEntries.add(entry);
+      }
+    }
+    for (final entry in _pinnedTailEntries.toList(growable: false)) {
+      if (!desiredTail.contains(entry)) {
+        cache.unpin(entry: entry, owner: _tailOwner);
+        _pinnedTailEntries.remove(entry);
+      }
+    }
+    for (final entry in desiredTail) {
+      if (!_pinnedTailEntries.contains(entry)) {
+        cache.pin(entry: entry, owner: _tailOwner);
+        _pinnedTailEntries.add(entry);
       }
     }
   }
@@ -569,7 +600,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
         final acquisition = _cache.acquire(
           source: block.parseSource,
           config: widget.config,
-          owner: _owner,
+          owner: _completedOwner,
           probe: _probe,
           forceParse: forceParse,
         );
@@ -620,7 +651,7 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
           slot: _owner,
           source: split.tailParseSource,
           config: widget.config,
-          owner: _owner,
+          owner: _tailOwner,
           probe: _probe,
           forceParse: forceParse,
         );

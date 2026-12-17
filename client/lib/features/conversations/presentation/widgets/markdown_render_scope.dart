@@ -19,7 +19,8 @@ class MarkdownRenderScopeHandle {
 ///
 /// [scopeKey] combines presented ownership (device, session, history open
 /// revision, and authenticated account/ownership epoch). When it changes the
-/// cache clears in place without changing the child's timeline key or
+/// scope publishes a fresh owned cache and notifies mounted consumers so they
+/// reset their row entries without changing the child's timeline key or
 /// resetting scroll; disposal clears it as well.
 class MarkdownRenderScope extends StatefulWidget {
   const MarkdownRenderScope({
@@ -66,13 +67,20 @@ class _MarkdownRenderScopeState extends State<MarkdownRenderScope> {
   @override
   void didUpdateWidget(covariant MarkdownRenderScope oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.scopeKey != oldWidget.scopeKey || widget.cache != oldWidget.cache || widget.probe != oldWidget.probe) {
-      if (widget.cache != oldWidget.cache) {
-        _ownedCache?.clear();
-      }
+    final scopeChanged = widget.scopeKey != oldWidget.scopeKey;
+    final cacheChanged = widget.cache != oldWidget.cache;
+    final probeChanged = widget.probe != oldWidget.probe;
+    if (!scopeChanged && !cacheChanged && !probeChanged) return;
+    if (widget.cache == null && (scopeChanged || probeChanged)) {
+      _ownedCache?.clear();
+      _ownedCache = MarkdownBlockCache(probe: widget.probe);
+    } else if (cacheChanged) {
+      _ownedCache?.clear();
+      widget.cache?.clear();
+    } else {
       _cache.clear();
-      _handle = _buildHandle();
     }
+    _handle = _buildHandle();
   }
 
   @override
@@ -101,9 +109,6 @@ class _MarkdownRenderScopeInherited extends InheritedWidget {
 
   @override
   bool updateShouldNotify(covariant _MarkdownRenderScopeInherited oldWidget) {
-    // A scope-key change clears the same cache instance in place; dependents
-    // already reading that cache remain valid, so only a cache/probe identity
-    // change requires an inherited notification.
-    return oldWidget.handle.cache != handle.cache || oldWidget.handle.probe != handle.probe;
+    return !identical(oldWidget.handle, handle);
   }
 }

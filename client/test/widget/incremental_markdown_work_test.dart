@@ -679,6 +679,46 @@ void main() {
     );
   });
 
+  testWidgets('duplicate completed block stays pinned when its shared tail is replaced', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    final cache = MarkdownBlockCache(probe: probe);
+    final accumulator = StreamTextAccumulator();
+    accumulator.append('Same\n\nSame');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      cache: cache,
+      event: _event(view: accumulator.view),
+    );
+    final sharedEntries = cache.entries
+        .where((entry) => entry.source == 'Same')
+        .toList();
+    expect(sharedEntries, hasLength(1));
+    final sharedEntry = sharedEntries.single;
+    expect(sharedEntry.isPinned, isTrue);
+    expect(
+      _assistantText(tester, 'thinking_step-1'),
+      allOf(contains('Same Same'), contains('Same')),
+    );
+
+    accumulator.append(' longer');
+    await _pumpAssistant(
+      tester,
+      probe: probe,
+      cache: cache,
+      event: _event(view: accumulator.view),
+    );
+    final retained = cache.entries
+        .where((entry) => entry.source == 'Same')
+        .toList();
+    expect(retained, hasLength(1));
+    expect(identical(retained.single, sharedEntry), isTrue);
+    expect(retained.single.isPinned, isTrue);
+    expect(_assistantText(tester, 'thinking_step-1'), contains('Same longer'));
+  });
+
   testWidgets('repeated unsafe fallback replacements retain only the current fallback entry', (
     tester,
   ) async {

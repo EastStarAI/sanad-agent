@@ -361,9 +361,19 @@ parity against today's single-document renderer.
       expected one retained fallback entry after the second unsafe replacement,
       got 2. Evidence: cache 14/14, work 9/9 after indexing only admitted tails,
       int eviction signatures, and disposing obsolete fallback entries.
-- [ ] (4) Forced parsing isolated from shared pinned entries, tail vs
+- [x] (4) Forced parsing isolated from shared pinned entries, tail vs
       completed ownership tracked separately, scope epoch change publishes a
       fresh handle/cache (real ownership generation, same-ID reset test).
+      Red-before: `markdown_block_cache_test.dart:336` shared pinned entry
+      lost after competing forced parse (`activeAgain.hit` expected true, got
+      false); `markdown_block_cache_test.dart:633` fresh handle reused cache
+      identity after epoch change (expected false, got true);
+      `incremental_markdown_work_test.dart:716` duplicate completed pin lost
+      on tail replacement (retained length expected 1, got 0);
+      `auth_cubit_flow_test.dart:37` `ownershipGeneration` undefined. Evidence:
+      cache 17/17, work 10/10, auth 6/6 green after isolated forced parses,
+      separate completed/tail owners, fresh scope cache + notified dependents,
+      and AuthCubit ownership generation wired into the Home scope key.
 - [ ] (5) Render signature includes builder-consumed theme values; chip-color-
       only change test with zero reparses.
 - [ ] (6) Exact selection text + clipboard payload parity vs locked renderer,
