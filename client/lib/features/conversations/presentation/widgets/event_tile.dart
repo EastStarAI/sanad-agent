@@ -27,6 +27,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/s
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/failed_turn_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
@@ -48,6 +49,8 @@ class EventTile extends StatefulWidget {
   final VoidCallback? onCancelEdit;
   final Future<void> Function()? onSubmitEdit;
   final Future<void> Function()? onRetry;
+  final bool isLatestActiveRoot;
+  final Future<void> Function()? onChangeModelProvider;
   final bool canFork;
   final bool isForkPending;
   final Future<void> Function()? onFork;
@@ -81,6 +84,8 @@ class EventTile extends StatefulWidget {
     this.onCancelEdit,
     this.onSubmitEdit,
     this.onRetry,
+    this.isLatestActiveRoot = false,
+    this.onChangeModelProvider,
     this.canFork = false,
     this.isForkPending = false,
     this.onFork,
@@ -201,6 +206,15 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.event.isFailedTurn) {
+      return FailedTurnTile(
+        event: widget.event,
+        isLatestRoot: widget.isLatestActiveRoot,
+        isReplayPending: widget.isReplayPending,
+        onRetry: widget.onRetry,
+        onChangeModelProvider: widget.onChangeModelProvider,
+      );
+    }
     switch (widget.event.kind) {
       case EventKind.finalAnswer:
         return _buildPrimaryResponse(context, showFinalFooter: true);
@@ -462,9 +476,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             ),
           for (int i = 0; i < metaParts.length; i++)
             Text(
-              (i == 0 && timestampText.isEmpty)
-                  ? metaParts[i]
-                  : bulletLabel(metaParts[i]),
+              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
               style: subTextStyle,
             ),
           Row(

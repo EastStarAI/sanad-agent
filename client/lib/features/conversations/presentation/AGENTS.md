@@ -85,6 +85,7 @@ This contract applies to `client/lib/features/conversations/presentation/`.
 - Recovery Stop must not clear banners optimistically.
 - Recovery Retry and Change Provider send provider instance plus model atomically whenever both are known.
 - Latest-turn inline edit state is transient and session-bound, cancels on session/device navigation, and must not stop work before confirmation of unsafe or unknown replay. If replay also drops prior steering messages, combine the side-effect and steer-drop warnings into one confirmation and submit both authoritative confirmation flags from that single approval.
+- A failed-turn card renders through `FailedTurnTile` from `EventTile` before ordinary error collapse: the daemon message is primary, optional provider message secondary, and action labels are localized without translating provider message data. Retry is offered only when the failed descriptor is retryable and its root is the latest active root; Change model/provider only when `actions` includes `change_provider` on that latest root; older failed cards stay read-only with the localized unavailable tooltip/label. `TurnReplayActions` owns the shared confirmation/history-revision loop and the Change model/provider route-then-replay flow (cancelling changes nothing); `BrainActivityView` only wires callbacks and keeps `FailedTurnTile` out of the composer.
 
 ## Suspension Presentation
 - Render permissions, clarifying questions, and runtime notices inline in the active conversation; do not use app-global approval dialogs.
