@@ -13,6 +13,7 @@ import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -881,6 +882,9 @@ class SessionTurnExecutor {
       generation: owner.generation,
       history: history,
       placements: placements,
+      attachmentStore: getIt.isRegistered<AttachmentStore>()
+          ? getIt<AttachmentStore>()
+          : null,
     );
   }
 

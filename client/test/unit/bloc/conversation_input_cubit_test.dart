@@ -25,7 +25,10 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/draft_attachment_error_text.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
@@ -1341,8 +1344,18 @@ void main() {
       await inputCubit.sendMessage('describe these');
 
       expect(conversationRepository.sentAttachmentRequests, hasLength(1));
-      expect(inputCubit.state.attachmentError, isNotNull, reason: 'a refused send is never silent');
-      expect(inputCubit.state.draftAttachments, hasLength(3), reason: 'the draft is kept for a retry');
+      final error = inputCubit.state.attachmentError;
+      expect(error, isNotNull, reason: 'a refused send is never silent');
+      expect(error!.kind, DraftAttachmentErrorKind.sendFailed);
+      expect(
+        DraftAttachmentErrorText.describe(lookupAppLocalizations(const Locale('en')), error),
+        'The message with attachments could not be sent. Your text and files are kept; try again.',
+      );
+      expect(
+        inputCubit.state.draftAttachments.map((item) => item.name).toList(),
+        ['My (1) [v2].pdf', 'photo114.heic', 'img114_blue.png'],
+        reason: 'the draft is kept for a retry',
+      );
     });
 
     test('a refused first send in a new conversation moves its attachments with the text (114 D2)', () async {

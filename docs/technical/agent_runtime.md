@@ -385,6 +385,46 @@ merge both by raw request id and latest revision. New delivery writes separate
 `role: user` root rows (`input_kind: root_turn`, `delivery_mode: user_row`);
 legacy embedded markers remain read-only compatible.
 
+### 5.1.1.0. Attachment-bearing steers (Plan 622)
+
+An ordinary admitted `think` carrying ordered `attachment_ids`, including an
+attachment-only input, remains steer-actionable while an owned `running` or
+`resuming` turn exists; explicit `steer`, `session.steer`, and `think` with
+`mode: steer` commands never carry files. Pending admission persists the
+ordered ids in `session_pending_steers.attachment_ids`, and queue promotion
+copies them from the durable work item's `eventMetadata.payload.attachment_ids`.
+
+Normal delivery through `SteerCoordinator` and atomic Send-now promotion through
+`PendingSteerSendNowCoordinator` load the staged rows, claim them through
+`AttachmentStore.claimAdmissionRows` / the root-row claim validator
+(`steer_attachment_claim.dart`) inside the existing commit transaction, and
+stamp `status = 'attached'` with the delivered root message id. Any missing,
+mismatched, or reordered staged row rolls back the whole commit, leaves the
+steer pending, and keeps the active turn answering; text-only steer semantics
+are unchanged. The delivered row is Plan 566's ordinary `role: user`,
+`input_kind: root_turn`, `replay_eligible: true` root carrying its attachments
+in admitted order, and history projection returns `attachments` through the
+existing user-row branch. The Send-now anchor work item also carries
+`attachment_ids` in its `eventMetadata.payload`.
+
+Active pending-steer records expose additive ordered public `attachments`
+descriptors projected from their staged `user_attachments` rows without adding
+a column or storing paths; snapshots, live lifecycle events, and history
+hydration carry them so Clients render the pending bubble with the same
+attachment grid before acceptance. The authenticated local and hosted media
+routes resolve exact-session still-staged attachments by media id through
+`AttachmentStore.findStagedAttachmentByMediaId` under existing scope and
+digest checks.
+
+The gateway refuses an explicit attachment-bearing steer once before
+translation through `CanonicalToAgent.isAttachmentBearingSteer` and
+`buildSteerAttachmentRefusal` in `protocol/steer_attachment_refusal.dart`:
+`steer`, `session.steer`, or `think` + `mode: steer` with non-empty or invalid
+`attachment_ids` emits one correlated `error` with code
+`steer_attachments_unsupported` and mutates nothing. `SessionCommandOutcomePublisher.steerRefusalPayload` is the single
+payload owner shared with the runtime `steer_only` rejection, and
+`CanonicalToAgent.translate` keeps returning `null` as its fail-closed guard.
+
 ### 5.1.1.1. Atomic pending-steer send-now (Plan 566)
 
 `SessionRunOrchestrator.sendPendingSteerNow` enters `SessionSendNowCoordinator`,
@@ -418,12 +458,16 @@ promotes **every** pending steer in `received_at ASC, request_id ASC` order into
 its own `role: user`, `input_kind: root_turn`, `replay_eligible: true` root row
 (reusing its admission-allocated `message_id`, allocating a fresh UUID when a
 legacy row has null `message_id`, and retaining its own raw `request_id`) in one
-batch turn sharing one fresh batch `turn_id`; the first receipt-order row is the
-anchor that owns the single matching queued work item, inserted ahead of older
-queued work using the current session route snapshot text-only. Sibling rows
-remain durable history in the shared batch turn and never dispatch separately.
-The transaction stamps each promoted root with `root_precommitted: true` and
-its transaction `history_revision`, recomputes the execution snapshot, cancels
+batch turn sharing one fresh batch `turn_id`. Each root with ordered
+`attachment_ids` claims its staged `user_attachments` rows in that same
+transaction and fails the whole promotion on any mismatch, leaving pending and
+staged rows intact. The first receipt-order row is the anchor that owns the
+single matching queued work item, inserted ahead of older queued work using the
+current session route snapshot text-only, and its work-item
+`eventMetadata.payload` carries `attachment_ids`. Sibling rows remain durable
+history in the shared batch turn and never dispatch separately. The transaction
+stamps each promoted root with `root_precommitted: true` and its transaction
+`history_revision`, recomputes the execution snapshot, cancels
 queued sequence collisions, and stores the durable `(session_id, request_id)`
 receipt. Any failure rolls the whole transaction back, leaving every pending
 row retryable with `storage_unavailable` attributed to the same command
@@ -484,8 +528,11 @@ after the runner replaces its in-memory history with the committed list,
 `SessionSteerAdmissionCoordinator` publishes the delivered
 `session.pending_steer_changed` update followed by the canonical user row event
 for that `delivery_mode: user_row` delivery (carrying `request_id`,
-`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`, and
-`history_revision`). The subsequent model boundary does not echo a duplicate
+`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`,
+`history_revision`, and any admitted attachments in order). An attachment
+claim mismatch rolls back the whole steer transaction, keeps the steer pending,
+and lets the active turn answer; text-only steers keep the same path without
+attachments. The subsequent model boundary does not echo a duplicate
 user row, and Clients keep the canonical row live without a history reload. A
 late steer after the final model boundary appends a separate user row without
 `steer: true` and supersedes the pre-steer terminal assistant projection.
@@ -508,11 +555,20 @@ history and excluded from recovered items while their non-terminal work is
 still cancelled and their `root_precommitted` markers are released.
 
 The resulting draft-recovery payload is durable and keyed by the Stop request
-id. It remains available after transport loss or daemon restart until the
-initiating client acknowledges that the recovered text was persisted to the
-session draft. Outcome replay and acknowledgement are idempotent. The daemon
-never auto-sends recovered text, and shared queue-clear broadcasts do not grant
-another client ownership of the initiating client's local draft.
+id. Each recovered item may carry an additive `attachments` array of the
+still-staged files linked by its admission id (`attachment_id`, `safe_name`,
+`mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`;
+only `status = 'staged'` rows are offered, text-only items omit the field, and
+recovered pending rows keep their `attachment_ids`. Stop, `pending_delete`,
+`reconcileAfterRestart`, and recovered-item append all read this metadata
+through `recoveryAttachmentsForAdmission`; recovery never claims staged rows,
+never resends input, and leaves one-use recovery grants and composer
+restored-file previews to a separate follow-up. It remains available after
+transport loss or daemon restart until the initiating client acknowledges that
+the recovered text was persisted to the session draft. Outcome replay and
+acknowledgement are idempotent. The daemon never auto-sends recovered text, and
+shared queue-clear broadcasts do not grant another client ownership of the
+initiating client's local draft.
 
 For an ordinary user Stop, the initiating client generates and durably retains
 a random `recovery_owner_token` before sending the command. The daemon stores
@@ -632,7 +688,7 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (956 lines after the SRP Tier 2 split and status-command addition, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (973 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
@@ -664,7 +720,8 @@ Session history is projected in two owners behind the handler. `handlers/session
 | `ToolExecutionCoordinator` | tool batches (sequential/parallel), per-tool checkpoint persistence, safe replay on resume | ~496 |
 | `ContinuationCheckpointCoordinator` | per-turn checkpoint build/restore on the active `SessionWorkItem`; Gate D.1/D.2/D.3 replay-safety rules | ~288 |
 | `TurnRouteState` | per-turn provider/model route override; session-persisted route stays in `SessionManager` | ~252 |
-| `SteerCoordinator` | pending steer queue (volatile), drain before LLM call as separate user rows after tool results, supersede late steer; legacy marker parsing stays read-only compatible | 286 |
+| `SteerCoordinator` | pending steer queue (volatile), ordered attachment ids and atomic root-row claim/rollback, drain before LLM call as separate user rows after tool results, supersede late steer; legacy marker parsing stays read-only compatible | 286 |
+| `RunnerPendingSteerBridge` | runner-facing pending-steer callback bridge and refusal guard that prevents recursive pending-steer dispatch after a refused attachment commit | 140 |
 | `RunnerStreamCoordinator` | the cancellable streaming turn and its detached unwind, streaming consumption, token decoding, reasoning deltas, per-attempt request ids and post-boundary reservations, the one-shot thinking-field retry, the in-stream tool loop, live steering, the per-turn capability admission call and reset, post-commit image-history pruning | ~863 |
 | `RunnerRecoveryCoordinator` | provider error classification, retry budget, automatic failover with capability-profile re-resolve, redacted recovery notices, image, provider-history-projection and thinking rejection notices, contained overflow compaction, thinking-route revalidation on failover and retry wake | ~595 |
 | `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary omitting pending `root_precommitted` roots, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~271 |
