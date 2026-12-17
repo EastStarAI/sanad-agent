@@ -496,7 +496,7 @@ items 10/12; **not run** here and G8 stays open):
       per-revision streaming updates emit nothing. Exact G8 profile commands and
       aggregate location are documented above; no measurement was run and G8
       remains unchecked.
-- [ ] (13, re-check 3 item 1) Qualify finished-row samples with a real
+- [x] (13, re-check 3 item 1) Qualify finished-row samples with a real
       completion witness, not widget disposal: emit `marker=markdown.row` only
       for an assistant Markdown row that reached its terminal/settled state
       while mounted (including a measured distinct-ID settle), and drop or
@@ -504,6 +504,20 @@ items 10/12; **not run** here and G8 stays open):
       and completed-history mounts/remounts so they never mix with finished
       samples. Tests: red-first negative for running unmount and completed
       history remount, positive for a measured distinct-ID settle.
+      Red-before: `markdown_measurement_probe_test.dart:185` completed history
+      mount/remount expected no marker, got one; `:302` running row unmount
+      expected no marker, got one; `:350` running row scrolled out of viewport
+      expected no marker, got one; `:393` measured distinct-ID settle expected
+      one marker, got two (running unmount plus final mount). Evidence:
+      `MarkdownRowCompletionWitness` owns a bounded scope-local live-row
+      registry; `MarkdownRowSampleTracker` binds the row measurement and requires
+      a mounted live-to-terminal transition or a consumed distinct-ID
+      final-answer settle before scheduling the terminal post-frame aggregate;
+      running unmounts and completed-history mount/remounts are dropped.
+      Measurement 9/9 default and 9/9 locked+trace, Home wiring 8/8, work 16/16,
+      parity 11/11, ratchet 3/3, analyzer clean. `event_tile.dart`'s row-sample
+      responsibility moved to `markdown_row_sample_tracker.dart` to stay under
+      the size ratchet.
 - [ ] (14, re-check 3 item 2) Make the G8 runbook runnable end-to-end in
       isolation: per-arm disposable Test Home via
       `./scripts/sanad-dev run --home <abs path> …` (launcher + preflight),

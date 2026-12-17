@@ -95,12 +95,18 @@ measurement has been run. Collection is attached only by Home's
 `--dart-define=SANAD_LATENCY_TRACE=true` is compiled into a non-release build
 (`markdownRowProbeCollectionEnabled = !kReleaseMode && ...`; compile-time
 default-off, release-forced-off). `MarkdownRowMeasurement` creates a row-local
-probe that forwards every counter to that single scope probe and emits one
-`marker=markdown.row` INFO line per finished assistant row after the terminal
-frame or row disposal, carrying only `arm=before|after`, `elapsed_ms`, and the
-aggregate counter fields (`parse`, `parse_u`, `build`, `built_u`, `mat`,
-`mat_u`, `dir`, `fallback`, `hits`, `misses`, `promo`, `completed`, `tail`);
-streaming revisions and static Markdown rows emit nothing.
+probe that forwards every counter to that single scope probe. Row emission is
+witness-qualified by `MarkdownRowCompletionWitness` (bounded scope-local live-row
+registry) and `MarkdownRowSampleTracker`: one `marker=markdown.row` INFO line is
+emitted per finished assistant row only after a mounted live-to-terminal
+transition (same event ID) or a consumed distinct-ID final-answer settle, and
+only from a laid-out terminal post-frame while mounted. Running-row unmounts
+(scroll-out, conversation switch), conversation disposal, and completed-history
+mounts/remounts are dropped and never emit finished samples. The line carries
+only `arm=before|after`, `elapsed_ms`, and the aggregate counter fields (`parse`,
+`parse_u`, `build`, `built_u`, `mat`, `mat_u`, `dir`, `fallback`, `hits`,
+`misses`, `promo`, `completed`, `tail`); streaming revisions and static Markdown
+rows emit nothing.
 
 ## Red-Before Evidence (G1)
 
@@ -157,6 +163,12 @@ Tests were committed and run against the pre-fix base before implementation:
   `home_keyboard_dismiss_wiring_test.dart:314` with
   `--dart-define=SANAD_LATENCY_TRACE=true` expected a non-null Home
   `MarkdownRenderScope.probe`, got null.
+- Re-check 3 item 1/completion witness:
+  `markdown_measurement_probe_test.dart:185` completed-history mount/remount
+  expected no marker, got one; `:302` running-row unmount expected no marker,
+  got one; `:350` running row scrolled out of viewport expected no marker, got
+  one; `:393` measured distinct-ID settle expected one marker, got two
+  (running unmount plus final mount).
 
 ## Focused Verification
 
@@ -167,9 +179,10 @@ Tests were committed and run against the pre-fix base before implementation:
 - `test/widget/incremental_markdown_work_test.dart`: 16/16; locked arm check
   with `--dart-define=SANAD_MARKDOWN_ARM=locked` (filtered test) 1/1.
 - `test/widget/incremental_markdown_parity_test.dart`: 11/11.
-- `test/widget/markdown_measurement_probe_test.dart`: 6/6 default; 6/6 with
+- `test/widget/markdown_measurement_probe_test.dart`: 9/9 default; 9/9 with
   `--dart-define=SANAD_MARKDOWN_ARM=locked` and with
-  `--dart-define=SANAD_LATENCY_TRACE=true`.
+  `--dart-define=SANAD_LATENCY_TRACE=true` (including witness negatives and
+  distinct-ID settle positive).
 - `test/widget/home_keyboard_dismiss_wiring_test.dart`: 8/8 default; Home probe
   test green with `--dart-define=SANAD_LATENCY_TRACE=true` (and with
   `SANAD_MARKDOWN_ARM=locked`).
@@ -195,10 +208,12 @@ Tests were committed and run against the pre-fix base before implementation:
   `home_keyboard_dismiss_wiring_test.dart` 7/7.
 - Manifest/lock: `pubspec.lock` diff is classification-only
   (`markdown` transitive -> direct main).
-- File sizes: `home_screen.dart` 992, `event_tile.dart` 952,
+- File sizes: `home_screen.dart` 992, `event_tile.dart` 926,
   `incremental_markdown_body.dart` 696, `markdown_block_cache.dart` 514,
   `markdown_block_splitter.dart` 734, `app_markdown_renderer.dart` 225,
-  `markdown_render_scope.dart` 114, `markdown_row_measurement.dart` 76;
+  `markdown_render_scope.dart` 125, `markdown_row_measurement.dart` 76,
+  `markdown_row_completion_witness.dart` 105,
+  `markdown_row_sample_tracker.dart` 140;
   `brain_activity_view.dart` untouched (1426/1426 allowlisted, never raised).
 
 ## Fallback and Work Accounting

@@ -32,7 +32,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/app_mar
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/markdown_row_measurement.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_row_sample_tracker.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -109,9 +109,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
   final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
-  MarkdownRowMeasurement? _markdownRowMeasurement;
-  MarkdownRenderProbe? _markdownRowRootProbe;
-  MarkdownRowMeasurement? _markdownRowFinishScheduled;
+  final MarkdownRowSampleTracker _markdownRowSampleTracker =
+      MarkdownRowSampleTracker();
   String? _materializedText;
   StreamTextView? _materializedView;
   bool _hasMaterializationRead = false;
@@ -177,7 +176,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _markdownRowMeasurement?.finish();
     _expansionController.dispose();
     super.dispose();
   }
@@ -453,38 +451,17 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     _materializedText = view == null ? text : null;
   }
 
-  MarkdownRowMeasurement? _rowMeasurementFor(MarkdownRenderProbe? scopeProbe) {
-    if (scopeProbe == null) return null;
-    final existing = _markdownRowMeasurement;
-    if (existing != null && identical(_markdownRowRootProbe, scopeProbe)) {
-      return existing;
-    }
-    existing?.finish();
-    _markdownRowRootProbe = scopeProbe;
-    final measurement = MarkdownRowMeasurement(
-      rootProbe: scopeProbe,
-      lockedArm: useLockedMarkdownArm,
-    );
-    _markdownRowMeasurement = measurement;
-    return measurement;
-  }
-
-  void _scheduleMarkdownRowFinish(MarkdownRowMeasurement? measurement) {
-    if (measurement == null || identical(_markdownRowFinishScheduled, measurement)) {
-      return;
-    }
-    _markdownRowFinishScheduled = measurement;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      measurement.finish();
-    });
-  }
-
   Widget _buildPrimaryMarkdown(BuildContext context) {
     final text = widget.event.text;
     final view = widget.event.textView;
-    final scopeProbe = MarkdownRenderScope.maybeOf(context)?.probe;
-    final rowMeasurement = _rowMeasurementFor(scopeProbe);
+    final scope = MarkdownRenderScope.maybeOf(context);
+    final scopeProbe = scope?.probe;
+    final rowMeasurement = _markdownRowSampleTracker.sync(
+      scope: scope,
+      event: widget.event,
+      isMounted: () => mounted,
+      renderObject: () => context.findRenderObject(),
+    );
     final probe = rowMeasurement?.probe ?? scopeProbe;
     _recordCanonicalMaterialization(text, view, probe);
     _primaryMarkdownBidi.update(
@@ -492,9 +469,6 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       viewIdentity: view,
       onScan: probe?.recordDirectionScan,
     );
-    if (widget.event.status != EventStatus.running) {
-      _scheduleMarkdownRowFinish(rowMeasurement);
-    }
     return SelectionArea(
       child: Directionality(
         textDirection: _primaryMarkdownBidi.direction,
