@@ -1,9 +1,9 @@
 ---
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
-status: "in-progress"
-current_gate: "G5 — Verification and close-out"
-review_remaining: "20%"
+status: "complete"
+current_gate: "Closed"
+review_remaining: "0%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -169,49 +169,58 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   (`not_latest_turn`, `target_precedes_compaction`).
 
 ### G5 — Verification and close-out
-- [ ] Run focused analyzer checks in `agent/` and `client/`.
-- [ ] Run each focused test file to green and record bounded results.
-- [ ] Review the full diff for secrets, generated output, scope creep, and
-  File Size Ratchet compliance.
-- [ ] Tick every gate, update current status/remaining estimate, and commit +
+- [x] Run focused analyzer checks in `agent/` and `client/`.
+- [x] Run each focused test file to green and record bounded results: Agent
+  `fvm dart analyze` clean; `turn_replay_service_test.dart` 24,
+  `session_turn_replay_command_handler_test.dart` 26,
+  `attachment_replay_boundary_test.dart` 5; Client `fvm flutter analyze`
+  clean; `brain_activity_inline_edit_test.dart` 23,
+  `brain_activity_view_scroll_test.dart` 37,
+  `turn_replay_projection_test.dart` 12; both File Size Ratchet guards pass
+  (Agent compaction repo 1172/1173, Client `brain_activity_view` 1415/1426).
+- [x] Review the full diff for secrets, generated output, scope creep, and
+  File Size Ratchet compliance (no schema migration, no markdown/event-tile
+  rendering edits, no runtime processes or Test Homes touched).
+- [x] Run `graphify update .` after code changes.
+- [x] Tick every gate, update current status/remaining estimate, and commit +
   push.
 
 ## Acceptance Criteria
 
-- [ ] Given an older active root user turn with complete durable identity,
+- [x] Given an older active root user turn with complete durable identity,
   when inspected and admitted by the daemon, then it is accepted, every active
   row from that exact row through the tail becomes superseded, and the
   replacement row is active.
-- [ ] Given a replay target at or before a completed context compaction, when
+- [x] Given a replay target at or before a completed context compaction, when
   admitted, then the dropped terminal compaction operation is removed, its
   summary is not projected, its lifecycle row is absent from history, and the
   original pre-compaction message rows before the target remain active and
   projected.
-- [ ] Given a completed compaction that precedes the replay target, when an
+- [x] Given a completed compaction that precedes the replay target, when an
   older pre-compaction row after it is replayed, then that compaction operation
   and its projection boundary remain.
-- [ ] Given two roots sharing a batch `turn_id`, when the earlier root is
+- [x] Given two roots sharing a batch `turn_id`, when the earlier root is
   replayed, then the exact-row boundary still supersedes from the chosen row
   through the tail and no shared-`turn_id` widening occurs in client
   reconciliation.
-- [ ] Given a stale `history_revision`, wrong target identity, missing target,
+- [x] Given a stale `history_revision`, wrong target identity, missing target,
   steer target, or declined confirmation, then no history mutation occurs.
-- [ ] In the Client, every replayable root user row (latest, older, or before
+- [x] In the Client, every replayable root user row (latest, older, or before
   a completed compaction) renders Edit and Retry, while pending/legacy steer
   rows, superseded rows, identity-incomplete rows, and anchored pages with
   `hasNewerHistory` render none.
-- [ ] Automated focused tests in Agent and Client prove all of the above.
+- [x] Automated focused tests in Agent and Client prove all of the above.
 
 ## Definition of Done
 
-- [ ] Agent and Client focused tests green; analyzers pass for changed code.
-- [ ] Protocol, product UX, QA matrix, and owning `AGENTS.md` contracts updated
+- [x] Agent and Client focused tests green; analyzers pass for changed code.
+- [x] Protocol, product UX, QA matrix, and owning `AGENTS.md` contracts updated
   in the same change.
-- [ ] No schema migration added; no markdown/event-tile rendering files
+- [x] No schema migration added; no markdown/event-tile rendering files
   touched; no runtime processes or Test Homes started or stopped.
-- [ ] Graphify updated (`graphify update .`) after code changes.
-- [ ] Task checkboxes/status reflect the completed gates.
-- [ ] Draft PR carries `Closes #615`, required labels, and no attribution
+- [x] Graphify updated (`graphify update .`) after code changes.
+- [x] Task checkboxes/status reflect the completed gates.
+- [x] Draft PR carries `Closes #615`, required labels, and no attribution
   lines.
 
 ## Follow-ups
@@ -226,5 +235,6 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-Gates G0, G1, G2, G3, and G4 are closed; G5 (Verification and close-out) is in
-progress; remaining work 20%.
+All gates G0–G5 are closed; remaining work 0%. Focused Agent and Client tests
+and analyzers are green, both size-ratchet guards pass, contracts and docs are
+updated, the graph is refreshed, and the task is ready for protected review.

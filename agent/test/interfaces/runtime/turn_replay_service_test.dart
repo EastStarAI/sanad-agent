@@ -1110,7 +1110,7 @@ void main() {
     },
   );
 
-  test('first-class steered and promoted root rows are replayable latest roots', () {
+  test('first-class steered and promoted root rows are replayable root targets', () {
     for (final entry in const <(String, Map<String, dynamic>)>[
       ('steered', {'request_id': 'steer-1'}),
       ('promoted', {'request_id': 'steer-2', 'delivery_mode': 'user_row'}),
