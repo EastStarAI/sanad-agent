@@ -427,15 +427,13 @@ class RunnerRecoveryCoordinator {
     // Every deadline of this failure comes from one UTC observation and one
     // hint resolution against it, never from wall-clock getters called twice.
     final failureNowUtc = recovery.nowUtc();
-    final hint = httpFailure == null
-        ? null
-        : LlmHttpException.resolveRetryAfterHint(
-            headers: httpFailure.headers,
-            body: httpFailure.body,
-            now: failureNowUtc,
-          );
-    // One structured envelope decision, owned by the HTTP exception.
-    final usageWindowEnvelope = hint?.isUsageWindowEnvelope ?? false;
+    final hint = httpFailure?.resolveRetryHint(failureNowUtc);
+    // Structured envelope recognition is owned by the HTTP exception and
+    // scoped to HTTP 429; it never depends on whether a hint resolved, so a
+    // closed window with no parseable reset still takes the billing wall.
+    final usageWindowEnvelope =
+        httpFailure?.statusCode == 429 &&
+        (httpFailure?.isUsageWindowEnvelope ?? false);
     final usageWindowReset =
         (hint?.isUsageWindowReset ?? false) ? hint!.retryAfter : null;
     // A zero or short generic throttle header never makes a closed usage

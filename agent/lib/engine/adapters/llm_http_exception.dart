@@ -82,38 +82,49 @@ class LlmHttpException implements IOException {
   /// The error type of the evidenced usage-limit envelope.
   static const String _usageWindowErrorType = 'usage_limit_reached';
 
-  Duration? get retryAfter {
-    return resolveRetryAfter(
-      headers: headers,
-      body: body,
-      now: DateTime.now().toUtc(),
-    );
-  }
+  Duration? get retryAfter => resolveRetryHint(DateTime.now().toUtc())?.retryAfter;
 
   /// The validated usage-window reset this response carries, if any.
   ///
   /// Distinct from [retryAfter]: only a recognized usage-limit envelope with a
-  /// trustworthy reset produces a value, so callers can tell a closed account
-  /// window from an ordinary throttle hint.
+  /// trustworthy reset on an HTTP 429 produces a value, so callers can tell a
+  /// closed account window from an ordinary throttle hint.
   Duration? get usageWindowReset {
-    return resolveUsageWindowReset(
-      headers: headers,
-      body: body,
-      now: DateTime.now().toUtc(),
-    );
+    final hint = resolveRetryHint(DateTime.now().toUtc());
+    return hint != null && hint.isUsageWindowReset ? hint.retryAfter : null;
   }
 
   /// Whether [body] is the structured usage-limit envelope.
   ///
   /// The single owner of that decision: an ordinary body that merely mentions
-  /// the token is never mistaken for the envelope.
+  /// the token is never mistaken for the envelope. It is deliberately
+  /// independent of both status and hint validity: a structured 429 with no
+  /// parseable reset is still the closed-window envelope.
   bool get isUsageWindowEnvelope => isStructuredUsageWindowEnvelope(body);
 
   /// Resolves every retry hint of this response exactly once against one UTC
   /// instant, so an observer reads the deadline and its meaning from one result.
-  RetryAfterHint? get retryAfterHint {
-    final now = DateTime.now().toUtc();
-    return resolveRetryAfterHint(headers: headers, body: body, now: now);
+  RetryAfterHint? get retryAfterHint => resolveRetryHint(DateTime.now().toUtc());
+
+  /// The single overridable retry-resolution boundary of one response.
+  ///
+  /// Usage-window reset extraction is scoped to HTTP 429: any other status
+  /// resolves only the generic header sources. A structured envelope never
+  /// supplies a reset outside 429.
+  RetryAfterHint? resolveRetryHint(DateTime now) {
+    final at = now.toUtc();
+    final resolution = _resolveRetryAfter(
+      headers: headers,
+      body: body,
+      now: at,
+      allowUsageWindow: statusCode == 429,
+    );
+    if (resolution == null) return null;
+    return RetryAfterHint(
+      retryAfter: resolution.duration,
+      isUsageWindowReset: resolution.source == _RetryAfterSource.usageWindowReset,
+      isUsageWindowEnvelope: statusCode == 429 && isStructuredUsageWindowEnvelope(body),
+    );
   }
 
   /// Whether [body] decodes to the structured usage-limit envelope.
@@ -126,18 +137,20 @@ class LlmHttpException implements IOException {
     required Map<String, String> headers,
     required String body,
     DateTime? now,
+    bool allowUsageWindow = true,
   }) {
     final at = (now ?? DateTime.now()).toUtc();
     final resolution = _resolveRetryAfter(
       headers: headers,
       body: body,
       now: at,
+      allowUsageWindow: allowUsageWindow,
     );
     if (resolution == null) return null;
     return RetryAfterHint(
       retryAfter: resolution.duration,
       isUsageWindowReset: resolution.source == _RetryAfterSource.usageWindowReset,
-      isUsageWindowEnvelope: _usageWindowEnvelope(body) != null,
+      isUsageWindowEnvelope: allowUsageWindow && _usageWindowEnvelope(body) != null,
     );
   }
 
@@ -193,13 +206,12 @@ class LlmHttpException implements IOException {
     required Map<String, String> headers,
     required String body,
     required DateTime now,
+    bool allowUsageWindow = true,
   }) {
     final normalizedHeaders = _normalizeHeaders(headers);
-    final usageReset = _parseUsageWindowReset(
-      normalizedHeaders,
-      body,
-      now: now,
-    );
+    final usageReset = allowUsageWindow
+        ? _parseUsageWindowReset(normalizedHeaders, body, now: now)
+        : null;
 
     // A validated usage-window reset outranks a shorter or zero generic
     // throttle header, while a separately valid later request constraint is

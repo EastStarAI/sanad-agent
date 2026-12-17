@@ -341,6 +341,17 @@ void main() {
       );
     });
 
+    test('a non-429 response never trusts the usage-window envelope reset', () {
+      final exception = LlmHttpException(
+        statusCode: 503,
+        body: payload,
+        headers: const {},
+        operation: 'codex.responses',
+      );
+      expect(exception.usageWindowReset, isNull);
+      expect(exception.retryAfter, isNull);
+    });
+
     test('translates a provider-clock reset through the response Date', () {
       final providerNow = now.add(const Duration(hours: 1));
       final resetsAt = providerNow.add(const Duration(seconds: 6593));

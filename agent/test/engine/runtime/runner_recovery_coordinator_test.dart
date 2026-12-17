@@ -355,6 +355,64 @@ void main() {
       expect(notice.isAutomaticRetryPending, isFalse);
     });
 
+    test(
+      'a structured usage-limit 429 with no reset and no hint is a billing wall',
+      () async {
+        final isolatedState = AgentStateDatabase.inMemory();
+        addTearDown(isolatedState.dispose);
+        final providerRepo = ProviderInstanceRepository.fromDatabase(
+          isolatedState.db,
+        );
+        final now = DateTime.utc(2026, 12, 17, 12);
+        providerRepo.createInstance(
+          ProviderInstance(
+            id: 'provider-1',
+            templateId: 'openai',
+            displayName: 'provider-1',
+            protocol: ProviderProtocol.openaiCompatible,
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'gpt-4o',
+            status: InstanceStatus.ready,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        final isolatedRecovery = RuntimeRecoveryService(
+          providerRepo,
+          ProviderRateLimiter(),
+          autoFailoverEnabled: false,
+        );
+        getIt.unregister<RuntimeRecoveryService>();
+        getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
+        final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+        await expectLater(
+          coordinator.handleRuntimeFailure(
+            LlmHttpException(
+              statusCode: 429,
+              body: _usageWindowPayloadNoReset,
+              headers: const {},
+              operation: 'codex.responses',
+            ),
+            providerInstanceId: 'provider-1',
+            modelId: 'gpt-4o',
+            attempt: 0,
+            streamStarted: false,
+            failedProviderInstanceIds: <String>{},
+          ),
+          throwsA(isA<RuntimeRecoveryRequired>()),
+        );
+
+        final notice = isolatedRecovery.activeNotice('session-1');
+        expect(notice, isNotNull);
+        expect(notice!.status, RuntimeNoticeStatus.blocked);
+        expect(notice.reason, RuntimeFailureReason.billing);
+        expect(notice.resumeAt, isNull, reason: 'no fabricated deadline');
+        expect(notice.message, contains('reset time is unavailable'));
+        expect(notice.isAutomaticRetryPending, isFalse);
+      },
+    );
+
     test('a non-retryable failure is blocked immediately', () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 

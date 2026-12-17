@@ -754,9 +754,15 @@ class _CountingRetryAfterException extends LlmHttpException {
   });
 
   @override
-  Duration? get retryAfter {
+  RetryAfterHint? resolveRetryHint(DateTime now) {
     readCount += 1;
-    return readCount == 1 ? firstValue : subsequentValue;
+    final value = readCount == 1 ? firstValue : subsequentValue;
+    if (value == null) return null;
+    return RetryAfterHint(
+      retryAfter: value,
+      isUsageWindowReset: false,
+      isUsageWindowEnvelope: false,
+    );
   }
 }
 
