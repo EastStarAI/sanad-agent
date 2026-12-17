@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
-status: in-progress
-current_gate: "G5 (639b)"
-remaining: "639b: G5, G6b"
+status: done
+current_gate: "G6b (639b)"
+remaining: "none"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -82,7 +82,7 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 - [x] Run focused daemon/CLI tests individually and `fvm dart analyze`; update checkboxes; commit and push.
 
 ### G6b — Daemon docs and contracts (639b)
-- [ ] Update `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, `docs/technical/agent_runtime.md` §1.5, `docs/technical/agent_daemon_memory.md` (if affected), and owning `AGENTS.md` contracts where durable laws/ownership change; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
+- [x] Update `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, `docs/technical/agent_runtime.md` §1.5, `docs/technical/agent_daemon_memory.md` (if affected), and owning `AGENTS.md` contracts where durable laws/ownership change; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
 
 ### 639b baseline measurement evidence
 
