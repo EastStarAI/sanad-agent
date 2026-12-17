@@ -157,7 +157,7 @@ parity against today's single-document renderer.
       Evidence: `markdown_block_splitter_test.dart` 14/14.
 
 ### G3 — Bounded parse cache, render scope, settle handoff
-- [ ] Implement
+- [x] Implement
       `client/lib/features/conversations/presentation/widgets/markdown_block_cache.dart`:
       exact source + parser-config lookup with hash bucket verification
       (forced collisions miss), bounded by source characters + AST node
@@ -167,24 +167,28 @@ parity against today's single-document renderer.
       tail revision per row; no growing-source retention), hit/miss reason
       accounting, protected AST + defensive deep clone before
       `MarkdownBuilder.build`.
-- [ ] Implement
+- [x] Implement
       `client/lib/features/conversations/presentation/widgets/markdown_render_scope.dart`:
       `MarkdownRenderScope` StatefulWidget/InheritedWidget owning the cache and
       probe, keyed by presented device/session/history/ownership epoch; clear
       cache on scope key change without changing the timeline key or resetting
       scroll, and on dispose.
-- [ ] Mount `MarkdownRenderScope` around `BrainActivityView` in
+- [x] Mount `MarkdownRenderScope` around `BrainActivityView` in
       `client/lib/features/home/presentation/screens/home_screen.dart` with
       presented device id, session id, `historyOpenRevision`, and the
       `AuthCubit` authenticated user id/ownership string read with
       `context.select`; keep the file below 1000 lines.
-- [ ] Cache/scope unit tests green: lifecycle clear on device/session/history/
+      Evidence: home_screen.dart 985 lines; AuthCubit lookup is nullable-safe
+      (`context.select<AuthCubit?, String>`) so Home tests without an AuthCubit
+      provider still build.
+- [x] Cache/scope unit tests green: lifecycle clear on device/session/history/
       account reset and ownership epoch change with unchanged ids; no hits
       outside scope/account/fork; pins protected through remove-before-mount
       with competing admissions; caps/pins/oversize/LRU/churn bounded;
       forced-collision source verification; duplicate equal blocks share parse
       data with distinct clone consumers and survive AST mutation (empty table
-      cells/list items).
+      cells/list items). Evidence: `markdown_block_cache_test.dart` 13/13;
+      `home_keyboard_dismiss_wiring_test.dart` 7/7; ratchet guard 3/3.
 
 ### G4 — Incremental block renderer and renderer boundary
 - [ ] Implement

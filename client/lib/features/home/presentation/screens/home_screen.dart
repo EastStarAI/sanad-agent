@@ -36,6 +36,9 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
@@ -858,51 +861,62 @@ class _MainContent extends StatelessWidget {
       (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
     );
 
-    return BrainActivityView(
-      key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
-      messagesStream: null,
-      initialMessages: messagesState.messages,
-      sessionId: sessionId,
-      composerSessionId: composerSessionId,
-      viewImageMediaLoader: mediaLoaders.viewImage,
-      userAttachmentMediaLoader: mediaLoaders.attachment,
-      attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
-      initialViewportAnchorEventId: viewportAnchorEventId,
-      followLatestOnOpen: hasActiveWork,
-      activityEligible: activityEligible,
-      executionSnapshot: messagesState.executionSnapshot,
-      onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
-          ? null
-          : (eventId) => cacheRepository.recordSessionViewportAnchor(
-              presentedDeviceId,
-              sessionId,
-              eventId,
-            ),
-      visualState: visualState,
-      pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
-      pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
-      supportsPendingSteerSendNow: supportsPendingSteerSendNow,
-      hasOlderHistory: messagesState.hasOlderHistory,
-      isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
-      olderHistoryError: messagesState.olderHistoryError,
-      onLoadOlderHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadOlderHistory,
-      hasNewerHistory: messagesState.hasNewerHistory,
-      isNewerHistoryLoading: messagesState.isNewerHistoryLoading,
-      newerHistoryError: messagesState.newerHistoryError,
-      onLoadNewerHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadNewerHistory,
-      onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadAnchoredHistory,
-      onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
-        await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
-      },
-      onStop: () async {
-        await inputCubit.stop();
-      },
+    final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
+      final state = auth?.state;
+      return state is AuthAuthenticated ? 'user:${state.userId}' : 'anonymous';
+    });
+    final markdownScopeKey =
+        '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'
+        '${messagesState.historyOpenRevision}|$authOwnershipEpoch';
+
+    return MarkdownRenderScope(
+      scopeKey: markdownScopeKey,
+      child: BrainActivityView(
+        key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
+        messagesStream: null,
+        initialMessages: messagesState.messages,
+        sessionId: sessionId,
+        composerSessionId: composerSessionId,
+        viewImageMediaLoader: mediaLoaders.viewImage,
+        userAttachmentMediaLoader: mediaLoaders.attachment,
+        attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
+        initialViewportAnchorEventId: viewportAnchorEventId,
+        followLatestOnOpen: hasActiveWork,
+        activityEligible: activityEligible,
+        executionSnapshot: messagesState.executionSnapshot,
+        onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
+            ? null
+            : (eventId) => cacheRepository.recordSessionViewportAnchor(
+                presentedDeviceId,
+                sessionId,
+                eventId,
+              ),
+        visualState: visualState,
+        pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
+        pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
+        supportsPendingSteerSendNow: supportsPendingSteerSendNow,
+        hasOlderHistory: messagesState.hasOlderHistory,
+        isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
+        olderHistoryError: messagesState.olderHistoryError,
+        onLoadOlderHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadOlderHistory,
+        hasNewerHistory: messagesState.hasNewerHistory,
+        isNewerHistoryLoading: messagesState.isNewerHistoryLoading,
+        newerHistoryError: messagesState.newerHistoryError,
+        onLoadNewerHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadNewerHistory,
+        onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadAnchoredHistory,
+        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
+          await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
+        },
+        onStop: () async {
+          await inputCubit.stop();
+        },
+      ),
     );
   }
 }

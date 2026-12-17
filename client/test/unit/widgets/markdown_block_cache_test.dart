@@ -118,12 +118,14 @@ void main() {
     test('releaseOwner unpins, retainForSettle keeps through lookup, clear empties', () {
       final probe = MarkdownRenderProbe();
       final cache = MarkdownBlockCache(probe: probe);
-      final entry = cache.acquire(
-        source: 'Content',
-        config: config,
-        owner: 'row-a',
-        probe: probe,
-      ).entry;
+      final entry = cache
+          .acquire(
+            source: 'Content',
+            config: config,
+            owner: 'row-a',
+            probe: probe,
+          )
+          .entry;
       expect(entry.isPinned, isTrue);
       cache.releaseOwner('row-a');
       expect(entry.isPinned, isFalse);
@@ -177,19 +179,23 @@ void main() {
         maxEntries: 2,
         probe: probe,
       );
-      final a = cache.acquire(source: 'AAAA', config: config, owner: 'r', probe: probe);
-      final b = cache.acquire(source: 'BBBB', config: config, owner: 'r', probe: probe);
+      final a = cache.acquire(source: 'AAAA', config: config, owner: 'owner-a', probe: probe);
+      cache.releaseOwner('owner-a');
+      final b = cache.acquire(source: 'BBBB', config: config, owner: 'owner-b', probe: probe);
+      cache.releaseOwner('owner-b');
       expect(a.hit, isFalse);
       expect(b.hit, isFalse);
       expect(cache.entryCount, 2);
 
       // Touch A so B is the least recently used.
       expect(
-        cache.acquire(source: 'AAAA', config: config, owner: 'r', probe: probe).hit,
+        cache.acquire(source: 'AAAA', config: config, owner: 'owner-a', probe: probe).hit,
         isTrue,
       );
+      cache.releaseOwner('owner-a');
 
-      cache.acquire(source: 'CCCC', config: config, owner: 'r', probe: probe);
+      cache.acquire(source: 'CCCC', config: config, owner: 'owner-c', probe: probe);
+      cache.releaseOwner('owner-c');
       expect(cache.entryCount, 2);
       expect(cache.totalSourceChars, lessThanOrEqualTo(cache.maxSourceChars));
       expect(cache.totalNodes, lessThanOrEqualTo(cache.maxNodes));
@@ -197,7 +203,7 @@ void main() {
       final bAgain = cache.acquire(
         source: 'BBBB',
         config: config,
-        owner: 'r',
+        owner: 'owner-b',
         probe: probe,
       );
       expect(bAgain.hit, isFalse);
@@ -457,8 +463,10 @@ void main() {
       expect(childBuildCount, 2);
       expect(childStateKeys.length, 2);
       expect(childStateKeys[0], childStateKeys[1]);
-      expect(MarkdownRenderScope.maybeOf(tester.element(find.byType(_ScopeProbe)))?.scopeKey,
-          'device-1|session-1|0|user-2');
+      expect(
+        MarkdownRenderScope.maybeOf(tester.element(find.byType(_ScopeProbe)))?.scopeKey,
+        'device-1|session-1|0|user-2',
+      );
 
       cache.acquire(source: 'Temp', config: config, owner: 'row', probe: probe);
       expect(cache.entryCount, 1);
@@ -507,12 +515,6 @@ class _ScopeProbe extends StatefulWidget {
 
 class _ScopeProbeState extends State<_ScopeProbe> {
   late final String stateKey = 'state-${identityHashCode(this)}';
-
-  @override
-  void initState() {
-    super.initState();
-    widget.onStateKey(stateKey);
-  }
 
   @override
   Widget build(BuildContext context) {
