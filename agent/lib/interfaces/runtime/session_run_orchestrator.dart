@@ -686,9 +686,21 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       final isQueuePromotionCommand =
           rawCommandRequestId != null && rawCommandRequestId.isNotEmpty;
       final activeRun = _turnExecutor.getActiveRun(event.sessionId);
-      final durableActiveWork = persistedState?.findActiveWorkItem(
+      var durableActiveWork = persistedState?.findActiveWorkItem(
         event.sessionId,
       );
+      if (activeRun == null &&
+          durableActiveWork != null &&
+          durableActiveWork
+                  .continuationMetadata[failurePersistenceRecoveryMarker] ==
+              true) {
+        persistedState?.transitionOwnedWorkItem(
+          sessionId: event.sessionId,
+          workItemId: durableActiveWork.workItemId,
+          toState: SessionWorkState.cancelled,
+        );
+        durableActiveWork = null;
+      }
       final activeRecoveryNotice = getIt.isRegistered<RuntimeRecoveryService>()
           ? getIt<RuntimeRecoveryService>().activeNotice(event.sessionId)
           : null;
@@ -1174,6 +1186,19 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   void _drainNextQueuedEvent(String sessionId) {
     if (_controlledRestartDraining) {
       return;
+    }
+    if (!_queueCoordinator.hasQueuedEvents(sessionId)) {
+      return;
+    }
+    final activeWork = persistedState?.findActiveWorkItem(sessionId);
+    if (activeWork != null &&
+        activeWork.continuationMetadata[failurePersistenceRecoveryMarker] ==
+            true) {
+      persistedState?.transitionOwnedWorkItem(
+        sessionId: sessionId,
+        workItemId: activeWork.workItemId,
+        toState: SessionWorkState.cancelled,
+      );
     }
     if (_sendNowInFlight.contains(sessionId) ||
         isSessionBusy(sessionId) ||

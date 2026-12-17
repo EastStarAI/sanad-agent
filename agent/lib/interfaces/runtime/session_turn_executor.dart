@@ -133,6 +133,14 @@ class ActiveRun {
   }
 }
 
+/// Marks an accepted work item whose failure answer could not be persisted.
+///
+/// The item stays non-terminal for startup classification; the orchestrator
+/// releases it only when a live event/drain needs the session slot, preserving
+/// the immutable root acceptance evidence for duplicate detection.
+const String failurePersistenceRecoveryMarker =
+    'failure_persistence_recovery_pending';
+
 class SessionTurnExecutor {
   static final Logger _logger = Logger('SessionTurnExecutor');
   static const _secretsRedactor = SecretsRedactor();
@@ -670,9 +678,21 @@ class SessionTurnExecutor {
         );
         return;
       }
-      if (delivery.outcome == TurnFailureDeliveryOutcome.staleOwner ||
-          delivery.outcome == TurnFailureDeliveryOutcome.persistenceFailed) {
+      if (delivery.outcome == TurnFailureDeliveryOutcome.staleOwner) {
         activeRun.invalidated = true;
+        return;
+      }
+      if (delivery.outcome == TurnFailureDeliveryOutcome.persistenceFailed) {
+        _handleFailurePersistenceFailure(
+          event: event,
+          turnRequest: turnRequest,
+          activeRun: activeRun,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          repo: repo,
+          errorCode: e.code,
+          thinkingSelection: true,
+        );
         return;
       }
       if (repo != null && rejectedWorkItemId != null) {
@@ -816,12 +836,29 @@ class SessionTurnExecutor {
         );
         return;
       }
-      if (failureDelivery.outcome == TurnFailureDeliveryOutcome.staleOwner ||
-          failureDelivery.outcome ==
-              TurnFailureDeliveryOutcome.persistenceFailed) {
-        // Stop won, or the transaction rolled back leaving accepted work
-        // evidence recoverable for startup classification. No phantom idle.
+      if (failureDelivery.outcome == TurnFailureDeliveryOutcome.staleOwner) {
+        // Stop won; stay silent.
         activeRun.invalidated = true;
+        return;
+      }
+      if (failureDelivery.outcome ==
+          TurnFailureDeliveryOutcome.persistenceFailed) {
+        // The transaction rolled back leaving accepted work evidence
+        // recoverable for startup classification. Report the recoverable
+        // persistence failure without invalidating this owner, so finally can
+        // release the orchestrator busy mark and drain the queue.
+        _handleFailurePersistenceFailure(
+          event: event,
+          turnRequest: turnRequest,
+          activeRun: activeRun,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          repo: repo,
+          errorCode: turnFailedErrorCode,
+          contextUsage: contextUsageOnError,
+          contextTokens: contextTokensOnError,
+          runtimeMs: agentRunner.runtimeMs,
+        );
         return;
       }
       if (repo != null && activeRun.workItemId != null) {
@@ -887,6 +924,61 @@ class SessionTurnExecutor {
         }
       }
     }
+  }
+
+  void _handleFailurePersistenceFailure({
+    required GatewayEvent event,
+    required AgentTurnRequest turnRequest,
+    required ActiveRun activeRun,
+    required AgentRunner agentRunner,
+    required SessionManager sessionManager,
+    required PersistedRuntimeStateRepository? repo,
+    required String errorCode,
+    bool thinkingSelection = false,
+    Map<String, dynamic>? contextUsage,
+    int? contextTokens,
+    int? runtimeMs,
+  }) {
+    sessionManager.clearInFlightSnapshot(event.sessionId);
+    emitResponse(
+      GatewayResponse(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        message: Message(
+          role: MessageRole.assistant,
+          content:
+              'Error: The final response could not be saved safely. The request remains recoverable.',
+          metadata: {
+            'error_code': errorCode,
+            if (thinkingSelection) 'thinking_selection_error': true,
+          },
+        ),
+        isComplete: true,
+        runId: activeRun.runId,
+        turnId: activeRun.turnId,
+        requestId: turnRequest.requestId,
+        modelStepId: agentRunner.currentModelStepId,
+        usage: agentRunner.lastUsage,
+        contextUsage: contextUsage,
+        runtimeMs: runtimeMs,
+        model: agentRunner.activeModel,
+        modelDisplay: agentRunner.activeModelDisplay,
+        provider: agentRunner.activeProvider,
+        contextTokens: contextTokens,
+      ),
+    );
+    final workItemId = activeRun.workItemId;
+    if (repo == null || workItemId == null) return;
+    final active = repo.findActiveWorkItem(event.sessionId);
+    if (active == null || active.workItemId != workItemId) return;
+    repo.workItems.updateWorkItem(
+      active.copyWith(
+        continuationMetadata: {
+          ...active.continuationMetadata,
+          failurePersistenceRecoveryMarker: true,
+        },
+      ),
+    );
   }
 
   Future<Map<String, dynamic>?> _captureContextUsage({
