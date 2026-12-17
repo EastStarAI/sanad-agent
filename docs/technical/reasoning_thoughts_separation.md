@@ -253,10 +253,44 @@ independent auto-follow, pointer-overflow handoff, or scroll-notification
 interception. The compact `reasoning` row is a fixed-height single line and
 does not drive scroll growth.
 
-When streamed content grows while the conversation is following the bottom, the
-existing outer post-layout auto-scroll follows the new conversation extent. If
-the user has scrolled away from the bottom, the ordinary conversation policy is
-respected for every event kind.
+Streamed assistant rows (`thinking` and `finalAnswer`) pass through the
+presentation-time reveal boundary (`StreamedMarkdownReveal`). The latest
+canonical text is only a target: one lazy vsync ticker advances a
+`StreamRevealBuffer` in whole grapheme clusters with carried fractional credit
+(base 40 graphemes/s, τ = 250 ms catch-up, 1200 graphemes/s cap, 100 ms frame
+delta clamp), so provider chunk timing never becomes a visual line jump.
+Chunk arrivals change only the target; a frame resolves at most one committed
+display tuple (prefix length, checked `StreamTextView.prefix` view/data, and
+canonical direction/RTL) and retains the identical tuple while the cursor has
+not advanced. Fenced code blocks and pipe tables borrow the splitter's
+`MarkdownLineSafety` syntax ownership and release whole only at a proven close,
+delimiter, or block boundary; incomplete syntax flushes on terminal or bypass.
+Terminal, reduced-motion, and reset precedence always win over a staged tick.
+The scoped flush matrix flushes affected retained assistants on
+active→idle/end, same-ID non-running status, current-run errors, and an
+explicit UI Stop admitted before transport work awaits, bypassing pacing for
+that run including later deltas; new runs reset admission, pending navigation
+(`composerSessionId != sessionId`) flushes old rows before swapping, distinct-ID
+settle renders full canonical text on its first build, and switch/unmount
+cancels without publishing in `dispose`. Reduced motion is reactive through
+`MediaQuery.disableAnimationsOf`, platform `AccessibilityFeatures.reduceMotion`,
+and `didChangeAccessibilityFeatures`; toggle-on flushes, cancels in-flight
+pacing/scrolling, and direct-pins only while following, while toggle-off never
+hides visible text. The existing 220 ms `AgentEventEntrance` stays independent.
+
+When streamed content grows while the conversation is following the bottom,
+`ConversationTailFollow` owns a bounded continuous pixel follower: each
+rendered frame applies at most one correction of `12` logical px toward the
+post-layout tail extent, with no overshoot and no restarted `animateTo`, and
+continues while a residual remains even after text stops. Only the manual-return
+check uses a `24` logical-px tolerance; opening, keyboard resize, explicit
+latest, and mobile exact-bottom rules are unchanged. Real upward intent
+releases follow immediately, a near-tail manual release rearms, and programmatic
+`jumpTo`/nested callbacks neither rearm nor persist an anchor. A structurally
+new non-pacing agent row keeps the 280 ms normal-motion animation; a paced row
+takes over and invalidates pending structural animation completion so only one
+scroll path writes a frame. If the user has scrolled away from the bottom, the
+ordinary conversation policy is respected for every event kind.
 
 ## Source-grounded decisions
 
