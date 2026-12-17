@@ -114,7 +114,7 @@ final class ImagePreparationContext {
     if (result is ImagePreparationFailure) {
       throw ImagePreparationException(result.message, code: result.code);
     }
-    return (result as ImagePreparationSuccess).image;
+    return (result as ImagePreparationSuccess).image.withoutSourceBytes();
   }
 
   void throwIfCancelled() {

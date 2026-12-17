@@ -890,12 +890,7 @@ class BaseAnthropicAdapter
             attachmentStore: options.attachmentStore,
           );
           for (final att in partition.safeImages) {
-            final prepared =
-                verifiedAttachments?[att.id] ??
-                ToolResultWireCodec.userAttachmentPrepared(
-                  att,
-                  preloaded: verifiedAttachments,
-                );
+            final prepared = verifiedAttachments?[att.id];
             if (prepared != null) {
               userParts.add({
                 'type': 'image',

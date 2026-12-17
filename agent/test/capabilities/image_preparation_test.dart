@@ -636,6 +636,42 @@ void main() {
     );
   });
 
+  test('Task 635: prepared bytes are read-only and request memo releases raw bytes', () async {
+    final direct = PreparedImage.fromBytes(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png',
+      width: 1,
+      height: 1,
+      detail: ToolImageDetail.auto,
+    );
+    expect(() => direct.bytes![0] = 9, throwsUnsupportedError);
+    expect(direct.bytes!.toList(), [1, 2, 3]);
+    expect(direct.dataUri, 'data:image/png;base64,${direct.base64}');
+
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8'
+      'z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    );
+    final attachment = _createAttachment(
+      scratchPath: scratch.path,
+      id: 'memo-release',
+      safeName: 'tiny.png',
+      mimeType: 'image/png',
+      bytes: bytes,
+    );
+    final context = ImagePreparationContext(
+      attachmentStore: store,
+      generation: 1,
+    );
+    final prepared = await context.prepareVerifiedAttachment(
+      attachment,
+      attachmentStore: store,
+    );
+    expect(prepared.base64, base64Encode(bytes));
+    expect(prepared.bytes, isNull);
+    context.dispose();
+  });
+
   test('Task 635: missing verified attachment fails before HTTP', () async {
     final missing = UserAttachment(
       id: 'missing-635',

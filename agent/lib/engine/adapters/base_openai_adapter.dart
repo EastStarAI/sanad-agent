@@ -1189,12 +1189,7 @@ class BaseOpenAIAdapter
         parts.add({'type': 'text', 'text': effectiveText});
       }
       for (final att in partition.safeImages) {
-        final prepared =
-            verifiedAttachments?[att.id] ??
-            ToolResultWireCodec.userAttachmentPrepared(
-              att,
-              preloaded: verifiedAttachments,
-            );
+        final prepared = verifiedAttachments?[att.id];
         if (prepared != null) {
           parts.add({
             'type': 'image_url',

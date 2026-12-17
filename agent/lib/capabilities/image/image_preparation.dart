@@ -11,23 +11,28 @@ import 'image_worker.dart';
 /// [bytes] is present for a freshly prepared source image and absent when an
 /// already-prepared canonical [ToolImageBlock] is projected for the wire.
 final class PreparedImage {
-  const PreparedImage._({
-    required this.bytes,
+  PreparedImage._({
+    required Uint8List? bytes,
     required this.mimeType,
     required this.width,
     required this.height,
     required this.detail,
     required this.base64,
-    required this.dataUri,
-  });
+  }) : _bytes = bytes;
 
-  final Uint8List? bytes;
+  final Uint8List? _bytes;
   final String mimeType;
   final int? width;
   final int? height;
   final ToolImageDetail detail;
   final String base64;
-  final String dataUri;
+  String? _dataUri;
+
+  /// Prepared bytes as a read-only view, or null for canonical-block replay.
+  Uint8List? get bytes => _bytes?.asUnmodifiableView();
+
+  /// Lazily cached data URI; base64-only protocols never allocate it.
+  String get dataUri => _dataUri ??= 'data:$mimeType;base64,$base64';
 
   static PreparedImage fromBytes({
     required Uint8List bytes,
@@ -36,15 +41,14 @@ final class PreparedImage {
     required int? height,
     required ToolImageDetail detail,
   }) {
-    final encoded = base64Encode(bytes);
+    final owned = Uint8List.fromList(bytes);
     return PreparedImage._(
-      bytes: bytes,
+      bytes: owned,
       mimeType: mimeType,
       width: width,
       height: height,
       detail: detail,
-      base64: encoded,
-      dataUri: 'data:$mimeType;base64,$encoded',
+      base64: base64Encode(owned),
     );
   }
 
@@ -62,7 +66,20 @@ final class PreparedImage {
       height: block.height,
       detail: block.detail,
       base64: block.dataBase64,
-      dataUri: 'data:${block.mimeType};base64,${block.dataBase64}',
+    );
+  }
+
+  /// Drops raw source bytes after wire material has been built for request
+  /// memoization, keeping only normalized metadata and base64.
+  PreparedImage withoutSourceBytes() {
+    if (_bytes == null) return this;
+    return PreparedImage._(
+      bytes: null,
+      mimeType: mimeType,
+      width: width,
+      height: height,
+      detail: detail,
+      base64: base64,
     );
   }
 }
