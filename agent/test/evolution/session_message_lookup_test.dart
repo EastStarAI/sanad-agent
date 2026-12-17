@@ -160,6 +160,136 @@ void main() {
     expect(lookup.decodedRows, 2);
   });
 
+  test('superseded rows are excluded and role conflicts return the matching role', () {
+    insert(
+      Message(
+        role: MessageRole.user,
+        content: 'active user',
+        metadata: {'message_id': 'active-user', 'turn_id': 't1', 'history_status': 'active'},
+      ),
+      requestId: 'req-eligible',
+    );
+    insert(
+      Message(
+        role: MessageRole.assistant,
+        content: 'newer assistant',
+        metadata: {'message_id': 'assistant-row', 'turn_id': 't1', 'history_status': 'active'},
+      ),
+      requestId: 'req-eligible',
+    );
+    insert(
+      Message(
+        role: MessageRole.user,
+        content: 'superseded user',
+        metadata: {
+          'message_id': 'superseded-user',
+          'turn_id': 't1',
+          'history_status': 'superseded',
+          'superseded_by_turn_id': 't2',
+        },
+      ),
+      requestId: 'req-eligible',
+    );
+    final found = lookup.findDurableMessage(
+      sessionId: sessionId,
+      role: MessageRole.user,
+      requestId: 'req-eligible',
+    );
+    expect(found?.content, 'active user');
+    expect(lookup.decodedRows, 2);
+  });
+
+  test('terminal lookup supports guarded legacy run_id JSON fallback', () {
+    insert(
+      Message(
+        role: MessageRole.assistant,
+        content: 'legacy final',
+        metadata: {
+          'message_id': 'legacy-final',
+          'run_id': 'run-legacy',
+          'turn_id': 't-legacy',
+        },
+      ),
+    );
+    final found = lookup.findTerminalAssistant(
+      sessionId: sessionId,
+      workItemId: 'work-legacy',
+      runId: 'run-legacy',
+    );
+    expect(found?.content, 'legacy final');
+    expect(lookup.decodedRows, 1);
+  });
+
+  test('terminal lookup decodes only bounded matching candidates and throws on corrupt match', () {
+    for (var i = 0; i < 40; i++) {
+      insert(
+        Message(
+          role: MessageRole.user,
+          content: 'unrelated $i',
+          metadata: {'message_id': 'unrelated-$i', 'turn_id': 't-$i'},
+        ),
+        requestId: 'req-other-$i',
+      );
+    }
+    insert(
+      Message(
+        role: MessageRole.assistant,
+        content: 'final bounded',
+        metadata: {'message_id': 'final-bounded', 'run_id': 'run-bounded'},
+      ),
+      runId: 'run-bounded',
+    );
+    final found = lookup.findTerminalAssistant(
+      sessionId: sessionId,
+      workItemId: 'work-bounded',
+      runId: 'run-bounded',
+    );
+    expect(found?.content, 'final bounded');
+    expect(lookup.decodedRows, 1);
+
+    state.db.execute(
+      '''
+      INSERT INTO messages (session_id, data, message_id, run_id, history_status)
+      VALUES (?, ?, ?, ?, 'active')
+      ''',
+      [sessionId, '{broken', 'broken-terminal', 'run-broken'],
+    );
+    expect(
+      () => lookup.findTerminalAssistant(
+        sessionId: sessionId,
+        workItemId: 'work-broken',
+        runId: 'run-broken',
+      ),
+      throwsA(isA<SessionHistoryCorruption>()),
+    );
+  });
+
+  test('terminal lookup prefers the newest eligible non-tool assistant', () {
+    insert(
+      Message(
+        role: MessageRole.assistant,
+        content: 'older final',
+        metadata: {'message_id': 'older-final', 'run_id': 'run-two'},
+      ),
+      runId: 'run-two',
+    );
+    insert(
+      Message(
+        role: MessageRole.assistant,
+        content: 'newer final',
+        metadata: {'message_id': 'newer-final', 'run_id': 'run-two'},
+      ),
+      runId: 'run-two',
+    );
+    final found = lookup.findTerminalAssistant(
+      sessionId: sessionId,
+      workItemId: 'work-two',
+      runId: 'run-two',
+    );
+    expect(found?.content, 'newer final');
+    expect(lookup.decodedRows, 1);
+  });
+
   test('latest turn id prefers column then guarded legacy JSON', () {
     insert(
       Message(

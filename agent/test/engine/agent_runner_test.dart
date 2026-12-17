@@ -191,6 +191,24 @@ class MockTool extends BaseTool with _TypedTextTestTool {
   }) async => 'tool result';
 }
 
+class _SaveInspectingTool extends BaseTool with _TypedTextTestTool {
+  final void Function() onExecute;
+  _SaveInspectingTool(this.onExecute);
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: 'save_inspecting_tool', description: 'desc', parameters: {});
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    onExecute();
+    return 'inspected';
+  }
+}
+
 class StructuredErrorTool extends BaseTool {
   @override
   ToolSchema get schema => ToolSchema(
@@ -2446,6 +2464,106 @@ void main() {
       expect(runner.history[2].role, MessageRole.tool);
       expect(runner.history[2].content, 'tool result');
     });
+
+    test(
+      'mandatory saves persist tool-call assistant before tool execution and tool result after',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final observedAtToolExecution = <Message>[];
+        registry.registerTool(
+          _SaveInspectingTool(() {
+            observedAtToolExecution.addAll(
+              sessionManager.getMessages(session.sessionId),
+            );
+          }),
+        );
+        final adapter = MockAdapter([
+          AgentResponse(
+            isToolCall: true,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'calling tool',
+              toolCalls: [
+                ToolCall(id: 'save-call-1', name: 'save_inspecting_tool', arguments: {}),
+              ],
+            ),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'final after tool',
+            ),
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: session.sessionId,
+        );
+
+        await runner.streamMessage('Use save tool').toList();
+
+        expect(
+          observedAtToolExecution.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'calling tool' &&
+                message.toolCalls?.single.id == 'save-call-1',
+          ),
+          isTrue,
+        );
+        final durable = sessionManager.getMessages(session.sessionId);
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.tool &&
+                message.toolCallId == 'save-call-1' &&
+                message.content == 'inspected',
+          ),
+          isTrue,
+        );
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'final after tool',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'mandatory saves persist an empty terminal response with known finish reason',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final adapter = MockAdapter([
+          AgentResponse(
+            message: Message(role: MessageRole.assistant, content: ''),
+            finishReason: LLMFinishReason.stop,
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: session.sessionId,
+        );
+
+        await runner.streamMessage('Empty response').toList();
+
+        final durable = sessionManager.getMessages(session.sessionId);
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.finishReason == LLMFinishReason.stop,
+          ),
+          isTrue,
+        );
+      },
+    );
 
     test(
       'propagates structured tool errors to events and message metadata',

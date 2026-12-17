@@ -144,17 +144,26 @@ class SessionMessageLookup {
     required String workItemId,
     required String runId,
   }) {
+    decodedRows = 0;
     final rows = _db.select(
       '''
       SELECT * FROM messages
       WHERE session_id = ? AND $_activeSql
         AND (
           run_id = ?
-          OR CASE WHEN json_valid(data) THEN json_extract(data, '\$.metadata.terminal_work_item_id') END = ?
+          OR (
+            run_id IS NULL
+            AND json_valid(data)
+            AND json_extract(data, '\$.metadata.run_id') = ?
+          )
+          OR (
+            json_valid(data)
+            AND json_extract(data, '\$.metadata.terminal_work_item_id') = ?
+          )
         )
       ORDER BY id DESC
       ''',
-      [sessionId, runId, workItemId],
+      [sessionId, runId, runId, workItemId],
     );
     for (final row in rows) {
       decodedRows++;
