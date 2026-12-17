@@ -165,11 +165,28 @@ class ProviderModelSnapshotCache {
     slot.provenance.authorityVersion += 1;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.needsCapabilityRefresh = false;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+  }
+
+  /// Retires accepted snapshot authority produced on a transport binding that
+  /// no longer matches the caller, while keeping the logical route target so
+  /// the current binding refetches once through the ordered path.
+  void retireForBindingChange(ProviderModelSnapshotSlot slot, int cutoff) {
+    slot.provenance.invalidationEpoch += 1;
+    slot.provenance.invalidationCutoff = cutoff;
+    slot.provenance.authorityVersion += 1;
+    slot.acceptanceOrder = 0;
+    slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
+    slot.needsCapabilityRefresh = false;
+    slot.recoveryIntent = null;
+    slot.snapshotState = const ProviderModelSnapshotState();
+    if (!closed) _onEntryChanged(slot.logicalKey, null);
   }
 
   bool invalidateDevice({
@@ -353,6 +370,9 @@ class ProviderModelSnapshotCache {
       }
       if (order > slot.acceptanceOrder) slot.acceptanceOrder = order;
       slot.needsCapabilityRefresh = false;
+      if (provenance.transportKey != null) {
+        slot.acceptedTransportKey = provenance.transportKey;
+      }
       if (newerAuthority) slot.provenance.authorityVersion += 1;
       if (!identical(next, current)) {
         slot.snapshotState = next;
@@ -369,6 +389,7 @@ class ProviderModelSnapshotCache {
     }
     slot.needsCapabilityRefresh = false;
     if (startSequence != null) slot.acceptedStartSequence = startSequence;
+    slot.acceptedTransportKey = provenance.transportKey;
     slot.acceptanceOrder = order;
     slot.provenance.authorityVersion += 1;
     slot.snapshotState = ProviderModelSnapshotState(
