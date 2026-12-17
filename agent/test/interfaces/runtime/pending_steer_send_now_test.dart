@@ -200,6 +200,28 @@ class _ScriptedAdapter implements LLMAdapter {
         ),
       );
     }
+    if (history.any(
+          (message) =>
+              message.metadata?['request_id'] == 'req-queued-file',
+        )) {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Queued file answered',
+        ),
+      );
+    }
+    if (history.any(
+          (message) =>
+              message.metadata?['request_id'] == 'req-file-batch-2',
+        )) {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'File batch answered',
+        ),
+      );
+    }
     if (lastUser == 'Retry same steer') {
       return AgentResponse(
         message: Message(
@@ -1733,6 +1755,284 @@ void main() {
       expect(providerUsers, isNot(contains('Bad isolated file')));
       expect(providerUsers, contains('Valid isolated text'));
       expect(providerUsers, contains('Valid isolated file'));
+    },
+  );
+
+  test(
+    'queued file promoted through text-only Steer action reaches the provider once on its own row',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-queued-file', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final queuedFile = await stageAttachment(
+        admissionId: 'req-queued-file',
+        fileName: 'queued-request.txt',
+        bytes: utf8.encode('queued file payload'),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-queued-file',
+          message: 'Queued file prompt',
+          queue: true,
+          attachmentIds: [queuedFile.id],
+        ),
+      );
+      await waitFor(
+        () => runtime.workItems.findByRequestId(
+              sessionId,
+              'req-queued-file',
+            ) !=
+            null,
+        reason: 'queued file work item persisted',
+      );
+      expect(adapter.calls, 1);
+      expect(
+        adapter.providerRequests.single
+            .expand((message) => message.attachments)
+            .map((attachment) => attachment.id),
+        isEmpty,
+      );
+
+      await orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: sessionId,
+          platformId: 'cli_client',
+          type: 'steer',
+          message: Message(role: MessageRole.user, content: 'Queued file prompt'),
+          runId: 'cmd-promote-queued-file',
+          turnRequest: AgentTurnRequest(
+            sessionId: sessionId,
+            message: 'Queued file prompt',
+            providerInstanceId: providerId,
+            model: modelId,
+            requestId: 'req-queued-file',
+          ),
+          metadata: const {
+            'command': 'steer',
+            'payload': {
+              'session_id': 's-send-now',
+              'request_id': 'req-queued-file',
+              'message': 'Queued file prompt',
+              'command_request_id': 'cmd-promote-queued-file',
+            },
+          },
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-queued-file') != null &&
+            canonical('session.queued_message_steer_result').any(
+              (payload) => payload['outcome'] == 'promoted',
+            ),
+        reason: 'queued file promoted to pending steer',
+      );
+      final queuedPending = runtime.pendingInputs.find(
+        sessionId,
+        'req-queued-file',
+      )!;
+      expect(queuedPending.attachmentIds, [queuedFile.id]);
+      expect(adapter.calls, 1);
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-queued-file',
+            )?.state ==
+                PendingSteerState.delivered &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'queued file steer delivered and answered',
+      );
+
+      expect(adapter.calls, 2);
+      final firstRequest = adapter.providerRequests[0];
+      expect(
+        firstRequest
+            .expand((message) => message.attachments)
+            .map((attachment) => attachment.id),
+        isEmpty,
+      );
+      expect(
+        firstRequest.any(
+          (message) => message.content?.contains('Queued file prompt') == true,
+        ),
+        isFalse,
+      );
+      final secondRequest = adapter.providerRequests[1];
+      final fileRows = secondRequest
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                message.attachments.isNotEmpty,
+          )
+          .toList(growable: false);
+      expect(fileRows, hasLength(1));
+      expect(fileRows.single.content, 'Queued file prompt');
+      expect(fileRows.single.metadata?['request_id'], 'req-queued-file');
+      expect(
+        fileRows.single.attachments.map((attachment) => attachment.id).toList(),
+        [queuedFile.id],
+      );
+      expect(
+        secondRequest
+            .expand((message) => message.attachments)
+            .where((attachment) => attachment.id == queuedFile.id)
+            .length,
+        1,
+      );
+      expect(
+        secondRequest
+            .where(
+              (message) =>
+                  message.role == MessageRole.user &&
+                  message.metadata?['request_id'] == 'req-queued-file',
+            )
+            .length,
+        1,
+      );
+      final persistedFinalAnswers = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'Queued file answered',
+          )
+          .toList(growable: false);
+      expect(persistedFinalAnswers, hasLength(1));
+    },
+  );
+
+  test(
+    'send-now two-root file batch reaches the provider once per file with no earlier disclosure',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-file-batch', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final firstFile = await stageAttachment(
+        admissionId: 'req-file-batch-1',
+        fileName: 'batch-first.txt',
+        bytes: utf8.encode('batch first file payload'),
+      );
+      final secondFile = await stageAttachment(
+        admissionId: 'req-file-batch-2',
+        fileName: 'batch-second.txt',
+        bytes: utf8.encode('batch second file payload'),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-file-batch-1',
+          message: 'Batch file first',
+          attachmentIds: [firstFile.id],
+        ),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-file-batch-2',
+          message: '',
+          attachmentIds: [secondFile.id],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-file-batch-1') != null &&
+            runtime.pendingInputs.find(sessionId, 'req-file-batch-2') != null,
+        reason: 'file batch pending rows persisted',
+      );
+      expect(adapter.calls, 1);
+      expect(
+        adapter.providerRequests.single
+            .expand((message) => message.attachments)
+            .map((attachment) => attachment.id),
+        isEmpty,
+      );
+
+      final target = runtime.pendingInputs.find(
+        sessionId,
+        'req-file-batch-2',
+      )!;
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: target.messageId!,
+            requestId: 'cmd-file-batch',
+          )
+          .timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            adapter.providerRequests.length >= 2 &&
+            !orchestrator.isSessionBusy(sessionId) &&
+            runtime.pendingInputs.find(
+                  sessionId,
+                  'req-file-batch-2',
+                )?.state ==
+                PendingSteerState.delivered,
+        reason: 'file batch delivered and answered',
+      );
+      await rootTurn.timeout(const Duration(seconds: 5));
+
+      expect(adapter.calls, 2);
+      final initialRequest = adapter.providerRequests[0];
+      expect(
+        initialRequest
+            .expand((message) => message.attachments)
+            .map((attachment) => attachment.id),
+        isEmpty,
+      );
+      expect(
+        initialRequest.any(
+          (message) => message.content?.contains('Batch file first') == true,
+        ),
+        isFalse,
+      );
+      final batchRequest = adapter.providerRequests[1];
+      final fileRows = batchRequest
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                message.attachments.isNotEmpty,
+          )
+          .toList(growable: false);
+      expect(fileRows, hasLength(2));
+      expect(fileRows[0].content, 'Batch file first');
+      expect(fileRows[0].metadata?['request_id'], 'req-file-batch-1');
+      expect(
+        fileRows[0].attachments.map((attachment) => attachment.id).toList(),
+        [firstFile.id],
+      );
+      expect(fileRows[1].content ?? '', isEmpty);
+      expect(fileRows[1].metadata?['request_id'], 'req-file-batch-2');
+      expect(
+        fileRows[1].attachments.map((attachment) => attachment.id).toList(),
+        [secondFile.id],
+      );
+      expect(
+        batchRequest
+            .expand((message) => message.attachments)
+            .map((attachment) => attachment.id)
+            .toList(),
+        [firstFile.id, secondFile.id],
+      );
+      final finalAnswers = persistedMessages()
+          .where(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'File batch answered',
+          )
+          .toList(growable: false);
+      expect(finalAnswers, hasLength(1));
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results.single['outcome'], 'promoted');
+      final promotedEntries = (results.single['promoted'] as List)
+          .cast<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList(growable: false);
+      expect(promotedEntries.map((entry) => entry['request_id']).toList(), [
+        'req-file-batch-1',
+        'req-file-batch-2',
+      ]);
     },
   );
 

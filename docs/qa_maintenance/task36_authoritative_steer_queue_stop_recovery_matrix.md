@@ -153,8 +153,12 @@ metadata.
   (`pending_input_repository_test.dart`, `pending_steer_send_now_coordinator_test.dart`).
 - Plan 622 coverage owns explicit attachment-bearing steer refusal at the
   bridge, hosted ingress, and local WebSocket ingress; attachment root-row
-  claim and rollback; Send-now attachment claims; recovery attachment metadata;
-  and Client refused-send draft retention with localized feedback
+  claim and rollback; Send-now attachment claims; captured provider-request
+  proof that a queued file promoted by the text-only Steer action and a
+  Send-now two-root file batch (including an attachment-only root) put each
+  file once in order on its own user row with one batch call/answer and no
+  earlier disclosure; recovery attachment metadata; and Client refused-send
+  draft retention with localized feedback
   (`attachment_store_test.dart`, `steer_coordinator_test.dart`,
   `pending_steer_send_now_coordinator_test.dart`, `pending_input_repository_test.dart`,
   `sanad_bridge_test.dart`, `server_sanad_gateway_platform_security_test.dart`,

@@ -89,7 +89,9 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Finding 3: buffer the durable pending record's attachment ids, reject conflicting same-request retries instead of reinterpreting them, and validate the persisted root against the reserved durable list inside the delivery transaction; add red-first reordered-list and short-list retry tests.
   - Red-before: `pending_steer_send_now_test.dart:1785` reordered/short retry timed out waiting for reordered retry rejected; `pending_steer_send_now_test.dart:1926` delivery commit durable mismatch (`Expected: PendingSteerState.pending / Actual: PendingSteerState.delivered`) (both exit 1).
   - Green: `fvm dart analyze` clean; `pending_steer_send_now_test.dart` 28 passed.
-- [ ] Finding 4: add captured-provider-request tests for a queued file promoted through the text-only Steer action and for a Send-now two-root batch with distinct files including an attachment-only root; assert each file appears once in order on its own user row, with one batch call/answer and no earlier disclosure.
+- [x] Finding 4: add captured-provider-request tests for a queued file promoted through the text-only Steer action and for a Send-now two-root batch with distinct files including an attachment-only root; assert each file appears once in order on its own user row, with one batch call/answer and no earlier disclosure.
+  - Red-before: coverage-only finding; `_ScriptedAdapter` recorded text only, so no provider-request attachment assertion existed. The new captured-request assertions passed against the reviewed implementation with no production defect.
+  - Green: `fvm dart analyze` clean; `pending_steer_send_now_test.dart` 30 passed.
 - [ ] Finding 5: run `agent/test/interfaces/interfaces_test.dart` locally first, fix the real failures (not the expectations unless the contract genuinely changed and is explained here), and require the stable CI aggregate green on the updated head; remove the trailing blank line at `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:1032`.
 
 ## Acceptance Criteria
