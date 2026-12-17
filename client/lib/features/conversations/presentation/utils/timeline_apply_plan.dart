@@ -721,22 +721,6 @@ bool _itemPreservedAnchor(
   return true;
 }
 
-int _findItemIndex(
-  List<ConversationTimelineItem> items,
-  String id,
-  String? eventId,
-) {
-  for (var index = 0; index < items.length; index++) {
-    final item = items[index];
-    if (item.id == id) return item.containsEventId(id) ? index : index;
-    if (eventId != null && item.containsEventId(eventId)) return index;
-  }
-  for (var index = 0; index < items.length; index++) {
-    if (items[index].containsEventId(id)) return index;
-  }
-  return -1;
-}
-
 int _countRunning(
   TimelineSnapshot<CanonicalEvent> events,
   TimelineApplyWork work,

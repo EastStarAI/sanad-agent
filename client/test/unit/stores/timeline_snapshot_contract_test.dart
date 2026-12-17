@@ -104,25 +104,12 @@ void main() {
     expect(recorder.sequenceChunkComparisons, 0);
     expect(recorder.sequenceElementComparisons, 0);
 
-    final sharedChunk = <int>[2000, 2001];
-    final left = TimelineSnapshot<int>.fromChunks(
-      <List<int>>[a.sublist(0, 64).toList(), sharedChunk, a.sublist(66).toList()],
-      lineage: Object(),
-      revision: 0,
-      directoryCopyEntries: 3,
-      elementCopyEntries: 130,
-    );
-    final right = TimelineSnapshot<int>.fromChunks(
-      <List<int>>[left.chunksCopy[0], sharedChunk, a.sublist(66).toList()],
-      lineage: Object(),
-      revision: 9,
-      directoryCopyEntries: 3,
-      elementCopyEntries: 130,
-    );
+    final right = a.replaceAt(10, -1).replaceAt(10, a[10]);
+    expect(identical(right, a), isFalse);
     final shortcutRecorder = TimelineWorkRecorder();
-    expect(timelineSequenceEquals(left, right, recorder: shortcutRecorder), isTrue);
+    expect(timelineSequenceEquals(a, right, recorder: shortcutRecorder), isTrue);
     expect(shortcutRecorder.sequenceChunkComparisons, 3);
-    expect(shortcutRecorder.sequenceElementComparisons, lessThanOrEqualTo(66));
+    expect(shortcutRecorder.sequenceElementComparisons, lessThanOrEqualTo(64));
 
     final independent = snapshot(130, lineage: Object(), revision: 5);
     expect(timelineSequenceEquals(a, independent), isTrue);

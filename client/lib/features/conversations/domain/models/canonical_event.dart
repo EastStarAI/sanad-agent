@@ -36,7 +36,28 @@ class _FrozenEventMap extends UnmodifiableMapView<String, dynamic> {
 Map<String, dynamic>? _freezeEventMap(Map<String, dynamic>? map) {
   if (map == null) return null;
   if (map is _FrozenEventMap) return map;
-  return _FrozenEventMap(Map<String, dynamic>.of(map));
+  final frozen = <String, dynamic>{};
+  map.forEach((key, value) {
+    frozen[key] = _freezePayloadValue(value);
+  });
+  return _FrozenEventMap(frozen);
+}
+
+Object? _freezePayloadValue(Object? value) {
+  if (value is Map) {
+    final frozen = <String, dynamic>{};
+    value.forEach((key, nested) {
+      frozen[key.toString()] = _freezePayloadValue(nested);
+    });
+    return _FrozenEventMap(frozen);
+  }
+  if (value is List) {
+    return List<dynamic>.unmodifiable(value.map(_freezePayloadValue));
+  }
+  if (value is Set) {
+    return Set<dynamic>.unmodifiable(value.map(_freezePayloadValue));
+  }
+  return value;
 }
 
 /// Canonical representation of a conversation event

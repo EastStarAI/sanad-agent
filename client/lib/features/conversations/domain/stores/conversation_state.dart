@@ -1,7 +1,6 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
-import 'package:sanad_client/features/conversations/domain/models/timeline_editor.dart';
 import 'package:sanad_client/features/conversations/domain/models/timeline_snapshot.dart';
 
 import 'canonical_timeline_reconciler.dart';

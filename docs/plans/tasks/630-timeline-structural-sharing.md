@@ -70,7 +70,7 @@ Independent review at `c385405b` = REQUEST-CHANGES. All findings accepted as wri
 - [x] F1: Derive the open tool run from the canonical tail (stopping at a running ask-user) or fall back with a reason.
 - [x] F2: Reuse legacy reveal classification (before visibility filtering; historical publications suppressed), remap anchor before opening/new-user overrides, keep the #630 final clamp, preserve #626 per-row replay eligibility.
 - [x] F3: Gate fast-path edits on compatible lineage + publication intent, prove canonical-ID uniqueness across snapshot and batch, map exact positions via the owned index.
-- [ ] F4: Freeze nested payload collections at ingress, use a private trusted-chunk path with consumed editor, and snapshot-adopt plain lists at cubit ingress.
+- [x] F4: Freeze nested payload collections at ingress, use a private trusted-chunk path with consumed editor, and snapshot-adopt plain lists at cubit ingress.
 - [ ] F5: Clear replay side-state unconditionally in `ConversationState.clear`.
 - [ ] F6: No prefix repack on append, no hot-path old-ID set rebuild, running state from proven spans, instrument real copy/scan/allocation sites, fix the 64-row boundary copy.
 - [ ] F7: Benchmark drives the real device store → cubit stream → view with offline fakes, stable-ID running deltas + history page + replay fixture, verified retained windows, genuine BEFORE arm that fails closed, real work counters + sampled peak memory + frame aggregates; fix QA doc contradiction; remove two trailing spaces. Measurement stays coordinator-run.

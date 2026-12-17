@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+part 'timeline_editor.dart';
+
 /// Content-consistent equality for read-only element sequences.
 ///
 /// Used by state equality props; exact element-sequence equality with
@@ -111,7 +113,12 @@ class TimelineSnapshot<T> extends ListBase<T> {
     required this.revision,
     required this.directoryCopyEntries,
     required this.elementCopyEntries,
-  }) : _chunks = List<List<T>>.unmodifiable(chunks);
+  }) : _chunks = List<List<T>>.unmodifiable([
+         for (final chunk in chunks)
+           chunk is UnmodifiableListView<T>
+               ? chunk
+               : UnmodifiableListView<T>(chunk),
+       ]);
 
   /// Empty origin snapshot for [lineage] at revision zero.
   factory TimelineSnapshot.origin({required Object lineage}) =>
@@ -156,11 +163,14 @@ class TimelineSnapshot<T> extends ListBase<T> {
     required int elementCopyEntries,
   }) {
     var length = 0;
+    final ownedChunks = <List<T>>[];
     for (final chunk in chunks) {
-      length += chunk.length;
+      final owned = List<T>.of(chunk);
+      length += owned.length;
+      ownedChunks.add(owned);
     }
     return TimelineSnapshot<T>._(
-      chunks: chunks,
+      chunks: ownedChunks,
       length: length,
       lineage: lineage,
       revision: revision,

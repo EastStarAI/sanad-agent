@@ -1,6 +1,4 @@
-import 'dart:collection';
-
-import 'timeline_snapshot.dart';
+part of 'timeline_snapshot.dart';
 
 /// Private copy-on-write editor for exactly one [TimelineSnapshot] mutation.
 ///
@@ -20,10 +18,20 @@ class TimelineEditor<T> extends ListBase<T> {
   int _length;
   int _copiedElements = 0;
   bool _changed = false;
+  bool _consumed = false;
   TimelineWorkRecorder? recorder;
 
+  void _ensureActive() {
+    if (_consumed) {
+      throw StateError('TimelineEditor has already been committed');
+    }
+  }
+
   @override
-  int get length => _length;
+  int get length {
+    _ensureActive();
+    return _length;
+  }
 
   @override
   set length(int newLength) {
@@ -37,6 +45,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   T operator [](int index) {
+    _ensureActive();
     RangeError.checkValidIndex(index, this, 'index', _length);
     recorder?.editorScannedEvents += 1;
     return _chunks[index ~/ TimelineSnapshot.chunkSize][index %
@@ -45,6 +54,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void operator []=(int index, T value) {
+    _ensureActive();
     RangeError.checkValidIndex(index, this, 'index', _length);
     final chunkIndex = index ~/ TimelineSnapshot.chunkSize;
     final offset = index % TimelineSnapshot.chunkSize;
@@ -83,6 +93,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void insertAll(int index, Iterable<T> iterable) {
+    _ensureActive();
     RangeError.checkValueInInterval(index, 0, _length, 'index');
     final incoming =
         iterable is List<T> ? iterable : iterable.toList(growable: false);
@@ -166,6 +177,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void removeRange(int start, int end) {
+    _ensureActive();
     RangeError.checkValidRange(start, end, _length);
     if (start == end) return;
     final chunkSize = TimelineSnapshot.chunkSize;
@@ -186,6 +198,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void removeWhere(bool Function(T element) test) {
+    _ensureActive();
     var firstChunk = -1;
     var firstOffset = 0;
     for (var chunkIndex = 0; chunkIndex < _chunks.length; chunkIndex++) {
@@ -225,6 +238,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void clear() {
+    _ensureActive();
     if (_length == 0) return;
     _chunks.clear();
     _owned.clear();
@@ -235,6 +249,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   @override
   void sort([int Function(T a, T b)? compare]) {
+    _ensureActive();
     final elements = List<T>.of(this)..sort(compare);
     _replaceSuffix(0, elements);
     _length = elements.length;
@@ -243,6 +258,7 @@ class TimelineEditor<T> extends ListBase<T> {
 
   /// Moves one element from [from] to final index [to] in one edit.
   void moveElement(int from, int to) {
+    _ensureActive();
     RangeError.checkValidIndex(from, this, 'from', _length);
     RangeError.checkValidIndex(to, this, 'to', _length);
     if (from == to) return;
@@ -256,6 +272,7 @@ class TimelineEditor<T> extends ListBase<T> {
   /// Rebuilds the whole sequence from [elements] as one edit; returns `this`
   /// unchanged when every element instance is identical.
   void rebuild(List<T> elements) {
+    _ensureActive();
     if (elements.length == _length) {
       var same = true;
       for (var index = 0; index < elements.length; index++) {
@@ -274,6 +291,8 @@ class TimelineEditor<T> extends ListBase<T> {
   /// Commits once. No-op returns the base snapshot; otherwise returns a new
   /// immutable snapshot sharing every untouched chunk object.
   TimelineSnapshot<T> commit() {
+    _ensureActive();
+    _consumed = true;
     if (!_changed) {
       recorder?.noOpCalls += 1;
       return _base;
@@ -282,8 +301,9 @@ class TimelineEditor<T> extends ListBase<T> {
     recorder?.elementCopyEntries += _copiedElements;
     recorder?.committedRevisionDelta += 1;
     recorder?.applyCalls += 1;
-    return TimelineSnapshot<T>.fromChunks(
-      _chunks,
+    return TimelineSnapshot<T>._(
+      chunks: _chunks,
+      length: _length,
       lineage: _base.lineage,
       revision: _base.revision + 1,
       directoryCopyEntries: _chunks.length,
