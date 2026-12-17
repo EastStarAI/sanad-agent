@@ -14,7 +14,6 @@ import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
-import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/compaction_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
@@ -30,6 +29,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_me
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
@@ -66,6 +66,14 @@ class EventTile extends StatefulWidget {
   final ValueChanged<String>? onRetryEditAttachment;
   final VoidCallback? onDismissEditAttachmentError;
 
+  /// Whether streamed assistant reveal must bypass pacing for this row. The
+  /// default keeps all non-timeline callers on the direct full-text path.
+  final bool streamRevealBypassed;
+
+  /// Post-frame callback after a committed reveal growth, owned by the outer
+  /// timeline follow logic.
+  final VoidCallback? onStreamedRevealLayout;
+
   const EventTile({
     super.key,
     required this.event,
@@ -97,6 +105,8 @@ class EventTile extends StatefulWidget {
     this.onRemoveEditAttachment,
     this.onRetryEditAttachment,
     this.onDismissEditAttachmentError,
+    this.streamRevealBypassed = true,
+    this.onStreamedRevealLayout,
   });
 
   @override
@@ -108,9 +118,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
   final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
-  String? _materializedText;
-  StreamTextView? _materializedView;
-  bool _hasMaterializationRead = false;
+  final AssistantMarkdownMaterializationTracker _materializationTracker =
+      AssistantMarkdownMaterializationTracker();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -416,67 +425,28 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     return words.take(count).join(' ');
   }
 
-  void _recordCanonicalMaterialization(
-    String text,
-    StreamTextView? view,
-    MarkdownRenderProbe? probe,
-  ) {
-    if (probe == null) return;
-    var revisionChanged = false;
-    if (!_hasMaterializationRead) {
-      revisionChanged = true;
-    } else if (view != null) {
-      final previous = _materializedView;
-      if (previous != null &&
-          view.isBuffered &&
-          previous.isBuffered &&
-          identical(view.buffer, previous.buffer)) {
-        revisionChanged = view.end != previous.end;
-      } else if (!identical(view, previous)) {
-        revisionChanged = true;
-      }
-    } else {
-      final previousText = _materializedText;
-      revisionChanged =
-          _materializedView != null ||
-          !(identical(text, previousText) || text == previousText);
-    }
-    if (!revisionChanged) return;
-    probe.recordMaterialization(text.length);
-    _hasMaterializationRead = true;
-    _materializedView = view;
-    _materializedText = view == null ? text : null;
-  }
-
   Widget _buildPrimaryMarkdown(BuildContext context) {
     final text = widget.event.text;
     final view = widget.event.textView;
     final probe = MarkdownRenderScope.maybeOf(context)?.probe;
-    _recordCanonicalMaterialization(text, view, probe);
+    _materializationTracker.record(text: text, view: view, probe: probe);
     _primaryMarkdownBidi.update(
       text,
       viewIdentity: view,
       onScan: probe?.recordDirectionScan,
     );
-    return SelectionArea(
-      child: Directionality(
-        textDirection: _primaryMarkdownBidi.direction,
-        child: KeyedSubtree(
-          key: Key('assistant_message_body:${widget.event.id}'),
-          child: SizedBox(
-            width: double.infinity,
-            child: AppMarkdownRenderer(
-              data: text,
-              isFinal: true,
-              onTapLink: _onTapLink,
-              blockMode: !useLockedMarkdownArm,
-              textView: view,
-              containsRtl: _primaryMarkdownBidi.containsRtl,
-              assistantProbe: true,
-            ),
-          ),
-        ),
-      ),
+    return AssistantMarkdownBody(
+      eventId: widget.event.id,
+      eventStatus: widget.event.status,
+      data: text,
+      textView: view,
+      direction: _primaryMarkdownBidi.direction,
+      containsRtl: _primaryMarkdownBidi.containsRtl,
+      streamRevealBypassed: widget.streamRevealBypassed,
+      blockMode: !useLockedMarkdownArm,
+      assistantProbe: true,
+      onTapLink: _onTapLink,
+      onLayoutChanged: widget.onStreamedRevealLayout,
     );
   }
 

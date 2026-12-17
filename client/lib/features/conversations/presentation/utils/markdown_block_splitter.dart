@@ -4,7 +4,55 @@ import 'dart:convert';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
 
+import '../../domain/models/stream_text_accumulator.dart';
 import 'markdown_line_safety.dart';
+
+/// Read-only text range consumed by the splitter.
+///
+/// A buffered stream view is read in place without eagerly flattening its
+/// already completed prefix.
+abstract class _MarkdownSource {
+  int get length;
+  int codeUnitAt(int index);
+  String substring(int start, [int? end]);
+  String readAll();
+}
+
+class _StringMarkdownSource implements _MarkdownSource {
+  const _StringMarkdownSource(this.source);
+
+  final String source;
+
+  @override
+  int get length => source.length;
+
+  @override
+  int codeUnitAt(int index) => source.codeUnitAt(index);
+
+  @override
+  String substring(int start, [int? end]) => source.substring(start, end);
+
+  @override
+  String readAll() => source;
+}
+
+class _StreamViewMarkdownSource implements _MarkdownSource {
+  const _StreamViewMarkdownSource(this.view);
+
+  final StreamTextView view;
+
+  @override
+  int get length => view.length;
+
+  @override
+  int codeUnitAt(int index) => view.codeUnitAt(index);
+
+  @override
+  String substring(int start, [int? end]) => view.substring(start, end);
+
+  @override
+  String readAll() => view.materialize();
+}
 
 /// Parser configuration that participates in parse identity.
 ///
@@ -107,14 +155,6 @@ class _Line {
   String get raw => '$content$terminator';
 }
 
-class _FenceOpen {
-  const _FenceOpen(this.character, this.length, {required this.hasInfo});
-
-  final String character;
-  final int length;
-  final bool hasInfo;
-}
-
 /// Result of one splitter revision.
 class MarkdownSplitResult {
   MarkdownSplitResult({
@@ -171,7 +211,7 @@ class MarkdownBlockSplitter {
   final List<_Line> _pending = <_Line>[];
   final List<_Line> _pendingListBlanks = <_Line>[];
   _PendingKind _pendingKind = _PendingKind.none;
-  _FenceOpen? _fence;
+  MarkdownFenceOpen? _fence;
 
   bool get isFallback => _fallback;
 
@@ -199,6 +239,15 @@ class MarkdownBlockSplitter {
   /// revision in the same buffer; scanning resumes from the previous cursor so
   /// committed blocks and finalized pending lines are never rescanned.
   MarkdownSplitResult consume(String source, {required bool append}) {
+    return _consume(_StringMarkdownSource(source), append: append);
+  }
+
+  /// Consumes a buffered [StreamTextView] range without flattening its prefix.
+  MarkdownSplitResult consumeView(StreamTextView view, {required bool append}) {
+    return _consume(_StreamViewMarkdownSource(view), append: append);
+  }
+
+  MarkdownSplitResult _consume(_MarkdownSource source, {required bool append}) {
     if (!append) {
       reset();
     } else if (_scanOffset > source.length) {
@@ -207,12 +256,12 @@ class MarkdownBlockSplitter {
     _lastVisitedLines = 0;
     _lastVisitedUnits = 0;
     if (_fallback) {
-      return _fallbackResult(source);
+      return _fallbackResult(source.readAll());
     }
 
     _scanNewText(source);
     if (_fallback) {
-      return _fallbackResult(source);
+      return _fallbackResult(source.readAll());
     }
 
     // The unfinished trailing line is part of the live tail. It cannot be
@@ -222,7 +271,7 @@ class MarkdownBlockSplitter {
     if (_lineBuffer.isNotEmpty && _pendingKind != _PendingKind.fenced) {
       final pendingLine = _lineBuffer.toString();
       if (_resolveAmbiguousSetextBoundary(pendingLine)) {
-        return _fallbackResult(source);
+        return _fallbackResult(source.readAll());
       }
       final continuesPendingList =
           _pendingListBlanks.isEmpty ||
@@ -235,13 +284,13 @@ class MarkdownBlockSplitter {
       );
       if (reason != null) {
         _triggerFallback(reason);
-        return _fallbackResult(source);
+        return _fallbackResult(source.readAll());
       }
     }
 
     final tailStartOffset = _pending.isNotEmpty ? _pending.first.startOffset : _lineStartOffset;
     final tailStartLine = _pending.isNotEmpty ? _pending.first.lineIndex : _lineCounter;
-    final tailSource = tailStartOffset <= source.length ? source.substring(tailStartOffset) : '';
+    final tailSource = tailStartOffset <= source.length ? source.substring(tailStartOffset, source.length) : '';
     return MarkdownSplitResult(
       blocks: _blocks,
       tailStartLine: tailStartLine,
@@ -270,7 +319,7 @@ class MarkdownBlockSplitter {
     );
   }
 
-  void _scanNewText(String source) {
+  void _scanNewText(_MarkdownSource source) {
     final length = source.length;
     final start = _scanOffset;
     var index = _scanOffset;
@@ -334,7 +383,7 @@ class MarkdownBlockSplitter {
     if (_resolveAmbiguousSetextBoundary(line.content)) return;
 
     if (_pendingKind == _PendingKind.fenced) {
-      if (_isFenceClose(line.content, _fence!)) {
+      if (MarkdownLineSafety.isFenceClose(line.content, _fence!)) {
         _pending.add(line);
         _commitPendingBlock();
       } else {
@@ -378,14 +427,14 @@ class MarkdownBlockSplitter {
           _pendingListBlanks.clear();
           return;
         }
-        final fence = _fenceOpen(line.content);
+        final fence = MarkdownLineSafety.fenceOpen(line.content);
         if (fence != null) {
           _fence = fence;
           _pendingKind = _PendingKind.fenced;
           _pending.add(line);
           return;
         }
-        if (_isAtxHeading(line.content)) {
+        if (MarkdownLineSafety.isAtxHeading(line.content)) {
           _pendingKind = _PendingKind.heading;
           _pending.add(line);
           return;
@@ -406,8 +455,8 @@ class MarkdownBlockSplitter {
           _pending.add(line);
           return;
         }
-        if (_fenceOpen(line.content) != null ||
-            _isAtxHeading(line.content) ||
+        if (MarkdownLineSafety.fenceOpen(line.content) != null ||
+            MarkdownLineSafety.isAtxHeading(line.content) ||
             MarkdownLineSafety.isThematicBreakLine(line.content) ||
             _listMarkerInterruptsParagraph(line.content)) {
           if (_pendingParagraphContainsListSetextUnderline()) {
@@ -641,61 +690,6 @@ class MarkdownBlockSplitter {
     return next == 0x20 || next == 0x09;
   }
 
-  static _FenceOpen? _fenceOpen(String content) {
-    var spaces = 0;
-    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
-      spaces += 1;
-    }
-    if (spaces > 3 || spaces >= content.length) return null;
-    final first = content.codeUnitAt(spaces);
-    if (first != 0x60 && first != 0x7E) return null; // '`' or '~'
-    var end = spaces;
-    while (end < content.length && content.codeUnitAt(end) == first) {
-      end += 1;
-    }
-    final runLength = end - spaces;
-    if (runLength < 3) return null;
-    final character = String.fromCharCode(first);
-    final info = content.substring(end);
-    if (first == 0x60) {
-      if (info.contains('`')) return null;
-    } else {
-      // markdown's codeFencePattern uses `.*` for the tilde info group; dot
-      // does not match line terminators (\n, \r, U+2028, U+2029).
-      for (final unit in info.codeUnits) {
-        if (unit == 0x0A || unit == 0x0D || unit == 0x2028 || unit == 0x2029) {
-          return null;
-        }
-      }
-    }
-    return _FenceOpen(character, runLength, hasInfo: info.trim().isNotEmpty);
-  }
 
-  static bool _isFenceClose(String content, _FenceOpen fence) {
-    // Mirror markdown's FencedCodeBlockSyntax: a closing fence matches the
-    // same codeFencePattern, has no info after Unicode trim(), and its marker
-    // starts with the opening marker.
-    final close = _fenceOpen(content);
-    if (close == null) return false;
-    if (close.character != fence.character) return false;
-    if (close.length < fence.length) return false;
-    return !close.hasInfo;
-  }
 
-  static bool _isAtxHeading(String content) {
-    var spaces = 0;
-    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
-      spaces += 1;
-    }
-    if (spaces > 3 || spaces >= content.length) return false;
-    var end = spaces;
-    while (end < content.length && content.codeUnitAt(end) == 0x23) {
-      end += 1;
-    }
-    final count = end - spaces;
-    if (count < 1 || count > 6) return false;
-    if (end == content.length) return true;
-    final next = content.codeUnitAt(end);
-    return next == 0x20 || next == 0x09;
-  }
 }

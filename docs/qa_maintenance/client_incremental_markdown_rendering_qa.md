@@ -417,3 +417,53 @@ valid `v3` summaries (`after-1.json`, `before-1.json`, schema
 `sanad.markdown_bench.v3`, `scroll_mode: follow`, per-pass `scroll_work`),
 with no performance values inspected or quoted. No full matched measurement has
 been run; G8 stays unchecked.
+
+## Smooth streamed reveal and continuous follow-tail (#638)
+
+The #638 presentation delta layers a paced reveal and bounded pixel follower on
+top of the same #530 renderer/harness. The harness adds an instrumented
+smoothness summary (`schema: sanad.markdown_bench.smoothness.v1`) and bumps the
+run summary to `sanad.markdown_bench.v4` only when a smoothness summary is
+attached. Every rendered streaming frame is sampled after paint so a post-frame
+offset correction is attributed to the displaying frame. Reported fields:
+`rendered_prefix_commits`, `streaming_rendered_prefix_commits`,
+`terminal_rendered_prefix_commits`, `max_prefix_commits_per_frame`,
+`successive_offsets` (`max_step_px`, `steady_max_step_px`,
+`nonzero_motion_frames`, `nonzero_motion_coverage`,
+`discontinuities_over_24px`, `discontinuities_per_second`,
+`discontinuity_denominator_seconds`), `backlog_units`,
+`arrival_to_visible_lag_us`, `preflush_revealed_fraction`,
+`first_terminal_parity`, `terminal_flush`, `structural_releases`, and `follow`
+(`converged`, `final_residual_px`, `follow_frames`). Strict validation rejects
+absent samples, disabled follow in follow mode, delayed-until-settle reveal,
+missed cadence, multiple prefix commits in one frame, non-converged follow, and
+missing first-terminal parity. Static mode zeros only follow-owned metrics.
+
+Measure procedure (owner/coordinator, from `client/`): use the same exact
+commands above on the disposable #625 BEFORE arm and the #638 AFTER arm with
+identical fixture/cadence, viewport/text scale/refresh, default follow mode,
+cold/warm passes, and run order; record actual frame samples across the whole
+first-delivery→settle window. The documented profile entry point mounts the
+host with `streamReveal: !useLockedMarkdownArm`, starts a
+`MarkdownSmoothnessSampler` per pass, samples actual rendered frames through
+`MarkdownPerfTimelineHostState.captureSmoothnessFrame` after each frame pump
+(including the cadence window), validates every pass through
+`buildMarkdownSmoothnessSummary`, and attaches the aggregate smoothness summary
+to the v4 run summary; the BEFORE/locked arm uses the same sampler with paced
+reveal disabled. No performance values may be quoted before the matched series
+is run.
+
+Focused verification matrix (one process per file, from `client/`):
+`fvm flutter test test/unit/models/stream_text_accumulator_test.dart`,
+`test/unit/utils/stream_reveal_buffer_test.dart`,
+`test/widget/streamed_markdown_reveal_test.dart`,
+`test/widget/conversation_follow_continuous_test.dart`,
+`test/widget/brain_activity_view_scroll_test.dart`,
+`test/widget/reasoning_event_tile_test.dart`,
+`test/widget/incremental_markdown_parity_test.dart`,
+`test/widget/incremental_markdown_reuse_test.dart`,
+`test/widget/incremental_markdown_work_test.dart`,
+`test/widget/markdown_timeline_replay_test.dart`,
+`test/unit/conversations/markdown_perf_harness_test.dart`,
+`test/widget/markdown_perf_timeline_host_test.dart`, and
+`test/guards/file_size_ratchet_guard_test.dart`.

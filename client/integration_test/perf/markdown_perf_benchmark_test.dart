@@ -30,6 +30,8 @@ class _PassRecord {
     required this.settleLatenessUs,
     required this.mountedRows,
     required this.visibleRows,
+    required this.smoothnessFrames,
+    required this.followEnabled,
   });
 
   final MarkdownPerfWorkload workload;
@@ -46,6 +48,8 @@ class _PassRecord {
   final int settleLatenessUs;
   final int mountedRows;
   final int visibleRows;
+  final List<MarkdownSmoothnessFrame> smoothnessFrames;
+  final bool followEnabled;
 }
 
 void main() {
@@ -89,7 +93,11 @@ void main() {
     try {
       final hostKey = GlobalKey<MarkdownPerfTimelineHostState>();
       await tester.pumpWidget(
-        MarkdownPerfTimelineHost(key: hostKey, scrollMode: scrollMode),
+        MarkdownPerfTimelineHost(
+          key: hostKey,
+          scrollMode: scrollMode,
+          streamReveal: !useLockedMarkdownArm,
+        ),
       );
       final host = hostKey.currentState;
       if (host == null) {
@@ -145,6 +153,8 @@ void main() {
       };
       final passes = <Map<String, Object>>[];
       final pacingSamples = <MarkdownPerfPacingSample>[];
+      final smoothnessFrames = <MarkdownSmoothnessFrame>[];
+      var allPassesCadenceEligible = true;
       for (final record in records) {
         final streaming = <ui.FrameTiming>[];
         for (final frameNumber in record.streamingFrameNumbers) {
@@ -193,7 +203,26 @@ void main() {
             settleLatenessUs: record.settleLatenessUs,
           ),
         );
+        final passCadenceEligible =
+            record.chunkLatenessUs.every(
+                  (value) => value <= markdownBenchCadenceToleranceMicros,
+                ) &&
+            record.settleLatenessUs <= markdownBenchCadenceToleranceMicros;
+        if (!passCadenceEligible) allPassesCadenceEligible = false;
+        buildMarkdownSmoothnessSummary(
+          frames: record.smoothnessFrames,
+          scrollMode: scrollMode,
+          followEnabled: record.followEnabled,
+          cadenceEligible: passCadenceEligible,
+        );
+        smoothnessFrames.addAll(record.smoothnessFrames);
       }
+      final smoothness = buildMarkdownSmoothnessSummary(
+        frames: smoothnessFrames,
+        scrollMode: scrollMode,
+        followEnabled: scrollMode == MarkdownPerfScrollMode.followTail,
+        cadenceEligible: allPassesCadenceEligible,
+      );
 
       final summary = buildMarkdownPerfSummary(
         arm: useLockedMarkdownArm ? 'before' : 'after',
@@ -201,6 +230,7 @@ void main() {
         passes: passes,
         pacingSamples: pacingSamples,
         peakMemoryBytes: ProcessInfo.maxRss,
+        smoothness: smoothness,
       );
       binding.reportData = <String, dynamic>{'markdown_benchmark': summary};
     } finally {
@@ -218,6 +248,8 @@ Future<_PassRecord> _runPass({
   required String cacheState,
 }) async {
   final startProbe = MarkdownProbeSnapshot.fromProbe(probe);
+  final sampler = MarkdownSmoothnessSampler();
+  host.startSmoothnessCapture(sampler);
   final streamingFrameNumbers = <int>[];
   final chunkLatenessUs = <int>[];
   final stopwatch = Stopwatch()..start();
@@ -240,25 +272,23 @@ Future<_PassRecord> _runPass({
 
   for (var index = 0; index < answer.chunks.length; index++) {
     final targetMicros = index * answer.cadenceMs * 1000;
-    final remaining = targetMicros - stopwatch.elapsedMicroseconds;
-    if (remaining > 0) {
-      await Future<void>.delayed(Duration(microseconds: remaining));
-    }
+    await _pumpUntilDeadline(tester, host, stopwatch, targetMicros);
     final deliveredAt = stopwatch.elapsedMicroseconds;
     chunkLatenessUs.add(deliveredAt > targetMicros ? deliveredAt - targetMicros : 0);
     accumulator.append(answer.chunks[index]);
     host.showEvent(runningEvent());
-    streamingFrameNumbers.add(await _pumpRecordedFrame(tester));
+    streamingFrameNumbers.add(
+      await _pumpAndCapture(tester, host, terminal: false),
+    );
     if (host.followTailAfterFrame()) {
-      streamingFrameNumbers.add(await _pumpRecordedFrame(tester));
+      streamingFrameNumbers.add(
+        await _pumpAndCapture(tester, host, terminal: false),
+      );
     }
   }
 
   final settleAtMicros = answer.chunks.length * answer.cadenceMs * 1000;
-  final settleWait = settleAtMicros - stopwatch.elapsedMicroseconds;
-  if (settleWait > 0) {
-    await Future<void>.delayed(Duration(microseconds: settleWait));
-  }
+  await _pumpUntilDeadline(tester, host, stopwatch, settleAtMicros);
   final settleDeliveredAt = stopwatch.elapsedMicroseconds;
   final settleLatenessUs = settleDeliveredAt > settleAtMicros
       ? settleDeliveredAt - settleAtMicros
@@ -276,9 +306,13 @@ Future<_PassRecord> _runPass({
       text: answer.chunks.join(),
     ),
   );
-  final terminalFrameNumbers = <int>[await _pumpRecordedFrame(tester)];
+  final terminalFrameNumbers = <int>[
+    await _pumpAndCapture(tester, host, terminal: true),
+  ];
   if (host.followTailAfterFrame()) {
-    terminalFrameNumbers.add(await _pumpRecordedFrame(tester));
+    terminalFrameNumbers.add(
+      await _pumpAndCapture(tester, host, terminal: true),
+    );
   }
   final afterPass = MarkdownProbeSnapshot.fromProbe(probe);
   final rowCounts = host.measureRowCounts();
@@ -298,7 +332,40 @@ Future<_PassRecord> _runPass({
     settleLatenessUs: settleLatenessUs,
     mountedRows: rowCounts.mounted,
     visibleRows: rowCounts.visible,
+    smoothnessFrames: sampler.frames,
+    followEnabled: host.followEnabled,
   );
+}
+
+Future<void> _pumpUntilDeadline(
+  WidgetTester tester,
+  MarkdownPerfTimelineHostState host,
+  Stopwatch stopwatch,
+  int targetMicros,
+) async {
+  const frameBudgetUs = 16000;
+  while (true) {
+    final remaining = targetMicros - stopwatch.elapsedMicroseconds;
+    if (remaining <= frameBudgetUs) {
+      if (remaining > 0) {
+        await Future<void>.delayed(Duration(microseconds: remaining));
+      }
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+    await _pumpRecordedFrame(tester);
+    host.captureSmoothnessFrame(terminal: false);
+  }
+}
+
+Future<int> _pumpAndCapture(
+  WidgetTester tester,
+  MarkdownPerfTimelineHostState host, {
+  required bool terminal,
+}) async {
+  final frameNumber = await _pumpRecordedFrame(tester);
+  host.captureSmoothnessFrame(terminal: terminal);
+  return frameNumber;
 }
 
 Future<int> _pumpRecordedFrame(WidgetTester tester) async {

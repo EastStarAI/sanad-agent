@@ -1,5 +1,6 @@
 import 'dart:ui' show FrameTiming, Rect;
 
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'markdown_perf_fixture.dart';
 
@@ -347,6 +348,7 @@ Map<String, Object> buildMarkdownPerfSummary({
   required List<Map<String, Object>> passes,
   required List<MarkdownPerfPacingSample> pacingSamples,
   required int peakMemoryBytes,
+  Map<String, Object>? smoothness,
 }) {
   if (arm != 'before' && arm != 'after') {
     throw ArgumentError.value(arm, 'arm', 'must be before or after');
@@ -372,11 +374,12 @@ Map<String, Object> buildMarkdownPerfSummary({
     }
   }
   return <String, Object>{
-    'schema': 'sanad.markdown_bench.v3',
+    'schema': smoothness == null ? 'sanad.markdown_bench.v3' : 'sanad.markdown_bench.v4',
     'arm': arm,
     'scroll_mode': scrollMode.id,
     'refresh_budget_us': markdownBenchRefreshBudgetMicros,
     'pacing': summarizeMarkdownPacing(pacingSamples),
+    if (smoothness != null) 'smoothness': smoothness,
     'peak_memory_bytes': peakMemoryBytes,
     'passes': passes,
   };
@@ -430,6 +433,270 @@ Map<String, Object> _stats(List<int> values) {
     'p50': p50,
     'p95': p95,
     'max': max,
+    'total': total,
+  };
+}
+
+/// One rendered display frame sample for smoothness accounting.
+///
+/// Values are captured after the frame has been painted so a post-frame offset
+/// correction is attributed to the frame that displays it. The sampler stores
+/// no content and no identifiers.
+class MarkdownSmoothnessFrame {
+  const MarkdownSmoothnessFrame({
+    required this.elapsedUs,
+    required this.offsetPx,
+    required this.tailResidualPx,
+    required this.renderedPrefixCommits,
+    required this.backlogUnits,
+    required this.structuralReleases,
+    required this.terminal,
+    required this.visibleTextUnits,
+    required this.canonicalTextUnits,
+    required this.firstTerminalParity,
+    this.arrivalToVisibleUs,
+  });
+
+  final int elapsedUs;
+  final double offsetPx;
+  final double tailResidualPx;
+  final int renderedPrefixCommits;
+  final int backlogUnits;
+  final int structuralReleases;
+  final bool terminal;
+  final int visibleTextUnits;
+  final int canonicalTextUnits;
+  final bool firstTerminalParity;
+  final int? arrivalToVisibleUs;
+}
+
+/// Measurement-only smoothness sampler driven on every rendered streaming
+/// frame (not only growth or jump pumps).
+class MarkdownSmoothnessSampler {
+  final List<MarkdownSmoothnessFrame> _frames = <MarkdownSmoothnessFrame>[];
+
+  List<MarkdownSmoothnessFrame> get frames =>
+      List<MarkdownSmoothnessFrame>.unmodifiable(_frames);
+
+  void clear() => _frames.clear();
+
+  void recordFrame({
+    required Duration elapsed,
+    required double offsetPx,
+    required double tailResidualPx,
+    required int renderedPrefixCommits,
+    required int backlogUnits,
+    required int structuralReleases,
+    required bool terminal,
+    required int visibleTextUnits,
+    required int canonicalTextUnits,
+    required bool firstTerminalParity,
+    int? arrivalToVisibleUs,
+  }) {
+    if (elapsed.isNegative) {
+      throw ArgumentError.value(elapsed, 'elapsed', 'must be non-negative');
+    }
+    if (renderedPrefixCommits < 0 ||
+        backlogUnits < 0 ||
+        structuralReleases < 0 ||
+        visibleTextUnits < 0 ||
+        canonicalTextUnits < 0) {
+      throw ArgumentError('smoothness counters must be non-negative');
+    }
+    if (arrivalToVisibleUs != null && arrivalToVisibleUs < 0) {
+      throw ArgumentError.value(
+        arrivalToVisibleUs,
+        'arrivalToVisibleUs',
+        'must be non-negative',
+      );
+    }
+    _frames.add(
+      MarkdownSmoothnessFrame(
+        elapsedUs: elapsed.inMicroseconds,
+        offsetPx: offsetPx,
+        tailResidualPx: tailResidualPx,
+        renderedPrefixCommits: renderedPrefixCommits,
+        backlogUnits: backlogUnits,
+        structuralReleases: structuralReleases,
+        terminal: terminal,
+        visibleTextUnits: visibleTextUnits,
+        canonicalTextUnits: canonicalTextUnits,
+        firstTerminalParity: firstTerminalParity,
+        arrivalToVisibleUs: arrivalToVisibleUs,
+      ),
+    );
+  }
+}
+
+/// Builds the instrumented smoothness summary with strict validation.
+///
+/// Absent samples, disabled follow in follow mode, delayed-until-settle text,
+/// missed cadence, multiple prefix commits in one frame, non-converged follow,
+/// and missing first-terminal parity all fail. Static mode zeros only the
+/// follow-owned metrics.
+Map<String, Object> buildMarkdownSmoothnessSummary({
+  required List<MarkdownSmoothnessFrame> frames,
+  required MarkdownPerfScrollMode scrollMode,
+  required bool followEnabled,
+  required bool cadenceEligible,
+}) {
+  if (frames.isEmpty) {
+    throw StateError('smoothness summary requires at least one rendered frame sample');
+  }
+  if (!cadenceEligible) {
+    throw StateError('smoothness summary requires eligible cadence (missed deadlines)');
+  }
+  final maxPrefixCommitsPerFrame = frames
+      .map((frame) => frame.renderedPrefixCommits)
+      .fold<int>(0, (max, value) => value > max ? value : max);
+  if (maxPrefixCommitsPerFrame > 1) {
+    throw StateError('at most one rendered prefix commit is allowed per frame');
+  }
+  for (final frame in frames) {
+    if (!frame.offsetPx.isFinite || !frame.tailResidualPx.isFinite) {
+      throw ArgumentError('smoothness offsets must be finite');
+    }
+  }
+  if (frames.length < 2) {
+    throw StateError('smoothness summary requires successive rendered offsets');
+  }
+  final measuredSeconds =
+      (frames.last.elapsedUs - frames.first.elapsedUs) / Duration.microsecondsPerSecond;
+  if (measuredSeconds <= 0) {
+    throw StateError('smoothness window must have a positive elapsed denominator');
+  }
+  final streamingFrames = frames.where((frame) => !frame.terminal).toList(growable: false);
+  final terminalFrames = frames.where((frame) => frame.terminal).toList(growable: false);
+  final streamingCommits = streamingFrames.fold<int>(
+    0,
+    (sum, frame) => sum + frame.renderedPrefixCommits,
+  );
+  final terminalCommits = terminalFrames.fold<int>(
+    0,
+    (sum, frame) => sum + frame.renderedPrefixCommits,
+  );
+  final totalCommits = streamingCommits + terminalCommits;
+
+  final steps = <double>[];
+  for (var i = 1; i < frames.length; i += 1) {
+    steps.add((frames[i].offsetPx - frames[i - 1].offsetPx).abs());
+  }
+  final streamingSteps = <double>[];
+  for (var i = 1; i < frames.length; i += 1) {
+    if (frames[i].terminal) continue;
+    streamingSteps.add(steps[i - 1]);
+  }
+  final steadySteps = streamingFrames.length > 1
+      ? List<double>.from(streamingSteps)
+      : <double>[];
+  final maxStep = steps.fold<double>(0, (max, value) => value > max ? value : max);
+  final steadyMax = steadySteps.fold<double>(0, (max, value) => value > max ? value : max);
+  final discontinuities = streamingSteps
+      .where((step) => step > ConversationTailFollow.manualReturnTolerancePx)
+      .length;
+  final nonzeroMotionFrames = streamingSteps.where((step) => step > 0.01).length;
+
+  final backlogValues = frames.map((frame) => frame.backlogUnits).toList(growable: false);
+  final lagValues = frames
+      .map((frame) => frame.arrivalToVisibleUs)
+      .whereType<int>()
+      .toList(growable: false);
+  final structuralTotal = frames.fold<int>(
+    0,
+    (sum, frame) => sum + frame.structuralReleases,
+  );
+  final structuralFrames = frames.where((frame) => frame.structuralReleases > 0).length;
+  final lastStreaming = streamingFrames.isEmpty ? null : streamingFrames.last;
+  final preflushFraction = lastStreaming == null || lastStreaming.canonicalTextUnits == 0
+      ? 1.0
+      : (lastStreaming.visibleTextUnits / lastStreaming.canonicalTextUnits).clamp(0.0, 1.0);
+  final firstTerminal = terminalFrames.isEmpty ? null : terminalFrames.first;
+  final firstTerminalParity = firstTerminal?.firstTerminalParity ?? false;
+  final finalResidual = frames.last.tailResidualPx.abs();
+
+  final isFollow = scrollMode == MarkdownPerfScrollMode.followTail;
+  if (isFollow) {
+    if (!followEnabled) {
+      throw StateError('follow mode smoothness requires follow enabled');
+    }
+    if (firstTerminal == null) {
+      throw StateError('follow mode smoothness requires a terminal frame sample');
+    }
+    if (streamingCommits == 0 && terminalCommits > 0) {
+      throw StateError('streamed text reveal was delayed until settle');
+    }
+    if (nonzeroMotionFrames == 0) {
+      throw StateError('follow mode smoothness requires nonzero follow motion');
+    }
+    if (!firstTerminalParity) {
+      throw StateError('first terminal frame must render full canonical parity');
+    }
+    if (finalResidual > 1.0) {
+      throw StateError('follow did not converge to the tail');
+    }
+    if (lagValues.isEmpty) {
+      throw StateError('follow mode smoothness requires arrival-to-visible lag samples');
+    }
+  }
+
+  final effectiveSteps = isFollow ? steps : const <double>[];
+  final effectiveSteadyMax = isFollow ? steadyMax : 0.0;
+  final effectiveDiscontinuities = isFollow ? discontinuities : 0;
+  final effectiveNonzero = isFollow ? nonzeroMotionFrames : 0;
+  return <String, Object>{
+    'schema': 'sanad.markdown_bench.smoothness.v1',
+    'scroll_mode': scrollMode.id,
+    'follow_enabled': isFollow && followEnabled,
+    'frame_samples': frames.length,
+    'streaming_frames': streamingFrames.length,
+    'terminal_frames': terminalFrames.length,
+    'measured_streaming_seconds': measuredSeconds,
+    'rendered_prefix_commits': totalCommits,
+    'streaming_rendered_prefix_commits': streamingCommits,
+    'terminal_rendered_prefix_commits': terminalCommits,
+    'max_prefix_commits_per_frame': maxPrefixCommitsPerFrame,
+    'successive_offsets': <String, Object>{
+      'count': isFollow ? effectiveSteps.length : 0,
+      'max_step_px': isFollow ? maxStep : 0.0,
+      'steady_max_step_px': effectiveSteadyMax,
+      'nonzero_motion_frames': effectiveNonzero,
+      'nonzero_motion_coverage': isFollow && streamingFrames.isNotEmpty
+          ? effectiveNonzero / streamingFrames.length
+          : 0.0,
+      'discontinuities_over_24px': effectiveDiscontinuities,
+      'discontinuities_per_second': isFollow ? effectiveDiscontinuities / measuredSeconds : 0.0,
+      'discontinuity_denominator_seconds': measuredSeconds,
+    },
+    'backlog_units': _smoothnessStats(backlogValues),
+    'arrival_to_visible_lag_us': _smoothnessStats(lagValues),
+    'preflush_revealed_fraction': preflushFraction,
+    'first_terminal_parity': firstTerminalParity,
+    'terminal_flush': <String, Object>{
+      'terminal_frames': terminalFrames.length,
+      'flushed_units': firstTerminal?.canonicalTextUnits ?? 0,
+    },
+    'structural_releases': <String, Object>{
+      'total': structuralTotal,
+      'frames': structuralFrames,
+    },
+    'follow': <String, Object>{
+      'converged': isFollow ? finalResidual <= 1.0 : true,
+      'final_residual_px': isFollow ? finalResidual : 0.0,
+      'follow_frames': effectiveNonzero,
+    },
+  };
+}
+
+Map<String, Object> _smoothnessStats(List<int> values) {
+  if (values.isEmpty) {
+    return <String, Object>{'samples': 0, 'mean': 0, 'max': 0, 'total': 0};
+  }
+  final sorted = List<int>.from(values)..sort();
+  final total = values.fold<int>(0, (sum, value) => sum + value);
+  return <String, Object>{
+    'samples': values.length,
+    'mean': (total / values.length).round(),
+    'max': sorted.last,
     'total': total,
   };
 }

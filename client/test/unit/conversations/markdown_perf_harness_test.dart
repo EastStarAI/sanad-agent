@@ -508,4 +508,200 @@ void main() {
       throwsArgumentError,
     );
   });
+
+
+  group('instrumented smoothness accounting', () {
+    List<MarkdownSmoothnessFrame> validFrames() => const <MarkdownSmoothnessFrame>[
+      MarkdownSmoothnessFrame(
+        elapsedUs: 0,
+        offsetPx: 0,
+        tailResidualPx: 80,
+        renderedPrefixCommits: 1,
+        backlogUnits: 120,
+        structuralReleases: 0,
+        terminal: false,
+        visibleTextUnits: 10,
+        canonicalTextUnits: 200,
+        firstTerminalParity: false,
+        arrivalToVisibleUs: 8000,
+      ),
+      MarkdownSmoothnessFrame(
+        elapsedUs: 16000,
+        offsetPx: 12,
+        tailResidualPx: 56,
+        renderedPrefixCommits: 1,
+        backlogUnits: 100,
+        structuralReleases: 0,
+        terminal: false,
+        visibleTextUnits: 30,
+        canonicalTextUnits: 200,
+        firstTerminalParity: false,
+        arrivalToVisibleUs: 12000,
+      ),
+      MarkdownSmoothnessFrame(
+        elapsedUs: 32000,
+        offsetPx: 24,
+        tailResidualPx: 20,
+        renderedPrefixCommits: 1,
+        backlogUnits: 20,
+        structuralReleases: 1,
+        terminal: false,
+        visibleTextUnits: 160,
+        canonicalTextUnits: 200,
+        firstTerminalParity: false,
+        arrivalToVisibleUs: 9000,
+      ),
+      MarkdownSmoothnessFrame(
+        elapsedUs: 48000,
+        offsetPx: 44,
+        tailResidualPx: 0,
+        renderedPrefixCommits: 1,
+        backlogUnits: 0,
+        structuralReleases: 0,
+        terminal: true,
+        visibleTextUnits: 200,
+        canonicalTextUnits: 200,
+        firstTerminalParity: true,
+        arrivalToVisibleUs: 6000,
+      ),
+    ];
+
+    test('reports rendered commits, bounded steps, lag, structural and convergence fields', () {
+      final summary = buildMarkdownSmoothnessSummary(
+        frames: validFrames(),
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        followEnabled: true,
+        cadenceEligible: true,
+      );
+      expect(summary['schema'], 'sanad.markdown_bench.smoothness.v1');
+      expect(summary['scroll_mode'], 'follow');
+      expect(summary['follow_enabled'], isTrue);
+      expect(summary['rendered_prefix_commits'], 4);
+      expect(summary['streaming_rendered_prefix_commits'], 3);
+      expect(summary['terminal_rendered_prefix_commits'], 1);
+      expect(summary['max_prefix_commits_per_frame'], 1);
+      final offsets = summary['successive_offsets'] as Map<String, Object>;
+      expect(offsets['max_step_px'], 20.0);
+      expect(offsets['steady_max_step_px'], 12.0);
+      expect(offsets['discontinuities_over_24px'], 0);
+      expect(offsets['discontinuities_per_second'], 0.0);
+      expect(offsets['nonzero_motion_frames'], 2);
+      expect(offsets['nonzero_motion_coverage'], greaterThan(0));
+      expect(offsets['discontinuity_denominator_seconds'], closeTo(0.048, 0.0001));
+      final lag = summary['arrival_to_visible_lag_us'] as Map<String, Object>;
+      expect(lag['samples'], 4);
+      expect(lag['max'], 12000);
+      final structural = summary['structural_releases'] as Map<String, Object>;
+      expect(structural['total'], 1);
+      expect(structural['frames'], 1);
+      expect(summary['preflush_revealed_fraction'], closeTo(0.8, 0.0001));
+      expect(summary['first_terminal_parity'], isTrue);
+      final follow = summary['follow'] as Map<String, Object>;
+      expect(follow['converged'], isTrue);
+      expect(follow['final_residual_px'], 0.0);
+    });
+
+    test('rejects absent samples, disabled follow, delayed reveal, missed cadence and multiple commits', () {
+      expect(
+        () => buildMarkdownSmoothnessSummary(
+          frames: const <MarkdownSmoothnessFrame>[],
+          scrollMode: MarkdownPerfScrollMode.followTail,
+          followEnabled: true,
+          cadenceEligible: true,
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => buildMarkdownSmoothnessSummary(
+          frames: validFrames(),
+          scrollMode: MarkdownPerfScrollMode.followTail,
+          followEnabled: false,
+          cadenceEligible: true,
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => buildMarkdownSmoothnessSummary(
+          frames: validFrames(),
+          scrollMode: MarkdownPerfScrollMode.followTail,
+          followEnabled: true,
+          cadenceEligible: false,
+        ),
+        throwsStateError,
+      );
+      final delayed = <MarkdownSmoothnessFrame>[
+        for (final frame in validFrames())
+          MarkdownSmoothnessFrame(
+            elapsedUs: frame.elapsedUs,
+            offsetPx: frame.offsetPx,
+            tailResidualPx: frame.tailResidualPx,
+            renderedPrefixCommits: frame.terminal ? 1 : 0,
+            backlogUnits: frame.backlogUnits,
+            structuralReleases: frame.structuralReleases,
+            terminal: frame.terminal,
+            visibleTextUnits: frame.visibleTextUnits,
+            canonicalTextUnits: frame.canonicalTextUnits,
+            firstTerminalParity: frame.firstTerminalParity,
+            arrivalToVisibleUs: frame.arrivalToVisibleUs,
+          ),
+      ];
+      expect(
+        () => buildMarkdownSmoothnessSummary(
+          frames: delayed,
+          scrollMode: MarkdownPerfScrollMode.followTail,
+          followEnabled: true,
+          cadenceEligible: true,
+        ),
+        throwsStateError,
+      );
+      final doubleCommit = <MarkdownSmoothnessFrame>[
+        const MarkdownSmoothnessFrame(
+          elapsedUs: 0,
+          offsetPx: 0,
+          tailResidualPx: 20,
+          renderedPrefixCommits: 2,
+          backlogUnits: 10,
+          structuralReleases: 0,
+          terminal: false,
+          visibleTextUnits: 5,
+          canonicalTextUnits: 100,
+          firstTerminalParity: false,
+          arrivalToVisibleUs: 1000,
+        ),
+        ...validFrames().skip(1),
+      ];
+      expect(
+        () => buildMarkdownSmoothnessSummary(
+          frames: doubleCommit,
+          scrollMode: MarkdownPerfScrollMode.followTail,
+          followEnabled: true,
+          cadenceEligible: true,
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('static mode zeros only follow metrics while keeping commit and terminal accounting', () {
+      final summary = buildMarkdownSmoothnessSummary(
+        frames: validFrames(),
+        scrollMode: MarkdownPerfScrollMode.staticView,
+        followEnabled: false,
+        cadenceEligible: true,
+      );
+      expect(summary['follow_enabled'], isFalse);
+      expect(summary['rendered_prefix_commits'], 4);
+      expect(summary['terminal_rendered_prefix_commits'], 1);
+      final offsets = summary['successive_offsets'] as Map<String, Object>;
+      expect(offsets['max_step_px'], 0.0);
+      expect(offsets['steady_max_step_px'], 0.0);
+      expect(offsets['discontinuities_over_24px'], 0);
+      expect(offsets['discontinuities_per_second'], 0.0);
+      expect(offsets['nonzero_motion_frames'], 0);
+      final follow = summary['follow'] as Map<String, Object>;
+      expect(follow['converged'], isTrue);
+      expect(follow['final_residual_px'], 0.0);
+      expect(follow['follow_frames'], 0);
+      expect(summary['first_terminal_parity'], isTrue);
+    });
+  });
 }

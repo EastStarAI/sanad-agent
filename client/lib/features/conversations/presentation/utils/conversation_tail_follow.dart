@@ -15,15 +15,30 @@ class ConversationTailFollow {
   static const Duration newAgentFollowScrollDuration = Duration(milliseconds: 280);
   static const Curve newAgentFollowScrollCurve = Curves.easeOutCubic;
 
+  /// Maximum logical pixels one continuous follow correction may move.
+  ///
+  /// Strictly below one text line (owner decision D2's 24 px tolerance) so a
+  /// followed growth is never presented as a line jump.
+  static const double maxFollowStepPx = 12;
+
+  /// Manual-return tolerance: a genuine manual release this close to the tail
+  /// still rearms follow. Opening, keyboard resize, and explicit latest keep
+  /// their exact `bottomFollowThreshold` checks.
+  static const double manualReturnTolerancePx = 24;
+
   final ScrollController scrollController;
 
   bool autoFollowEligible = false;
   bool isFollowingTail = false;
   int generation = 0;
   int _jumpCount = 0;
+  int _followFrameCount = 0;
 
   /// Number of direct scroll jumps performed through this helper.
   int get jumpCount => _jumpCount;
+
+  /// Number of bounded per-frame continuous follow corrections.
+  int get followFrameCount => _followFrameCount;
 
   bool get isAtBottom {
     if (!scrollController.hasClients) return true;
@@ -109,6 +124,61 @@ class ConversationTailFollow {
     );
   }
 
+  /// Distance from the viewport's bottom edge to the tail extent.
+  double tailDistance() {
+    if (!scrollController.hasClients) return 0;
+    final position = scrollController.position;
+    return (position.maxScrollExtent - position.pixels).abs();
+  }
+
+  /// Whether a genuine manual release counts as returned to the tail.
+  bool isWithinManualReturnTolerance() => tailDistance() <= manualReturnTolerancePx;
+
+  /// Advances at most one bounded logical-pixel step toward the tail extent.
+  ///
+  /// The residual is the target; the correction never overshoots and converges
+  /// across successive frames while a residual remains, even when the text has
+  /// stopped advancing.
+  ({bool moved, bool hasResidual}) followTailStep() {
+    if (!isFollowingTail || !scrollController.hasClients) {
+      return (moved: false, hasResidual: false);
+    }
+    final position = scrollController.position;
+    final residual = position.maxScrollExtent - position.pixels;
+    if (residual.abs() <= revealTolerance) {
+      return (moved: false, hasResidual: false);
+    }
+    final step = residual.clamp(-maxFollowStepPx, maxFollowStepPx).toDouble();
+    final target = (position.pixels + step)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    jumpToTarget(target);
+    _followFrameCount += 1;
+    final remaining = (scrollController.position.maxScrollExtent - scrollController.position.pixels).abs();
+    return (moved: true, hasResidual: remaining > revealTolerance);
+  }
+
+  /// Applies the follow decision after one committed layout growth.
+  ///
+  /// An eligible row activates at the composer boundary against the actual
+  /// revealed geometry; active following then advances only by the bounded
+  /// pixel step instead of a direct line reveal.
+  bool followLayoutGrowth({
+    required double eventTop,
+    required double eventBottom,
+    required double visibleTop,
+    required double visibleBottom,
+  }) {
+    if (!isFollowingTail) {
+      final reachedBoundary = reachedComposerBoundary(
+        latestContentBottom: eventBottom,
+        visibleContentBottom: visibleBottom,
+      );
+      if (!activateAtBoundary(reachedBoundary: reachedBoundary)) return false;
+    }
+    return followTailStep().moved;
+  }
+
   void jumpToTarget(double target) {
     if (!scrollController.hasClients) return;
     scrollController.jumpTo(target);
@@ -140,5 +210,6 @@ class ConversationTailFollow {
     isFollowingTail = false;
     generation = 0;
     _jumpCount = 0;
+    _followFrameCount = 0;
   }
 }
