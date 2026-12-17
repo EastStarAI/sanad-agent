@@ -1,0 +1,145 @@
+---
+title: "Client Incremental Assistant Markdown Rendering QA"
+description: "Contracts, symmetric work accounting, red-before evidence, focused verification, and the open measurement merge gate for assistant Markdown block rendering."
+---
+
+# Client Incremental Assistant Markdown Rendering QA
+
+## Scope and Contracts
+
+Assistant surfaces (`EventKind.thinking` and `EventKind.finalAnswer`) enter the
+single application-owned `AppMarkdownRenderer` boundary. Static callers keep the
+locked single-document `MarkdownBody` path; assistant rows enable block mode
+(`MarkdownBlockBody`) so completed blocks are parsed and built once, the trailing
+block renders live Markdown, and the distinct-ID settle handoff reuses the
+conversation-scoped parse cache.
+
+- **Splitter (`markdown_block_splitter.dart`)**: finalized-line LF/CRLF/bare-CR
+  scanner with verbatim slices. The conservative fast subset promotes only
+  blank-closed top-level paragraphs, blank-terminated ATX headings, and closed
+  fenced code blocks with finalized closing fences. Any unsafe or unproven
+  construct (lists, quotes, indented code, HTML, thematic/setext/table syntax,
+  reference/footnote forms) switches the row lineage to sticky whole-document
+  fallback. Inline code is masked during inline safety checks; complete
+  same-line inline links/images are allowed. Parse source strips one trailing
+  line terminator so tail promotion keeps a stable parse key.
+- **Parse cache (`markdown_block_cache.dart`)**: exact source plus parser-config
+  fingerprint lookup verified after hash bucketing, bounded by source characters
+  and AST node count, LRU eviction, active-row pins, settle grace pins, oversize
+  and budget bypass, one current tail slot per row, miss-reason accounting, and
+  protected ASTs cloned before `MarkdownBuilder.build`.
+- **Render scope (`markdown_render_scope.dart`, `home_screen.dart`)**: a
+  conversation-scoped cache owned around `BrainActivityView` keyed by presented
+  device id, session id, `historyOpenRevision`, and the `AuthCubit` ownership
+  epoch (nullable-safe `context.select<AuthCubit?, String>`). Scope changes and
+  disposal clear the cache in place without changing the timeline key or
+  resetting scroll.
+- **Renderer (`incremental_markdown_body.dart`, `app_markdown_renderer.dart`,
+  `event_tile.dart`)**: public `MarkdownBuilder`/delegate with package-matching
+  `formatText`, latest-callback link recognizers with disposal, effective
+  style-sheet merge (`MarkdownStyleSheet.fromTheme` + ambient `TextScaler` +
+  custom style), `fitContent: true`, baseline list alignment, `softLineBreak:
+  false`, `selectable: false` under the single outer `SelectionArea`, one block
+  spacing gap only between rendered block widgets, per-occurrence
+  `(generation, startLine)` keys, and a stable wrapper so single-block rows do
+  not remount when a tail appears.
+- **Whole-message bidi and build signature**: `MarkdownMessageBidi` memoizes the
+  exact whole-message direction/RTL predicate in the owning row. Direction/RTL
+  is a render invalidation, not a parse invalidation: a late Arabic tail flips
+  earlier English inline code from the chip `WidgetSpan` to the bidi-safe
+  `TextSpan` without reparse. Style/theme, `TextScaler`, effective width, RTL,
+  ambient `Directionality`, locale, builder configuration, effective
+  `DefaultTextStyle`, and `isFinal` changes rebuild children from cached ASTs.
+- **T3 append proof**: only an identical non-null stream buffer with the same or
+  newer fixed end is treated as append; plain text, different buffers, older
+  views, and replacement modes bump the row generation and force a fresh parse.
+
+## Symmetric Work Probe
+
+`MarkdownRenderProbe` counts work at the actual parse and builder execution
+sites: parse calls and source units, builder calls, completed-block builds, tail
+builds, materialization reads, direction scans, fallback revisions, promotions,
+cache hits and misses with reasons, and per-occurrence builds. No production
+bypass exists for tests.
+
+## Red-Before Evidence (G1)
+
+Tests were committed and run against the pre-fix base before implementation:
+
+- Executable behavioral red: `test/widget/incremental_markdown_reuse_test.dart`
+  — `completed block must not rebuild when only the tail grows` (line 67).
+- API-missing compile red: `test/unit/utils/markdown_block_splitter_test.dart`
+  — `Error: Couldn't find constructor 'MarkdownParserConfig'` and
+  `Method not found: 'parseMarkdownSource'`.
+
+## Focused Verification
+
+- `test/unit/utils/markdown_block_splitter_test.dart`: 14/14.
+- `test/unit/widgets/markdown_block_cache_test.dart`: 13/13.
+- `test/widget/incremental_markdown_reuse_test.dart`: 1/1.
+- `test/widget/incremental_markdown_work_test.dart`: 8/8.
+- `test/widget/incremental_markdown_parity_test.dart`: 6/6.
+- `test/widget/markdown_timeline_replay_test.dart`: 6/6.
+- `test/widget/reasoning_event_tile_test.dart`: 6/6.
+- Regression files (one file per process): `markdown_code_direction_test.dart`
+  10/10, `message_body_inspection_test.dart` 3/3,
+  `user_message_tile_test.dart` 27/27, `pending_steer_event_tile_test.dart`
+  6/6, `message_edit_event_tile_test.dart` 12/12,
+  `conversation_fork_event_tile_test.dart` 6/6,
+  `composer_tap_outside_focus_test.dart` 24/24,
+  `brain_activity_view_scroll_test.dart` 37/37,
+  `conversation_state_stream_accumulator_test.dart` 23/23,
+  `turn_replay_projection_test.dart` 11/11,
+  `device_conversation_event_handler_test.dart` 45/45,
+  `file_size_ratchet_guard_test.dart` 3/3,
+  `home_keyboard_dismiss_wiring_test.dart` 7/7.
+- Manifest/lock: `pubspec.lock` diff is classification-only
+  (`markdown` transitive -> direct main).
+- File sizes: `home_screen.dart` 985, `event_tile.dart` 873,
+  `incremental_markdown_body.dart` 656, `markdown_block_cache.dart` 468,
+  `markdown_block_splitter.dart` 734; `brain_activity_view.dart` untouched.
+
+## Fallback and Work Accounting
+
+Safe streaming fixtures parse/build each completed block once; re-pumps,
+in-budget remounts, unchanged tail promotion, and exact settle add no eligible
+completed-block parse/build work. Unsafe lineages report a sticky fallback
+revision and reparse the whole document on each changing revision; changed,
+truncated, oversized, and evicted final text miss and render exact parity
+without stale text. No performance percentage or timing improvement is claimed
+here: the measurement merge gate below is not yet run.
+
+## Open Measurement Merge Gate (G8)
+
+Status: **BLOCKED in the writer environment** — no operator-supplied read-only
+DB copy, profile BEFORE/AFTER arms, or Test Home could be run here. This gate
+remains unchecked and blocks merge until an operator supplies evidence.
+
+Required protocol:
+
+1. Operator-supplied consistent **read-only** real DB copy isolated from
+   Primary (`mode=ro&immutable=1`), immutable, hashed before and after, run in
+   an isolated Test Home or disposable derivative; never `~/.sanad` or Primary;
+   no outbound or paid provider; deterministic scripted provider with recorded
+   chunk script, size, and cadence.
+2. Matched profile-mode BEFORE/AFTER arms on one pinned SHA base (rebased `main`
+   after #566/#570 plus T1 and T3; #528 identical on both sides), identical
+   symmetric probes/markers, build, settings, and window.
+3. Frozen workload: 100–400 retained events with mounted/visible counts
+   reported separately; long safe multi-block workload, single huge tail,
+   cross-document fallback, and short control; cold and warm; at least five
+   paired counterbalanced runs with predeclared warm-up, exclusions, and
+   tolerances.
+4. Attribution witnesses for first/last chunk, final-answer apply/mount, first
+   laid-out/painted frame with an on-screen terminal-row witness, and applied
+   idle post-frame; report idle-only vs terminal-only vs shared frames, UI
+   build+layout, raster, frame span/overrun against refresh budget, peak
+   memory, paired samples/dispersion; declare weak host measured or UNMEASURED.
+5. Gates: correctness/parity green; zero completed-prefix reparses/rebuilds on
+   steady appends with fixed inputs; settle zero additional parses for eligible
+   unchanged completed blocks under budget; fallback frequency and per-revision
+   work reported; caps and pins never breached; material attributed-work
+   reduction and repeatable streaming frame/over-budget improvement on the long
+   safe workload without material short/settle regression; if residual linear
+   layout dominates, report and withhold the performance claim. Publish only
+   aggregate counts, digests, and timings.

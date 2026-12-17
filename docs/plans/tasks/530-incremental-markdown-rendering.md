@@ -278,19 +278,19 @@ parity against today's single-document renderer.
 - [x] Tick gate and commit/push.
 
 ### G6 — Documentation and contracts
-- [ ] Add `docs/qa_maintenance/client_incremental_markdown_rendering_qa.md`:
+- [x] Add `docs/qa_maintenance/client_incremental_markdown_rendering_qa.md`:
       contracts, tests, symmetric probe definitions, red-before evidence,
       fallback/work accounting, focused verification results, merge gate
       status, and DB/Test-Home protocol.
-- [ ] Update `docs/technical/reasoning_thoughts_separation.md` Shared Primary
+- [x] Update `docs/technical/reasoning_thoughts_separation.md` Shared Primary
       UI/Markdown content and invariants for block-rendered live Markdown,
       whole-message bidi, and settle handoff.
-- [ ] Update `docs/llms.txt` index entry and add the QA page to
+- [x] Update `docs/llms.txt` index entry and add the QA page to
       `docs/qa_maintenance/MOC.md` (or the owning QA index) if present.
-- [ ] Update `client/lib/features/conversations/presentation/AGENTS.md`
+- [x] Update `client/lib/features/conversations/presentation/AGENTS.md`
       Presentation Fidelity only for the durable assistant-Markdown block
       boundary, build-signature, and scoped handoff laws.
-- [ ] Record task status/remaining gates after docs; commit and push.
+- [x] Record task status/remaining gates after docs; commit and push.
 
 ### G7 — Verification and evidence closure
 - [ ] Run `cd client && fvm flutter analyze` (bounded final lines, preserve
