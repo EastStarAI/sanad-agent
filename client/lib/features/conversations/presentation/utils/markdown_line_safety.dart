@@ -383,4 +383,196 @@ class MarkdownLineSafety {
     }
     return null;
   }
+
+  /// Opening fence marker of one line, matching the locked `markdown` parser.
+  ///
+  /// The splitter and the streamed reveal lookahead share this owner so fence
+  /// syntax is classified in exactly one place.
+  static MarkdownFenceOpen? fenceOpen(String content) {
+    var spaces = 0;
+    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
+      spaces += 1;
+    }
+    if (spaces > 3 || spaces >= content.length) return null;
+    final first = content.codeUnitAt(spaces);
+    if (first != 0x60 && first != 0x7E) return null; // '`' or '~'
+    var end = spaces;
+    while (end < content.length && content.codeUnitAt(end) == first) {
+      end += 1;
+    }
+    final runLength = end - spaces;
+    if (runLength < 3) return null;
+    final character = String.fromCharCode(first);
+    final info = content.substring(end);
+    if (first == 0x60) {
+      if (info.contains('`')) return null;
+    } else {
+      for (final unit in info.codeUnits) {
+        if (unit == 0x0A || unit == 0x0D || unit == 0x2028 || unit == 0x2029) {
+          return null;
+        }
+      }
+    }
+    return MarkdownFenceOpen(character, runLength, hasInfo: info.trim().isNotEmpty);
+  }
+
+  /// Whether [content] closes [fence] under the locked parser's rule.
+  static bool isFenceClose(String content, MarkdownFenceOpen fence) {
+    final close = fenceOpen(content);
+    if (close == null) return false;
+    if (close.character != fence.character) return false;
+    if (close.length < fence.length) return false;
+    return !close.hasInfo;
+  }
+
+  /// Whether an incomplete line could still become a fenced code opener.
+  ///
+  /// A run of one or two markers can grow into a fence; three or more markers
+  /// followed only by info text is already an opener candidate until the line
+  /// ends and `fenceOpen` confirms or rejects it.
+  static bool startsLikeFencePrefix(String content) {
+    var spaces = 0;
+    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
+      spaces += 1;
+    }
+    if (spaces > 3 || spaces >= content.length) return false;
+    final first = content.codeUnitAt(spaces);
+    if (first != 0x60 && first != 0x7E) return false;
+    var end = spaces;
+    while (end < content.length && content.codeUnitAt(end) == first) {
+      end += 1;
+    }
+    final runLength = end - spaces;
+    if (runLength < 3) {
+      return end == content.length;
+    }
+    if (first == 0x7E) return true;
+    return !content.substring(end).contains('`');
+  }
+
+  /// ATX heading line, matching the splitter's block-start owner.
+  static bool isAtxHeading(String content) {
+    var spaces = 0;
+    while (spaces < content.length && spaces < 4 && content.codeUnitAt(spaces) == 0x20) {
+      spaces += 1;
+    }
+    if (spaces > 3 || spaces >= content.length) return false;
+    var end = spaces;
+    while (end < content.length && content.codeUnitAt(end) == 0x23) {
+      end += 1;
+    }
+    final count = end - spaces;
+    if (count < 1 || count > 6) return false;
+    if (end == content.length) return true;
+    final next = content.codeUnitAt(end);
+    return next == 0x20 || next == 0x09;
+  }
+
+  /// GFM table delimiter row, matching `markdown` `patterns.tablePattern`.
+  static final RegExp _tableDelimiter = RegExp(
+    r'^[ ]{0,3}\|?([ \t]*:?\-+:?[ \t]*\|[ \t]*)+([ \t]|[ \t]*:?\-+:?[ \t]*)?$',
+  );
+
+  static bool isTableDelimiterRow(String content) => _tableDelimiter.hasMatch(content);
+
+  /// Column count of a delimiter row, mirroring `markdown` `_parseAlignments`.
+  static int tableDelimiterColumnCount(String content) {
+    var started = false;
+    var hitDash = false;
+    var columns = 0;
+    for (var index = 0; index < content.length; index += 1) {
+      final char = content.codeUnitAt(index);
+      if (char == 0x20 || char == 0x09 || (!started && char == 0x7C)) {
+        continue;
+      }
+      started = true;
+      if (char == 0x3A) {
+        continue;
+      }
+      if (char == 0x7C) {
+        columns += 1;
+        hitDash = false;
+      } else {
+        hitDash = true;
+      }
+    }
+    if (hitDash) columns += 1;
+    return columns;
+  }
+
+  /// Whether [content] contains an unescaped pipe outside inline code.
+  static bool containsTablePipe(String content) {
+    var index = 0;
+    while (index < content.length) {
+      final char = content.codeUnitAt(index);
+      if (char == 0x5C) {
+        index += 2;
+        continue;
+      }
+      if (char == 0x7C) return true;
+      index += 1;
+    }
+    return false;
+  }
+
+  /// Column count of a candidate table row, mirroring `markdown` `_parseRow`.
+  static int tableRowColumnCount(String content) {
+    var index = 0;
+    while (index < content.length &&
+        (content.codeUnitAt(index) == 0x20 || content.codeUnitAt(index) == 0x09)) {
+      index += 1;
+    }
+    if (index < content.length && content.codeUnitAt(index) == 0x7C) {
+      index += 1;
+      while (index < content.length &&
+          (content.codeUnitAt(index) == 0x20 || content.codeUnitAt(index) == 0x09)) {
+        index += 1;
+      }
+    }
+    if (index >= content.length) return 1;
+    var cells = 0;
+    var indexCursor = index;
+    var endedWithPipe = false;
+    while (true) {
+      if (indexCursor >= content.length) {
+        cells += 1;
+        break;
+      }
+      final char = content.codeUnitAt(indexCursor);
+      if (char == 0x5C) {
+        if (indexCursor == content.length - 1) {
+          cells += 1;
+          break;
+        }
+        indexCursor += 2;
+        endedWithPipe = false;
+        continue;
+      }
+      if (char == 0x7C) {
+        cells += 1;
+        indexCursor += 1;
+        endedWithPipe = true;
+        while (indexCursor < content.length &&
+            (content.codeUnitAt(indexCursor) == 0x20 ||
+                content.codeUnitAt(indexCursor) == 0x09)) {
+          indexCursor += 1;
+        }
+        if (indexCursor >= content.length) break;
+        continue;
+      }
+      endedWithPipe = false;
+      indexCursor += 1;
+    }
+    if (endedWithPipe && cells == 0) cells = 1;
+    return cells;
+  }
+}
+
+/// Parsed opening fence marker shared by the splitter and reveal lookahead.
+class MarkdownFenceOpen {
+  const MarkdownFenceOpen(this.character, this.length, {required this.hasInfo});
+
+  final String character;
+  final int length;
+  final bool hasInfo;
 }

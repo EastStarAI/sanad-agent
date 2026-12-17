@@ -143,6 +143,23 @@ class StreamTextView {
     return _buffer!._materializePrefix(_end);
   }
 
+  /// Returns a view of this view's first [length] UTF-16 code units.
+  ///
+  /// A buffered view keeps the same append-only storage with a shorter fixed
+  /// end, so the prefix still participates in the same buffer identity without
+  /// extending or mutating it. A plain view returns a plain view of the
+  /// substring. [length] equal to this view's length returns this exact view,
+  /// so unchanged readers keep identical state.
+  StreamTextView prefix(int length) {
+    if (length < 0 || length > _length) {
+      throw RangeError.range(length, 0, _length, 'length');
+    }
+    if (length == _length) return this;
+    final buffer = _buffer;
+    if (buffer != null) return StreamTextView._shared(buffer, length);
+    return StreamTextView._plain(_plainText!.substring(0, length));
+  }
+
   /// Returns a new view with [delta] appended.
   StreamTextView append(String delta) {
     if (delta.isEmpty) return this;
