@@ -103,15 +103,16 @@ class SessionCommandOutcomePublisher {
   };
 
   /// Emits the typed rejection for a `steer_only` command that found no live
-  /// owner.
+  /// owner, or for a pending-steer retry whose ordered attachment list differs
+  /// from the durable admission (`request_conflict`).
   ///
   /// A `steer_only` steer exists so a non-interactive caller can never turn a
   /// correction into a fresh turn or a queued turn. The rejection is correlated
-  /// by the command's own `request_id` and names `no_active_turn`, the same code
-  /// the CLI already reports for its own pre-check, so one code means one
-  /// condition for every caller. The rejection is always published, even when
-  /// the steer carries no request id to correlate it with: a silent rejection
-  /// would leave a caller waiting for an answer that cannot arrive.
+  /// by the command's own `request_id` and names `no_active_turn` (or
+  /// `request_conflict` for a conflicting attachment-list retry), so one code
+  /// means one condition for every caller. The rejection is always published,
+  /// even when the steer carries no request id to correlate it with: a silent
+  /// rejection would leave a caller waiting for an answer that cannot arrive.
   void steerRejected({
     required GatewayEvent event,
     required String? requestId,

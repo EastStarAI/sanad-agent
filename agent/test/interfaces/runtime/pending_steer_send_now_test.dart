@@ -291,6 +291,7 @@ void main() {
   late _ScriptedAdapter adapter;
   late _GateTool gateTool;
   late SessionRunOrchestrator orchestrator;
+  AgentRunner? lastRunner;
   late List<GatewayResponse> responses;
   late StreamSubscription<GatewayResponse> responseSub;
 
@@ -353,15 +354,18 @@ void main() {
 
     adapter = _ScriptedAdapter();
     gateTool = _GateTool();
+    lastRunner = null;
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (runnerSessionId, _) {
         final registry = ToolsRegistry()..registerTool(gateTool);
-        return AgentRunner(
+        final runner = AgentRunner(
           adapter,
           registry,
           sessions,
           existingSessionId: runnerSessionId,
         );
+        lastRunner = runner;
+        return runner;
       },
     );
     orchestrator = SessionRunOrchestrator();
@@ -1729,6 +1733,215 @@ void main() {
       expect(providerUsers, isNot(contains('Bad isolated file')));
       expect(providerUsers, contains('Valid isolated text'));
       expect(providerUsers, contains('Valid isolated file'));
+    },
+  );
+
+  test(
+    'same-request retries with reordered or short attachment ids are rejected and durable ids buffer',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-retry-conflict', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final first = await stageAttachment(
+        admissionId: 'req-retry-conflict',
+        fileName: 'retry-a.txt',
+        bytes: utf8.encode('retry file a'),
+      );
+      final second = await stageAttachment(
+        admissionId: 'req-retry-conflict',
+        fileName: 'retry-b.txt',
+        bytes: utf8.encode('retry file b'),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-retry-conflict',
+          message: 'Retry conflict steer',
+          attachmentIds: [first.id, second.id],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-retry-conflict') != null,
+        reason: 'retry conflict pending persisted',
+      );
+      final runner = lastRunner!;
+      runner.removeBufferedPendingSteers(['req-retry-conflict']);
+      expect(
+        runner.history.where(
+          (message) =>
+              message.metadata?['request_id'] == 'req-retry-conflict',
+        ),
+        isEmpty,
+      );
+
+      await orchestrator.handleEvent(
+        think(
+          'req-retry-conflict',
+          message: 'Retry conflict steer',
+          attachmentIds: [second.id, first.id],
+        ),
+      );
+      await waitFor(
+        () => canonical(
+          'error',
+        ).where((payload) => payload['request_id'] == 'req-retry-conflict')
+            .isNotEmpty,
+        reason: 'reordered retry rejected',
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-retry-conflict',
+          message: 'Retry conflict steer',
+          attachmentIds: [first.id],
+        ),
+      );
+      await waitFor(
+        () => canonical(
+          'error',
+        ).where((payload) => payload['request_id'] == 'req-retry-conflict')
+            .length >=
+            2,
+        reason: 'short retry rejected',
+      );
+      final conflictErrors = canonical(
+        'error',
+      ).where((payload) => payload['request_id'] == 'req-retry-conflict');
+      expect(
+        conflictErrors.map((payload) => payload['code']).toList(),
+        ['request_conflict', 'request_conflict'],
+      );
+      expect(
+        runner.history.where(
+          (message) =>
+              message.metadata?['request_id'] == 'req-retry-conflict',
+        ),
+        isEmpty,
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-retry-conflict',
+      )!;
+      expect(pending.state, PendingSteerState.pending);
+      expect(pending.attachmentIds, [first.id, second.id]);
+
+      await orchestrator.handleEvent(
+        think(
+          'req-retry-conflict',
+          message: 'Retry conflict steer',
+          attachmentIds: [first.id, second.id],
+        ),
+      );
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-retry-conflict',
+            )?.state ==
+                PendingSteerState.delivered &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'durable attachment ids delivered despite conflicting retries',
+      );
+
+      final deliveredRoot = persistedMessages().firstWhere(
+        (message) => message.metadata?['request_id'] == 'req-retry-conflict',
+      );
+      expect(
+        deliveredRoot.attachments.map((attachment) => attachment.id).toList(),
+        [first.id, second.id],
+      );
+      for (final id in [first.id, second.id]) {
+        final row = state.db.select(
+          'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+          [id],
+        ).single;
+        expect(row['status'], 'attached');
+        expect(row['message_id'], isNotNull);
+      }
+      final providerUser = adapter.providerRequests.last.firstWhere(
+        (message) =>
+            message.role == MessageRole.user &&
+            message.metadata?['request_id'] == 'req-retry-conflict',
+      );
+      expect(
+        providerUser.attachments.map((attachment) => attachment.id).toList(),
+        [first.id, second.id],
+      );
+    },
+  );
+
+  test(
+    'delivery commit rejects a buffered attachment list that differs from the durable admission',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-durable-mismatch', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final first = await stageAttachment(
+        admissionId: 'req-durable-mismatch',
+        fileName: 'durable-a.txt',
+        bytes: utf8.encode('durable file a'),
+      );
+      final second = await stageAttachment(
+        admissionId: 'req-durable-mismatch',
+        fileName: 'durable-b.txt',
+        bytes: utf8.encode('durable file b'),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-durable-mismatch',
+          message: 'Durable mismatch steer',
+          attachmentIds: [first.id, second.id],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-durable-mismatch') != null,
+        reason: 'durable mismatch pending persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-durable-mismatch',
+      )!;
+      final runner = lastRunner!;
+      runner.removeBufferedPendingSteers(['req-durable-mismatch']);
+      runner.steerEvent(
+        'Durable mismatch steer',
+        requestId: 'req-durable-mismatch',
+        receivedAt: DateTime.now().toUtc(),
+        messageId: pending.messageId,
+        turnId: pending.turnId,
+        attachmentIds: [first.id],
+      );
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId) && adapter.calls >= 2,
+        reason: 'turn answered after durable mismatch refusal',
+      );
+
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-durable-mismatch')!.state,
+        PendingSteerState.pending,
+      );
+      expect(
+        persistedMessages().where(
+          (message) =>
+              message.metadata?['request_id'] == 'req-durable-mismatch',
+        ),
+        isEmpty,
+      );
+      for (final id in [first.id, second.id]) {
+        final row = state.db.select(
+          'SELECT status, message_id FROM user_attachments WHERE attachment_id = ?',
+          [id],
+        ).single;
+        expect(row['status'], 'staged');
+        expect(row['message_id'], isNull);
+      }
     },
   );
 

@@ -121,6 +121,17 @@ class SessionSteerAdmissionCoordinator {
       _outcomePublisher.pendingSteerChanged(event.platformId, pending);
       return;
     }
+    if (!_sameOrderedAttachmentIds(pending.attachmentIds, attachmentIds)) {
+      _outcomePublisher.steerRejected(
+        event: event,
+        requestId: requestId,
+        code: 'request_conflict',
+        message:
+            'Pending steer $requestId already reserves a different ordered '
+            'attachment list.',
+      );
+      return;
+    }
     if (store != null) {
       activeRun.agentRunner.configurePendingSteerLifecycle(
         runId: activeRun.runId,
@@ -135,16 +146,13 @@ class SessionSteerAdmissionCoordinator {
             ),
       );
     }
-    final steerAttachmentIds = attachmentIds.isNotEmpty
-        ? attachmentIds
-        : pending.attachmentIds;
     activeRun.agentRunner.steerEvent(
       text,
       requestId: requestId,
       receivedAt: receivedAt,
       messageId: pending.messageId,
       turnId: activeRun.turnId,
-      attachmentIds: steerAttachmentIds,
+      attachmentIds: pending.attachmentIds,
     );
     sessionManager.recordCanonicalUserMessageAccepted(
       event.sessionId,
@@ -165,6 +173,14 @@ class SessionSteerAdmissionCoordinator {
       requestId: requestId,
       classification: 'steer',
     );
+  }
+
+  static bool _sameOrderedAttachmentIds(List<String> left, List<String> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (left[index] != right[index]) return false;
+    }
+    return true;
   }
 
   /// Reports a queue promotion whose owner changed before it could promote.

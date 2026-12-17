@@ -816,12 +816,14 @@ when present, and `received_at`. A delivered event also carries durable
 real transitions and clients ignore older or duplicate revisions.
 
 Pending-steer admission persists the ordered admitted attachment ids in
-`session_pending_steers.attachment_ids`; queued promotion copies them from the
-durable work-item payload. Delivery and atomic send-now promotion claim those
-staged `user_attachments` rows into the delivered first-class root user row in
-the same transaction; a claim mismatch rolls back the whole commit, keeps the
-steer pending, and lets the active turn finish. A text-only steer keeps its
-unchanged semantics.
+`session_pending_steers.attachment_ids`; a same-request retry that changes that
+ordered list is rejected with one correlated `error` (`code: request_conflict`)
+and buffers only the durable ids. Queued promotion copies the ids from the
+durable work-item payload. Delivery validates the persisted root row against the
+durable reserved list and claims those staged `user_attachments` rows into the
+delivered first-class root user row in the same transaction; a mismatch rolls
+back the whole commit, keeps the steer pending, and lets the active turn finish.
+A text-only steer keeps its unchanged semantics.
 
 The lifecycle is monotonic:
 

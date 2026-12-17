@@ -65,7 +65,19 @@ PendingSteerDeliveryCommit commitPendingSteerDeliveryInTransaction({
         throw StateError('Persisted steer identity is missing after commit.');
       }
       if (isRootRow) {
-        final expectedAttachmentIds = placement.steer.attachmentIds;
+        final durablePending = persistedState.pendingInputs.find(
+          sessionId,
+          requestId,
+          transaction: transaction,
+        );
+        if (durablePending == null ||
+            durablePending.runId != runId ||
+            durablePending.generation != generation) {
+          throw StateError(
+            'Pending steer admission is missing or owned elsewhere at commit.',
+          );
+        }
+        final expectedAttachmentIds = durablePending.attachmentIds;
         if (expectedAttachmentIds.isNotEmpty || deliveredAt.attachments.isNotEmpty) {
           requireRootSteerAttachmentRow(
             deliveredAt,
