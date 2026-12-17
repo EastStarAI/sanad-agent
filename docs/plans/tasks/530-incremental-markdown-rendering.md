@@ -329,6 +329,68 @@ counterbalanced runs, predeclared warm-up/exclusions. G8 remains open until the
 coordinator runs the full matched measurement with the real fixture; the writer
 only smoke-proves the harness and reports no performance numbers.
 
+Harness (G9 item 16): `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+is the profile target and `markdown_perf_benchmark_driver.dart` is the
+`flutter drive` host driver. The target mounts the real `MarkdownPerfTimelineHost`
+(`MaterialApp` -> `MarkdownRenderScope` -> `ListView` -> actual `EventTile`
+assistant row path) in a fixed 900×700 logical content viewport, uses the real
+scope/cache and `MarkdownRenderProbe`, refuses non-profile runs, and drives each
+fixture answer through a running `EventKind.thinking` `StreamTextView` chunk
+script at its fixed `cadenceMs`, then a distinct-ID `EventKind.finalAnswer` done
+settle with the concatenated text. Each answer runs cold (fresh scope/cache) and
+warm (same scope/cache retained, new row). No Agent, provider, or network is
+started or used.
+
+Fixture format: an absolute path passed through
+`--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`; the JSON file is a non-empty
+list of answer objects, each `{"workload": "<short non-sensitive label>",
+"cadenceMs": <positive integer>, "chunks": ["<chunk string>", ...]}`.
+`workload` (or `name`) is optional and defaults to `answer_<index>`; it must be
+non-sensitive because it appears in the summary. Each chunk string is appended
+in order to one running assistant event; the final answer text is the
+concatenation of all chunks. The committed synthetic fixture
+`client/integration_test/perf/fixtures/synthetic_markdown_benchmark.json`
+contains only generated Markdown for the four workloads
+`long_safe_multiblock`, `single_huge_tail`, `cross_document_fallback`, and
+`short_control`. Real/private fixtures must stay outside the repository and be
+supplied only through this define.
+
+Exact commands (run from `client/`; use the matched macOS device from `-d`;
+`SANAD_MD_BENCH_SUMMARY` is required and names the per-run output JSON; the
+driver writes aggregates only):
+- AFTER/incremental arm:
+  ```
+  SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/after-1.json" \
+  fvm flutter drive --profile -d macos \
+    --target=integration_test/perf/markdown_perf_benchmark_test.dart \
+    --driver=integration_test/perf/markdown_perf_benchmark_driver.dart \
+    --dart-define=SANAD_MD_BENCH_FIXTURE="$PWD/integration_test/perf/fixtures/synthetic_markdown_benchmark.json"
+  ```
+- BEFORE/locked arm:
+  ```
+  SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/before-1.json" \
+  fvm flutter drive --profile -d macos \
+    --target=integration_test/perf/markdown_perf_benchmark_test.dart \
+    --driver=integration_test/perf/markdown_perf_benchmark_driver.dart \
+    --dart-define=SANAD_MD_BENCH_FIXTURE="$PWD/integration_test/perf/fixtures/synthetic_markdown_benchmark.json" \
+    --dart-define=SANAD_MARKDOWN_ARM=locked
+  ```
+
+Per-run summary JSON (aggregates only, no content/paths/raw ids): `schema`
+(`sanad.markdown_bench.v1`), `arm` (`before|after`), `refresh_budget_us`
+(16667 for 60 Hz), `peak_memory_bytes` (`ProcessInfo.maxRss`), and `passes[]`.
+Each pass records `workload`, `cache_state` (`cold|warm`), `cadence_ms`,
+`chunk_count`, `frames` (`count`, `refresh_budget_us`, `over_budget_frames`
+where frame span exceeds the budget, and `build_us`/`raster_us`/`frame_span_us`
+aggregates `mean`/`p50`/`p95`/`max`/`total`), `probe` (in-process parse/build,
+completed/tail builds, materialization, direction/fallback/cache/promotion
+counters), and `settle_work` (the same aggregate counters for the distinct-ID
+settle step). The coordinator's full matched protocol is ≥5 paired
+counterbalanced runs per arm on one pinned SHA with one discarded warm-up run
+per arm before recorded runs, predeclared exclusions (failed/invalid summary,
+wrong arm, or non-profile run), identical window/display and fixture, and
+paired summary comparison; the writer only runs the short synthetic smoke.
+
 - [ ] Standalone profile benchmark drives the real conversation timeline
       (actual assistant row widget path in `event_tile.dart` inside the real
       scope/cache) from a committed synthetic fixed-cadence chunk-script
@@ -544,6 +606,23 @@ only smoke-proves the harness and reports no performance numbers.
       selector and RTL tests 1/1 each), parity 11/11, timeline replay 6/6,
       Home wiring 7/7, cache 18/18, reuse 1/1, reasoning 6/6, ratchet 3/3, each
       test file in its own process.
+
+- [x] (16, owner decision D9; re-check 4 harness) Add the standalone profile
+      benchmark + `flutter drive` host driver under
+      `client/integration_test/perf/`: real `EventTile` assistant timeline path
+      inside the real `MarkdownRenderScope`/cache, fixed-cadence chunk script
+      loaded from `--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`, committed
+      synthetic Markdown fixture only, per-run aggregates-only JSON summary,
+      and the exact both-arm commands + fixture format in G8. Workloads cover
+      long safe multi-block, single huge tail, cross-document fallback, and
+      short control, each cold and warm. Do not run the coordinator's matched
+      measurement; G8 stays open. Evidence: `markdown_perf_benchmark_test.dart`
+      (target), `markdown_perf_benchmark_driver.dart` (driver),
+      `markdown_perf_timeline.dart`, `markdown_perf_fixture.dart`,
+      `markdown_perf_metrics.dart`, and
+      `fixtures/synthetic_markdown_benchmark.json` added; harness unit test
+      3/3, analyzer clean, ratchet 3/3, each test file in its own process. G8
+      commands and fixture format updated above; no performance numbers.
 
 ## Acceptance Criteria
 

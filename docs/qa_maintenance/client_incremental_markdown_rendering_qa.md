@@ -208,5 +208,46 @@ parse/build counts, settle work, peak memory; ≥5 paired counterbalanced runs w
 predeclared warm-up/exclusions. The in-app finished-row trace instrumentation was
 removed by Re-check 4 item 15. G8 remains open until the coordinator runs the
 full matched measurement with the real fixture; the writer only smoke-proves the
-harness and reports no performance numbers. Exact harness commands and fixture
-format are documented in task G8 (G9 item 16).
+harness and reports no performance numbers.
+
+Harness: `client/integration_test/perf/markdown_perf_benchmark_test.dart`
+(profile target) + `markdown_perf_benchmark_driver.dart` (`flutter drive`
+driver) mount the real `MarkdownPerfTimelineHost` (`MaterialApp` ->
+`MarkdownRenderScope` -> `ListView` -> actual `EventTile` assistant path) at a
+fixed 900×700 logical content viewport, drive each fixture answer through
+running `EventKind.thinking` `StreamTextView` chunks at `cadenceMs` and then a
+distinct-ID `EventKind.finalAnswer` done settle, and run each answer cold
+(fresh scope/cache) and warm (same scope/cache retained, new row). No Agent,
+provider, or network is used.
+
+Fixture format: absolute JSON path via
+`--dart-define=SANAD_MD_BENCH_FIXTURE=<abs path>`; a non-empty list of answer
+objects `{"workload": "<short label>", "cadenceMs": <positive int>,
+"chunks": ["<chunk string>", ...]}` (`workload`/`name` optional, default
+`answer_<index>`, must be non-sensitive). Committed synthetic fixture:
+`client/integration_test/perf/fixtures/synthetic_markdown_benchmark.json` with
+`long_safe_multiblock`, `single_huge_tail`, `cross_document_fallback`, and
+`short_control`. No private/real content is committed.
+
+Exact commands (from `client/`; `-d macos` or the matched device;
+`SANAD_MD_BENCH_SUMMARY` is the required per-run JSON output path):
+
+- AFTER/incremental arm:
+  ```
+  SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/after-1.json" \
+  fvm flutter drive --profile -d macos \
+    --target=integration_test/perf/markdown_perf_benchmark_test.dart \
+    --driver=integration_test/perf/markdown_perf_benchmark_driver.dart \
+    --dart-define=SANAD_MD_BENCH_FIXTURE="$PWD/integration_test/perf/fixtures/synthetic_markdown_benchmark.json"
+  ```
+- BEFORE/locked arm: same command with
+  `SANAD_MD_BENCH_SUMMARY="$PWD/build/markdown-bench/before-1.json"` and
+  `--dart-define=SANAD_MARKDOWN_ARM=locked` added.
+
+The driver writes aggregates-only JSON (`schema`, `arm`, `refresh_budget_us`,
+`peak_memory_bytes`, and per cold/warm pass `workload`, `cache_state`,
+`cadence_ms`, `chunk_count`, frame build/raster/span aggregates with
+`over_budget_frames`, `probe` counters, and `settle_work` counters); no content,
+paths, or raw ids. Coordinator protocol: one discarded warm-up per arm, ≥5
+paired counterbalanced runs per arm on one SHA with identical window/fixture
+and predeclared exclusions; writer runs only the synthetic smoke.
