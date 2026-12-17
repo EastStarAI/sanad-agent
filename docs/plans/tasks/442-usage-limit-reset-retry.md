@@ -336,7 +336,8 @@ can last ~2 hours.
       which brings the allowlisted orchestrator from 1452 down to 1390; the
       retry-wait/restored-wake ownership moved out of
       `runtime_recovery_service.dart` into `recovery_resume_scheduler.dart`,
-      bringing the service from 1031 to 932 lines.)
+      and the default notice copy/action policy into `recovery_notice_copy.dart`,
+      keeping the service at 930 lines.)
 - [x] Owning documentation updated in the same change; `graphify update .` run.
 
 ## Follow-up (not proven by this task)
