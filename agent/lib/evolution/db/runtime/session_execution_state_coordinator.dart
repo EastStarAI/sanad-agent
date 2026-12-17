@@ -1029,5 +1029,3 @@ enum TerminalCommitOutcome {
   recoveryOwnsState,
   persistenceFailed,
 }
-
-

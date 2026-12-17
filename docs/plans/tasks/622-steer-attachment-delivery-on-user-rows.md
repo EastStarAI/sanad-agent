@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in_progress
-current_gate: "Review fixes (review-624)"
-remaining: "Review fixes (review-624)"
+status: in-review
+current_gate: G5
+remaining: ""
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -92,7 +92,11 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Finding 4: add captured-provider-request tests for a queued file promoted through the text-only Steer action and for a Send-now two-root batch with distinct files including an attachment-only root; assert each file appears once in order on its own user row, with one batch call/answer and no earlier disclosure.
   - Red-before: coverage-only finding; `_ScriptedAdapter` recorded text only, so no provider-request attachment assertion existed. The new captured-request assertions passed against the reviewed implementation with no production defect.
   - Green: `fvm dart analyze` clean; `pending_steer_send_now_test.dart` 30 passed.
-- [ ] Finding 5: run `agent/test/interfaces/interfaces_test.dart` locally first, fix the real failures (not the expectations unless the contract genuinely changed and is explained here), and require the stable CI aggregate green on the updated head; remove the trailing blank line at `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:1032`.
+- [x] Finding 5: run `agent/test/interfaces/interfaces_test.dart` locally first, fix the real failures (not the expectations unless the contract genuinely changed and is explained here), and require the stable CI aggregate green on the updated head; remove the trailing blank line at `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:1032`.
+  - Red-before: local `agent/test/interfaces/interfaces_test.dart` run exited 1 with 81 passed and 2 failed: `SessionRunOrchestrator routes steer into the active runner with identity metadata` (`:2057`) and `persisted ask-user answer completes durable work before final delivery` (`:3973`) expected `attachmentIds: null` while the mock invocation carried `attachmentIds: []`.
+  - Contract explanation: Plan 622 additively added the optional named `attachmentIds` parameter to `AgentRunner.steerEvent`; generated `MockAgentRunner` records that named argument on every invocation, so mock verifications must match it with `anyNamed('attachmentIds')`. No orchestrator production defect was involved. The companion `verifyNever` at `:2129` was updated as well so it continues to detect steer calls.
+  - Additional cleanup: removed the trailing blank line from `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart` (`1033 -> 1031` lines) and lowered its file-size ratchet bound `1033 -> 1031`.
+  - Green: `fvm dart analyze` clean; `interfaces_test.dart` 83 passed; `file_size_ratchet_guard_test.dart` 3 passed.
 
 ## Acceptance Criteria
 
@@ -126,4 +130,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-review** — G0–G4 closed; PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final G4 verification: agent and client analyzers clean, schema snapshot 11, agent and client ratchet guards 3 each, and all changed focused test files green in their own processes. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
+Status: **in-review** — G0–G5 closed; PR #624 remains Draft for coordinator-owned review, merge, and closing of PR #538. Final G5 verification: agent analyzer clean, `interfaces_test.dart` 83 passed, ratchet guard 3 passed, and prior gate focused-test results remain recorded above. Graph maintenance: not applicable because `graphify-out/graph.json` is absent in this worktree.
