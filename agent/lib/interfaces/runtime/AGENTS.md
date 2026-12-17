@@ -116,18 +116,26 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 - Restart never injects a pending steer into a new generation; unresolved pending/delivering rows become durable draft-recovery outcomes unless history proves delivery.
 - Recovered text and owner tokens never enter logs or broadcast payloads; pending steer text never appears in send-now result or error payloads.
 
-## Latest-Root-Turn Replay
-- Replay targets the latest active `root_turn` by `message_id`, `turn_id`, `request_id`, and `expected_history_revision`.
+## Message Turn Replay
+- Replay targets any active replay-eligible `root_turn` by `message_id`, `turn_id`, `request_id`, and `expected_history_revision`. Latest-only targeting is not a rule, and origin (typed, queue, steer, Send now, batch) never changes eligibility or behavior.
 - Messages with empty text content remain replay-eligible if attachments are present.
 - Soft rewind and replacement-user acceptance commit atomically; the CAS
-  transaction revalidates the target as the latest active root. History is
-  never truncated, and rewind without a durable replacement is not admitted.
-  Admitted replacement attachments atomically update `user_attachments` to
-  the new message ownership, retaining superseded attachments on superseded rows.
+  transaction revalidates the exact active replay-eligible root row and
+  supersedes it and every later active row. History is never truncated, and
+  rewind without a durable replacement is not admitted. Admitted replacement
+  attachments atomically update `user_attachments` to the new message
+  ownership, retaining superseded attachments on superseded rows.
+- Compaction is a non-destructive model projection over active rows. In the
+  same transaction, rewind deletes terminal `session_compaction_operations`
+  rows whose retained-tail end is at or after the target row, so a target
+  before or inside a compaction drops it and restores earlier active rows to
+  projection; boundaries whose retained-tail end precedes the target stay
+  intact. In-flight `started` operations are not deleted.
 - Legacy `steer` rows are not replay boundaries, including pending, delivered,
   and embedded legacy steers. New promoted/steered rows are `root_turn` and
-  replayable latest-root targets. Dispatch waits for an authoritative `idle`
-  snapshot after scoped stop. Missing snapshot state is not dispatch authority.
+  replayable targets. Earlier batch siblings sharing the target's `turn_id`
+  remain active. Dispatch waits for an authoritative `idle` snapshot after
+  scoped stop. Missing snapshot state is not dispatch authority.
 
 ## Materialized Session Fork
 - `session.fork` copies the active prefix through a durable terminal final answer in one transaction.

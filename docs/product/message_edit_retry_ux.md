@@ -1,34 +1,37 @@
 ---
 title: "Message Edit and Retry UX"
-description: "Specification for inline edit, attachment restoration, and retry of the latest root user turn without deleting original history."
+description: "Specification for inline edit, attachment restoration, and retry of any durable root user turn, including earlier and pre-compaction turns, without deleting original history."
 ---
 
 # Message Edit and Retry UX
 
 ## Scope
 
-Sanad exposes Edit and Retry only for the latest durable **root user turn**
-whose canonical event carries stable `message_id`, `turn_id`, and raw
+Sanad exposes Edit and Retry for every active durable **root user turn** whose
+canonical event carries stable `message_id`, `turn_id`, and raw
 `request_id`, plus daemon-authored `input_kind=root_turn` and
-`replay_eligible=true`. Missing or false eligibility fails closed in the UI. The controls appear and
-are usable as soon as the root message commits durably, including while its run
-is active; the daemon owns the safe Stop, idle boundary, and rewind. Live and
-hydrated projections expose the same identity and eligibility. An anchored
-history slice with a known newer suffix remains read-only until the authoritative
-tail is loaded.
-Older root turns remain read-only because replaying one would
-discard newer user-owned turns and requires the separate conversation-fork
-design.
+`replay_eligible=true`. Missing or false eligibility fails closed in the UI. The
+controls appear and are usable as soon as the root message commits durably,
+including while its run is active; the daemon owns the safe Stop, idle boundary,
+and rewind. Live and hydrated projections expose the same identity and
+eligibility. An anchored history slice with a known newer suffix remains
+read-only until the authoritative tail is loaded.
 
-Steer bubbles are never editable or retryable, including pending steers,
-delivered steers, and steers reconstructed from tool-result metadata. Those
-events keep their existing Cancel/Delete or read-only presentation.
+Earlier root turns are editable and retryable like the latest one. A user
+message is a user message regardless of origin: typed, queued, steered, Send
+now promoted, or part of a multi-message batch all get the same controls and
+behavior. Editing or retrying an earlier message drops everything after that
+message — including later user turns and any context compaction — using the
+existing soft rewind and confirmation flow, with no extra dialog, count, or
+fork picker. A completed compaction is not a read-only cutoff; a target before
+or inside a compaction drops that compaction and restores the earlier original
+messages to the model projection.
 
-A completed context-compaction event establishes a simple read-only cutoff. Edit
-and Retry are absent from every user message at or before that event; only a new
-root user message after the latest completed compaction may expose them. Failed
-or cancelled compaction does not establish the cutoff. The daemon enforces the
-same rule before Stop or history mutation, so an older client cannot bypass it.
+Steer bubbles are never editable or retryable when they are pending steers,
+legacy embedded steer rows, or steers reconstructed from tool-result metadata.
+Those events keep their existing Cancel/Delete or read-only presentation; new
+steered and Send now rows are first-class root turns and follow the root-turn
+rule above.
 
 ## Inline edit
 
@@ -55,7 +58,7 @@ same rule before Stop or history mutation, so an older client cannot bypass it.
 
 ## Retry
 
-Retry reuses the latest root user turn text. Edit Send uses the edited text.
+Retry reuses the selected root user turn text. Edit Send uses the edited text.
 Both use the provider instance, model, and thinking selection currently
 displayed when the final replay request is submitted.
 
@@ -80,9 +83,11 @@ single prompt performs no Stop and no history mutation.
 ## Original history
 
 Successful Edit or Retry does not delete the original turn. The previous root
-message, reasoning, tool calls, and dependent steers remain stored and become
-inactive. The timeline remains unchanged until the daemon accepts replay; it
-then removes the old visible tail immediately and shows the durable replacement
+message and everything after it — later turns, reasoning, tool calls, dependent
+steers, and any dropped compaction operation — become inactive or are dropped
+from the active projection, while messages before the target remain active and
+stored. The timeline remains unchanged until the daemon accepts replay; it then
+removes the old visible tail immediately and shows the durable replacement
 without allowing delayed tool or stream events to restore the old attempt. If
 the visible page does not contain the target boundary, Sanad refreshes the
 authoritative tail instead of guessing. Reopening the session after success
@@ -91,6 +96,8 @@ shows the same active history; the original attempt does not reappear.
 ## User-visible failure behavior
 
 Sanad keeps the original timeline unchanged when the turn boundary is missing,
-the target is a steer, the target is no longer the latest active root turn,
-confirmation is declined, history revision is stale, or the daemon cannot reach
-idle. Legacy messages without durable identity are not guessed or replayed.
+the target is a steer, the target is no longer active, confirmation is declined,
+history revision is stale, or the daemon cannot reach idle. Legacy messages
+without durable identity are not guessed or replayed. Older daemons may reject
+with the legacy `not_latest_turn` or `target_precedes_compaction` outcomes;
+clients show their existing compatible failure copy without mutating history.

@@ -2,8 +2,8 @@
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
 status: "in-progress"
-current_gate: "G4 — Docs, contracts, and QA matrix"
-review_remaining: "40%"
+current_gate: "G5 — Verification and close-out"
+review_remaining: "20%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -155,16 +155,18 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   `turn_replay_projection_test.dart` 12; `fvm flutter analyze` clean).
 
 ### G4 — Docs, contracts, and QA matrix
-- [ ] Update `docs/technical/message_turn_replay_protocol.md` for any-root
+- [x] Update `docs/technical/message_turn_replay_protocol.md` for any-root
   replay, compaction drop, and surviving outcomes.
-- [ ] Update `docs/product/message_edit_retry_ux.md` and
+- [x] Update `docs/product/message_edit_retry_ux.md` and
   `docs/qa_maintenance/message_edit_retry_qa.md` (QA matrix incl. earlier
   messages, compaction, origin-neutral cases, multi-client reconciliation).
-- [ ] Update owning contracts: `agent/lib/interfaces/runtime/AGENTS.md`,
+- [x] Update owning contracts: `agent/lib/interfaces/runtime/AGENTS.md`,
   `agent/lib/evolution/db/AGENTS.md`,
+  `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md`,
   `client/lib/features/conversations/AGENTS.md`, and
   `client/lib/features/conversations/presentation/AGENTS.md`.
-- [ ] Keep client error-message compatibility mappings for older daemons.
+- [x] Keep client error-message compatibility mappings for older daemons
+  (`not_latest_turn`, `target_precedes_compaction`).
 
 ### G5 — Verification and close-out
 - [ ] Run focused analyzer checks in `agent/` and `client/`.
@@ -224,5 +226,5 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-Gates G0, G1, G2, and G3 are closed; G4 (Docs, contracts, and QA matrix) is in
-progress; remaining work 40%.
+Gates G0, G1, G2, G3, and G4 are closed; G5 (Verification and close-out) is in
+progress; remaining work 20%.
