@@ -94,6 +94,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   /// Awaited before attachment admission resolves, to order it against other
   /// client work in tests.
   Future<void> Function()? beforeAttachmentAdmission;
+
+  /// Awaited before a created session is returned, so tests can interleave a
+  /// user session switch while New-conversation creation is still pending.
+  Future<void> Function()? beforeCreateSession;
   final List<Map<String, String?>> steerMessageRequests = [];
   final List<Map<String, String?>> cancelPendingSteerRequests = [];
   bool cancelPendingSteerDisconnected = false;
@@ -303,6 +307,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? model,
     String? thinkingMode,
   }) async {
+    await beforeCreateSession?.call();
     createdSessionRequests.add({
       'device_id': agent.id,
       'title': title,

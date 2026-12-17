@@ -893,6 +893,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
     void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+    void Function(String sessionId)? onSessionCreated,
   }) => _submissionCoordinator.sendMessage(
     text,
     intent: intent,
@@ -900,6 +901,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     omitThinkingMode: omitThinkingMode,
     sendStamp: sendStamp,
     onAttachmentUploadProgress: onAttachmentUploadProgress,
+    onSessionCreated: onSessionCreated,
   );
 
   Future<void> steerMessage(String text, {required String requestId}) =>

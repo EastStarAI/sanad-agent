@@ -38,8 +38,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   /// so draft snapshots cannot clear the sending indicator mid-upload.
   bool _isSubmitting = false;
   String? _submittedOriginScope;
+  String? _submittedCreatedSessionId;
   String? _submittingScope;
   Set<String> _submittingIds = {};
+  Set<String> _failedSubmissionIds = {};
 
   ConversationInputCubit({
     required this.messagesCubit,
@@ -66,10 +68,12 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   List<DraftAttachment>? _moveSubmittedToCreatedSessionScope(String? activeSessionId) {
     final submittingScope = _submittingScope;
     if (!_isSubmitting || submittingScope == null) return null;
+    final recordedCreatedId = _submittedCreatedSessionId;
+    if (recordedCreatedId == null || activeSessionId == null || activeSessionId.trim() != recordedCreatedId) {
+      return null;
+    }
     final created = _createdSessionScope(submittingScope);
-    if (created == null || activeSessionId == null || activeSessionId.trim().isEmpty) return null;
-    final createdId = created.substring(created.indexOf('\u0000') + 1);
-    if (createdId != activeSessionId) return null;
+    if (created == null) return null;
     final source = _scopeAttachments(submittingScope);
     final moving = source.where((item) => _submittingIds.contains(item.id)).toList(growable: false);
     if (moving.isEmpty) return null;
@@ -198,12 +202,48 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
 
   void retryDraftAttachment(String id) {
     if (_isSubmitting) return;
-    if (!state.draftAttachments.any((attachment) => attachment.id == id)) return;
+    if (!state.draftAttachments.any(
+      (attachment) => attachment.id == id && attachment.status == DraftAttachmentStatus.failed,
+    )) {
+      return;
+    }
+    _failedSubmissionIds.remove(id);
     emit(
       state.copyWith(
         draftAttachments: List.unmodifiable([
           for (final attachment in state.draftAttachments)
-            attachment.status == DraftAttachmentStatus.failed
+            attachment.id == id && attachment.status == DraftAttachmentStatus.failed
+                ? attachment.copyWith(
+                    status: DraftAttachmentStatus.ready,
+                    clearError: true,
+                    clearUploadProgress: true,
+                  )
+                : attachment,
+        ]),
+        clearAttachmentError: true,
+      ),
+    );
+  }
+
+  /// Manual Retry from a failed tile: re-arms only the images that failed in
+  /// the same failed submission batch, so the full retained message can be
+  /// re-dispatched once through the same save/acceptance path as Send.
+  void retryFailedSubmission(String id) {
+    if (_isSubmitting) return;
+    if (!state.draftAttachments.any(
+      (attachment) => attachment.id == id && attachment.status == DraftAttachmentStatus.failed,
+    )) {
+      return;
+    }
+    final targets = _failedSubmissionIds.contains(id) ? Set<String>.of(_failedSubmissionIds) : <String>{id};
+    _failedSubmissionIds.removeAll(targets);
+    emit(
+      state.copyWith(
+        draftAttachments: List.unmodifiable([
+          for (final attachment in state.draftAttachments)
+            attachment.isImage &&
+                    attachment.status == DraftAttachmentStatus.failed &&
+                    targets.contains(attachment.id)
                 ? attachment.copyWith(
                     status: DraftAttachmentStatus.ready,
                     clearError: true,
@@ -296,8 +336,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     // stuck uploading tile.
     _isSubmitting = true;
     _submittedOriginScope = submittedScope;
+    _submittedCreatedSessionId = null;
     _submittingScope = submittedScope;
     _submittingIds = submittedIds;
+    _failedSubmissionIds = {};
     final stagedAttachments = List<DraftAttachment>.unmodifiable([
       for (final attachment in attachments)
         attachment.isImage
@@ -351,6 +393,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
             },
         ],
         onAttachmentUploadProgress: reportProgress,
+        onSessionCreated: (sessionId) => _submittedCreatedSessionId = sessionId,
       );
       if (!accepted && attachments.isNotEmpty) {
         _settleSubmissionFailure(
@@ -363,6 +406,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       } else {
         _isSubmitting = false;
         _submittedOriginScope = null;
+        _submittedCreatedSessionId = null;
         _submittingScope = null;
         _submittingIds = {};
         emit(state.copyWith(isSubmittingMessage: false));
@@ -418,8 +462,10 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     }
     _isSubmitting = false;
     _submittedOriginScope = null;
+    _submittedCreatedSessionId = null;
     _submittingScope = null;
     _submittingIds = {};
+    _failedSubmissionIds = {};
     emit(
       state.copyWith(
         draftAttachments: activeRemaining,
@@ -441,19 +487,28 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     if (createdScope != null) {
       _moveDraftAttachments(submittedIds, from: submittedScope, to: createdScope);
     }
-    DraftAttachment markFailed(DraftAttachment attachment) => submittedIds.contains(attachment.id)
-        ? attachment.copyWith(
-            status: DraftAttachmentStatus.failed,
-            clearError: true,
-            clearUploadProgress: true,
-          )
-        : attachment;
+    DraftAttachment markFailed(DraftAttachment attachment) =>
+        attachment.isImage && submittedIds.contains(attachment.id)
+            ? attachment.copyWith(
+                status: DraftAttachmentStatus.failed,
+                clearError: true,
+                clearUploadProgress: true,
+              )
+            : attachment;
     final active = List<DraftAttachment>.unmodifiable(state.draftAttachments.map(markFailed));
     for (final key in _draftsByScope.keys.toList(growable: false)) {
       _draftsByScope[key] = List.unmodifiable(_draftsByScope[key]!.map(markFailed));
     }
+    _failedSubmissionIds = {
+      for (final attachment in [
+        ...active,
+        for (final cached in _draftsByScope.values) ...cached,
+      ])
+        if (attachment.isImage && submittedIds.contains(attachment.id)) attachment.id,
+    };
     _isSubmitting = false;
     _submittedOriginScope = null;
+    _submittedCreatedSessionId = null;
     _submittingScope = null;
     _submittingIds = {};
     final activeScopeOwnsSubmission = _draftScope == submittedScope || _draftScope == createdScope;
@@ -476,7 +531,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   String? _createdSessionScope(String submittedScope) {
     final separator = submittedScope.indexOf('\u0000');
     if (separator < 0 || separator != submittedScope.length - 1) return null;
-    final created = messagesCubit.state.activeSessionId?.trim();
+    final created = _submittedCreatedSessionId?.trim();
     if (created == null || created.isEmpty) return null;
     return '${submittedScope.substring(0, separator)}\u0000$created';
   }

@@ -53,6 +53,7 @@ class SessionMessageSubmissionCoordinator {
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
     void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+    void Function(String sessionId)? onSessionCreated,
   }) async {
     final agent = getCurrentAgent();
     if (agent == null) return false;
@@ -79,6 +80,7 @@ class SessionMessageSubmissionCoordinator {
           thinkingMode: thinkingForTurn,
         );
         targetSessionId = createdSession.id;
+        onSessionCreated?.call(createdSession.id);
         freshSessionIdsAwaitingFirstTurn.add(createdSession.id);
         conversationRepository.activateSession(agent, targetSessionId);
         // Keep SessionCubit's selectedSession in sync with the locally created

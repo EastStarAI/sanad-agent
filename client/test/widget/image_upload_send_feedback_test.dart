@@ -49,8 +49,10 @@ void main() {
   late SessionMessagesCubit sessionMessagesCubit;
   late ConversationInputCubit inputCubit;
   late DeviceConfig agent;
+  late List<MessageDeliveryIntent> sentIntents;
 
   setUp(() async {
+    sentIntents = [];
     socket = FakeSanadSocketService();
     socket.autoCapabilitiesPayload = const {
       'supports_workspaces': false,
@@ -118,6 +120,7 @@ void main() {
       child: ConversationInputPanel(
         sessionId: sessionId,
         onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) {
+          sentIntents.add(intent);
           unawaited(inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp));
         },
       ),
@@ -131,7 +134,21 @@ void main() {
     unawaited(
       inputCubit.addDraftAttachment(
         name: name,
-        bytes: _png,
+        bytes: Uint8List.fromList([..._png, ...utf8.encode(name)]),
+        source: DraftAttachmentSource.picker,
+        capability: _capability,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    return inputCubit.state.draftAttachments.last;
+  }
+
+  Future<DraftAttachment> addPdf(WidgetTester tester, [String name = 'report.pdf']) async {
+    unawaited(
+      inputCubit.addDraftAttachment(
+        name: name,
+        bytes: Uint8List.fromList(const [0x25, 0x50, 0x44, 0x46]),
         source: DraftAttachmentSource.picker,
         capability: _capability,
       ),
@@ -239,6 +256,81 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(conversationRepository.sentAttachmentRequests, hasLength(2));
+    expect(inputCubit.state.draftAttachments, isEmpty);
+  });
+
+  testWidgets('Retry preserves the original queue delivery intent', (tester) async {
+    await pumpPanel(tester, sessionId: 'session-1');
+    final image = await addImage(tester);
+    conversationRepository.failAttachmentAdmission = true;
+
+    await tester.enterText(find.byKey(const Key('chat_input')), 'queue this');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    for (var i = 0; i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed); i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    await tester.pump();
+    expect(sentIntents, [MessageDeliveryIntent.queue]);
+    expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.failed);
+
+    conversationRepository.failAttachmentAdmission = false;
+    await tester.tap(find.byKey(ValueKey('retry_attachment_${image.id}')));
+    await tester.pump();
+    for (var i = 0; i < 12 && conversationRepository.sentAttachmentRequests.length < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    expect(sentIntents, [MessageDeliveryIntent.queue, MessageDeliveryIntent.queue]);
+    expect(inputCubit.state.draftAttachments, isEmpty);
+  });
+
+  testWidgets('Retry re-arms failed images, keeps non-images ready, and re-dispatches the full mixed submission', (
+    tester,
+  ) async {
+    await pumpPanel(tester, sessionId: 'session-1');
+    final firstImage = await addImage(tester, 'photo.png');
+    final secondImage = await addImage(tester, 'second.png');
+    final pdf = await addPdf(tester, 'report.pdf');
+    conversationRepository.failAttachmentAdmission = true;
+
+    await tester.enterText(find.byKey(const Key('chat_input')), 'look at all of these');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send_message_btn')));
+    await tester.pump();
+    for (var i = 0; i < 12 && inputCubit.state.draftAttachments.every((a) => a.status != DraftAttachmentStatus.failed); i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    await tester.pump();
+
+    expect(find.byKey(ValueKey('draft_attachment_${firstImage.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('draft_attachment_${secondImage.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('draft_attachment_${pdf.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('retry_attachment_${firstImage.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('retry_attachment_${secondImage.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('retry_attachment_${pdf.id}')), findsNothing);
+    final statuses = {
+      for (final attachment in inputCubit.state.draftAttachments) attachment.name: attachment.status,
+    };
+    expect(statuses['photo.png'], DraftAttachmentStatus.failed);
+    expect(statuses['second.png'], DraftAttachmentStatus.failed);
+    expect(statuses['report.pdf'], DraftAttachmentStatus.ready);
+
+    conversationRepository.failAttachmentAdmission = false;
+    await tester.tap(find.byKey(ValueKey('retry_attachment_${firstImage.id}')));
+    await tester.pump();
+    for (var i = 0; i < 12 && conversationRepository.sentAttachmentRequests.length < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    await tester.pump();
+    expect(conversationRepository.sentAttachmentRequests, hasLength(2));
+    expect(
+      conversationRepository.sentAttachmentRequests.last.map((item) => item['name']).toList(),
+      ['photo.png', 'second.png', 'report.pdf'],
+    );
     expect(inputCubit.state.draftAttachments, isEmpty);
   });
 }

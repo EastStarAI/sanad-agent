@@ -1456,10 +1456,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
 
-    Future<DraftAttachment> addImage([String name = 'photo.png']) async {
+    Future<DraftAttachment> addImage([String name = 'photo.png', List<int> bytes = const [1, 2, 3]]) async {
       await inputCubit.addDraftAttachment(
         name: name,
-        bytes: Uint8List.fromList(const [1, 2, 3]),
+        bytes: Uint8List.fromList(bytes),
         source: DraftAttachmentSource.picker,
         capability: capability,
       );
@@ -1587,6 +1587,97 @@ void main() {
       expect(inputCubit.state.draftAttachments, isEmpty);
       expect(inputCubit.state.isSubmittingMessage, isFalse);
     });
+
+    test('in-flight upload follows only the session this send created, not another active session', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      await addImage();
+      final createGate = Completer<void>();
+      final admissionGate = Completer<void>();
+      conversationRepository.beforeCreateSession = () => createGate.future;
+      conversationRepository.beforeAttachmentAdmission = () => admissionGate.future;
+
+      final send = inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+
+      // The user switches to an unrelated existing session while New-conversation
+      // creation is still pending. That session must not capture the upload.
+      messagesCubit.emitState(messagesCubit.state.copyWith(activeSessionId: 'session-other'));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        inputCubit.draftScope,
+        ConversationInputCubit.draftScopeKey(deviceId: agent.id, sessionId: null),
+        reason: 'an unrelated active session must not become the submission target',
+      );
+
+      createGate.complete();
+      await Future<void>.delayed(Duration.zero);
+      final created = messagesCubit.state.activeSessionId!;
+      expect(created, isNot('session-other'));
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: created);
+      expect(inputCubit.state.draftAttachments, hasLength(1), reason: 'the image follows the send-created session');
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-other');
+      expect(inputCubit.state.draftAttachments, isEmpty, reason: 'the unrelated session never receives the image');
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: created);
+
+      admissionGate.complete();
+      await send;
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.isSubmittingMessage, isFalse);
+    });
+
+    test('retryDraftAttachment resets only the requested failed image', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('first.png');
+      await addImage('second.png', const [4, 5, 6]);
+      conversationRepository.failAttachmentAdmission = true;
+
+      await inputCubit.sendMessage('look at these');
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.status),
+        everyElement(DraftAttachmentStatus.failed),
+      );
+
+      final first = inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.name == 'first.png');
+      final second = inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.name == 'second.png');
+      inputCubit.retryDraftAttachment(first.id);
+
+      expect(
+        inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.id == first.id).status,
+        DraftAttachmentStatus.ready,
+      );
+      expect(
+        inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.id == second.id).status,
+        DraftAttachmentStatus.failed,
+        reason: 'retryDraftAttachment(id) must not silently re-arm another failed image',
+      );
+    });
+
+    test('admission failure marks only image attachments failed in a mixed draft', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('photo.png');
+      await inputCubit.addDraftAttachment(
+        name: 'report.pdf',
+        bytes: Uint8List.fromList(const [0x25, 0x50, 0x44, 0x46]),
+        source: DraftAttachmentSource.picker,
+        capability: capability,
+      );
+      conversationRepository.failAttachmentAdmission = true;
+
+      await inputCubit.sendMessage('look at these');
+
+      final statuses = {
+        for (final attachment in inputCubit.state.draftAttachments) attachment.name: attachment.status,
+      };
+      expect(statuses['photo.png'], DraftAttachmentStatus.failed);
+      expect(
+        statuses['report.pdf'],
+        DraftAttachmentStatus.ready,
+        reason: 'non-image attachments keep today\'s ready state and never get the image upload-failed copy',
+      );
+    });
   });
 }
 
@@ -1631,6 +1722,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
     void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+    void Function(String sessionId)? onSessionCreated,
   }) async {
     if (onSend != null) return onSend!();
     return super.sendMessage(
@@ -1640,6 +1732,7 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
       omitThinkingMode: omitThinkingMode,
       sendStamp: sendStamp,
       onAttachmentUploadProgress: onAttachmentUploadProgress,
+      onSessionCreated: onSessionCreated,
     );
   }
 

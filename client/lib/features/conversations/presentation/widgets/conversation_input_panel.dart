@@ -95,6 +95,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   final Set<String> _runtimeActionsInFlight = <String>{};
   String? _boundDeviceId;
   String? _observedPendingRequestId;
+  MessageDeliveryIntent _lastSendIntent = MessageDeliveryIntent.auto;
   bool _isDragging = false;
 
   @override
@@ -345,6 +346,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     _draftSaveDebouncer?.cancel();
     _saveDraftNow();
+    _lastSendIntent = intent;
     _setPendingAcceptance('dispatching');
     widget.onSendMessage(text, intent: intent, sendStamp: sendStamp);
     _slashCommandsCubit.clear();
@@ -799,6 +801,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                                 onSelectSlashSuggestion: _selectSlashSuggestion,
                                 onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) =>
                                     _handleSendAttempt(agentSlice, inputSlice, intent: intent, sendStamp: sendStamp),
+                                lastSendIntent: _lastSendIntent,
                                 onStop: widget.onStop,
                                 sessionId: widget.sessionId,
                                 onConfirmFullAccess: _confirmFullAccess,
