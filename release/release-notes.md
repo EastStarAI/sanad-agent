@@ -1,97 +1,97 @@
 # Sanad 1.0.29
 
-Sanad 1.0.29 keeps a signed-in Client signed in when its connection is
-re-established, shows a restored workspace what changed while the app was
-closed, and gives the mobile composer a real camera and photo-library entry
-point. A Stable release now also publishes itself to Google Play and the App
-Store from the artifacts it already built.
+Sanad 1.0.29 lets you edit and retry any earlier message, delivers pending
+steers together as one new turn, searches larger connector catalogs without
+bloating every request, and fixes the mobile experience around saving images,
+keyboard dismissal, and battery use. Windows updates now refresh the native
+dictation runtime, and every Agent timestamp travels as explicit UTC.
 
 ## Sanad Client
 
-- A Client that returns to the foreground after its access token expired in the
-  background stays signed in. The reconnect path reused the handshake it already
-  owned, so a second, overlapping handshake presented the stale credential after
-  the refresh rotated it; the resulting client-initiated logout revoked a healthy
-  refresh family. The resumed connection now completes on the rotated credential
-  instead of ending the session.
-- A workspace section restored from the persisted cache revalidates its first
-  page when it is expanded. The restored rows were marked ready and the expand
-  path fetched only a section that had never loaded, so a conversation created
-  while the app was closed stayed invisible for the whole session.
-- The conversation delete dialog closes before the delete round-trip instead of
-  staying on screen until the request completes.
-- Tapping outside the composer drops its focus.
-- The mobile composer offers **Camera**, **Photo Library**, and **Files**. The
-  attach button used to open a generic picker with no arguments: the iOS Files
-  browser or Android's document browser, neither of which has a view onto the
-  photo library.
-- The schedule list keeps a compact back control on narrow screens.
-- A clarification question answered through the Sanad CLI renders as its question
-  with its answer instead of raw JSON, and the CLI records the same
-  `{question, answer}` payload the Client writes, so a multi-question answer keeps
-  each answer with the question it belongs to.
-- On phones and narrow windows the conversation app bar follows the interface
-  direction instead of always laying itself out left to right, so an Arabic UI
-  mirrors the menu control and the title alignment. The macOS window chrome stays
-  physical while the compact header takes its small inset from the mirrored side,
-  and floating drawer menus use the same directional inset.
-- The session title carries a device context line: the operating system icon in
-  the accent colour while connected and muted grey while offline, the device
-  name, and the workspace name.
-- The Workspaces header uses a distinct outlined create-folder action, so it no
-  longer reads as the plain plus on a conversation header.
-- Navigation tracing no longer prints into the live console unless the build opts
-  in with `--dart-define=SANAD_NAV_TRACE=true`.
+- **Edit and Retry** now works on every active user message, including messages
+  before a compaction. Rewinding to an earlier message supersedes everything
+  after it, and compaction entries at or after the target leave the active
+  conversation.
+- A normal steer becomes its own user row instead of being embedded in tool
+  output. **Send now** delivers every pending steer in one new turn — separate
+  user rows in the order received, one model call, one answer — and Stop returns
+  unexecuted steers to the composer. Deleting a pending steer returns its text
+  to the conversation draft.
+- A queued message offers **Copy** beside Steer and Delete, and the action row
+  wraps on narrow widths instead of overflowing.
+- A pending steer that was delivered while its conversation was not open no
+  longer lingers as a stale row: authoritative history hydration replaces the
+  local pending set.
+- A history refresh that replaces the timeline with a shorter list no longer
+  leaves the open message anchor outside the list and crashes the view.
+- Loaded history survives resume and reconnect: a tail reconcile merges only
+  when the displayed-history generation proves the retained window is current,
+  and a rewritten history replaces it. Resuming also revalidates the
+  no-workspace section and refreshes the open conversation alongside the
+  session list.
+- On phones, the image lightbox saves to the photo library, the iOS keyboard
+  dismisses interactively with a drag and a deliberate tap outside the composer
+  dismisses it, and an open conversation no longer keeps the display at full
+  refresh rate: continuous caret fading stopped and activity indicators share
+  one low-cadence clock.
+- The Arabic interface is fully covered by localization, long inline code wraps
+  in paragraph flow without overlapping the next line, and right-to-left inline
+  code keeps its bidi order.
+- Streaming replies accumulate in a buffer and materialize lazily, and startup
+  and reconnect resync triggers are coalesced, so long answers and resuming a
+  connection do less repeated work.
+- A model-generated conversation title starts when the turn is admitted instead
+  of waiting for the turn to finish, and collapsed multiline user messages keep
+  their compact width and start alignment.
+- Device Overview shows the version the Agent reports, and applying an update
+  waits for the reconnected Agent to report the expected version; an older Agent
+  that reports no version completes after the capability refresh window.
+- On mobile, a rotated sign-in credential pair is persisted before the next
+  refresh, and a single 401 from the refresh endpoint re-reads the store once
+  and retries exactly once instead of ending the session.
+- Windows and Linux keep one Client instance per executable path, so launching
+  the app again focuses the existing window.
+
+## Agent and tools
+
+- Conversation **Search** uses a write-time search projection with bounded
+  resumable backfill, so search answers inside the Client deadline while
+  ordinary turns never wait for indexing.
+- Connector and plugin tools are deferred out of the per-turn payload and made
+  reachable through executable `tool_search`, `tool_describe`, and `tool_call`
+  bridges, cutting the tool payload of a connector turn by roughly a third and
+  keeping large catalogs discoverable.
+- Workspace-scoped settings and connector documents moved under
+  `<Sanad Home>/workspaces/<workspace-id>/` and are imported once from the old
+  project-folder location, leaving the user's project folder clean.
+- Stop-class tool results share one envelope carrying `duration_ms` and a
+  terminal reason, and tool tiles unwrap it to plain output. In parallel tool
+  batches each settled tool publishes its completion without waiting for slower
+  siblings.
+- Every wire timestamp — session, message, route, and terminal metadata — is
+  encoded as UTC ISO-8601 with a `Z` suffix, and Clients still parse legacy
+  zone-less timestamps correctly.
+- Conversation media is retained for as long as its message exists, and the
+  hosted media relay serves stored tool-result images as well as attachments.
+- `sanad session show` and `sanad session retry` read a lightweight bounded
+  session status instead of the full history, and supervisor follow polling
+  backs off from 30 to 60 to 120 seconds while idle.
+- `sanad mcp list` reads the selected Home's MCP document and prints its path;
+  unknown `sanad mcp` verbs fail with exit code 64 instead of reporting success.
 
 ## Dictation
 
-- A native dictation runtime reports ready only when it actually loads: the
-  availability check now asks the loader and requires the full library set for
-  the running ABI instead of accepting a single present shim file, so the first
-  press cannot fail on a directory that only looked complete.
-- A preparation that fails is surfaced with the stage that failed and a retry
-  that can act, instead of a runtime that reports ready and does nothing.
-
-## Providers
-
-- **Test** in Provider Settings sends a request the provider accepts: the one-shot
-  check carries an opaque session-affinity ID and omits optional wire output
-  limits that adapters do not support, so a provider whose ordinary chats work is
-  no longer reported broken by its own test. A failed discovery is reported once,
-  with the sanitized HTTP target when it is known; credential and transport
-  classification are unchanged.
-
-## Install and updates
-
-- The generated Linux systemd unit exports an explicit `PATH` that includes
-  `<Sanad Home>/bin`. The daemon and every process it spawns now resolve `sanad`
-  — `sanad run`, `sanad models`, a skill, a delegated task, and capability
-  discovery — without depending on a login shell having exported that directory.
+- Windows updates refresh the native dictation runtime alongside the Agent, and
+  a failed runtime refresh keeps dictation unavailable with its recorded reason
+  instead of letting the previous release's libraries report ready.
 
 ## Release and stores
 
-- A Stable release publishes itself to Google Play and the App Store from the
-  artifacts it already built. The release workflow's store job dispatches at the
-  released tag, so the store lanes run the tagged contract, store copy, signing
-  scripts, and fastlane configuration rather than the next release's: the Play
-  lane uploads the release's own signed App Bundle to the `production` track, and
-  the App Store lane uploads that run's signed IPA to App Store Connect and
-  submits the version for review with fastlane, which releases it automatically
-  once Apple approves. Neither store can block or skip the other, and a slow
-  store review never delays the release run or the Production Web deploy.
-- Each store is switched independently, and a lane whose switch is off skips
-  itself instead of failing the release.
-- The Play lane proves the bundle's identity with the same shared script the build
-  path uses, so one release never produces a second build; a completed Play
-  release supersedes the previous one, and an upload is never repeated for a build
-  number App Store Connect already holds.
-- Store copy comes from `release/store-whats-new.en.txt` and
-  `release/store-whats-new.ar.txt`, whose first line must name the built version.
-  The App Store lane writes What's New only for the locales the live listing
-  already publishes.
-- The scheduled Production surface verifier runs only on the canonical
-  repository, and the browser skill is portable and profile-driven instead of
-  tied to one machine.
+- The Google Play lane now reads either `apksigner` certificate digest shape and
+  sets the repository explicitly when dispatching store publication, so a
+  released bundle is proved and published instead of being refused.
+- Apple artifacts build on a pinned Xcode 27 SDK, and the release refuses an
+  older SDK before packaging.
 
 This Stable release was built from tagged public source by the protected Sanad
 release workflow. Verify downloads against `SHA256SUMS`, `release-manifest.json`,
@@ -103,4 +103,4 @@ and GitHub build provenance before installation.
 macOS and Android artifacts use their documented platform signatures. Linux and Windows artifacts are bound to the release through checksums, the immutable manifest, SBOM, and GitHub attestations.
 
 > [!NOTE]
-> **iOS:** The App Store publishes `Sanad Remote` `1.0.27` for iPhone and iPad. The iOS artifact for `1.0.29` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `29` corresponds to marketing version `1.0.29`.
+> **iOS:** The App Store publishes `Sanad Remote` `1.0.28` for iPhone and iPad. The iOS artifact for `1.0.29` is built and signed for `NanoSoft LY LLC`, uploaded to App Store Connect for TestFlight, and submitted for App Store review in parallel with this release, so it becomes part of the public downloads only after Apple approves it. Build number `29` corresponds to marketing version `1.0.29`.
