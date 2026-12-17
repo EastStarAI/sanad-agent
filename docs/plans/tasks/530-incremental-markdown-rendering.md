@@ -453,6 +453,18 @@ open):
       rows do not attach the probe. Default work 15/15 green, locked-define arm
       test 1/1 green, analyzer no issues. Arm run commands are documented in G8
       above; no profile measurement run and G8 remains unchecked.
+- [ ] (11, re-check 2 item 1) Locked arm must use the row-owned direction
+      predicate (`containsRtl ?? TextUtils.containsRtl(data)`) at
+      `app_markdown_renderer.dart:72`, so the BEFORE arm performs no uncounted
+      extra direction scan while static Markdown behavior stays unchanged.
+      Red-first test required.
+- [ ] (12, re-check 2 item 2) Make measurement collection real from the stock
+      Home scope: add one compile-time, default-off, release-forced-off probe
+      define (or reuse the established T1 `SANAD_LATENCY_TRACE` channel) so the
+      Home `MarkdownRenderScope` attaches the SAME probe in both arms and emits
+      ONLY aggregate counters/timings per finished assistant row through that
+      trace channel. Document exact BEFORE/AFTER build/run commands and where
+      aggregates appear in G8. Do not run the measurement; G8 remains open.
 
 ## Acceptance Criteria
 
