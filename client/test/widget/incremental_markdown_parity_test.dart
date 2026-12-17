@@ -260,7 +260,8 @@ Future<String?> _selectAllAndCopyExisting(
 }
 
 List<String> _semanticsLabelsInTraversalOrder(WidgetTester tester) {
-  final root = tester.binding.pipelineOwner.semanticsOwner!.rootSemanticsNode!;
+  final root =
+      tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!;
   final labels = <String>[];
   void visit(SemanticsNode node) {
     if (node.label.isNotEmpty) labels.add(node.label);

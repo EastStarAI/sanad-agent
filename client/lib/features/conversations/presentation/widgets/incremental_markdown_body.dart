@@ -389,7 +389,6 @@ class MarkdownBlockBodyState extends State<MarkdownBlockBody> {
         data,
         append: append && _hasRevision && !resetLineage,
       );
-      _probe?.recordMaterialization(data.length);
       _lastResult = split;
       _lastView = view;
       _lastData = data;

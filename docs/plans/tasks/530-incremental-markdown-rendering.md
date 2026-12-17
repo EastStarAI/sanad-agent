@@ -342,10 +342,17 @@ parity against today's single-document renderer.
       performance claim. Publish only aggregate counts/digests/timings.
 
 ### G9 — Review fixes (review-625)
-- [ ] (1, code part only) Instrument EQUIVALENT execution sites in both arms:
+- [x] (1, code part only) Instrument EQUIVALENT execution sites in both arms:
       package parse/build in the locked `MarkdownBody` arm and materialization
       counter at the canonical text read; do not run matched profile
-      measurement; G8 stays open.
+      measurement; G8 stays open. Red-before:
+      `incremental_markdown_work_test.dart:770` locked `MarkdownBody` arm
+      probe parseCalls expected 1, got 0; `incremental_markdown_work_test.dart:811`
+      direct splitter consumption reported materializationReads 1, expected 0
+      from non-canonical body use. Evidence: work 12/12, parity 11/11 green
+      after probing the locked `MarkdownBody` package parse/build sites and
+      accounting materialization at the EventTile canonical `event.text` read
+      (including revision memoization).
 - [x] (2) Fence boundary agrees with the pinned markdown fence grammar (or
       sticky whole-document fallback when the boundary is unproven) + NBSP
       fixture in the oracle. Red-before: `markdown_block_splitter_test.dart:270`

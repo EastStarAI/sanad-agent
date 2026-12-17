@@ -747,4 +747,83 @@ void main() {
     expect(probe.fallbackRevisions, sources.length);
     expect(probe.parseCalls, sources.length);
   });
+
+  testWidgets('locked MarkdownBody arm reports package parse and build to the probe', (
+    tester,
+  ) async {
+    final probe = MarkdownRenderProbe();
+    const data = 'Locked **paragraph**.\n\nSecond paragraph.';
+    const renderer = AppMarkdownRenderer(data: data, isFinal: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: MarkdownRenderScope(
+            scopeKey: _scopeKey,
+            probe: probe,
+            child: const SizedBox(width: 500, child: renderer),
+          ),
+        ),
+      ),
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.parsedSourceUnits, data.length);
+    expect(probe.buildCalls, 1);
+    expect(probe.builtSourceUnits, data.length);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: MarkdownRenderScope(
+            scopeKey: _scopeKey,
+            probe: probe,
+            child: const SizedBox(width: 500, child: renderer),
+          ),
+        ),
+      ),
+    );
+    expect(probe.parseCalls, 1);
+    expect(probe.buildCalls, 1);
+  });
+
+  testWidgets('canonical text read owns materialization accounting, not splitter consumption', (
+    tester,
+  ) async {
+    const data = 'Canonical paragraph.\n\nTail paragraph.';
+    final directProbe = MarkdownRenderProbe();
+    final directCache = MarkdownBlockCache(probe: directProbe);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MarkdownRenderScope(
+            scopeKey: _scopeKey,
+            probe: directProbe,
+            cache: directCache,
+            child: const MarkdownBlockBody(data: data, isFinal: true),
+          ),
+        ),
+      ),
+    );
+    expect(directProbe.parseCalls, greaterThan(0));
+    expect(directProbe.materializationReads, 0);
+
+    final eventProbe = MarkdownRenderProbe();
+    await _pumpAssistant(
+      tester,
+      probe: eventProbe,
+      event: _event(text: data),
+    );
+    expect(eventProbe.materializationReads, 1);
+    expect(eventProbe.materializedSourceUnits, data.length);
+
+    await _pumpAssistant(
+      tester,
+      probe: eventProbe,
+      event: _event(text: data),
+    );
+    expect(eventProbe.materializationReads, 1);
+  });
 }
