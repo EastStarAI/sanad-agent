@@ -587,10 +587,13 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (!mounted || entry == null || entry.state != ComposerOutboxState.sending) return;
     final repo = _draftRepository;
     final deviceId = _boundDeviceId;
-    final sessionId = widget.sessionId;
-    if (repo == null || deviceId == null || sessionId == null || sessionId.isEmpty) return;
+    if (repo == null || deviceId == null || entry.deviceId != deviceId) return;
     if (!_inputCubit.state.isAwaitingMessageAcceptance) return;
-    if (!repo.hasLocalSend(deviceId, sessionId, entry.requestId)) return;
+    final sessionId = widget.sessionId;
+    final ownsEntry = sessionId != null && sessionId.isNotEmpty
+        ? repo.hasLocalSend(deviceId, sessionId, entry.requestId)
+        : true;
+    if (!ownsEntry) return;
     _setComposerText('');
     _hasUnsavedDraftChanges = false;
   }

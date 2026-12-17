@@ -91,6 +91,8 @@ description: "QA scenarios for persistent conversation snapshots, draft acceptan
 | Same-request `queued` row or steer echo | Local row withdrawn; only the daemon-owned queued/steer surface remains. |
 | History page (`has_more == true`) missing the request, failed/superseded/offline read | Row and `sending` entry stay in the live slot. |
 | History page carrying the durable row for the same request | Local row retired in place; durable row remains. |
+| History page whose oldest durable row predates `shownAt - 10 min` with `has_more == false && has_newer == false` | Proven absence: bubble withdrawn, outbox entry `failed`, draft text restored to the composer. |
+| New Conversation first send | The session is created and activated before projection; the composer hides through the outbox change once the entry exists, and the bubble paints only after the created session is active. |
 | Session switch | Local rows never resurrect from history. |
 | Authoritative session deletion vs partial/cached session list | Deletion retires that session's entries; a partial list never evicts. |
 | Composer visibility on pending draft | Composer shows no text while the local row projects; refusal restores the exact draft; a post-send draft edit is never clobbered. |
