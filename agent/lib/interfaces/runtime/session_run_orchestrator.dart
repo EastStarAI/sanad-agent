@@ -23,10 +23,9 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
-import 'session_recovery_restorer.dart';
+import 'session_recovery_send_router.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
-import 'suspended_checkpoint_store.dart';
 import 'session_restart_checkpoint_manager.dart';
 import 'session_stop_coordinator.dart';
 import 'session_metadata_resolver.dart';
@@ -37,6 +36,7 @@ import 'session_input_classifier.dart';
 import 'session_pending_steer_command_coordinator.dart';
 import 'session_send_now_coordinator.dart';
 import 'session_steer_admission_coordinator.dart';
+import 'session_startup_recovery_coordinator.dart';
 
 export 'session_restart_checkpoint_manager.dart'
     show ControlledRestartBlocker, ControlledRestartCheckpointResult;
@@ -96,6 +96,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   late final SessionPendingSteerCommandCoordinator _pendingSteerCommands;
   late final SessionSendNowCoordinator _sendNowCoordinator;
   late final SessionSteerAdmissionCoordinator _steerAdmission;
+  late final SessionStartupRecoveryCoordinator _startupRecovery;
   final SessionMetadataResolver _metadataResolver =
       const SessionMetadataResolver();
   late final SessionCreationProjector _creationProjector =
@@ -105,6 +106,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
   final SessionInputClassifier _inputClassifier =
       const SessionInputClassifier();
+  final SessionRecoverySendRouter _recoverySendRouter =
+      const SessionRecoverySendRouter();
   late final SessionCommandOutcomePublisher _outcomePublisher =
       SessionCommandOutcomePublisher(emit: _emitResponse);
   late final SessionCompactAdmission _compactAdmission =
@@ -136,12 +139,34 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       emitResponse: _emitResponse,
       getPersistedState: () => persistedState,
     );
+    _startupRecovery = SessionStartupRecoveryCoordinator(
+      getPersistedState: () => persistedState,
+      queueCoordinator: _queueCoordinator,
+      suspendedEvents: _suspendedEvents,
+      busySessions: _busySessions,
+      resumePersistedSuspendedDecision: _resumePersistedSuspendedDecision,
+      emitResponse: _emitResponse,
+      logger: _logger,
+      runRestoredTurnCallback:
+          ({
+            required GatewayEvent event,
+            required AgentTurnRequest turnRequest,
+            required AgentRunner agentRunner,
+            required bool isResume,
+          }) => _runRestoredTurn(
+            event: event,
+            turnRequest: turnRequest,
+            agentRunner: agentRunner,
+            isResume: isResume,
+          ),
+      resumeRestoredSuspendedCallback: _resumeRestoredSuspended,
+    );
     _restartManager = SessionRestartCheckpointManager(
       logger: _logger,
       getPersistedState: () => persistedState,
       turnExecutor: _turnExecutor,
       queueCoordinator: _queueCoordinator,
-      listAwaitingSuspensions: _listAwaitingSuspensions,
+      listAwaitingSuspensions: _startupRecovery.listAwaitingSuspensions,
       isSessionBusy: isSessionBusy,
       drainNextQueuedEvent: _drainNextQueuedEvent,
     );
@@ -151,7 +176,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       busySessions: _busySessions,
       suspendedEvents: _suspendedEvents,
       getPersistedState: () => persistedState,
-      listRecoverableSuspensions: _listRecoverableSuspensions,
+      listRecoverableSuspensions:
+          _startupRecovery.listRecoverableSuspensions,
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       runStopCleanupTimeout: runStopCleanupTimeout,
@@ -834,6 +860,34 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           );
         }
 
+        // Plan 30 Phase H \u00a74: a Send during recovery updates the route and
+        // aborts the wait, except on a provider held for a closed usage window.
+        final recovery = getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null;
+        if (recovery != null &&
+            _recoverySendRouter.wakesWaitingTurn(
+              recovery: recovery,
+              sessionId: event.sessionId,
+              automaticDelivery:
+                  turnRequest.deliveryIntent == MessageDeliveryIntent.auto,
+              requestedProviderInstanceId:
+                  turnRequest.effectiveProviderInstanceId,
+            )) {
+          await _recoverySendRouter.routeSend(
+            recovery: recovery,
+            sessionId: event.sessionId,
+            turnRequest: turnRequest,
+            requestId: requestId,
+            suspendedEvents: _suspendedEvents,
+            sessionManager: sessionManager,
+            queueCoordinator: _queueCoordinator,
+            turnExecutor: _turnExecutor,
+            defaultModelForProvider: defaultModelForProvider,
+            resumeSuspended: resumeSuspended,
+          );
+        }
+
         return;
       }
       if (turnRequest.requestId != null) {
@@ -1185,105 +1239,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// message from the client triggers the recovery banner instead of starting
   /// a fresh turn. The client re-hydrates the notice via
   /// `get_session_history` (which reads the persisted notice).
-  Future<void> restorePersistedState() async {
-    final restartRecoveries =
-        persistedState?.pendingInputs.reconcileAfterRestart() ?? const [];
-    for (final outcome in restartRecoveries) {
-      _emitResponse(
-        GatewayResponse(
-          sessionId: outcome.sessionId,
-          message: Message(
-            role: MessageRole.system,
-            metadata: {
-              'canonical_event_type': 'session.stop_draft_recovery',
-              'canonical_payload': outcome.toPayload(),
-            },
-          ),
-          isComplete: true,
-        ),
-      );
-    }
-    final restorer = _createRecoveryRestorer();
-    await restorer.restorePersistedState();
-    final decisionResumer = _resumePersistedSuspendedDecision;
-    if (decisionResumer != null) {
-      final checkpoints = await _listRecoverableSuspensions();
-      for (final checkpoint in checkpoints.where(
-        (candidate) =>
-            candidate.status == 'decision_ready' &&
-            candidate.resolvedDecision != null,
-      )) {
-        final active = persistedState?.findActiveWorkItem(checkpoint.sessionId);
-        final executingTools = List<String>.from(
-          active?.continuationMetadata['currently_executing_tools'] as List? ??
-              const [],
-        );
-        if (active?.state != SessionWorkState.waiting ||
-            !executingTools.contains(checkpoint.toolCallId)) {
-          continue;
-        }
-        Future.microtask(() async {
-          try {
-            await decisionResumer(
-              checkpoint: checkpoint,
-              emitResponse: (response) async => _emitResponse(response),
-            );
-          } catch (error, stackTrace) {
-            _logger.severe(
-              'Failed to reclaim a persisted suspended decision.',
-              error,
-              stackTrace,
-            );
-          }
-        });
-      }
-    }
-  }
-
-  /// Gate F.1 fallback: when startup restore fails partway, do not leave
-  /// persisted work in an unknown silent state. Instead, convert each
-  /// affected session into a controllable blocked notice so the client can
-  /// retry, change provider, or stop explicitly.
-  SessionRecoveryRestorer _createRecoveryRestorer() => SessionRecoveryRestorer(
-    getPersistedState: () => persistedState,
-    queueCoordinator: _queueCoordinator,
-    suspendedEvents: _suspendedEvents,
-    busySessions: _busySessions,
-    listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
-        ? _listAwaitingSuspensions
-        : _listRecoverableSuspensions,
-    runTurnCallback:
-        ({
-          required GatewayEvent event,
-          required AgentTurnRequest turnRequest,
-          required AgentRunner agentRunner,
-          required bool isResume,
-        }) => _runRestoredTurn(
-          event: event,
-          turnRequest: turnRequest,
-          agentRunner: agentRunner,
-          isResume: isResume,
-        ),
-    resumeSuspendedCallback: _resumeRestoredSuspended,
-  );
+  Future<void> restorePersistedState() =>
+      _startupRecovery.restorePersistedState();
 
   void markRestoreFailureAsBlocked({Object? error}) {
-    _createRecoveryRestorer().markRestoreFailureAsBlocked(error: error);
+    _startupRecovery.markRestoreFailureAsBlocked(error: error);
   }
 
-  Future<List<SuspendedCheckpoint>> _listAwaitingSuspensions() {
-    if (!getIt.isRegistered<SuspendedCheckpointStore>()) {
-      return Future.value(const <SuspendedCheckpoint>[]);
-    }
-    return getIt<SuspendedCheckpointStore>().listAwaitingPermission();
-  }
-
-  Future<List<SuspendedCheckpoint>> _listRecoverableSuspensions() {
-    if (!getIt.isRegistered<SuspendedCheckpointStore>()) {
-      return Future.value(const <SuspendedCheckpoint>[]);
-    }
-    return getIt<SuspendedCheckpointStore>().listRecoverable();
-  }
 
   Future<void> _runRestoredTurn({
     required GatewayEvent event,

@@ -113,6 +113,12 @@ class RuntimeWorkSchema {
       db,
       'ALTER TABLE session_runtime_notices ADD COLUMN retry_budget INTEGER',
     );
+    // Issue 442: how a deadline is meant to be read. Additive and nullable, so
+    // an older row is an ordinary wait and nothing is backfilled.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_runtime_notices ADD COLUMN wait_kind TEXT',
+    );
 
     // ── session_work_items (Gate C.1) ─────────────────────────────────────
     db.execute('''

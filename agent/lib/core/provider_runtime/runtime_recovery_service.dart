@@ -8,6 +8,8 @@ import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
+import 'recovery_notice_copy.dart';
+import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
 import 'runtime_notice.dart';
 
@@ -40,14 +42,6 @@ class RuntimeRecoveryService {
   /// callers without a run id resolve to the current run for the session.
   final Map<String, Completer<void>> _cancelTokens = {};
   final Map<String, String> _currentRunIds = {};
-
-  /// Auto-resume timers restored from persisted `resume_at` values after a
-  /// daemon restart. Only the latest timer for a session is kept.
-  final Map<String, Timer> _resumeTimers = {};
-
-  /// Sessions currently executing an automatic resume callback. Prevents
-  /// duplicate callbacks when restore/bootstrap paths overlap.
-  final Set<String> _resumeInFlight = <String>{};
 
   /// Track the last clear reason per session to help runner distinguish
   /// between stop and resume/retry when a wait is aborted.
@@ -110,9 +104,8 @@ class RuntimeRecoveryService {
   /// can restore the active banner via `get_session_history`.
   PersistedRuntimeStateRepository? _persistedState;
 
-  /// Callback invoked when a restored waiting notice reaches its `resume_at`
-  /// boundary after a daemon restart.
-  Future<void> Function(RuntimeNotice notice)? _resumeHandler;
+  /// Owns the cancelable retry wait and the restored auto-resume timers.
+  late final RecoveryResumeScheduler _scheduler;
 
   RuntimeRecoveryService(
     this._repo,
@@ -120,8 +113,29 @@ class RuntimeRecoveryService {
     void Function(Map<String, dynamic> payload)? noticeSink,
     this.autoFailoverEnabled = false,
     Random? random,
+    DateTime Function()? now,
+    Timer Function(Duration, void Function())? scheduleTimer,
   }) : _noticeSink = noticeSink,
-       _random = random ?? Random();
+       _random = random ?? Random(),
+       _now = now ?? DateTime.now,
+       _scheduleTimer = scheduleTimer ?? Timer.new {
+    _scheduler = RecoveryResumeScheduler(
+      now: _now,
+      scheduleTimer: _scheduleTimer,
+      usageHoldUntil: _limiter.usageHoldUntil,
+      activeNotice: (sessionId) => _active[sessionId],
+      ownsWait: _ownsRestoredWait,
+      publishDeadline: _publishWaitingDeadline,
+      random: _random,
+    );
+  }
+
+  /// Injectable clock for deadline arithmetic and restore rechecks.
+  final DateTime Function() _now;
+
+  /// Injectable cancelable-timer factory so a long provider wait is proven
+  /// cancelable without sleeping through it in tests.
+  final Timer Function(Duration, void Function()) _scheduleTimer;
 
   void attachNoticeSink(void Function(Map<String, dynamic> payload)? sink) {
     _noticeSink = sink;
@@ -139,7 +153,7 @@ class RuntimeRecoveryService {
   void attachResumeHandler(
     Future<void> Function(RuntimeNotice notice)? handler,
   ) {
-    _resumeHandler = handler;
+    _scheduler.attachResumeHandler(handler);
   }
 
   /// Restores active notices from the database during startup (Gate E.1).
@@ -150,7 +164,7 @@ class RuntimeRecoveryService {
     if (store == null) return;
 
     final notices = store.findAllNotices();
-    final now = DateTime.now();
+    final now = _now().toUtc();
 
     for (final entry in notices.entries) {
       final sessionId = entry.key;
@@ -175,7 +189,19 @@ class RuntimeRecoveryService {
 
         DateTime? resumeAt;
         if (notice.resumeAt != null) {
-          resumeAt = DateTime.tryParse(notice.resumeAt!);
+          resumeAt = DateTime.tryParse(notice.resumeAt!)?.toUtc();
+        }
+        // A validated usage-window wait adopts the canonical durable hold
+        // instant when it is later, so the restored notice, its timer and
+        // admission all name one absolute deadline.
+        final isUsageWindowWait =
+            notice.waitKind == RuntimeNotice.waitKindUsageWindowReset;
+        final restoredHoldUntil = isUsageWindowWait
+            ? _limiter.usageHoldUntil(notice.providerInstanceId ?? '')
+            : null;
+        if (restoredHoldUntil != null &&
+            (resumeAt == null || restoredHoldUntil.isAfter(resumeAt))) {
+          resumeAt = restoredHoldUntil;
         }
 
         final actionsList = notice.actions
@@ -209,6 +235,7 @@ class RuntimeRecoveryService {
           limit: notice.limitRpm,
           retryAttempt: notice.retryAttempt,
           retryBudget: notice.retryBudget,
+          waitKind: notice.waitKind,
           actions: effectiveActions,
           createdAt:
               DateTime.tryParse(notice.createdAt) ?? DateTime.now().toUtc(),
@@ -222,23 +249,21 @@ class RuntimeRecoveryService {
         }
         _ensureCancelToken(sessionId, runId: restoredNotice.runId);
 
-        // If it was waiting, we need to restore the cooldown wait and a real
-        // auto-resume callback rather than only recording provider cooldown.
+        // If it was waiting, we need to restore the wait and a real auto-resume
+        // callback. A validated usage-window hold is restored from its durable
+        // absolute instant by the provider limiter, never re-recorded from a
+        // notice; an ordinary throttle keeps its in-memory cooldown.
         if (statusVal == RuntimeNoticeStatus.waiting && resumeAt != null) {
-          if (resumeAt.isAfter(now)) {
-            final remaining = resumeAt.difference(now);
+          final remaining = resumeAt.isAfter(now)
+              ? resumeAt.difference(now)
+              : Duration.zero;
+          if (!isUsageWindowWait) {
             _limiter.recordProviderCooldown(
               restoredNotice.providerInstanceId ?? '',
               remaining,
             );
-            _scheduleResume(restoredNotice, remaining);
-          } else {
-            _limiter.recordProviderCooldown(
-              restoredNotice.providerInstanceId ?? '',
-              Duration.zero,
-            );
-            _scheduleResume(restoredNotice, Duration.zero);
           }
+          _scheduler.scheduleResume(restoredNotice, remaining);
         }
 
         // Gate F.2 — re-broadcast the restored notice to the gateway so
@@ -260,6 +285,67 @@ class RuntimeRecoveryService {
 
   /// The active notice for [sessionId], or null.
   RuntimeNotice? activeNotice(String sessionId) => _active[sessionId];
+
+  /// Publishes and persists a later canonical deadline for [sessionId]'s
+  /// waiting notice when another session extends the provider hold.
+  ///
+  /// The owning wait stays authoritative: a notice that is no longer waiting,
+  /// or belongs to another run or request, is left untouched.
+  RuntimeNotice? publishWaitingDeadline(
+    String sessionId,
+    DateTime resumeAt, {
+    String? runId,
+    String? requestId,
+  }) {
+    final existing = _active[sessionId];
+    if (existing == null || existing.status != RuntimeNoticeStatus.waiting) {
+      return existing;
+    }
+    if (runId != null && existing.runId != null && existing.runId != runId) {
+      return existing;
+    }
+    if (requestId != null &&
+        existing.requestId != null &&
+        existing.requestId != requestId) {
+      return existing;
+    }
+    final target = resumeAt.toUtc();
+    final current = existing.resumeAt?.toUtc();
+    if (current != null && !target.isAfter(current)) return existing;
+    final updated = RuntimeNotice(
+      sessionId: existing.sessionId,
+      requestId: existing.requestId,
+      runId: existing.runId,
+      status: existing.status,
+      reason: existing.reason,
+      severity: existing.severity,
+      title: existing.title,
+      message: existing.message,
+      providerInstanceId: existing.providerInstanceId,
+      providerDisplayName: existing.providerDisplayName,
+      resumeAt: target,
+      limit: existing.limit,
+      retryAttempt: existing.retryAttempt,
+      retryBudget: existing.retryBudget,
+      waitKind: existing.waitKind,
+      actions: existing.actions,
+      createdAt: existing.createdAt,
+      updatedAt: _now().toUtc(),
+    );
+    _active[sessionId] = updated;
+    _emit(updated);
+    return updated;
+  }
+
+  RuntimeNotice? _publishWaitingDeadline(
+    RuntimeNotice notice,
+    DateTime deadline,
+  ) => publishWaitingDeadline(
+    notice.sessionId,
+    deadline,
+    runId: notice.runId,
+    requestId: notice.requestId,
+  );
 
   /// The cancellation token for [sessionId] (used by the rate-limited adapter
   /// and by retry loops). Completing it aborts the active wait.
@@ -290,6 +376,7 @@ class RuntimeRecoveryService {
     required String providerInstanceId,
     required Duration retryAfter,
     int? limit,
+    DateTime? usageHoldUntil,
     String? requestId,
     String? runId,
   }) async {
@@ -297,8 +384,11 @@ class RuntimeRecoveryService {
     if (runId != null) _currentRunIds[sessionId] = runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
-    final now = DateTime.now();
-    final resumeAt = now.add(retryAfter);
+    final now = _now().toUtc();
+    // A turn admitted behind a validated provider hold carries that absolute
+    // deadline: the notice names one instant and never a relative countdown.
+    final holdUntil = usageHoldUntil?.toUtc();
+    final resumeAt = holdUntil ?? now.add(retryAfter);
     final notice = RuntimeNotice(
       sessionId: sessionId,
       requestId: requestId,
@@ -307,12 +397,17 @@ class RuntimeRecoveryService {
       reason: RuntimeFailureReason.rateLimit,
       severity: RuntimeNoticeSeverity.warning,
       title: '$name rate limit reached',
-      message:
-          'Continuing automatically in ${(retryAfter.inMilliseconds / 1000).round()}s.',
+      message: holdUntil != null
+          ? 'Waiting for the $name usage window to reset.'
+          : 'Continuing automatically in '
+                '${(retryAfter.inMilliseconds / 1000).round()}s.',
       providerInstanceId: providerInstanceId,
       providerDisplayName: name,
       resumeAt: resumeAt,
       limit: limit,
+      waitKind: holdUntil != null
+          ? RuntimeNotice.waitKindUsageWindowReset
+          : null,
       actions: const [
         RuntimeNoticeAction.stop,
         RuntimeNoticeAction.changeProvider,
@@ -417,6 +512,8 @@ class RuntimeRecoveryService {
     bool automaticRetryScheduled = false,
     int? retryAttempt,
     int? retryBudget,
+    String? waitKind,
+    DateTime? resumeAt,
   }) {
     final decision = reason.decision();
     if (!_acceptsRun(sessionId, runId)) return decision;
@@ -429,8 +526,12 @@ class RuntimeRecoveryService {
       clear(sessionId, runId: runId);
       return effectiveDecision;
     }
-    final now = DateTime.now();
-    final resumeAt = retryAfter == null ? null : now.add(retryAfter);
+    final now = _now();
+    // One canonical UTC due time: a caller that owns a provider reset passes
+    // the exact instant so the notice, the provider hold, and the scheduled
+    // retry never disagree.
+    final effectiveResumeAt =
+        resumeAt ?? (retryAfter == null ? null : now.add(retryAfter));
     final baseStatus = effectiveDecision.noticeStatus;
     // A scheduled attempt outranks the reason's default presentation: the
     // request is going to run again, so the canonical state is `waiting`.
@@ -470,7 +571,7 @@ class RuntimeRecoveryService {
     } else {
       baseActions = effectiveDecision.uiActions;
     }
-    final effectiveActions = _normalizeActions(
+    final effectiveActions = RecoveryNoticeCopy.normalizeActions(
       baseActions,
       status: effectiveStatus,
     );
@@ -481,14 +582,15 @@ class RuntimeRecoveryService {
       status: effectiveStatus,
       reason: reason,
       severity: effectiveSeverity,
-      title: title ?? defaultTitle(reason, resolvedProviderDisplayName),
-      message: message ?? _defaultMessage(reason, resolvedProviderDisplayName),
+      title: title ?? RecoveryNoticeCopy.title(reason, resolvedProviderDisplayName),
+      message: message ?? RecoveryNoticeCopy.message(reason, resolvedProviderDisplayName),
       providerInstanceId: providerInstanceId,
       providerDisplayName: resolvedProviderDisplayName,
-      resumeAt: resumeAt,
+      resumeAt: effectiveResumeAt,
       limit: limit,
       retryAttempt: retryAttempt,
       retryBudget: retryBudget,
+      waitKind: waitKind,
       actions: effectiveActions,
       createdAt: now,
       updatedAt: now,
@@ -604,8 +706,7 @@ class RuntimeRecoveryService {
     final existing = runId == null || current?.runId == runId
         ? _active.remove(sessionId)
         : null;
-    _cancelResumeTimer(sessionId);
-    _resumeInFlight.remove(sessionId);
+    _scheduler.forgetSession(sessionId);
     _cancelTokens.remove(_runKey(sessionId, runId));
     if (reasonOverride != null) {
       _lastClearReason[_runKey(sessionId, runId)] = reasonOverride;
@@ -652,7 +753,7 @@ class RuntimeRecoveryService {
   /// Aborts any active wait/retry for [sessionId] (Plan 30 §3.18). Used by
   /// `session.runtime_stop` and by provider changes.
   void abort(String sessionId, {String? runId}) {
-    _cancelResumeTimer(sessionId);
+    _scheduler.cancelResumeTimer(sessionId);
     final token = _cancelTokens[_runKey(sessionId, runId)];
     if (token != null && !token.isCompleted) {
       token.complete();
@@ -665,20 +766,68 @@ class RuntimeRecoveryService {
     Duration delay, {
     bool addJitter = true,
     String? runId,
-  }) async {
-    final token = cancelToken(sessionId, runId: runId);
-    final jitterMs = addJitter ? _random.nextInt(500) : 0;
-    final wait = delay + Duration(milliseconds: jitterMs);
-    final completed = await Future.any<bool>([
-      token.then((_) => false),
-      Future<bool>.delayed(wait, () => true),
-    ]);
-    return completed;
+    DateTime? dueAt,
+  }) {
+    return _scheduler.waitForRetry(
+      cancelToken(sessionId, runId: runId),
+      delay,
+      addJitter: addJitter,
+      dueAt: dueAt,
+    );
   }
 
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
     _limiter.recordProviderCooldown(providerInstanceId, retryAfter);
   }
+
+  /// Records the validated usage-window hold until one canonical UTC instant
+  /// and returns the effective (later of stored and new) instant.
+  ///
+  /// When the effective hold extends, every matching live waiting notice has
+  /// its visible and persisted deadline published immediately, so no observer
+  /// shows an obsolete reset time while admission enforces the later one.
+  DateTime recordUsageHoldUntil(String providerInstanceId, DateTime until) {
+    final effective = _limiter.recordUsageHoldUntil(providerInstanceId, until);
+    _publishHoldExtension(providerInstanceId, effective);
+    return effective;
+  }
+
+  void _publishHoldExtension(String providerInstanceId, DateTime effective) {
+    final matching = _active.entries
+        .where(
+          (entry) =>
+              entry.value.status == RuntimeNoticeStatus.waiting &&
+              entry.value.waitKind == RuntimeNotice.waitKindUsageWindowReset &&
+              entry.value.providerInstanceId == providerInstanceId,
+        )
+        .map((entry) => entry.key)
+        .toList(growable: false);
+    for (final sessionId in matching) {
+      final notice = _active[sessionId];
+      if (notice == null) continue;
+      publishWaitingDeadline(
+        sessionId,
+        effective,
+        runId: notice.runId,
+        requestId: notice.requestId,
+      );
+    }
+  }
+
+  /// The effective absolute UTC instant of the usage-window hold, or null.
+  DateTime? usageHoldUntil(String? providerInstanceId) {
+    if (providerInstanceId == null || providerInstanceId.isEmpty) return null;
+    return _limiter.usageHoldUntil(providerInstanceId);
+  }
+
+  /// Whether the provider instance is held by a validated usage-window reset.
+  bool isUsageWindowHeld(String? providerInstanceId) {
+    if (providerInstanceId == null || providerInstanceId.isEmpty) return false;
+    return _limiter.usageHold(providerInstanceId) != null;
+  }
+
+  /// The daemon-UTC instant every deadline calculation shares.
+  DateTime nowUtc() => _now().toUtc();
 
   void _emit(RuntimeNotice notice, {String? reasonOverride}) {
     // Always log the lifecycle transition so recovery states are visible in
@@ -734,6 +883,7 @@ class RuntimeRecoveryService {
         limitRpm: notice.limit,
         retryAttempt: notice.retryAttempt,
         retryBudget: notice.retryBudget,
+        waitKind: notice.waitKind,
         actions: notice.actions.map((a) => a.name).toList(),
         createdAt: notice.createdAt,
       );
@@ -756,123 +906,27 @@ class RuntimeRecoveryService {
   String? providerDisplayName(String? providerInstanceId) =>
       _providerDisplayName(providerInstanceId);
 
-  String defaultTitle(RuntimeFailureReason reason, String? provider) {
-    final p = provider == null ? '' : '$provider ';
-    switch (reason) {
-      case RuntimeFailureReason.auth:
-        return '${p}Authentication failed';
-      case RuntimeFailureReason.billing:
-        return '${p}Insufficient credits';
-      case RuntimeFailureReason.rateLimit:
-      case RuntimeFailureReason.upstreamRateLimit:
-        return '${p}Rate limit reached';
-      case RuntimeFailureReason.overloaded:
-        return '${p}Provider overloaded';
-      case RuntimeFailureReason.timeout:
-        return 'Request timed out';
-      case RuntimeFailureReason.networkError:
-        return 'Connection failed';
-      case RuntimeFailureReason.tlsCertificate:
-        return 'SSL certificate error';
-      case RuntimeFailureReason.contextOverflow:
-        return 'Context too long';
-      case RuntimeFailureReason.payloadTooLarge:
-        return 'Request too large';
-      case RuntimeFailureReason.invalidRequest:
-        return 'Invalid request';
-      case RuntimeFailureReason.modelNotFound:
-        return '${p}Model not found';
-      case RuntimeFailureReason.contentPolicyBlocked:
-        return 'Blocked by content policy';
-      case RuntimeFailureReason.toolRuntimeError:
-        return 'Tool execution failed';
-      case RuntimeFailureReason.localRuntimeError:
-        return 'Runtime error';
-      case RuntimeFailureReason.storageFull:
-        return 'Storage full';
-      case RuntimeFailureReason.unknown:
-        return '${p}Error';
+  /// Whether [notice] still names the durable work item that owns its wait.
+  ///
+  /// Absent work stays the handler's own path (it converts an ownerless wait
+  /// into a blocked notice); only a contradictory owner refuses the claim.
+  bool _ownsRestoredWait(RuntimeNotice notice) {
+    final store = _persistedState;
+    if (store == null) return true;
+    final work = store.findActiveWorkItem(notice.sessionId);
+    if (work == null) return true;
+    final ownerRunId = work.continuationMetadata['owner_run_id']?.toString();
+    if (notice.runId != null &&
+        ownerRunId != null &&
+        ownerRunId.isNotEmpty &&
+        ownerRunId != notice.runId) {
+      return false;
     }
-  }
-
-  String _defaultMessage(RuntimeFailureReason reason, String? provider) {
-    switch (reason) {
-      case RuntimeFailureReason.auth:
-        return 'The API key or token is invalid or expired.';
-      case RuntimeFailureReason.billing:
-        return 'This account has insufficient credits or quota.';
-      case RuntimeFailureReason.rateLimit:
-      case RuntimeFailureReason.upstreamRateLimit:
-        return 'Too many requests. Wait or switch provider.';
-      case RuntimeFailureReason.overloaded:
-        return 'The provider is currently overloaded. Retry shortly.';
-      case RuntimeFailureReason.timeout:
-        return 'The request took too long to complete.';
-      case RuntimeFailureReason.networkError:
-        return 'The agent could not reach the runtime service.';
-      case RuntimeFailureReason.tlsCertificate:
-        return 'The TLS/SSL certificate could not be verified.';
-      case RuntimeFailureReason.contextOverflow:
-        return 'The conversation exceeds the model context window.';
-      case RuntimeFailureReason.payloadTooLarge:
-        return 'The request payload is too large.';
-      case RuntimeFailureReason.invalidRequest:
-        return 'The provider rejected the request format or parameters.';
-      case RuntimeFailureReason.modelNotFound:
-        return 'The selected model is not available on this provider.';
-      case RuntimeFailureReason.contentPolicyBlocked:
-        return 'The request was blocked by the provider content policy.';
-      case RuntimeFailureReason.toolRuntimeError:
-        return 'A tool execution error occurred. Retry when ready.';
-      case RuntimeFailureReason.localRuntimeError:
-        return 'A local runtime error occurred. Retry when ready.';
-      case RuntimeFailureReason.storageFull:
-        return 'The local disk is full, so this turn could not be saved. '
-            'Free disk space, then retry.';
-      case RuntimeFailureReason.unknown:
-        return 'An unexpected error occurred.';
+    if (notice.requestId != null &&
+        work.requestId != null &&
+        work.requestId != notice.requestId) {
+      return false;
     }
-  }
-
-  List<RuntimeNoticeAction> _normalizeActions(
-    List<RuntimeNoticeAction> actions, {
-    required RuntimeNoticeStatus status,
-  }) {
-    if (status != RuntimeNoticeStatus.waiting &&
-        status != RuntimeNoticeStatus.blocked &&
-        status != RuntimeNoticeStatus.fatal) {
-      return actions;
-    }
-    if (actions.contains(RuntimeNoticeAction.stop)) {
-      return actions;
-    }
-    return [RuntimeNoticeAction.stop, ...actions];
-  }
-
-  void _cancelResumeTimer(String sessionId) {
-    _resumeTimers.remove(sessionId)?.cancel();
-  }
-
-  void _scheduleResume(RuntimeNotice notice, Duration delay) {
-    final handler = _resumeHandler;
-    if (handler == null) return;
-    _cancelResumeTimer(notice.sessionId);
-    final safeDelay = delay.isNegative ? Duration.zero : delay;
-    _resumeTimers[notice.sessionId] = Timer(safeDelay, () async {
-      _resumeTimers.remove(notice.sessionId);
-      final active = _active[notice.sessionId];
-      if (active == null || active.status != RuntimeNoticeStatus.waiting) {
-        return;
-      }
-      if (_resumeInFlight.contains(notice.sessionId)) {
-        return;
-      }
-      _resumeInFlight.add(notice.sessionId);
-      try {
-        await handler(active);
-      } finally {
-        _resumeInFlight.remove(notice.sessionId);
-      }
-    });
+    return true;
   }
 }

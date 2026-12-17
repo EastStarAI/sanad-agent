@@ -1235,6 +1235,8 @@
   "selectDevice": "اختر جهازًا",
   "manageAgents": "إدارة الوكلاء",
   "runtimeContinuingIn": "المتابعة تلقائيًا بعد {duration}.",
+  "runtimeRetryScheduledAt": "إعادة المحاولة مقررة في {time} (بتوقيتك المحلي).",
+  "runtimeLimitResetsAt": "يُعاد ضبط الحد في {time} (بتوقيتك المحلي).",
   "runtimeRateLimit": "الحد: {limit} طلبًا في الدقيقة.",
   "changeProvider": "تغيير المزوّد",
   "deviceSelector": "منتقي الأجهزة",

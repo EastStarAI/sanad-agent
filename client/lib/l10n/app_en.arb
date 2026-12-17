@@ -2213,6 +2213,22 @@
       }
     }
   },
+  "runtimeRetryScheduledAt": "Retry scheduled for {time} (your local time).",
+  "@runtimeRetryScheduledAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeLimitResetsAt": "Limit resets at {time} (your local time).",
+  "@runtimeLimitResetsAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "runtimeRateLimit": "Limit: {limit} requests/min.",
   "@runtimeRateLimit": {
     "placeholders": {
