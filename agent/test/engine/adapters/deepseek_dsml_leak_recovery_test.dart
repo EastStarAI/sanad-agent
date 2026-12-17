@@ -185,6 +185,9 @@ void main() {
         '  > “ to=functions.read_file ”',
         '<｜DSML｜ invoke is an opening marker; attributes such as name= '
             'are documented separately.',
+        '<｜DSML｜ invoke-example name="demo">',
+        '<｜DSML｜ invoke data-name="demo">',
+        'The identifier is to=functionsXread_file.',
         'The payload is {"cmd": "ls -la", "description": "List workspace"}.',
       ];
       for (final content in cases) {
@@ -223,6 +226,33 @@ void main() {
 
       expect(emitted, full);
       expect(responses.last.finishReason, LLMFinishReason.stop);
+    });
+
+    test('streamed non-dot Harmony lookalike emits unchanged content', () async {
+      const full = 'The identifier is to=functionsXread_file.';
+      final chunks = _hostileChunks(full);
+      final adapter = _chatAdapter(
+        MockClient((_) async => _utf8Response(_chatSse(chunks))),
+      );
+
+      final responses = await adapter
+          .generateStream(
+            [Message(role: MessageRole.user, content: 'explain')],
+            modelOverride: deepseek,
+          )
+          .toList();
+      final emitted = responses
+          .map((response) => response.message.content ?? '')
+          .join();
+
+      expect(emitted, full);
+      expect(responses.last.finishReason, LLMFinishReason.stop);
+      expect(
+        responses.any(
+          (response) => response.message.metadata?[_causeKey] == _causeValue,
+        ),
+        isFalse,
+      );
     });
 
     test('split fenced stream mentioning DSML emits unchanged content', () async {

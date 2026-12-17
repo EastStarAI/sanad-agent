@@ -27,7 +27,7 @@ class ToolCallLeak {
   static const String dsmlOpener = '<｜DSML｜';
 
   static final RegExp codexLeakPattern = RegExp(
-    '(?:^|[\\s>|])$codexOpener[A-Za-z_][\\w.]*',
+    '(?:^|[\\s>|])${RegExp.escape(codexOpener)}[A-Za-z_][\\w.]*',
     caseSensitive: false,
   );
 
@@ -50,7 +50,7 @@ class ToolCallLeak {
   );
 
   static final RegExp _dsmlLeakPattern = RegExp(
-    "<｜DSML｜\\s*invoke\\b[^<>\\n]*\\bname\\s*=\\s*"
+    "<｜DSML｜\\s*invoke\\s+(?:[^<>\\n]*?\\s)?name\\s*=\\s*"
     "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s<>]+)[^<>\\n]*>",
     caseSensitive: false,
   );
