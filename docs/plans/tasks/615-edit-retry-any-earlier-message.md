@@ -2,8 +2,8 @@
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
 status: "in-progress"
-current_gate: "G0 — Task plan and draft PR"
-review_remaining: "100%"
+current_gate: "G2 — Agent implementation"
+review_remaining: "80%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -102,30 +102,33 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 ## Gates
 
 ### G0 — Task plan and draft PR
-- [ ] Write this task file with goal, locked decisions, ordered gates,
+- [x] Write this task file with goal, locked decisions, ordered gates,
   acceptance criteria, DoD, and follow-ups.
-- [ ] Commit the task file and push the branch.
-- [ ] Open a Draft PR with `Closes #615` and labels `type/feature`,
+- [x] Commit the task file and push the branch.
+- [x] Open a Draft PR with `Closes #615` and labels `type/feature`,
   `comp/agent`, `comp/client`, `comp/protocol`, `size/*`.
-- [ ] Fix the `size/*` label once the final diff is known.
+- [x] Fix the `size/*` label once the final diff is known.
 
 ### G1 — Red-first tests
-- [ ] Agent replay service tests prove the new admission: an older root turn
+- [x] Agent replay service tests prove the new admission: an older root turn
   replays and supersedes the newer tail; a pre-compaction target replays and
   drops the compaction (including a target inside the retained tail); a
   compaction preceding the target stays; exact-row/CAS boundaries remain.
-- [ ] Agent replay command handler tests prove older and pre-compaction targets
+- [x] Agent replay command handler tests prove older and pre-compaction targets
   are accepted after authoritative idle with no `not_latest_turn` /
   `target_precedes_compaction` outcomes.
-- [ ] Client tests prove Edit/Retry controls render on every eligible root
+- [x] Client tests prove Edit/Retry controls render on every eligible root
   row, including rows before a completed compaction, and stay hidden for
   pending/legacy steer rows, superseded rows, and anchored pages with
   `hasNewerHistory`.
-- [ ] Client projection test proves accepted replay from an earlier root hides
+- [x] Client projection test proves accepted replay from an earlier root hides
   the exact tail (including later roots and the compaction event) while
   keeping earlier rows.
-- [ ] Run each focused test file before implementation and record the red
-  evidence.
+- [x] Run each focused test file before implementation and record the red
+  evidence: Agent service 4 failing (older root, pre-compaction tail,
+  pre-compaction restore, first batch root), handler 2 failing (compacted
+  target, older root), Client widget 2 failing (multi-root controls, compaction
+  controls); projection test green (existing exact-tail reconciliation).
 
 ### G2 — Agent implementation
 - [ ] `TurnReplayService.inspect` admits any active replay-eligible root row
@@ -217,4 +220,5 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-Gate G0 in progress; remaining work 100%.
+Gates G0 and G1 are closed; G2 (Agent implementation) is in progress; remaining
+work 80%.

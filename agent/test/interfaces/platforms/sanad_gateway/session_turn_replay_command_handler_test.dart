@@ -163,7 +163,7 @@ void main() {
     expect(sessions.getMessages(sessionId), hasLength(1));
   });
 
-  test('compacted targets are rejected before Stop or mutation', () async {
+  test('compacted targets replay after idle and drop the compaction', () async {
     sessions.saveSessionHistory(sessionId, [
       Message(
         role: MessageRole.user,
@@ -181,8 +181,10 @@ void main() {
     _insertCompletedCompaction(
       state,
       sessionId: sessionId,
-      sourceRowId: rows.first['id'] as int,
-      tailRowId: rows.last['id'] as int,
+      sourceStartRowId: rows.first['id'] as int,
+      sourceEndRowId: rows.first['id'] as int,
+      tailStartRowId: rows.last['id'] as int,
+      tailEndRowId: rows.last['id'] as int,
     );
     final envelopes = <Map<String, dynamic>>[];
 
@@ -196,13 +198,96 @@ void main() {
       (envelope) async => envelopes.add(envelope),
     );
 
+    expect(envelopes.single['payload']['outcome'], 'accepted');
+    expect(orchestrator.stopCount, 1);
+    expect(orchestrator.events, hasLength(1));
     expect(
-      envelopes.single['payload']['outcome'],
-      'target_precedes_compaction',
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['compact this'],
     );
+    expect(
+      state.db.select(
+        'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
+        [sessionId],
+      ),
+      isEmpty,
+    );
+    expect(sessions.getSession(sessionId)!.historyRevision, 2);
+  });
+
+  test('older root target replays after idle and supersedes newer turns', () async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: const {'request_id': 'root-1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      Message(
+        role: MessageRole.user,
+        content: 'second',
+        metadata: const {'request_id': 'root-2'},
+      ),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final target = stored.first;
+    final envelopes = <Map<String, dynamic>>[];
+
+    await handler.handle(
+      command(
+        requestId: 'replacement-older',
+        targetRequestId: 'root-1',
+        targetMessageId: target.metadata?['message_id']?.toString(),
+        targetTurnId: target.metadata?['turn_id']?.toString(),
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+
+    expect(envelopes.single['payload']['outcome'], 'accepted');
+    expect(orchestrator.stopCount, 1);
+    expect(orchestrator.events, hasLength(1));
+    expect(
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['first'],
+    );
+    expect(
+      sessions.getMessages(sessionId, includeSuperseded: true),
+      hasLength(4),
+    );
+    expect(sessions.getSession(sessionId)!.historyRevision, 2);
+  });
+
+  test('mismatched target message identity is rejected without mutation', () async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: const {'request_id': 'root-1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      Message(
+        role: MessageRole.user,
+        content: 'second',
+        metadata: const {'request_id': 'root-2'},
+      ),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final envelopes = <Map<String, dynamic>>[];
+
+    await handler.handle(
+      command(
+        requestId: 'replacement-mismatch',
+        targetRequestId: 'root-1',
+        targetMessageId: stored.last.metadata?['message_id']?.toString(),
+        targetTurnId: stored.first.metadata?['turn_id']?.toString(),
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+
+    expect(envelopes.single['payload']['outcome'], 'turn_boundary_not_found');
     expect(orchestrator.stopCount, 0);
     expect(orchestrator.events, isEmpty);
-    expect(sessions.getMessages(sessionId), hasLength(2));
+    expect(sessions.getMessages(sessionId), hasLength(3));
     expect(sessions.getSession(sessionId)!.historyRevision, 1);
   });
 
@@ -1181,8 +1266,10 @@ void main() {
 void _insertCompletedCompaction(
   AgentStateDatabase state, {
   required String sessionId,
-  required int sourceRowId,
-  required int tailRowId,
+  required int sourceStartRowId,
+  required int sourceEndRowId,
+  required int tailStartRowId,
+  required int tailEndRowId,
 }) {
   state.db.execute(
     '''
@@ -1205,10 +1292,10 @@ void _insertCompletedCompaction(
       'manual',
       'completed',
       1,
-      sourceRowId,
-      sourceRowId,
-      tailRowId,
-      tailRowId,
+      sourceStartRowId,
+      sourceEndRowId,
+      tailStartRowId,
+      tailEndRowId,
       'provider',
       'model',
       'template',

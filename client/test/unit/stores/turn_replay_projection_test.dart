@@ -580,4 +580,99 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'replaying an earlier root hides its exact tail including compaction events',
+    () {
+      final state = ConversationState();
+      final prior = user(
+        id: 'prior',
+        requestId: 'prior-request',
+        messageId: 'prior-message',
+        turnId: 'prior-turn',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final target = user(
+        id: 'target',
+        requestId: 'target-request',
+        messageId: 'target-message',
+        turnId: 'target-turn',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      state.setHistory([
+        prior,
+        CanonicalEvent(
+          id: 'prior-answer',
+          kind: EventKind.finalAnswer,
+          text: 'prior',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'prior-turn'},
+        ),
+        target,
+        CanonicalEvent(
+          id: 'target-answer',
+          kind: EventKind.finalAnswer,
+          text: 'target',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'target-turn'},
+        ),
+        CanonicalEvent(
+          id: 'compaction-1',
+          kind: EventKind.informational,
+          text: 'Context compacted',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'compaction_event': true,
+            'compaction_status': 'completed',
+          },
+        ),
+        user(
+          id: 'later',
+          requestId: 'later-request',
+          messageId: 'later-message',
+          turnId: 'later-turn',
+          inputKind: 'root_turn',
+          replayEligible: true,
+          sessionId: 'session-1',
+        ),
+        CanonicalEvent(
+          id: 'later-answer',
+          kind: EventKind.finalAnswer,
+          text: 'later',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'later-turn'},
+        ),
+      ]);
+
+      expect(
+        state.hideSupersededTail(
+          sessionId: 'session-1',
+          targetRequestId: 'target-request',
+          turnId: 'target-turn',
+          messageId: 'target-message',
+        ),
+        isTrue,
+      );
+      expect(state.events.map((event) => event.id), ['prior', 'prior-answer']);
+      state.apply(
+        CanonicalEvent(
+          id: 'late-target-answer',
+          kind: EventKind.finalAnswer,
+          text: 'late',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'target-turn'},
+        ),
+      );
+      expect(state.events.map((event) => event.id), ['prior', 'prior-answer']);
+    },
+  );
 }

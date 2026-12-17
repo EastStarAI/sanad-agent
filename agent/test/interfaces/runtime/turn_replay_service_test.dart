@@ -2,6 +2,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
+import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -80,10 +81,174 @@ void main() {
     },
   );
 
-  test('latest root before a completed compaction is not replayable', () {
+  test(
+    'pre-compaction target inside the retained tail replays and drops the compaction',
+    () {
+      sessions.saveSessionHistory(sessionId, [
+        user('request-1', 'first'),
+        Message(role: MessageRole.assistant, content: 'first answer'),
+        user('request-2', 'second'),
+        Message(role: MessageRole.assistant, content: 'second answer'),
+        user('request-3', 'third'),
+        Message(role: MessageRole.assistant, content: 'third answer'),
+      ]);
+      final rows = state.db.select(
+        'SELECT id FROM messages WHERE session_id = ? ORDER BY id ASC',
+        [sessionId],
+      );
+      _insertCompletedCompaction(
+        state,
+        sessionId: sessionId,
+        sourceStartRowId: rows[0]['id'] as int,
+        sourceEndRowId: rows[1]['id'] as int,
+        tailStartRowId: rows[2]['id'] as int,
+        tailEndRowId: rows[5]['id'] as int,
+      );
+      final boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      final builder = ModelProjectionBuilder(
+        sessions: sessions.db,
+        boundaries: boundaries,
+      );
+      final stored = sessions.getMessages(sessionId);
+      final target = stored[4];
+      final service = TurnReplayService(
+        sessionManager: sessions,
+        persistedState: runtime,
+        compactionBoundaries: boundaries,
+      );
+
+      final inspection = service.inspect(
+        sessionId: sessionId,
+        targetRequestId: 'request-3',
+        targetMessageId: target.metadata?['message_id']?.toString(),
+        targetTurnId: target.metadata?['turn_id']?.toString(),
+        expectedHistoryRevision: 1,
+      );
+      expect(inspection.canReplay, isTrue);
+      expect(inspection.targetMessageIndex, 4);
+
+      final admission = service.admitReplacement(
+        inspection: inspection,
+        replacementRequestId: 'request-replace',
+        replacementText: 'third edited',
+        action: 'edit',
+      );
+
+      expect(admission, isNotNull);
+      expect(admission!.historyRevision, 2);
+      expect(
+        sessions.getMessages(sessionId).map((message) => message.content),
+        ['first', 'first answer', 'second', 'second answer', 'third edited'],
+      );
+      expect(
+        sessions
+            .getMessages(sessionId, includeSuperseded: true)
+            .where(
+              (message) => message.metadata?['history_status'] == 'superseded',
+            )
+            .map((message) => message.content),
+        containsAll(['third', 'third answer']),
+      );
+      expect(
+        state.db.select(
+          'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
+          [sessionId],
+        ),
+        isEmpty,
+      );
+      final projection = builder.buildForSession(sessionId);
+      expect(projection.usesCompactionBoundary, isFalse);
+      expect(
+        projection.conversationMessages.map((message) => message.content),
+        ['first', 'first answer', 'second', 'second answer', 'third edited'],
+      );
+    },
+  );
+
+  test(
+    'pre-compaction target restores original summarized rows and drops the compaction',
+    () {
+      sessions.saveSessionHistory(sessionId, [
+        user('request-1', 'first'),
+        Message(role: MessageRole.assistant, content: 'first answer'),
+        user('request-2', 'second'),
+        Message(role: MessageRole.assistant, content: 'second answer'),
+      ]);
+      final rows = state.db.select(
+        'SELECT id FROM messages WHERE session_id = ? ORDER BY id ASC',
+        [sessionId],
+      );
+      _insertCompletedCompaction(
+        state,
+        sessionId: sessionId,
+        sourceStartRowId: rows[0]['id'] as int,
+        sourceEndRowId: rows[1]['id'] as int,
+        tailStartRowId: rows[2]['id'] as int,
+        tailEndRowId: rows[3]['id'] as int,
+      );
+      final boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      final builder = ModelProjectionBuilder(
+        sessions: sessions.db,
+        boundaries: boundaries,
+      );
+      final stored = sessions.getMessages(sessionId);
+      final target = stored[2];
+      final service = TurnReplayService(
+        sessionManager: sessions,
+        persistedState: runtime,
+        compactionBoundaries: boundaries,
+      );
+
+      final inspection = service.inspect(
+        sessionId: sessionId,
+        targetRequestId: 'request-2',
+        targetMessageId: target.metadata?['message_id']?.toString(),
+        targetTurnId: target.metadata?['turn_id']?.toString(),
+        expectedHistoryRevision: 1,
+      );
+      expect(inspection.canReplay, isTrue);
+      final admission = service.admitReplacement(
+        inspection: inspection,
+        replacementRequestId: 'request-replace',
+        replacementText: 'second edited',
+        action: 'edit',
+      );
+
+      expect(admission, isNotNull);
+      expect(
+        sessions.getMessages(sessionId).map((message) => message.content),
+        ['first', 'first answer', 'second edited'],
+      );
+      expect(
+        state.db.select(
+          'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
+          [sessionId],
+        ),
+        isEmpty,
+      );
+      final projection = builder.buildForSession(sessionId);
+      expect(projection.usesCompactionBoundary, isFalse);
+      expect(
+        projection.conversationMessages.map((message) => message.content),
+        ['first', 'first answer', 'second edited'],
+      );
+    },
+  );
+
+  test('compaction preceding the replay target stays applied', () {
     sessions.saveSessionHistory(sessionId, [
-      user('request-compacted', 'compact this turn'),
-      Message(role: MessageRole.assistant, content: 'answer'),
+      user('request-1', 'first'),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      user('request-2', 'second'),
+      Message(role: MessageRole.assistant, content: 'second answer'),
+      user('request-3', 'third'),
+      Message(role: MessageRole.assistant, content: 'third answer'),
     ]);
     final rows = state.db.select(
       'SELECT id FROM messages WHERE session_id = ? ORDER BY id ASC',
@@ -92,54 +257,168 @@ void main() {
     _insertCompletedCompaction(
       state,
       sessionId: sessionId,
-      sourceRowId: rows.first['id'] as int,
-      tailRowId: rows.last['id'] as int,
+      sourceStartRowId: rows[0]['id'] as int,
+      sourceEndRowId: rows[1]['id'] as int,
+      tailStartRowId: rows[2]['id'] as int,
+      tailEndRowId: rows[3]['id'] as int,
     );
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    final builder = ModelProjectionBuilder(
+      sessions: sessions.db,
+      boundaries: boundaries,
+    );
+    final stored = sessions.getMessages(sessionId);
+    final target = stored[4];
     final service = TurnReplayService(
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: CompactionBoundaryRepository(
-        state,
-        SessionHistoryRevisionRepository(state),
-      ),
+      compactionBoundaries: boundaries,
     );
 
     final inspection = service.inspect(
       sessionId: sessionId,
-      targetRequestId: 'request-compacted',
+      targetRequestId: 'request-3',
+      targetMessageId: target.metadata?['message_id']?.toString(),
+      targetTurnId: target.metadata?['turn_id']?.toString(),
+      expectedHistoryRevision: 1,
+    );
+    expect(inspection.canReplay, isTrue);
+    final admission = service.admitReplacement(
+      inspection: inspection,
+      replacementRequestId: 'request-replace',
+      replacementText: 'third edited',
+      action: 'edit',
     );
 
+    expect(admission, isNotNull);
     expect(
-      inspection.failure,
-      TurnReplayInspectionFailure.targetPrecedesCompaction,
-    );
-    expect(
-      service.admitReplacement(
-        inspection: inspection,
-        replacementRequestId: 'request-retry',
-        replacementText: 'must not land',
-        action: 'retry',
+      state.db.select(
+        'SELECT compaction_id FROM session_compaction_operations WHERE session_id = ?',
+        [sessionId],
       ),
-      isNull,
+      hasLength(1),
     );
-    expect(sessions.getMessages(sessionId), hasLength(2));
-
-    sessions.saveSessionHistory(sessionId, [
-      ...sessions.getMessages(sessionId),
-      user('request-after-compaction', 'new turn after compaction'),
-    ]);
-    final afterInspection = service.inspect(
-      sessionId: sessionId,
-      targetRequestId: 'request-after-compaction',
+    final projection = builder.buildForSession(sessionId);
+    expect(projection.usesCompactionBoundary, isTrue);
+    expect(
+      projection.conversationMessages
+          .skip(1)
+          .map((message) => message.content),
+      ['second', 'second answer', 'third edited'],
     );
-    expect(afterInspection.canReplay, isTrue);
   });
 
-  test('older user turn is rejected to preserve newer user-owned turns', () {
+  test('older root turn replays and supersedes every later active row', () {
     sessions.saveSessionHistory(sessionId, [
       user('request-1', 'first'),
       Message(role: MessageRole.assistant, content: 'first answer'),
       user('request-2', 'second'),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final service = TurnReplayService(
+      sessionManager: sessions,
+      persistedState: runtime,
+    );
+
+    final inspection = service.inspect(
+      sessionId: sessionId,
+      targetRequestId: 'request-1',
+      targetMessageId: stored.first.metadata?['message_id']?.toString(),
+      targetTurnId: stored.first.metadata?['turn_id']?.toString(),
+      expectedHistoryRevision: 1,
+    );
+
+    expect(inspection.canReplay, isTrue);
+    expect(inspection.targetMessageIndex, 0);
+    expect(inspection.requiresConfirmation, isFalse);
+    final admission = service.admitReplacement(
+      inspection: inspection,
+      replacementRequestId: 'request-3',
+      replacementText: 'first edited',
+      action: 'edit',
+    );
+    expect(admission, isNotNull);
+    expect(admission!.historyRevision, 2);
+    final active = sessions.getMessages(sessionId);
+    expect(active.map((message) => message.content), ['first edited']);
+    expect(active.single.metadata?['request_id'], 'request-3');
+    final all = sessions.getMessages(sessionId, includeSuperseded: true);
+    expect(all, hasLength(4));
+    expect(
+      all
+          .where((message) => message.metadata?['history_status'] == 'superseded')
+          .map((message) => message.content),
+      containsAll(['first', 'first answer', 'second']),
+    );
+  });
+
+  test('replaying an earlier root in a shared batch turn keeps its earlier sibling', () {
+    Message root(String requestId, String messageId, String content) => Message(
+      role: MessageRole.user,
+      content: content,
+      metadata: {
+        'request_id': requestId,
+        'message_id': messageId,
+        'turn_id': 'turn-shared',
+      },
+    );
+    sessions.saveSessionHistory(sessionId, [
+      root('request-1', 'msg-1', 'first'),
+      root('request-2', 'msg-2', 'second'),
+      Message(role: MessageRole.assistant, content: 'batch answer'),
+    ]);
+    final service = TurnReplayService(
+      sessionManager: sessions,
+      persistedState: runtime,
+    );
+
+    final inspection = service.inspect(
+      sessionId: sessionId,
+      targetRequestId: 'request-2',
+      targetMessageId: 'msg-2',
+      targetTurnId: 'turn-shared',
+      expectedHistoryRevision: 1,
+    );
+    expect(inspection.canReplay, isTrue);
+    expect(inspection.targetMessageIndex, 1);
+    final admission = service.admitReplacement(
+      inspection: inspection,
+      replacementRequestId: 'request-3',
+      replacementText: 'second edited',
+      action: 'edit',
+    );
+
+    expect(admission, isNotNull);
+    expect(
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['first', 'second edited'],
+    );
+    expect(
+      sessions
+          .getMessages(sessionId, includeSuperseded: true)
+          .singleWhere((message) => message.content == 'first')
+          .metadata?['history_status'],
+      isNot('superseded'),
+    );
+  });
+
+  test('replaying the first root in a shared batch turn drops its later sibling', () {
+    Message root(String requestId, String messageId, String content) => Message(
+      role: MessageRole.user,
+      content: content,
+      metadata: {
+        'request_id': requestId,
+        'message_id': messageId,
+        'turn_id': 'turn-shared',
+      },
+    );
+    sessions.saveSessionHistory(sessionId, [
+      root('request-1', 'msg-1', 'first'),
+      root('request-2', 'msg-2', 'second'),
+      Message(role: MessageRole.assistant, content: 'batch answer'),
     ]);
     final service = TurnReplayService(
       sessionManager: sessions,
@@ -149,22 +428,93 @@ void main() {
     final inspection = service.inspect(
       sessionId: sessionId,
       targetRequestId: 'request-1',
+      targetMessageId: 'msg-1',
+      targetTurnId: 'turn-shared',
+      expectedHistoryRevision: 1,
+    );
+    expect(inspection.canReplay, isTrue);
+    expect(inspection.targetMessageIndex, 0);
+    final admission = service.admitReplacement(
+      inspection: inspection,
+      replacementRequestId: 'request-3',
+      replacementText: 'first edited',
+      action: 'edit',
     );
 
+    expect(admission, isNotNull);
     expect(
-      inspection.failure,
-      TurnReplayInspectionFailure.targetIsNotLatestTurn,
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['first edited'],
     );
+  });
+
+  test('mismatched target message identity is not replayable', () {
+    sessions.saveSessionHistory(sessionId, [
+      user('request-1', 'first'),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      user('request-2', 'second'),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final service = TurnReplayService(
+      sessionManager: sessions,
+      persistedState: runtime,
+    );
+
+    final inspection = service.inspect(
+      sessionId: sessionId,
+      targetRequestId: 'request-1',
+      targetMessageId: stored.last.metadata?['message_id']?.toString(),
+      targetTurnId: stored.first.metadata?['turn_id']?.toString(),
+      expectedHistoryRevision: 1,
+    );
+
+    expect(inspection.failure, TurnReplayInspectionFailure.targetNotFound);
     expect(
       service.admitReplacement(
         inspection: inspection,
         replacementRequestId: 'request-3',
-        replacementText: 'should not land',
+        replacementText: 'must not land',
         action: 'retry',
       ),
       isNull,
     );
     expect(sessions.getMessages(sessionId), hasLength(3));
+    expect(sessions.getSession(sessionId)!.historyRevision, 1);
+  });
+
+  test('in-transaction revalidation rejects a superseded exact row', () {
+    sessions.saveSessionHistory(sessionId, [
+      user('request-1', 'first'),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+    ]);
+    final original = sessions.getMessages(sessionId);
+    final first = sessions.commitSoftRewindAdmission(
+      sessionId: sessionId,
+      expectedHistoryRevision: 1,
+      targetMessageId: original.first.metadata?['message_id']?.toString() ?? '',
+      targetTurnId: original.first.metadata?['turn_id']?.toString() ?? '',
+      targetRequestId: 'request-1',
+      replacement: user('request-2', 'replacement'),
+    );
+    expect(first, isNotNull);
+    final active = sessions.getMessages(sessionId);
+    expect(active.single.content, 'replacement');
+
+    final replay = sessions.commitSoftRewindAdmission(
+      sessionId: sessionId,
+      expectedHistoryRevision: first!.historyRevision,
+      targetMessageId: original.first.metadata?['message_id']?.toString() ?? '',
+      targetTurnId: original.first.metadata?['turn_id']?.toString() ?? '',
+      targetRequestId: 'request-1',
+      replacement: user('request-3', 'must not land'),
+    );
+
+    expect(replay, isNull);
+    expect(
+      sessions.getSession(sessionId)!.historyRevision,
+      first.historyRevision,
+    );
+    expect(sessions.getMessages(sessionId).single.content, 'replacement');
   });
 
   test('unsafe tool metadata requires confirmation', () {
@@ -807,8 +1157,10 @@ void main() {
 void _insertCompletedCompaction(
   AgentStateDatabase state, {
   required String sessionId,
-  required int sourceRowId,
-  required int tailRowId,
+  required int sourceStartRowId,
+  required int sourceEndRowId,
+  required int tailStartRowId,
+  required int tailEndRowId,
 }) {
   state.db.execute(
     '''
@@ -831,10 +1183,10 @@ void _insertCompletedCompaction(
       'manual',
       'completed',
       1,
-      sourceRowId,
-      sourceRowId,
-      tailRowId,
-      tailRowId,
+      sourceStartRowId,
+      sourceEndRowId,
+      tailStartRowId,
+      tailEndRowId,
       'provider',
       'model',
       'template',

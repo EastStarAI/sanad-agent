@@ -1286,9 +1286,11 @@ void main() {
     expect(find.byKey(const Key('retry_message_button')), findsNothing);
   });
 
-  testWidgets('completed compaction hides replay actions for earlier messages', (
+  testWidgets('completed compaction leaves replay actions on every eligible root', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     CanonicalEvent replayableUser(String id, DateTime timestamp) => CanonicalEvent(
       id: id,
       kind: EventKind.userMessage,
@@ -1349,8 +1351,8 @@ void main() {
     ]);
     await tester.pump();
     await tester.pump();
-    expect(find.byTooltip('Edit message'), findsNothing);
-    expect(find.byTooltip('Retry message'), findsNothing);
+    expect(find.byTooltip('Edit message'), findsOneWidget);
+    expect(find.byTooltip('Retry message'), findsOneWidget);
 
     messagesController.add([
       replayableUser('before-compaction', DateTime.utc(2026, 7, 18)),
@@ -1361,8 +1363,8 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byTooltip('Edit message'), findsOneWidget);
-    expect(find.byTooltip('Retry message'), findsOneWidget);
+    expect(find.byTooltip('Edit message'), findsNWidgets(2));
+    expect(find.byTooltip('Retry message'), findsNWidgets(2));
   });
 
   testWidgets('followed thinking and final answer growth minimally clears the composer', (tester) async {

@@ -198,6 +198,127 @@ void main() {
     },
   );
 
+  CanonicalEvent replayableRoot({
+    required String id,
+    required DateTime timestamp,
+    bool? replayEligible = true,
+    String? historyStatus = 'active',
+  }) => CanonicalEvent(
+    id: id,
+    kind: EventKind.userMessage,
+    text: 'message $id',
+    sessionId: 'session-1',
+    timestamp: timestamp,
+    metadata: {
+      'request_id': 'request-$id',
+      'message_id': 'message-$id',
+      'turn_id': 'turn-$id',
+      'input_kind': 'root_turn',
+      if (replayEligible != null) 'replay_eligible': replayEligible,
+      if (historyStatus != null) 'history_status': historyStatus,
+    },
+  );
+
+  testWidgets(
+    'every eligible root row exposes edit and retry including before a completed compaction',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final compaction = CanonicalEvent(
+        id: 'compaction-completed',
+        kind: EventKind.informational,
+        status: EventStatus.done,
+        text: 'Context compacted',
+        timestamp: DateTime.utc(2026, 10, 13, 0, 1),
+        metadata: const {
+          'compaction_event': true,
+          'compaction_status': 'completed',
+        },
+      );
+      await pumpView(
+        tester,
+        initialMessages: [
+          replayableRoot(
+            id: 'root-1',
+            timestamp: DateTime.utc(2026, 10, 13),
+          ),
+          CanonicalEvent(
+            id: 'answer-1',
+            kind: EventKind.finalAnswer,
+            text: 'one',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 0, 1),
+            metadata: const {'turn_id': 'turn-root-1'},
+          ),
+          compaction,
+          replayableRoot(
+            id: 'root-2',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 2),
+          ),
+        ],
+      );
+
+      expect(find.byTooltip('Edit message'), findsNWidgets(2));
+      expect(find.byTooltip('Retry message'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
+    'pending, legacy steer, superseded, and ineligible rows expose no replay controls',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final pendingSteer = CanonicalEvent(
+        id: 'pending-steer',
+        kind: EventKind.userMessage,
+        text: 'queued steer',
+        sessionId: 'session-1',
+        timestamp: DateTime.utc(2026, 10, 13, 0, 1),
+        metadata: const {
+          'request_id': 'request-pending',
+          'pending_steer_state': 'pending',
+        },
+      );
+      final legacySteer = CanonicalEvent(
+        id: 'legacy-steer',
+        kind: EventKind.userMessage,
+        text: 'legacy steer',
+        sessionId: 'session-1',
+        timestamp: DateTime.utc(2026, 10, 13, 0, 2),
+        metadata: const {
+          'request_id': 'request-legacy',
+          'message_id': 'message-legacy',
+          'turn_id': 'turn-legacy',
+          'input_kind': 'steer',
+          'replay_eligible': true,
+        },
+      );
+      await pumpView(
+        tester,
+        initialMessages: [
+          replayableRoot(
+            id: 'root-visible',
+            timestamp: DateTime.utc(2026, 10, 13),
+          ),
+          pendingSteer,
+          legacySteer,
+          replayableRoot(
+            id: 'root-superseded',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 3),
+            historyStatus: 'superseded',
+          ),
+          replayableRoot(
+            id: 'root-incomplete',
+            timestamp: DateTime.utc(2026, 10, 13, 0, 4),
+            replayEligible: null,
+          ),
+        ],
+      );
+
+      expect(find.byTooltip('Edit message'), findsOneWidget);
+      expect(find.byTooltip('Retry message'), findsOneWidget);
+    },
+  );
+
   testWidgets('inline edit allows submitting image-only edit with empty text', (tester) async {
     await pumpView(tester, initialMessages: [initialUserEvent]);
 
