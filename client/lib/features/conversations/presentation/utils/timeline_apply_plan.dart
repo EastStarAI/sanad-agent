@@ -296,21 +296,17 @@ TimelineApplyPlan buildTimelineApplyPlan({
     } else {
       final span = spans.single;
       items = updated;
-      for (var index = span.newStart; index < span.newEnd; index++) {
-        final event = nextEvents[index];
-        if (event.kind == EventKind.reasoning) continue;
-        if (!isHistoricalAppend) {
+      if (!isHistoricalAppend) {
+        for (var index = span.newStart; index < span.newEnd; index++) {
+          final event = nextEvents[index];
           appended = [...appended, event];
+          if (event.kind == EventKind.userMessage) {
+            newUserIndex = index;
+            containsNewUser = true;
+          } else {
+            containsNewAgent = true;
+          }
         }
-        if (event.kind == EventKind.userMessage) {
-          newUserIndex = index;
-          containsNewUser = true;
-        } else {
-          containsNewAgent = true;
-        }
-      }
-      if (isHistoricalAppend) {
-        appended = const <CanonicalEvent>[];
       }
     }
   }
@@ -358,7 +354,7 @@ TimelineApplyPlan buildTimelineApplyPlan({
       }
     }
     // Anchor remap uses baseline item-id/event-id lookup.
-    if (!isOpeningSession && newUserIndex < 0 && items.isNotEmpty) {
+    if (!isOpeningSession && items.isNotEmpty) {
       final anchorIds = openAnchorIndex >= 0 && openAnchorIndex < previousItems.length
           ? previousItems[openAnchorIndex].events.map((event) => event.id).toSet()
           : const <String>{};

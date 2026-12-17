@@ -446,6 +446,62 @@ void main() {
     expect(plan.openAnchorIndex, 0);
   });
 
+  test('historical append suppresses reveal classification for new rows', () {
+    final userOne = _user('u1');
+    final answerOne = _answer('a1', 'first');
+    final previous = [userOne, answerOne];
+    final next = [userOne, answerOne, _user('u2'), _answer('a2', 'newer page')];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+      isHistoricalAppend: true,
+    );
+    expect(plan.appendedNewEvents, isEmpty);
+    expect(plan.containsNewUserMessage, isFalse);
+    expect(plan.containsNewAgentEvent, isFalse);
+    expect(plan.newUserIndex, -1);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('live hidden reasoning append preserves legacy reveal classification', () {
+    final userOne = _user('u1');
+    final answerOne = _answer('a1', 'answer');
+    final previous = [userOne, answerOne];
+    final hidden = _reasoning('r-live', 'hidden reasoning');
+    final next = [userOne, answerOne, hidden];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+    );
+    expect(plan.appendedNewEvents.map((event) => event.id), ['r-live']);
+    expect(plan.containsNewAgentEvent, isTrue);
+    expect(plan.containsNewUserMessage, isFalse);
+    _expectParityMatchesFullProjection(plan, next);
+  });
+
+  test('anchor remap precedes opening and new-user overrides', () {
+    final userOne = _user('u1');
+    final firstAnswer = _answer('a1', 'first');
+    final secondAnswer = _answer('a2', 'second');
+    final previous = [userOne, firstAnswer, secondAnswer];
+    final next = [userOne, _answer('inserted', 'inserted'), firstAnswer, secondAnswer, _user('u2')];
+    final items = projectConversationTimeline(previous, includeActivityItem: false);
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: items,
+      openAnchorIndex: 2,
+    );
+    expect(plan.containsNewUserMessage, isTrue);
+    expect(plan.newUserIndex, 4);
+    expect(plan.openAnchorIndex, 3);
+    expect(plan.items[3].containsEventId('a2'), isTrue);
+  });
+
   test('running count and replayable root invalidation match event state', () {
     final events = [
       _user('root-old', turnId: 't1', requestId: 'r1', messageId: 'm1', replayable: true),

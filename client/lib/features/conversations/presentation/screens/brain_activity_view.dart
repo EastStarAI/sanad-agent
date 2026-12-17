@@ -478,7 +478,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       _messages = nextMessages;
       _timelineItems = nextTimelineItems;
       _runningEventCount = plan.runningEventCount;
-      if (!isOpeningSession && newUserIndex < 0 && _timelineItems.isNotEmpty) {
+      if (!isOpeningSession && _timelineItems.isNotEmpty) {
         _openAnchorIndex = plan.openAnchorIndex;
       }
       if (!isOpeningSession) {

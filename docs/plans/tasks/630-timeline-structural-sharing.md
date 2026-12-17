@@ -68,7 +68,7 @@ Current gate: G1. Remaining: ~85% (gates G2–G5). Each gate closes only with it
 Independent review at `c385405b` = REQUEST-CHANGES. All findings accepted as written; correctness before speed. Each finding is fixed with a red-first test reproducing its counterexample, then commit + push.
 
 - [x] F1: Derive the open tool run from the canonical tail (stopping at a running ask-user) or fall back with a reason.
-- [ ] F2: Reuse legacy reveal classification (before visibility filtering; historical publications suppressed), remap anchor before opening/new-user overrides, keep the #630 final clamp, preserve #626 per-row replay eligibility.
+- [x] F2: Reuse legacy reveal classification (before visibility filtering; historical publications suppressed), remap anchor before opening/new-user overrides, keep the #630 final clamp, preserve #626 per-row replay eligibility.
 - [ ] F3: Gate fast-path edits on compatible lineage + publication intent, prove canonical-ID uniqueness across snapshot and batch, map exact positions via the owned index.
 - [ ] F4: Freeze nested payload collections at ingress, use a private trusted-chunk path with consumed editor, and snapshot-adopt plain lists at cubit ingress.
 - [ ] F5: Clear replay side-state unconditionally in `ConversationState.clear`.
