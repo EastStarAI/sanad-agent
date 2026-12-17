@@ -1,6 +1,6 @@
 # 530 — Incremental Assistant Markdown Rendering (Epic #526 T5)
 
-Status: G0–G7 and G9 review fixes complete; G8 measurement merge gate blocked in writer environment (unchecked, merge withheld).
+Status: G0–G7 and G9 review fixes complete; G8 is a standalone profile benchmark pending the coordinator's matched measurement (unchecked, merge withheld).
 
 ## Goal
 
@@ -70,13 +70,17 @@ parity against today's single-document renderer.
 - File Size Ratchet: all new presentation files stay below 1000 lines;
   `event_tile.dart` (862 lines), `home_screen.dart` (971 lines) stay below the
   cap; `brain_activity_view.dart` is not edited; no allowlist number is raised.
-- Measurement is a merge gate: operator-supplied consistent **read-only** DB
-  copy already isolated from Primary, validated read-only, immutable, hashed
-  before/after, run in an isolated Test Home or disposable derivative; never
-  `~/.sanad` or Primary. Profile-mode BEFORE/AFTER on one pinned SHA, frozen
-  workload/repetitions/tolerances, separate terminal-answer and applied-idle
-  witnesses, no unmeasured claim. This writer environment does not have that
-  DB copy and does not run the profile arms; G8 stays open as a merge blocker.
+- Owner decision D9 (2026-12-17, locked): **G8 = a standalone Flutter
+  profile-mode benchmark that drives the real conversation timeline (the actual
+  assistant row widget path in `event_tile.dart`, inside the real scope/cache)
+  with a fixed-cadence chunk script; both arms on one SHA via the compile-time
+  `SANAD_MARKDOWN_ARM` define; no live Agent, provider or network. Metrics: UI
+  build and raster time per frame, frames over the refresh budget, frame span,
+  completed-block parse/build counts, settle work, peak memory; ≥5 paired
+  counterbalanced runs, predeclared warm-up/exclusions.** This supersedes the
+  live-runtime G8 procedure. G8 stays open as a merge blocker until the
+  coordinator runs the full matched measurement; this writer environment only
+  smoke-proves the harness and quotes no performance numbers.
 - Extras outside this issue are recorded under Follow-ups, not implemented.
 
 ## Execution Gates
@@ -313,96 +317,34 @@ parity against today's single-document renderer.
       and commit/push.
 - [x] Leave G8 unchecked and report it as the open merge gate.
 
-### G8 — Measurement merge gate (blocked in writer environment)
-Arm selector, witness-qualified probe collection, and aggregate row trace
-emission are implemented in G9 items 10/12/13; **not run** here and G8 stays
-open.
+### G8 — Measurement merge gate (standalone profile benchmark; unchecked)
+Owner decision D9 (2026-12-17, locked) replaces the live-runtime procedure:
+G8 is a standalone Flutter profile-mode benchmark that drives the real
+conversation timeline (the actual assistant row widget path in
+`event_tile.dart`, inside the real scope/cache) with a fixed-cadence chunk
+script; both arms run on one SHA via the compile-time `SANAD_MARKDOWN_ARM`
+define; there is no live Agent, provider, or network. Metrics: UI build and
+raster time per frame, frames over the refresh budget, frame span,
+completed-block parse/build counts, settle work, peak memory; ≥5 paired
+counterbalanced runs, predeclared warm-up/exclusions. G8 remains open until the
+coordinator runs the full matched measurement with the real fixture; the writer
+only smoke-proves the harness and reports no performance numbers.
 
-Isolation and launch procedure (run from repository root unless noted; each
-arm uses its own fresh disposable absolute Test Home, never `~/.sanad` or
-Primary):
-- Tooling limitation: `sanad-dev run` supports `--home <abs>`, `--no-cloud`,
-  `--config <path>`, `-d/--device <id>`, `--dry-run`, and `--background`, but
-  has no profile-mode selector and no arbitrary Flutter `--dart-define`
-  pass-through (it forwards only `--dart-define-from-file=$configPath` plus
-  its fixed launcher defines). The procedure therefore uses the launcher for
-  the isolated Agent/preflight and the documented direct
-  `fvm flutter run --profile` fallback for the client arm with explicit
-  local-only defines. `sanad-dev run all --home <abs> --no-cloud --config
-  <arm-config>` can validate a launcher-managed debug pair, but it launches
-  debug Flutter, not a profile arm.
-- Preflight (read-only): from repo root run
-  `./scripts/sanad-dev run all --home <abs-test-home-after> --no-cloud --config config/local.json --dry-run -d macos`.
-  Confirm `Cloud gateway: disabled`, `Agent gateway:
-  http://127.0.0.1:<agent-port>`, and `Sanad home:
-  <abs-test-home-after>`. Repeat with a separate `<abs-test-home-before>` for
-  the BEFORE arm.
-- Per-arm isolated Agent: from repo root run
-  `./scripts/sanad-dev run agent --home <abs-test-home-after> --no-cloud --background`
-  and verify with `./scripts/sanad-dev status --home <abs-test-home-after>`
-  that `Sanad home: <abs-test-home-after>`, `Cloud gateway: disabled`, and
-  `Agent gateway: http://127.0.0.1:<agent-port>` match. For BEFORE, use
-  `<abs-test-home-before>` and its own `<agent-port-before>`.
-- Client bound to that local Agent only (run from `client/`; replace
-  `-d macos` with the matched target device):
-  `fvm flutter run --profile -d macos --dart-define-from-file=config/local.json --dart-define=LOCAL_GATEWAY_URL=http://127.0.0.1:<agent-port> --dart-define=ENABLE_CLOUD_GATEWAY=false --dart-define=SANAD_HOME=<abs-test-home-after> --dart-define=SANAD_SHARED_PREFERENCES_PREFIX=<unique-arm-prefix> --dart-define=SANAD_LATENCY_TRACE=true`
-  - AFTER/incremental arm (default): the command above; omit
-    `SANAD_MARKDOWN_ARM`.
-  - BEFORE/locked arm: same command with `<abs-test-home-before>`,
-    `<agent-port-before>`, its own `<unique-arm-prefix>`, and add
-    `--dart-define=SANAD_MARKDOWN_ARM=locked`.
-  - Bindings: `config/local.json` is the repository's local-only client
-    profile; `LOCAL_GATEWAY_URL` pins the client to that per-arm Agent port;
-    `ENABLE_CLOUD_GATEWAY=false` disables cloud transport; `--no-cloud`
-    disables the Agent cloud gateway (`ENABLE_GATEWAY=false`); the unique
-    `SANAD_SHARED_PREFERENCES_PREFIX` isolates client preferences. These are
-    compile-time defines, so launch each arm fresh rather than reloading.
-    Before collecting, confirm the `flutter run` terminal shows `--profile`,
-    the matching `LOCAL_GATEWAY_URL`, `ENABLE_CLOUD_GATEWAY=false`,
-    `config/local.json`, and the exact arm defines. If injecting defines via
-    the launcher is required instead, an arm config JSON containing
-    `ENVIRONMENT: local`, `SANAD_LATENCY_TRACE: "true"`, and (BEFORE only)
-    `SANAD_MARKDOWN_ARM: "locked"` can be passed via `--config` to
-    `sanad-dev run`, but that run remains debug mode.
-- Tooling gaps (state precisely; do not invent commands): existing tooling has
-  no OS-level outbound-firewall switch and no recorded chunk
-  script/size/cadence provider control. `SANAD_E2E_TEST_MODE=true` provides a
-  deterministic `e2e-provider/e2e-model`, but it requires separate temporary
-  `SANAD_HOME` and `SANAD_STATE_HOME` roots plus direct daemon invocation
-  (`sanad-dev` strips inherited `SANAD_STATE_HOME`), and it returns fixed
-  `e2e-success` without configurable chunk cadence. The operator must supply
-  the frozen scripted-provider/read-only DB fixture or extend the tooling
-  before collecting either arm; otherwise G8 stays open.
-- Aggregate location: one INFO line per witness-qualified finished assistant
-  row appears in the direct `flutter run` console client output (and, for a
-  launcher-owned debug runtime, bounded `sanad-dev logs client -n 50`),
-  filtered by `marker=markdown.row`:
-  `marker=markdown.row arm=before|after elapsed_ms=... parse=... parse_u=...
-  build=... built_u=... mat=... mat_u=... dir=... fallback=... hits=...
-  misses=... promo=... completed=... tail=...`. No content, raw ids, or
-  per-revision logs are emitted; static Markdown callers are excluded.
-- Never set `SANAD_MARKDOWN_ARM` or the probe opt-in in release builds; release
-  builds force the incremental arm and off probe collection. Never run the
-  matched profile measurement from this writer environment.
-
-- [ ] Operator-supplied consistent read-only real DB copy isolated from
-      Primary (`mode=ro&immutable=1`), immutable, hashed before/after; isolated
-      Test Home or disposable derivative per arm/run; no outbound/paid
-      provider; deterministic scripted provider with recorded chunk
-      script/size/cadence.
-- [ ] Matched profile-mode BEFORE/AFTER arms on one pinned SHA base
-      (rebased `main` after #566/#570 + T1 + T3; #528 identical both sides),
-      identical symmetric probes/markers, same build/settings/window.
-- [ ] Frozen workload (100–400 retained events with mounted/visible counts
-      separately; long safe multi-block workload, single huge tail,
-      cross-document fallback, short control; cold vs warm; ≥5 paired
-      counterbalanced runs, predeclared warm-up/exclusion/tolerances).
-- [ ] Attribution baseline first; witnesses for first/last chunk,
-      final-answer apply/mount, first laid-out/painted frame with on-screen
-      terminal-row witness, applied-idle post-frame; report idle-only vs
-      terminal-only vs shared frames; UI build+layout, raster, frame
-      span/overrun vs refresh budget separately; peak memory; paired samples/
-      dispersion; weak host measured or **UNMEASURED**.
+- [ ] Standalone profile benchmark drives the real conversation timeline
+      (actual assistant row widget path in `event_tile.dart` inside the real
+      scope/cache) from a committed synthetic fixed-cadence chunk-script
+      fixture; no live Agent, provider, or network.
+- [ ] Both arms on one pinned SHA via compile-time `SANAD_MARKDOWN_ARM`
+      (BEFORE=locked, AFTER=incremental), identical harness/build/settings/
+      window; ≥5 paired counterbalanced runs with predeclared warm-up,
+      exclusions, and tolerances.
+- [ ] Frozen workloads: long safe multi-block answer, single huge tail,
+      cross-document fallback, short control; cold vs warm; mounted/visible
+      counts reported separately; aggregates only in per-run JSON summaries.
+- [ ] Metrics: UI build time and raster time per frame, frames over refresh
+      budget, frame span, completed-block parse/build counts, settle work, peak
+      memory; paired samples/dispersion; weak host measured or **UNMEASURED**;
+      no content, raw ids, or per-revision rows in output.
 - [ ] Gates: correctness/parity green; zero completed-prefix reparses/rebuilds
       on steady appends with fixed inputs; settle zero additional parses for
       eligible unchanged completed blocks under budget; fallback frequency and
