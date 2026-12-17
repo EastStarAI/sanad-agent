@@ -584,16 +584,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
   }
 
-  int _latestReplayableRootIndex(List<CanonicalEvent> messages) {
-    final latestCompletedCompaction = messages.lastIndexWhere(
-      (event) => event.metadata?['compaction_event'] == true && event.metadata?['compaction_status'] == 'completed',
-    );
-    for (int i = messages.length - 1; i > latestCompletedCompaction; i--) {
-      if (messages[i].isReplayableRootTurn) return i;
-    }
-    return -1;
-  }
-
   void _prepareInitialSessionPosition() {
     final opensAtForkMarker =
         _timelineItems.isNotEmpty &&
@@ -1358,8 +1348,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
 
   Widget _buildEventTile(CanonicalEvent event) {
-    final latestRootIndex = _latestReplayableRootIndex(_messages);
-    final canReplay = !widget.hasNewerHistory && latestRootIndex >= 0 && _messages[latestRootIndex].id == event.id;
+    final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
       selector: (state) => state.pendingSuspendedRequest?.toolName,
