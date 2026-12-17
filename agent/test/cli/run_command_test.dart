@@ -162,14 +162,15 @@ class DelayedHealthyGateway {
   DelayedHealthyGateway._(
     this.server,
     this.healthDelay,
-    this.healthDelays,
+    this.holdFirstHealthReplyUntilRetry,
     this.finalAnswer,
   );
 
   final HttpServer server;
   final Duration healthDelay;
-  final List<Duration> healthDelays;
+  final bool holdFirstHealthReplyUntilRetry;
   final String finalAnswer;
+  final Completer<void> _retryHealthArrived = Completer<void>();
   final Completer<void> _firstHealthReplyAttempted = Completer<void>();
 
   int healthRequests = 0;
@@ -182,25 +183,33 @@ class DelayedHealthyGateway {
   static Future<DelayedHealthyGateway> start({
     required String homeId,
     Duration healthDelay = const Duration(milliseconds: 450),
-    List<Duration> healthDelays = const [],
+    bool holdFirstHealthReplyUntilRetry = false,
     String finalAnswer = 'attached gateway answer',
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final gateway = DelayedHealthyGateway._(
       server,
       healthDelay,
-      healthDelays,
+      holdFirstHealthReplyUntilRetry,
       finalAnswer,
     );
 
     server.listen((request) async {
       if (request.uri.path == '/health') {
         final index = gateway.healthRequests++;
-        final delay = index < gateway.healthDelays.length
-            ? gateway.healthDelays[index]
-            : gateway.healthDelay;
-        await Future<void>.delayed(delay);
-        if (index > 0 && gateway.healthDelays.isNotEmpty) {
+        if (index > 0 && gateway.holdFirstHealthReplyUntilRetry) {
+          // The retry's arrival releases the first handler's late reply; the
+          // real 2 s client timeout is what produced this retry.
+          if (!gateway._retryHealthArrived.isCompleted) {
+            gateway._retryHealthArrived.complete();
+          }
+        }
+        if (index == 0 && gateway.holdFirstHealthReplyUntilRetry) {
+          await gateway._retryHealthArrived.future;
+        } else {
+          await Future<void>.delayed(gateway.healthDelay);
+        }
+        if (index > 0 && gateway.holdFirstHealthReplyUntilRetry) {
           // Hold the retry's answer until the timed-out first handler has
           // attempted its late reply, so the test observes one ordered race.
           await gateway._firstHealthReplyAttempted.future;
@@ -1717,7 +1726,7 @@ void main() {
         final gateway = await DelayedHealthyGateway.start(
           homeId: sanadHomeIdentity(home.path),
           healthDelay: Duration.zero,
-          healthDelays: const [Duration(milliseconds: 2300)],
+          holdFirstHealthReplyUntilRetry: true,
         );
         var standaloneFactoryCalled = false;
         final out = StringBuffer();
