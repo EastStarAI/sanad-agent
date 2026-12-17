@@ -24,6 +24,7 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_restorer.dart';
+import 'session_recovery_send_router.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 import 'suspended_checkpoint_store.dart';
@@ -104,6 +105,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       );
   final SessionInputClassifier _inputClassifier =
       const SessionInputClassifier();
+  final SessionRecoverySendRouter _recoverySendRouter =
+      const SessionRecoverySendRouter();
   late final SessionCommandOutcomePublisher _outcomePublisher =
       SessionCommandOutcomePublisher(emit: _emitResponse);
   late final SessionCompactAdmission _compactAdmission =
@@ -834,109 +837,32 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           );
         }
 
-        // Plan 30 Phase H §4: Check if the session is in recovery (waiting or blocked)
+        // Plan 30 Phase H \u00a74: a Send during recovery updates the route and
+        // aborts the wait, except on a provider held for a closed usage window.
         final recovery = getIt.isRegistered<RuntimeRecoveryService>()
             ? getIt<RuntimeRecoveryService>()
             : null;
-        // A closed provider window is not a reason to wake the waiting turn: a
-        // send that stays on the held provider queues once behind the wait.
-        final heldNotice = recovery?.activeNotice(event.sessionId);
-        final sendStaysOnHeldProvider =
-            recovery != null &&
-            heldNotice != null &&
-            heldNotice.status == RuntimeNoticeStatus.waiting &&
-            recovery.isProviderHeld(heldNotice.providerInstanceId) &&
-            (turnRequest.effectiveProviderInstanceId == null ||
-                turnRequest.effectiveProviderInstanceId ==
-                    heldNotice.providerInstanceId);
-        if (turnRequest.deliveryIntent == MessageDeliveryIntent.auto &&
-            recovery != null &&
-            recovery.hasActiveNotice(event.sessionId) &&
-            !sendStaysOnHeldProvider) {
-          final newProvider = turnRequest.effectiveProviderInstanceId;
-          final newModel = turnRequest.model;
-
-          // 1. Update suspended run in memory
-          final suspended = _suspendedEvents[event.sessionId];
-          if (suspended != null) {
-            _suspendedEvents[event.sessionId] = SuspendedRun(
-              event: suspended.event,
-              request: overrideTurnRoute(
-                suspended.request,
-                providerInstanceId: newProvider,
-                modelId: newModel,
-                defaultModelForProvider: defaultModelForProvider,
-              ),
-              agentRunner: suspended.agentRunner,
-              workItemId: suspended.workItemId,
-            );
-          }
-
-          // 2. Update queue
-          _queueCoordinator.rewriteQueuedRoute(
-            event.sessionId,
-            providerInstanceId: newProvider,
-            modelId: newModel,
-            persist: !getIt.isRegistered<SessionRouteMutationCoordinator>(),
-          );
-
-          // 3. Update session preferences
-          final currentSession = sessionManager.getSessionRecord(
-            event.sessionId,
-          );
-          final resolvedProvider = newProvider ?? currentSession?.providerId;
-          final resolvedModel = newModel ?? currentSession?.model;
-          if (resolvedProvider != null &&
-              resolvedModel != null &&
-              getIt.isRegistered<SessionRouteMutationCoordinator>()) {
-            getIt<SessionRouteMutationCoordinator>().mutate(
+        if (recovery != null &&
+            _recoverySendRouter.wakesWaitingTurn(
+              recovery: recovery,
               sessionId: event.sessionId,
-              providerInstanceId: resolvedProvider,
-              model: resolvedModel,
-              source: SessionRouteSource.recovery,
-              reason: 'recovery_message_route',
-              requestId: turnRequest.requestId,
-              publish: true,
-            );
-          } else {
-            sessionManager.updateSessionModeling(
-              event.sessionId,
-              providerId: newProvider,
-              model: newModel,
-            );
-          }
-
-          // 4. Update the active AgentRunner's route so the retry loop uses the
-          // new provider/model as soon as the wait is aborted (P1 fix).
-          _turnExecutor
-              .getActiveRun(event.sessionId)
-              ?.agentRunner
-              .updateTurnRoute(providerId: newProvider, modelId: newModel);
-
-          // 5. Abort the active wait or block
-          recovery.abort(event.sessionId);
-
-          // 6. If it was suspended/blocked, resume execution. If it was waiting,
-          // aborting the wait above resumes the retry loop in the AgentRunner.
-          if (suspended != null) {
-            Future.microtask(
-              () => resumeSuspended(
-                event.sessionId,
-                providerInstanceId: newProvider,
-                modelId: newModel,
-                recoveryReason: 'new_message',
-                recoveryMessage: 'Resuming last request with the new route.',
-              ),
-            );
-          } else {
-            recovery.emitResuming(
-              sessionId: event.sessionId,
-              reason: 'new_message',
-              requestId: requestId,
-              providerInstanceId: newProvider,
-              message: 'Resuming last request with the new route.',
-            );
-          }
+              automaticDelivery:
+                  turnRequest.deliveryIntent == MessageDeliveryIntent.auto,
+              requestedProviderInstanceId:
+                  turnRequest.effectiveProviderInstanceId,
+            )) {
+          await _recoverySendRouter.routeSend(
+            recovery: recovery,
+            sessionId: event.sessionId,
+            turnRequest: turnRequest,
+            requestId: requestId,
+            suspendedEvents: _suspendedEvents,
+            sessionManager: sessionManager,
+            queueCoordinator: _queueCoordinator,
+            turnExecutor: _turnExecutor,
+            defaultModelForProvider: defaultModelForProvider,
+            resumeSuspended: resumeSuspended,
+          );
         }
 
         return;

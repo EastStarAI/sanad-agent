@@ -27,13 +27,6 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_br
 import 'package:test/fake.dart';
 import 'package:test/test.dart';
 
-/// The verbatim ChatGPT/Codex usage-limit envelope from Issue #442.
-const String _usageWindowPayload =
-    '{"error":{"type":"usage_limit_reached","message":"The usage limit has '
-    'been reached","plan_type":"plus","resets_at":1794611691,'
-    '"eligible_promo":null,"limit_window_minutes":300,'
-    '"resets_in_seconds":6593}}';
-
 /// The same envelope with no reset field at all: only the generic header.
 const String _usageWindowPayloadNoReset =
     '{"error":{"type":"usage_limit_reached","message":"The usage limit has '
@@ -666,11 +659,11 @@ void main() {
 /// and its cancellation are observable without sleeping.
 class _RecordingWaitTimer implements Timer {
   final Duration duration;
-  final void Function() _callback;
   bool _active = true;
 
-  _RecordingWaitTimer(this.duration, this._callback);
+  _RecordingWaitTimer(this.duration, void Function() callback);
 
+  @override
   bool get isActive => _active;
 
   @override

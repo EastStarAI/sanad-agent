@@ -914,7 +914,10 @@ class _RecordingTimer implements Timer {
 
   _RecordingTimer(this.duration, this._callback);
 
+  @override
   bool get isActive => _active;
+
+  @override
   int get tick => _tick;
 
   @override

@@ -178,11 +178,11 @@ can last ~2 hours.
       persisted/visible deadline, before/after reset restart, Stop before the
       deadline and at the ownership race, same-provider Send and explicit
       switch, and skew.
-      (11 coordinator + 32 recovery-service tests green. The orchestrator
-      same-provider Send guard lands in `session_run_orchestrator.dart` and is
-      exercised by the existing recovery suite; a dedicated orchestrator case
-      with a held provider is a follow-up. Skew and the parser cases live in
-      the adapter suite.)
+      (11 coordinator + 32 recovery-service + 4 recovery-send-router tests
+      green. The recovery-Send routing moved out of `session_run_orchestrator`
+      into `session_recovery_send_router.dart`, which is the Send guard's owner
+      and where the same-provider / explicit-switch cases are proven. Skew and
+      the parser cases live in the adapter suite.)
 
 ### G6 — Client closed-window card (narrowed docs)
 - [x] Truthful notice datum lets the Client distinguish a usage-reset wait
