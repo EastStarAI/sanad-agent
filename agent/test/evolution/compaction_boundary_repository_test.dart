@@ -47,8 +47,6 @@ CompactionCandidate _candidate({
   required CompactionHistoryRevision revision,
   CompactionDurableDiagnostics? diagnostics,
   int contextWindowTokens = 128_000,
-  CompactionMessageRange? sourceRange,
-  CompactionMessageRange? retainedTailRange,
 }) {
   const summary = CompactionInternalSummary(
     currentGoal: 'Goal',
@@ -59,8 +57,8 @@ CompactionCandidate _candidate({
     sessionId: sessionId,
     trigger: CompactionTrigger.auto,
     sourceRevision: revision,
-    sourceRange: sourceRange ?? _sourceRange(),
-    retainedTailRange: retainedTailRange ?? _tailRange(),
+    sourceRange: _sourceRange(),
+    retainedTailRange: _tailRange(),
     internalSummary: summary,
     continuityResult: CompactionContinuityResult.fromSummary(summary),
     metrics: CompactionMetrics(
@@ -316,144 +314,6 @@ void main() {
     );
     expect(boundaries.findLatestCompletedForSession('session-1'), isNull);
   });
-
-  test(
-    'marking terminal compactions superseded retains diagnostics and hides active reads',
-    () {
-      final base = DateTime.utc(2026, 8, 29, 1);
-      final beforeTail = CompactionMessageRange(
-        start: const CompactionMessageIdentity(3),
-        end: const CompactionMessageIdentity(3),
-      );
-      final clear = boundaries.tryClaim(
-        compactionId: 'cmp-before',
-        sessionId: 'session-1',
-        trigger: CompactionTrigger.auto,
-        sourceRange: _sourceRange(),
-        retainedTailRange: beforeTail,
-        routeSignature: _route(),
-        startedAt: base,
-      );
-      expect(
-        boundaries.completeStarted(
-          candidate: _candidate(
-            compactionId: 'cmp-before',
-            sessionId: 'session-1',
-            revision: clear.record!.sourceHistoryRevision,
-            retainedTailRange: beforeTail,
-          ),
-          startedAt: base,
-          completedAt: base.add(const Duration(minutes: 1)),
-        ).outcome,
-        CompactionTerminalOutcome.completed,
-      );
-
-      final completed = boundaries.tryClaim(
-        compactionId: 'cmp-superseded-completed',
-        sessionId: 'session-1',
-        trigger: CompactionTrigger.auto,
-        sourceRange: _sourceRange(),
-        retainedTailRange: _tailRange(),
-        routeSignature: _route(),
-        startedAt: base.add(const Duration(minutes: 2)),
-      );
-      expect(
-        boundaries.completeStarted(
-          candidate: _candidate(
-            compactionId: 'cmp-superseded-completed',
-            sessionId: 'session-1',
-            revision: completed.record!.sourceHistoryRevision,
-          ),
-          startedAt: base.add(const Duration(minutes: 2)),
-          completedAt: base.add(const Duration(minutes: 3)),
-        ).outcome,
-        CompactionTerminalOutcome.completed,
-      );
-
-      boundaries.tryClaim(
-        compactionId: 'cmp-superseded-failed',
-        sessionId: 'session-1',
-        trigger: CompactionTrigger.overflow,
-        sourceRange: _sourceRange(),
-        retainedTailRange: _tailRange(),
-        routeSignature: _route(),
-        startedAt: base.add(const Duration(minutes: 4)),
-      );
-      expect(
-        boundaries.failStarted(
-          compactionId: 'cmp-superseded-failed',
-          failureReason: CompactionFailureReason.summarizationFailed,
-          completedAt: base.add(const Duration(minutes: 5)),
-        ).outcome,
-        CompactionTerminalOutcome.failed,
-      );
-
-      boundaries.tryClaim(
-        compactionId: 'cmp-started',
-        sessionId: 'session-1',
-        trigger: CompactionTrigger.manual,
-        sourceRange: _sourceRange(),
-        retainedTailRange: _tailRange(),
-        routeSignature: _route(),
-        startedAt: base.add(const Duration(minutes: 6)),
-      );
-
-      expect(
-        boundaries.markTerminalSupersededAtOrAfterMessageRow(
-          sessionId: 'session-1',
-          targetRowId: 4,
-          supersededByTurnId: 'turn-replacement',
-        ),
-        2,
-      );
-      expect(
-        boundaries.markTerminalSupersededAtOrAfterMessageRow(
-          sessionId: 'session-1',
-          targetRowId: 4,
-          supersededByTurnId: 'turn-later',
-        ),
-        0,
-      );
-
-      final retainedCompleted = boundaries.findById(
-        'cmp-superseded-completed',
-      );
-      expect(retainedCompleted, isNotNull);
-      expect(retainedCompleted!.status, CompactionStatus.completed);
-      expect(retainedCompleted.supersededByTurnId, 'turn-replacement');
-      expect(retainedCompleted.internalSummary?.currentGoal, 'Goal');
-      final retainedFailed = boundaries.findById('cmp-superseded-failed');
-      expect(retainedFailed?.status, CompactionStatus.failed);
-      expect(
-        retainedFailed?.failureReason,
-        CompactionFailureReason.summarizationFailed,
-      );
-      expect(retainedFailed?.supersededByTurnId, 'turn-replacement');
-      final retainedStarted = boundaries.findById('cmp-started');
-      expect(retainedStarted?.status, CompactionStatus.started);
-      expect(retainedStarted?.supersededByTurnId, isNull);
-      final keptBefore = boundaries.findById('cmp-before');
-      expect(keptBefore?.status, CompactionStatus.completed);
-      expect(keptBefore?.supersededByTurnId, isNull);
-
-      expect(
-        boundaries
-            .listCompletedForSession('session-1')
-            .map((entry) => entry.compactionId),
-        ['cmp-before'],
-      );
-      expect(
-        boundaries.findLatestCompletedForSession('session-1')?.compactionId,
-        'cmp-before',
-      );
-      expect(
-        boundaries
-            .listLifecycleForSession('session-1')
-            .map((entry) => entry.compactionId),
-        ['cmp-before', 'cmp-started'],
-      );
-    },
-  );
 
   test('recoverInterruptedStartedOperations fails orphaned started rows', () {
     boundaries.tryClaim(

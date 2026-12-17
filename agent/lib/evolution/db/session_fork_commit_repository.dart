@@ -9,6 +9,7 @@ import '../media/tool_result_media_store.dart';
 import '../models/session_state.dart';
 import 'agent_state_database.dart';
 import 'compaction_boundary_repository.dart';
+import 'compaction_rewind_supersession_repository.dart';
 import 'message_history_identity.dart';
 import 'session_fork_copy.dart';
 import 'session_history_revision_repository.dart';
@@ -72,6 +73,7 @@ class SessionForkCommitRepository {
   final SessionRepository _sessions;
   final SessionMessageRepository _messages;
   final CompactionBoundaryRepository _compactionBoundaries;
+  final CompactionRewindSupersessionRepository _compactionSupersession;
   final AttachmentStore? Function()? _attachmentStore;
   final ToolResultMediaStore? Function()? _toolResultMediaStore;
 
@@ -80,18 +82,23 @@ class SessionForkCommitRepository {
     required SessionRepository sessions,
     required SessionMessageRepository messages,
     CompactionBoundaryRepository? compactionBoundaries,
+    CompactionRewindSupersessionRepository? compactionSupersession,
     AttachmentStore? Function()? attachmentStore,
     ToolResultMediaStore? Function()? toolResultMediaStore,
-  })  : _state = state,
-        _sessions = sessions,
-        _messages = messages,
-        _attachmentStore = attachmentStore,
-        _toolResultMediaStore = toolResultMediaStore,
-        _compactionBoundaries = compactionBoundaries ??
-            CompactionBoundaryRepository(
-              state,
-              SessionHistoryRevisionRepository(state),
-            );
+  }) : _state = state,
+       _sessions = sessions,
+       _messages = messages,
+       _attachmentStore = attachmentStore,
+       _toolResultMediaStore = toolResultMediaStore,
+       _compactionBoundaries =
+           compactionBoundaries ??
+           CompactionBoundaryRepository(
+             state,
+             SessionHistoryRevisionRepository(state),
+           ),
+       _compactionSupersession =
+           compactionSupersession ??
+           CompactionRewindSupersessionRepository(state);
 
   Database get _db => _state.db;
 
@@ -228,7 +235,7 @@ class SessionForkCommitRepository {
         assignedReplacement,
         ...superseded,
       ]);
-      _compactionBoundaries.markTerminalSupersededAtOrAfterMessageRow(
+      _compactionSupersession.markTerminalSupersededAtOrAfterMessageRow(
         sessionId: sessionId,
         targetRowId: targetRowId,
         supersededByTurnId: replacementIdentity.turnId,

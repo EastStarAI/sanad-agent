@@ -216,6 +216,16 @@ writer, and live QA on a Test Home (tracked as a follow-up).
   (schema 11, repository 40, restart 2, projection 23, replay 24, fork 18,
   handler 26, attachment 5, ratchet 3); Client analyze clean (inline 23,
   scroll 37, projection 12, ratchet 3).
+- [x] Ratchet re-check: moved the cohesive rewind/supersede-marking
+  responsibility for terminal compaction operations out of
+  `CompactionBoundaryRepository` into new small owner
+  `CompactionRewindSupersessionRepository`
+  (`agent/lib/evolution/db/compaction_rewind_supersession_repository.dart`);
+  lowered the `compaction_boundary_repository.dart` allowlist cap from 1173 to
+  1146 after `fvm dart format`; moved its focused marking coverage to
+  `agent/test/evolution/compaction_rewind_supersession_repository_test.dart`;
+  formatted touched files, ran changed test files one by one, ratchet guard,
+  and analyzer green.
 
 ## Acceptance Criteria
 
@@ -275,8 +285,10 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 
 ## Current Status
 
-All gates G0–G5 and the review-626 fixes are closed; remaining work 0%.
-Compaction records are retained with a separate superseded marker, focused
-Agent and Client tests and analyzers are green, both size-ratchet guards pass,
+All gates G0–G5, the review-626 fixes, and the ratchet re-check are closed;
+remaining work 0%. Compaction records are retained with a separate superseded
+marker, rewind marking lives in `CompactionRewindSupersessionRepository`, the
+`CompactionBoundaryRepository` allowlist cap is lowered to 1146, focused Agent
+and Client tests and analyzers are green, both size-ratchet guards pass,
 contracts and docs are updated, the graph is refreshed, and the task is ready
 for protected review.
