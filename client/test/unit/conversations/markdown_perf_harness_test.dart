@@ -157,6 +157,31 @@ void main() {
     );
   });
 
+  test('prefix-only network-backed image is rejected before later chunks invalidate it', () {
+    final temp = Directory.systemTemp.createTempSync('markdown_bench_prefix_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final path = _writeFixture(temp, 'prefix_only_reference_image.json', <Map<String, Object>>[
+      <String, Object>{
+        'workload': 'short_control',
+        'cadenceMs': 30,
+        'chunks': <String>[
+          '![sample][ref]\n\n[ref]: https://example.invalid/p.png',
+          ' invalid',
+        ],
+      },
+    ]);
+    expect(
+      () => loadMarkdownPerfFixture(path),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('rendered prefix 0'),
+        ),
+      ),
+    );
+  });
+
   test('frame aggregates, pacing, rows and summary are separated and aggregate-only', () {
     final streamingTimings = <FrameTiming>[
       _frame(number: 1, buildUs: 1000, rasterUs: 2000),

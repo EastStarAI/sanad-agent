@@ -165,9 +165,10 @@ Tests were committed and run against the pre-fix base before implementation:
   exact selection/clipboard parity (LTR-first/RTL-first, completed/tail and
   distinct-ID settle), separate semantics label/order parity, locked-arm probe
   parse/build counts, and canonical-read materialization accounting.
-- `test/unit/conversations/markdown_perf_harness_test.dart`: 6/6 (standalone
+- `test/unit/conversations/markdown_perf_harness_test.dart`: 7/7 (standalone
   profile harness fixture validation, allowlisted workload labels, offline
-  network-media rejection, separate frame aggregates, cadence tolerance/pacing
+  network-media rejection on every rendered chunk prefix including prefix-only
+  reference images, separate frame aggregates, cadence tolerance/pacing
   eligibility, row rect visibility, and v2 summary schema coverage).
 - Regression files (one file per process): `markdown_code_direction_test.dart`
   10/10, `message_body_inspection_test.dart` 3/3,
@@ -241,10 +242,11 @@ allowlisted frozen ids `long_safe_multiblock`, `single_huge_tail`,
 `cross_document_fallback`, `short_control` (omitted labels default to the
 canonical enum by answer index up to four); unknown or non-string labels are
 rejected and raw labels never enter summaries. Output uses the enum
-`workload` plus numeric `workload_index`. Before rendering, each answer's
-concatenated Markdown is rejected if it contains a network-backed Markdown
-image or raw HTML `<img>` targeting `http://`, `https://`, or protocol-relative
-URLs; passive hyperlinks remain allowed. Committed synthetic fixture:
+`workload` plus numeric `workload_index`. Before playback, every rendered chunk
+prefix of each answer is rejected if it yields a network-backed Markdown image
+or raw HTML `<img>` targeting `http://`, `https://`, or protocol-relative URLs
+(including prefix-only images later invalidated by a following chunk); passive
+hyperlinks remain allowed. Committed synthetic fixture:
 `client/integration_test/perf/fixtures/synthetic_markdown_benchmark.json` with
 `long_safe_multiblock`, `single_huge_tail`, `cross_document_fallback`, and
 `short_control`. No private/real content is committed.
@@ -278,11 +280,14 @@ rule (identical both arms): streaming chunk `i` deadline is `i * cadenceMs`,
 settle deadline is `chunks.length * cadenceMs`, lateness is non-negative
 delivery delay in microseconds, and a deadline is missed when lateness exceeds
 `5,000 µs`; any pass/run with `missed_deadlines > 0` (`eligible=false`) is
-pacing-invalid and excluded/repeated. Coordinator protocol: one discarded
-warm-up per arm, ≥5 paired counterbalanced runs per arm on one SHA with
-identical window/fixture and predeclared exclusions (failed/invalid summary,
-wrong arm, non-profile, pacing-ineligible); writer runs only the synthetic
-smoke, not the matched series. Smoke record: the pre-hardening G9 item 17 run
+pacing-invalid and excluded/repeated, while rejected-run counts per arm
+(attempted, accepted, pacing-ineligible, failed/invalid) are retained and
+reported alongside accepted runs so renderer-induced deadline misses cannot be
+hidden by repetition. Coordinator protocol: one discarded warm-up per arm, ≥5
+paired counterbalanced runs per arm on one SHA with identical window/fixture
+and predeclared exclusions (failed/invalid summary, wrong arm, non-profile,
+pacing-ineligible); writer runs only the synthetic smoke, not the matched
+series. Smoke record: the pre-hardening G9 item 17 run
 produced `v1` summaries under `client/build/markdown-bench/`; no post-hardening
 measurement has been run, G8 stays unchecked, and no performance values are
 quoted.

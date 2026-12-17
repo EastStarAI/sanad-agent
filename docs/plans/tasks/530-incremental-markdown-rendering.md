@@ -354,11 +354,13 @@ list of answer objects, each `{"workload": "<allowlisted id>",
 `short_control`; when omitted, the canonical enum value for that answer index
 (up to four) is used. Non-string or unknown labels are rejected, and raw fixture
 labels never appear in summaries; output carries the allowlisted enum
-`workload` plus numeric `workload_index`. Before rendering, each answer's
-concatenated Markdown is checked for network-backed media: Markdown images or
-raw HTML `<img>` tags targeting `http://`, `https://`, or protocol-relative
-URLs are rejected with `FormatException`, while passive hyperlinks remain
-allowed. Each chunk string is appended in order to one running assistant event;
+`workload` plus numeric `workload_index`. Before playback begins, every rendered
+chunk prefix of each answer (after chunk 0, after chunk 0..1, through the final
+chunk) is checked for network-backed media: Markdown images or raw HTML `<img>`
+tags targeting `http://`, `https://`, or protocol-relative URLs are rejected
+with `FormatException` if any prefix yields them, while passive hyperlinks
+remain allowed. This catches prefix-only remote images whose final document
+would no longer resolve them (e.g. a reference definition later invalidated). Each chunk string is appended in order to one running assistant event;
 the final answer text is the concatenation of all chunks. The committed
 synthetic fixture
 `client/integration_test/perf/fixtures/synthetic_markdown_benchmark.json`
@@ -404,7 +406,10 @@ deadline is missed when lateness exceeds the matched tolerance of **5,000 µs**
 (`markdownBenchCadenceToleranceMicros`). Any pass or run with
 `missed_deadlines > 0` (`eligible=false`) is pacing-invalid and excluded from
 paired comparison; discard and repeat it under the same protocol rather than
-comparing mismatched input pacing.
+comparing mismatched input pacing. Rejected-run counts are retained per arm:
+record and report attempted, accepted, pacing-ineligible, and failed/invalid
+runs for each arm with the accepted runs, so renderer-induced deadline misses
+cannot be hidden by repeating a run until it passes.
 
 Per-run summary JSON (aggregates only, no content/paths/raw ids): `schema`
 (`sanad.markdown_bench.v2`), `arm` (`before|after`), `refresh_budget_us`
@@ -710,6 +715,20 @@ been run.
       links remain allowed; harness unit test 6/6, analyzer clean, ratchet 3/3,
       each test file in its own process. No paired measurement run; G8 remains
       unchecked/open.
+
+- [x] (20, re-check 6 offline prefixes and rejected-run accounting) Validate
+      every rendered chunk prefix before playback and reject a fixture when any
+      prefix yields network-backed media; add the prefix-only regression test
+      where a later chunk invalidates the reference definition; state in G8
+      that rejected-run counts are retained per arm so renderer-induced deadline
+      misses cannot be hidden by repeating runs. Evidence:
+      `markdown_perf_fixture.dart` validates incremental chunk prefixes with
+      `_validateOfflinePrefix` before the target plays any chunk; the
+      `![sample][ref]\n\n[ref]: https://example.invalid/p.png` + ` invalid`
+      regression rejects at rendered prefix 0; G8/QA record per-arm retained
+      rejected-run accounting; harness unit test 7/7, analyzer clean, ratchet
+      3/3, each test file in its own process. No paired measurement run; G8
+      stays unchecked/open.
 
 ## Acceptance Criteria
 

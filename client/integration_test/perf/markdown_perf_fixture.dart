@@ -50,8 +50,8 @@ class MarkdownPerfFixture {
 /// `chunks` list of strings and a positive integer `cadenceMs`. An optional
 /// `workload` (or `name`) must be one of the allowlisted frozen workload ids;
 /// when omitted, the canonical enum value for the answer index is used. Raw
-/// fixture labels are never emitted to summaries. Fixtures containing
-/// network-backed Markdown images or HTML `<img>` media are rejected before
+/// fixture labels are never emitted to summaries. Every rendered chunk prefix
+/// is checked for network-backed Markdown images or HTML `<img>` media before
 /// rendering so external fixtures remain offline.
 MarkdownPerfFixture loadMarkdownPerfFixture(String path) {
   final trimmed = path.trim();
@@ -137,14 +137,21 @@ MarkdownPerfWorkload _parseWorkload(Object? rawLabel, int index) {
 }
 
 void _rejectNetworkBackedMedia(List<String> chunks, int answerIndex) {
-  final source = chunks.join();
+  var prefix = '';
+  for (var chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+    prefix += chunks[chunkIndex];
+    _validateOfflinePrefix(prefix, answerIndex, chunkIndex);
+  }
+}
+
+void _validateOfflinePrefix(String source, int answerIndex, int prefixIndex) {
   final document = md.Document(
     extensionSet: md.ExtensionSet.gitHubFlavored,
   ).parseLines(const LineSplitter().convert(source));
   for (final node in document) {
     if (_nodeHasNetworkImage(node)) {
       throw FormatException(
-        'answer $answerIndex contains a network-backed Markdown image; benchmark fixtures must render offline',
+        'answer $answerIndex rendered prefix $prefixIndex contains a network-backed Markdown image; benchmark fixtures must render offline',
       );
     }
   }
@@ -154,7 +161,7 @@ void _rejectNetworkBackedMedia(List<String> chunks, int answerIndex) {
         tag.contains('https://') ||
         _protocolRelativeImageSrc.hasMatch(tag)) {
       throw FormatException(
-        'answer $answerIndex contains a network-backed HTML image; benchmark fixtures must render offline',
+        'answer $answerIndex rendered prefix $prefixIndex contains a network-backed HTML image; benchmark fixtures must render offline',
       );
     }
   }
