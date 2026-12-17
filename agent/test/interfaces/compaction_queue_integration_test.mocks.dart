@@ -834,6 +834,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
     DateTime? receivedAt,
     String? messageId,
     String? turnId,
+    List<String>? attachmentIds,
   }) => super.noSuchMethod(
     Invocation.method(
       #steerEvent,
@@ -843,6 +844,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
         #receivedAt: receivedAt,
         #messageId: messageId,
         #turnId: turnId,
+        #attachmentIds: attachmentIds,
       },
     ),
     returnValueForMissingStub: null,

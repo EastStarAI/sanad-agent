@@ -1,8 +1,11 @@
 import '../../core/models/message.dart';
+import '../../engine/agent_runner.dart';
 import '../../evolution/db/message_history_identity.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
 import '../../evolution/db/runtime/turn_failure_answer_committer.dart';
 import '../../evolution/session_manager.dart';
+import '../models/agent_turn_request.dart';
+import '../models/gateway_event.dart';
 
 /// Outcome of an accepted-turn deterministic failure delivery.
 enum TurnFailureDeliveryOutcome {
@@ -38,6 +41,73 @@ class TurnFailureDelivery {
       committedMessage = null;
 }
 
+/// Marks accepted work whose failure answer could not be persisted.
+///
+/// The item stays non-terminal for startup classification; the orchestrator
+/// releases it only when a live event/drain needs the session slot, preserving
+/// the immutable root acceptance evidence for duplicate detection.
+const String failurePersistenceRecoveryMarker =
+    'failure_persistence_recovery_pending';
+
+/// Emits the recoverable persistence failure response and marks the exact
+/// active work item before releasing the orchestrator busy mark and draining.
+void emitFailurePersistenceFailure({
+  required void Function(GatewayResponse) emitResponse,
+  required GatewayEvent event,
+  required AgentTurnRequest turnRequest,
+  required AgentRunner agentRunner,
+  required String runId,
+  required String? turnId,
+  required String? workItemId,
+  required SessionManager sessionManager,
+  required PersistedRuntimeStateRepository? repo,
+  required String errorCode,
+  bool thinkingSelection = false,
+  Map<String, dynamic>? contextUsage,
+  int? contextTokens,
+  int? runtimeMs,
+}) {
+  sessionManager.clearInFlightSnapshot(event.sessionId);
+  emitResponse(
+    GatewayResponse(
+      sessionId: event.sessionId,
+      platformId: event.platformId,
+      message: Message(
+        role: MessageRole.assistant,
+        content:
+            'Error: The final response could not be saved safely. The request remains recoverable.',
+        metadata: {
+          'error_code': errorCode,
+          if (thinkingSelection) 'thinking_selection_error': true,
+        },
+      ),
+      isComplete: true,
+      runId: runId,
+      turnId: turnId,
+      requestId: turnRequest.requestId,
+      modelStepId: agentRunner.currentModelStepId,
+      usage: agentRunner.lastUsage,
+      contextUsage: contextUsage,
+      runtimeMs: runtimeMs,
+      model: agentRunner.activeModel,
+      modelDisplay: agentRunner.activeModelDisplay,
+      provider: agentRunner.activeProvider,
+      contextTokens: contextTokens,
+    ),
+  );
+  if (repo == null || workItemId == null) return;
+  final active = repo.findActiveWorkItem(event.sessionId);
+  if (active == null || active.workItemId != workItemId) return;
+  repo.workItems.updateWorkItem(
+    active.copyWith(
+      continuationMetadata: {
+        ...active.continuationMetadata,
+        failurePersistenceRecoveryMarker: true,
+      },
+    ),
+  );
+}
+
 /// Commits one durable typed failure answer for an already-accepted root.
 ///
 /// Returns [TurnFailureDelivery.notApplicable] when no root was accepted, so
@@ -59,8 +129,7 @@ TurnFailureDelivery deliverTurnFailureAnswer({
     return const TurnFailureDelivery.notApplicable();
   }
   final identity = MessageHistoryIdentity.read(committedRoot);
-  final effectiveRequestId =
-      requestId ?? identity.requestId ?? '';
+  final effectiveRequestId = requestId ?? identity.requestId ?? '';
   final result = repo.executionState.commitTurnFailureAnswer(
     sessionId: sessionId,
     workItemId: workItemId,

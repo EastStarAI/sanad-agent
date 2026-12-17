@@ -760,23 +760,21 @@ class RunnerStreamCoordinator {
       } else {
         if (host.steerCoordinator.hasPendingSteers) {
           _settleProviderRequest();
-          host.steerCoordinator.markLastAssistantSupersededBySteer(
-            host.steerCallbacks,
-          );
-          host.steerCoordinator.appendPendingSteersAsUserMessages(
-            host.steerCallbacks,
-          );
-          onSteerContinuation?.call();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            continuation: continuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
-          return;
+          final delivered = host.steerCoordinator
+              .appendPendingSteersAsUserMessages(host.steerCallbacks);
+          if (delivered > 0) {
+            onSteerContinuation?.call();
+            yield* streamNextResponse(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              continuation: continuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
+              streamReservationHolder: streamReservationHolder,
+            );
+            return;
+          }
         }
         if (assistantMessage.finishReason == LLMFinishReason.incomplete &&
             continuation.claimIncompleteContinuation()) {
@@ -818,21 +816,19 @@ class RunnerStreamCoordinator {
       }
       if (host.steerCoordinator.hasPendingSteers) {
         _settleProviderRequest();
-        host.steerCoordinator.markLastAssistantSupersededBySteer(
-          host.steerCallbacks,
-        );
-        host.steerCoordinator.appendPendingSteersAsUserMessages(
-          host.steerCallbacks,
-        );
-        onSteerContinuation?.call();
-        yield* streamNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          onToolEvent: onToolEvent,
-          onSteerContinuation: onSteerContinuation,
-          onThoughtDelta: onThoughtDelta,
-          onReasoningDelta: onReasoningDelta,
-          streamReservationHolder: streamReservationHolder,
-        );
+        final delivered = host.steerCoordinator
+            .appendPendingSteersAsUserMessages(host.steerCallbacks);
+        if (delivered > 0) {
+          onSteerContinuation?.call();
+          yield* streamNextResponse(
+            runtimeSystemPrompt: runtimeSystemPrompt,
+            onToolEvent: onToolEvent,
+            onSteerContinuation: onSteerContinuation,
+            onThoughtDelta: onThoughtDelta,
+            onReasoningDelta: onReasoningDelta,
+            streamReservationHolder: streamReservationHolder,
+          );
+        }
       }
     }
   }

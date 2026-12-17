@@ -166,6 +166,11 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
     final attachments = widget.event.userAttachments;
 
     final textDirection = TextUtils.getTextDirection(widget.event.text);
+    // Full-width attachment rows align to the message's resolved direction;
+    // text-only rows keep their existing ambient-direction layout.
+    final contentDirection = attachments.isNotEmpty
+        ? textDirection
+        : Directionality.of(context);
     final textStyle = (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
       color: Theme.of(context).colorScheme.onSurface,
       fontSize: 14,
@@ -234,73 +239,76 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     borderRadius: BorderRadius.circular(16).copyWith(topRight: Radius.zero),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (attachments.isNotEmpty) ...[
-                            UserAttachmentGrid(
-                              attachments: attachments,
-                              sessionId: _effectiveSessionId,
-                              loader: widget.attachmentMediaLoader,
-                            ),
-                            if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
-                          ],
-                          SelectionArea(
-                            child: Directionality(
-                              textDirection: textDirection,
-                              child: KeyedSubtree(
-                                key: Key(
-                                  'user_message_body:${widget.event.id}',
-                                ),
-                                child: AnimatedSize(
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeInOut,
-                                  alignment: Alignment.topCenter,
-                                  child: (isOverflowing && !_isExpanded)
-                                      ? SizedBox(
-                                          height: maxCollapsedHeight,
-                                          child: ClipRect(
-                                            child: OverflowBox(
-                                              fit: OverflowBoxFit.deferToChild,
-                                              minHeight: 0,
-                                              maxHeight: double.infinity,
-                                              alignment: AlignmentDirectional.topStart,
-                                              child: markdownWidget,
+                      child: Directionality(
+                        textDirection: contentDirection,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (attachments.isNotEmpty) ...[
+                              UserAttachmentGrid(
+                                attachments: attachments,
+                                sessionId: _effectiveSessionId,
+                                loader: widget.attachmentMediaLoader,
+                              ),
+                              if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
+                            ],
+                            SelectionArea(
+                              child: Directionality(
+                                textDirection: textDirection,
+                                child: KeyedSubtree(
+                                  key: Key(
+                                    'user_message_body:${widget.event.id}',
+                                  ),
+                                  child: AnimatedSize(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeInOut,
+                                    alignment: Alignment.topCenter,
+                                    child: (isOverflowing && !_isExpanded)
+                                        ? SizedBox(
+                                            height: maxCollapsedHeight,
+                                            child: ClipRect(
+                                              child: OverflowBox(
+                                                fit: OverflowBoxFit.deferToChild,
+                                                minHeight: 0,
+                                                maxHeight: double.infinity,
+                                                alignment: AlignmentDirectional.topStart,
+                                                child: markdownWidget,
+                                              ),
                                             ),
-                                          ),
-                                        )
-                                      : markdownWidget,
+                                          )
+                                        : markdownWidget,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          if (isOverflowing) ...[
-                            // const SizedBox(height: 6),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _isExpanded
-                                      ? AppLocalizations.of(context)!.seeLess
-                                      : AppLocalizations.of(context)!.readMore,
-                                  style: AppTypography.text(
-                                    context,
-                                    color: Theme.of(context).colorScheme.primary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                            if (isOverflowing) ...[
+                              // const SizedBox(height: 6),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _isExpanded
+                                        ? AppLocalizations.of(context)!.seeLess
+                                        : AppLocalizations.of(context)!.readMore,
+                                    style: AppTypography.text(
+                                      context,
+                                      color: Theme.of(context).colorScheme.primary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 2),
-                                Icon(
-                                  _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                                  size: 14,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ],
-                            ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                                    size: 14,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),

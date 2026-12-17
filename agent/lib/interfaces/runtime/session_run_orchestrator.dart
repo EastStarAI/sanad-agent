@@ -14,6 +14,8 @@ import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.d
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'session_acceptance_guard.dart';
+import 'session_failure_persistence_release.dart';
+import 'session_queue_drain_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -58,10 +60,11 @@ class SuspendedRun {
   });
 }
 
-typedef PersistedSuspendedDecisionResumer = Future<bool> Function({
-  required SuspendedCheckpoint checkpoint,
-  required Future<void> Function(GatewayResponse response) emitResponse,
-});
+typedef PersistedSuspendedDecisionResumer =
+    Future<bool> Function({
+      required SuspendedCheckpoint checkpoint,
+      required Future<void> Function(GatewayResponse response) emitResponse,
+    });
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
   // Restart and stop timeouts are owned by the restart checkpoint manager and
@@ -90,6 +93,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   Stream<GatewayResponse> get responses => _responseController.stream;
 
   late final SessionQueueCoordinator _queueCoordinator;
+  late final SessionQueueDrainCoordinator _queueDrainCoordinator;
   late final SessionTurnExecutor _turnExecutor;
   late final SessionRestartCheckpointManager _restartManager;
   late final SessionStopCoordinator _stopCoordinator;
@@ -132,6 +136,17 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       defaultModelForProvider: defaultModelForProvider,
     );
+    _queueDrainCoordinator = SessionQueueDrainCoordinator(
+      queueCoordinator: _queueCoordinator,
+      getPersistedState: () => persistedState,
+      controlledRestartDraining: () => _controlledRestartDraining,
+      sendNowInFlight: _sendNowInFlight,
+      busySessions: _busySessions,
+      isSessionBusy: isSessionBusy,
+      isSessionCompacting: isSessionCompacting,
+      getAgentRunner: (sessionId) => getIt<AgentRunner>(param1: sessionId),
+      runTurn: _runTurn,
+    );
     _turnExecutor = SessionTurnExecutor(
       emitResponse: _emitResponse,
       getPersistedState: () => persistedState,
@@ -158,7 +173,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       logger: _logger,
     );
     _pendingSteerCommands = SessionPendingSteerCommandCoordinator(
-      getPersistedState: () => persistedState, turnExecutor: _turnExecutor,
+      getPersistedState: () => persistedState,
+      turnExecutor: _turnExecutor,
       queueCoordinator: _queueCoordinator,
       stopCoordinator: _stopCoordinator,
       outcomePublisher: _outcomePublisher,
@@ -541,15 +557,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     String? recoveryOwnerToken,
     String? stopRunId,
     bool preserveInteractiveWait = false,
-  }) =>
-      _stopCoordinator.requestStop(
-        sessionId,
-        forceEmitStopped: forceEmitStopped,
-        stopRequestId: stopRequestId,
-        recoveryOwnerToken: recoveryOwnerToken,
-        stopRunId: stopRunId,
-        preserveInteractiveWait: preserveInteractiveWait,
-      );
+  }) => _stopCoordinator.requestStop(
+    sessionId,
+    forceEmitStopped: forceEmitStopped,
+    stopRequestId: stopRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+    stopRunId: stopRunId,
+    preserveInteractiveWait: preserveInteractiveWait,
+  );
 
   /// Cancels provider streams that exhausted the controlled-restart timeout
   /// without terminally stopping or replaying their durable work.
@@ -610,6 +625,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   void _emitResponse(GatewayResponse response) {
     _responseController.add(response);
   }
+
   void _beginCompaction(String sessionId, String compactionId) {
     _compactingSessionOwners[sessionId] = compactionId;
   }
@@ -678,7 +694,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         event,
         requestedWorkspaceId: requestedWorkspaceId,
       );
-      if (const SessionAcceptanceGuard().disposeIfNeeded(event, turnRequest, persistedState, _outcomePublisher)) return;
+      final acceptanceRefused = const SessionAcceptanceGuard().disposeIfNeeded(
+        event,
+        turnRequest,
+        persistedState,
+        _outcomePublisher,
+      );
+      if (acceptanceRefused) return;
       final rawCommandRequestId =
           (event.metadata['payload'] as Map?)?['command_request_id']
               ?.toString()
@@ -686,21 +708,13 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       final isQueuePromotionCommand =
           rawCommandRequestId != null && rawCommandRequestId.isNotEmpty;
       final activeRun = _turnExecutor.getActiveRun(event.sessionId);
-      var durableActiveWork = persistedState?.findActiveWorkItem(
-        event.sessionId,
-      );
-      if (activeRun == null &&
-          durableActiveWork != null &&
-          durableActiveWork
-                  .continuationMetadata[failurePersistenceRecoveryMarker] ==
-              true) {
-        persistedState?.transitionOwnedWorkItem(
-          sessionId: event.sessionId,
-          workItemId: durableActiveWork.workItemId,
-          toState: SessionWorkState.cancelled,
-        );
-        durableActiveWork = null;
-      }
+      final durableActiveWork =
+          SessionFailurePersistenceRelease.releaseForNewInput(
+            persistedState: persistedState,
+            sessionId: event.sessionId,
+            activeWork: persistedState?.findActiveWorkItem(event.sessionId),
+            hasActiveRun: activeRun != null,
+          );
       final activeRecoveryNotice = getIt.isRegistered<RuntimeRecoveryService>()
           ? getIt<RuntimeRecoveryService>().activeNotice(event.sessionId)
           : null;
@@ -708,6 +722,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
       final steerText = event.message.content?.trim() ?? '';
+      final steerAttachmentIds = steerFiles(
+        isQueuePromotionCommand && steerRequestId != null
+            ? persistedState?.workItems.findByRequestId(
+                event.sessionId,
+                steerRequestId,
+              )
+            : null,
+        turnRequest,
+      );
       final disposition = _inputClassifier.classify(
         controlledRestartDraining: _controlledRestartDraining,
         deliveryIntent: turnRequest.deliveryIntent,
@@ -719,7 +742,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
-        steerActionable: steerRequestId != null && steerText.isNotEmpty,
+        steerActionable:
+            steerRequestId != null &&
+            (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty),
         hasOlderWork: () =>
             _controlledRestartDraining ||
             isSessionBusy(event.sessionId) ||
@@ -741,31 +766,24 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       }
       if (disposition == SessionInputDisposition.staleQueuePromotion &&
           rawCommandRequestId != null) {
-        final targetRequestId =
-            turnRequest.requestId ?? requestIdForEvent(event) ?? '';
-        _outcomePublisher.commandOutcome(
-          sessionId: event.sessionId,
-          type: 'session.queued_message_steer_result',
-          targetRequestId: targetRequestId,
+        _steerAdmission.rejectStaleQueuePromotion(
+          event: event,
+          targetRequestId:
+              turnRequest.requestId ?? requestIdForEvent(event) ?? '',
           commandRequestId: rawCommandRequestId,
-          outcome: 'stale_owner',
-        );
-        _outcomePublisher.messageClassified(
-          event,
-          requestId: targetRequestId,
-          classification: 'queue',
         );
         return;
       }
       if (disposition == SessionInputDisposition.steer &&
           activeRun != null &&
           steerRequestId != null &&
-          steerText.isNotEmpty) {
+          (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty)) {
         _steerAdmission.admit(
           event: event,
           activeRun: activeRun,
           requestId: steerRequestId,
           text: steerText,
+          attachmentIds: steerAttachmentIds,
           isQueuePromotion: isQueuePromotionCommand,
           commandRequestId: rawCommandRequestId ?? steerRequestId,
           sessionManager: sessionManager,
@@ -1004,9 +1022,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
               selectionId:
                   turnRequest.thinkingMode ?? existingSession.thinkingMode,
             );
-        turnRequest = turnRequest.copyWith(
-          thinkingMode: corrected.selectionId,
-        );
+        turnRequest = turnRequest.copyWith(thinkingMode: corrected.selectionId);
       }
     }
 
@@ -1183,47 +1199,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
   }
 
-  void _drainNextQueuedEvent(String sessionId) {
-    if (_controlledRestartDraining) {
-      return;
-    }
-    if (!_queueCoordinator.hasQueuedEvents(sessionId)) {
-      return;
-    }
-    final activeWork = persistedState?.findActiveWorkItem(sessionId);
-    if (activeWork != null &&
-        activeWork.continuationMetadata[failurePersistenceRecoveryMarker] ==
-            true) {
-      persistedState?.transitionOwnedWorkItem(
-        sessionId: sessionId,
-        workItemId: activeWork.workItemId,
-        toState: SessionWorkState.cancelled,
-      );
-    }
-    if (_sendNowInFlight.contains(sessionId) ||
-        isSessionBusy(sessionId) ||
-        isSessionCompacting(sessionId)) {
-      return;
-    }
-    final nextRun = _queueCoordinator.claimNext(sessionId);
-    if (nextRun == null) {
-      return;
-    }
-    _logger.info('Processing next queued event for session: $sessionId');
-    _busySessions.add(sessionId);
-    Future.microtask(
-      () => TurnStageTrace.runIn(
-        nextRun.trace,
-        () => _runTurn(
-          event: nextRun.event,
-          turnRequest: nextRun.request,
-          agentRunner: getIt<AgentRunner>(param1: sessionId),
-          isResume: nextRun.isResume,
-          workItemId: nextRun.workItemId,
-        ),
-      ),
-    );
-  }
+  void _drainNextQueuedEvent(String sessionId) =>
+      _queueDrainCoordinator.drainNextQueuedEvent(sessionId);
 
   @override
   void rewriteQueuedProvider(String sessionId, String providerInstanceId) {
@@ -1261,14 +1238,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   Future<Map<String, dynamic>> _buildWorkspaceSessionMetadata(
     String? workspaceId,
-  ) =>
-      _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
+  ) => _metadataResolver.buildWorkspaceSessionMetadata(workspaceId);
 
   String? _workspaceIdFromMetadata(
     Map<String, dynamic> metadata, {
     String? fallback,
-  }) =>
-      _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
+  }) => _metadataResolver.workspaceIdFromMetadata(metadata, fallback: fallback);
 
   /// Rebuilds in-memory suspended runs, queued messages, and runtime notices
   /// from SQLite after a daemon restart. Called once during startup after DI
@@ -1450,7 +1425,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         sessionId: sessionId,
         reason: RuntimeFailureReason.unknown,
         title: 'Saved recovery work is unavailable',
-        message: 'The daemon could not claim the restored request. Retry, change provider, or stop the session.',
+        message:
+            'The daemon could not claim the restored request. Retry, change provider, or stop the session.',
         forceBlocked: true,
       );
     }
@@ -1462,8 +1438,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _responseController.close();
   }
 }
-
-
 
 enum ResumeSuspendedResult {
   claimed,

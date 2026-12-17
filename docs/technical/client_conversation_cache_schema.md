@@ -279,6 +279,17 @@ This reconciliation runs after initial history replacement, cache restoration,
 older/newer page merges, navigation, and live delivery without duplicates or
 cross-session movement.
 
+Pending-steer records preserve the daemon's additive ordered public
+`attachments` descriptors. The pending bubble renders them with the ordinary
+user attachment grid before acceptance, equal-revision hydration refreshes and
+reconciles that projection, and delivery deduplicates into the durable root
+row's own attachment grid. Lifecycle-first `delivery_mode: user_row` delivery
+keeps the existing transient row, delivered metadata, and attachment grid visible
+until the canonical root row replaces it by raw request identity, with no
+blank frame and no duplicate after canonical arrival. Those descriptors never
+enter an editable draft, and Delete/Stop recovery restores text only; returning
+recovered files to the composer is out of scope for Plan 622.
+
 History hydration is authoritative for the session's pending set: every
 hydration replaces the session's local pending-steer records, dropping any
 record absent from the daemon's `pending_steers` payload from both the map and
@@ -286,12 +297,13 @@ the timeline in whatever lifecycle state it was last seen, so a later reconcile
 cannot resurrect a stale row after a conversation switch or missed delivery. A
 local transient row exists only between pressing send and the daemon's first
 pending-steer event; records still listed by the snapshot keep increasing
-lifecycle-revision ordering.
+lifecycle-revision ordering, and an equal revision adopts the latest payload.
 
 This projection is deliberately separate from `ConversationCacheStore` draft
 ownership. A pending steer is not editable draft text and cannot be copied into
-a draft because of navigation, reconnect, or queue clearance. Only a Stop
-recovery outcome transfers still-unexecuted text into the draft.
+a draft because of navigation, reconnect, or queue clearance. Only a Stop or
+pending-delete recovery outcome transfers still-unexecuted text into the draft;
+recovery attachment metadata is never re-admitted into a draft or composer.
 
 ## 10. Stop recovery ownership (Task 36)
 

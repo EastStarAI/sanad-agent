@@ -89,6 +89,16 @@ class LocalMediaStreamHandler {
     } on Object {
       attachment = null;
     }
+    if (attachment == null) {
+      try {
+        attachment = _attachmentStore().findStagedAttachmentByMediaId(
+          sessionId: sessionId,
+          mediaId: mediaId,
+        );
+      } on Object {
+        attachment = null;
+      }
+    }
     if (attachment == null ||
         attachment.status != UserAttachmentStatus.available ||
         attachment.agentLocalReference.trim().isEmpty) {

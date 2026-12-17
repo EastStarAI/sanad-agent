@@ -84,9 +84,10 @@ class PendingSteerProjection {
               (event.id != transientEventId || _isDurableRootUserRow(event)),
         )
         .firstOrNull;
-    final hasTransientProjection = _conversation.events.any(
-      (event) => event.id == transientEventId,
-    );
+    final transientEvent = _conversation.events
+        .where((event) => event.id == transientEventId)
+        .firstOrNull;
+    final hasTransientProjection = transientEvent != null;
     if (durableEvent != null) {
       if (_isDurableRootUserRow(durableEvent)) {
         _removeTransientProjection(record.requestId, durableEventId: durableEvent.id);
@@ -96,26 +97,19 @@ class PendingSteerProjection {
         return;
       }
       _conversation.removeById(transientEventId);
-    } else if (record.state == PendingSteerState.delivered) {
-      if (record.deliveryMode == 'user_row') {
-        // Promotion/delivery into a separate user row is complete once the
-        // lifecycle row is delivered; the durable row arrives as its own
-        // canonical event, never synthesized from pending metadata.
-        _conversation.removeById(transientEventId);
-        return;
-      }
-      if (!hasTransientProjection) {
-        // A delivered lifecycle row is metadata for a durable history message,
-        // not authority to synthesize that message outside the loaded slice.
-        return;
-      }
-    }
-    if (record.state == PendingSteerState.delivered &&
-        record.deliveryMode == 'user_row') {
-      _conversation.removeById(transientEventId);
+    } else if (record.state == PendingSteerState.delivered &&
+        !hasTransientProjection) {
+      // A delivered lifecycle row without an existing transient row is
+      // metadata for a durable message, not authority to synthesize that
+      // message outside the loaded slice.
       return;
     }
-    final base = durableEvent;
+    // Keep an existing transient row through delivery (including lifecycle-
+    // first `user_row` delivery) until the canonical root row replaces it;
+    // reuse that row as base so its attachment thumbnails survive a delivered
+    // payload that omits descriptors.
+    final base = durableEvent ??
+        (record.state == PendingSteerState.delivered ? transientEvent : null);
     _conversation.apply(
       CanonicalEvent(
         id: base?.id ?? transientEventId,
@@ -136,6 +130,7 @@ class PendingSteerProjection {
           if (record.anchorMessageId != null) 'anchor_message_id': record.anchorMessageId,
           if (record.anchorToolCallId != null) 'anchor_tool_call_id': record.anchorToolCallId,
           if (record.historyRevision != null) 'history_revision': record.historyRevision,
+          if (record.attachments.isNotEmpty) 'attachments': record.attachments,
           'input_kind': 'steer',
           'replay_eligible': false,
           ...metadataOverrides,
@@ -206,7 +201,21 @@ class PendingSteerProjection {
       if (existing.isEmpty) _pendingSteersBySessionId.remove(sessionId);
     }
     for (final record in incoming) {
-      applyPendingSteer(record);
+      final key = (record.sessionId, record.requestId);
+      if (_stopRecoveredPendingSteerKeys.contains(key) &&
+          (record.state == PendingSteerState.pending ||
+              record.state == PendingSteerState.delivering)) {
+        continue;
+      }
+      final current = _pendingSteersBySessionId[sessionId]?[record.requestId];
+      if (current != null && record.revision < current.revision) continue;
+      _pendingSteersBySessionId.putIfAbsent(sessionId, () => {})[record.requestId] = record;
+    }
+    final currentRecords = _pendingSteersBySessionId[sessionId];
+    if (sessionId == getCurrentSessionId() && currentRecords != null) {
+      for (final record in currentRecords.values) {
+        _reconcilePendingSteerProjection(record);
+      }
     }
     emitMessages();
   }

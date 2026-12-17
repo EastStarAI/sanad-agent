@@ -13,6 +13,7 @@ import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -132,14 +133,6 @@ class ActiveRun {
     }
   }
 }
-
-/// Marks an accepted work item whose failure answer could not be persisted.
-///
-/// The item stays non-terminal for startup classification; the orchestrator
-/// releases it only when a live event/drain needs the session slot, preserving
-/// the immutable root acceptance evidence for duplicate detection.
-const String failurePersistenceRecoveryMarker =
-    'failure_persistence_recovery_pending';
 
 class SessionTurnExecutor {
   static final Logger _logger = Logger('SessionTurnExecutor');
@@ -393,12 +386,19 @@ class SessionTurnExecutor {
 
       if (!isResume && !rootPrecommitted) {
         final proceed = await const TurnAcceptanceStage().admit(
-          event: event, turnRequest: turnRequest, agentRunner: agentRunner,
-          sessionManager: sessionManager, runtimeOrchestrator: runtimeOrchestrator,
-          persistedState: persistedState, runId: runId, generation: generation,
-          workItemId: activeRun.workItemId, isResume: isResume,
+          event: event,
+          turnRequest: turnRequest,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          runtimeOrchestrator: runtimeOrchestrator,
+          persistedState: persistedState,
+          runId: runId,
+          generation: generation,
+          workItemId: activeRun.workItemId,
+          isResume: isResume,
           rootPrecommitted: rootPrecommitted,
-          isOwnerCurrent: () => ownsRun(owner), emitResponse: emitResponse,
+          isOwnerCurrent: () => ownsRun(owner),
+          emitResponse: emitResponse,
         );
         if (!proceed) return;
       }
@@ -579,21 +579,22 @@ class SessionTurnExecutor {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
-      final published = await const TerminalTurnPublicationStage().commitAndPublish(
-        sessionId: event.sessionId,
-        platformId: event.platformId,
-        runId: activeRun.runId,
-        generation: activeRun.generation,
-        workItemId: activeRun.workItemId,
-        turnId: activeRun.turnId,
-        terminalMessage: terminalMessage,
-        contextUsage: contextUsage,
-        contextTokens: contextTokens,
-        repo: getPersistedState(),
-        sessionManager: sessionManager,
-        agentRunner: agentRunner,
-        emitResponse: emitResponse,
-      );
+      final published = await const TerminalTurnPublicationStage()
+          .commitAndPublish(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            runId: activeRun.runId,
+            generation: activeRun.generation,
+            workItemId: activeRun.workItemId,
+            turnId: activeRun.turnId,
+            terminalMessage: terminalMessage,
+            contextUsage: contextUsage,
+            contextTokens: contextTokens,
+            repo: getPersistedState(),
+            sessionManager: sessionManager,
+            agentRunner: agentRunner,
+            emitResponse: emitResponse,
+          );
       if (!published) return;
       if (!ownsRun(activeRun)) return;
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
@@ -811,7 +812,8 @@ class SessionTurnExecutor {
       if (failureDelivery.outcome == TurnFailureDeliveryOutcome.committed) {
         if (getIt.isRegistered<RuntimeRecoveryService>()) {
           final recovery = getIt<RuntimeRecoveryService>();
-          if (recovery.activeNotice(event.sessionId)?.runId == activeRun.runId) {
+          if (recovery.activeNotice(event.sessionId)?.runId ==
+              activeRun.runId) {
             recovery.clear(event.sessionId, runId: activeRun.runId);
           }
         }
@@ -939,45 +941,21 @@ class SessionTurnExecutor {
     int? contextTokens,
     int? runtimeMs,
   }) {
-    sessionManager.clearInFlightSnapshot(event.sessionId);
-    emitResponse(
-      GatewayResponse(
-        sessionId: event.sessionId,
-        platformId: event.platformId,
-        message: Message(
-          role: MessageRole.assistant,
-          content:
-              'Error: The final response could not be saved safely. The request remains recoverable.',
-          metadata: {
-            'error_code': errorCode,
-            if (thinkingSelection) 'thinking_selection_error': true,
-          },
-        ),
-        isComplete: true,
-        runId: activeRun.runId,
-        turnId: activeRun.turnId,
-        requestId: turnRequest.requestId,
-        modelStepId: agentRunner.currentModelStepId,
-        usage: agentRunner.lastUsage,
-        contextUsage: contextUsage,
-        runtimeMs: runtimeMs,
-        model: agentRunner.activeModel,
-        modelDisplay: agentRunner.activeModelDisplay,
-        provider: agentRunner.activeProvider,
-        contextTokens: contextTokens,
-      ),
-    );
-    final workItemId = activeRun.workItemId;
-    if (repo == null || workItemId == null) return;
-    final active = repo.findActiveWorkItem(event.sessionId);
-    if (active == null || active.workItemId != workItemId) return;
-    repo.workItems.updateWorkItem(
-      active.copyWith(
-        continuationMetadata: {
-          ...active.continuationMetadata,
-          failurePersistenceRecoveryMarker: true,
-        },
-      ),
+    emitFailurePersistenceFailure(
+      emitResponse: emitResponse,
+      event: event,
+      turnRequest: turnRequest,
+      agentRunner: agentRunner,
+      runId: activeRun.runId,
+      turnId: activeRun.turnId,
+      workItemId: activeRun.workItemId,
+      sessionManager: sessionManager,
+      repo: repo,
+      errorCode: errorCode,
+      thinkingSelection: thinkingSelection,
+      contextUsage: contextUsage,
+      contextTokens: contextTokens,
+      runtimeMs: runtimeMs,
     );
   }
 
@@ -1009,7 +987,9 @@ class SessionTurnExecutor {
       generation: owner.generation,
       history: history,
       placements: placements,
+      attachmentStore: getIt.isRegistered<AttachmentStore>()
+          ? getIt<AttachmentStore>()
+          : null,
     );
   }
-
 }

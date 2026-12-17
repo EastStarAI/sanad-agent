@@ -3,6 +3,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../../capabilities/permissions/command_authority.dart';
 import '../../../core/models/message.dart';
+import '../../../core/models/user_attachment.dart';
+import '../../attachments/attachment_store.dart';
+import '../../attachments/steer_attachment_claim.dart';
 import '../../models/pending_steer_record.dart';
 import '../../models/pending_steer_send_now.dart';
 import '../../models/session_execution_snapshot.dart';
@@ -55,6 +58,7 @@ class PromotedSteerDispatch {
   final String? thinkingMode;
   final String? workspaceId;
   final Map<String, dynamic> eventMetadata;
+  final List<String> attachmentIds;
 
   const PromotedSteerDispatch({
     required this.turnId,
@@ -67,6 +71,7 @@ class PromotedSteerDispatch {
     required this.thinkingMode,
     required this.workspaceId,
     required this.eventMetadata,
+    this.attachmentIds = const [],
   });
 }
 
@@ -123,16 +128,19 @@ class PendingSteerSendNowCoordinator {
   final PendingInputRepository _pendingInputs;
   final SessionWorkItemRepository _workItems;
   final SessionExecutionStateCoordinator _executionState;
+  final AttachmentStore? _attachmentStore;
 
   PendingSteerSendNowCoordinator({
     required AgentStateDatabase state,
     required PendingInputRepository pendingInputs,
     required SessionWorkItemRepository workItems,
     required SessionExecutionStateCoordinator executionState,
+    AttachmentStore? attachmentStore,
   }) : _state = state,
        _pendingInputs = pendingInputs,
        _workItems = workItems,
-       _executionState = executionState;
+       _executionState = executionState,
+       _attachmentStore = attachmentStore;
 
   /// Evaluates receipt idempotency, session existence, and target state
   /// without mutating anything.
@@ -273,6 +281,18 @@ class PendingSteerSendNowCoordinator {
         messageId: messageId,
       );
     } on _PromotionConflict catch (_) {
+      return _storageUnavailable(
+        sessionId: sessionId,
+        requestId: commandRequestId,
+        messageId: messageId,
+      );
+    } on AttachmentStoreException catch (_) {
+      return _storageUnavailable(
+        sessionId: sessionId,
+        requestId: commandRequestId,
+        messageId: messageId,
+      );
+    } on SteerAttachmentClaimException catch (_) {
       return _storageUnavailable(
         sessionId: sessionId,
         requestId: commandRequestId,
@@ -518,9 +538,11 @@ class PendingSteerSendNowCoordinator {
       final row = pending[index];
       final promotedMessageId = row.messageId ?? _uuid.v4();
       final receivedAtIso = row.receivedAt.toUtc().toIso8601String();
+      final attachments = _loadPendingAttachments(sessionId, row);
       final root = Message(
         role: MessageRole.user,
         content: row.text,
+        attachments: attachments,
         metadata: {
           'request_id': row.requestId,
           'received_at': receivedAtIso,
@@ -545,6 +567,24 @@ class PendingSteerSendNowCoordinator {
         sessionId,
         acceptedRoot,
       );
+      if (row.attachmentIds.isNotEmpty) {
+        requireRootSteerAttachmentRow(
+          persistedRoot,
+          requestId: row.requestId,
+          expectedIds: row.attachmentIds,
+        );
+        final store = _attachmentStore;
+        if (store == null) {
+          throw const SteerAttachmentClaimException('store_unavailable');
+        }
+        store.claimAdmissionRows(
+          tx,
+          sessionId: sessionId,
+          admissionId: row.requestId,
+          attachmentIds: row.attachmentIds,
+          messageId: promotedMessageId,
+        );
+      }
       SessionHistoryRevisionRepository.bumpDatabase(tx.db, sessionId);
       tx.db.execute(
         '''UPDATE sessions
@@ -603,6 +643,8 @@ class PendingSteerSendNowCoordinator {
           'input_kind': MessageHistoryIdentity.rootTurn,
           'message_id': promotedMessageId,
           'turn_id': promotionTurnId,
+          if (row.attachmentIds.isNotEmpty)
+            'attachment_ids': row.attachmentIds,
         },
       };
       final workItem = _workItems.upsertPromotedQueuedWorkItem(
@@ -631,6 +673,7 @@ class PendingSteerSendNowCoordinator {
         thinkingMode: thinkingMode,
         workspaceId: workspaceId,
         eventMetadata: eventMetadata,
+        attachmentIds: row.attachmentIds,
       );
     }
 
@@ -658,6 +701,22 @@ class PendingSteerSendNowCoordinator {
       publicationRows: publicationRows,
       dispatch: dispatch,
       executionChange: executionChange,
+    );
+  }
+
+  List<UserAttachment> _loadPendingAttachments(
+    String sessionId,
+    PendingSteerRecord row,
+  ) {
+    if (row.attachmentIds.isEmpty) return const [];
+    final store = _attachmentStore;
+    if (store == null) {
+      throw const SteerAttachmentClaimException('store_unavailable');
+    }
+    return store.loadAdmission(
+      sessionId: sessionId,
+      admissionId: row.requestId,
+      attachmentIds: row.attachmentIds,
     );
   }
 
