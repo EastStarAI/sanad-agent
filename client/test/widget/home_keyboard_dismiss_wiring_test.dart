@@ -301,6 +301,7 @@ void main() {
     expect(channelCalls.where((MethodCall call) => call.method == 'update'), hasLength(updateCount));
     expect(tester.takeException(), isNull);
   }, variant: ios);
+
 }
 
 class _InertDeviceClient implements DeviceClient {

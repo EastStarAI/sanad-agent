@@ -14,6 +14,7 @@ import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/compaction_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
@@ -28,6 +29,9 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/v
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -103,6 +107,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   bool _isExpanded = true;
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
+  final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
+  String? _materializedText;
+  StreamTextView? _materializedView;
+  bool _hasMaterializationRead = false;
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -408,18 +416,63 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     return words.take(count).join(' ');
   }
 
+  void _recordCanonicalMaterialization(
+    String text,
+    StreamTextView? view,
+    MarkdownRenderProbe? probe,
+  ) {
+    if (probe == null) return;
+    var revisionChanged = false;
+    if (!_hasMaterializationRead) {
+      revisionChanged = true;
+    } else if (view != null) {
+      final previous = _materializedView;
+      if (previous != null &&
+          view.isBuffered &&
+          previous.isBuffered &&
+          identical(view.buffer, previous.buffer)) {
+        revisionChanged = view.end != previous.end;
+      } else if (!identical(view, previous)) {
+        revisionChanged = true;
+      }
+    } else {
+      final previousText = _materializedText;
+      revisionChanged =
+          _materializedView != null ||
+          !(identical(text, previousText) || text == previousText);
+    }
+    if (!revisionChanged) return;
+    probe.recordMaterialization(text.length);
+    _hasMaterializationRead = true;
+    _materializedView = view;
+    _materializedText = view == null ? text : null;
+  }
+
   Widget _buildPrimaryMarkdown(BuildContext context) {
+    final text = widget.event.text;
+    final view = widget.event.textView;
+    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
+    _recordCanonicalMaterialization(text, view, probe);
+    _primaryMarkdownBidi.update(
+      text,
+      viewIdentity: view,
+      onScan: probe?.recordDirectionScan,
+    );
     return SelectionArea(
       child: Directionality(
-        textDirection: TextUtils.getTextDirection(widget.event.text),
+        textDirection: _primaryMarkdownBidi.direction,
         child: KeyedSubtree(
           key: Key('assistant_message_body:${widget.event.id}'),
           child: SizedBox(
             width: double.infinity,
             child: AppMarkdownRenderer(
-              data: widget.event.text,
+              data: text,
               isFinal: true,
               onTapLink: _onTapLink,
+              blockMode: !useLockedMarkdownArm,
+              textView: view,
+              containsRtl: _primaryMarkdownBidi.containsRtl,
+              assistantProbe: true,
             ),
           ),
         ),
@@ -462,9 +515,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             ),
           for (int i = 0; i < metaParts.length; i++)
             Text(
-              (i == 0 && timestampText.isEmpty)
-                  ? metaParts[i]
-                  : bulletLabel(metaParts[i]),
+              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
               style: subTextStyle,
             ),
           Row(
@@ -766,10 +817,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case EventKind.plan:
         return PlanTaskList(plan: widget.event.plan);
       default:
+        final text = widget.event.text;
         return Directionality(
-          textDirection: TextUtils.getTextDirection(widget.event.text),
+          textDirection: TextUtils.getTextDirection(text),
           child: AppMarkdownRenderer(
-            data: widget.event.text,
+            data: text,
             isFinal: false,
             onTapLink: _onTapLink,
           ),

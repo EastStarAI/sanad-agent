@@ -1,0 +1,44 @@
+[
+  {
+    "workload": "long_safe_multiblock",
+    "cadenceMs": 30,
+    "chunks": [
+      "# Streaming Markdown Benchmark\n\nThis synthetic document checks a safe multi-block answer as it arrives in fixed cadence chunks. It contains only generated prose and deterministic formatting.\n\n",
+      "## First section\n\nA completed paragraph becomes stable once a blank line arrives. The renderer should retain this parsed block instead of rebuilding the whole answer on every later revision.\n\n",
+      "```dart\nfinal cadenceMs = 30;\nfinal chunks = <String>['one', 'two', 'three'];\n```\n\n",
+      "## Second section\n\nThe next paragraph has **bold text**, *italic text*, `inline code`, and a [safe link](https://example.com/benchmark) so inline builders run during the streaming pass.\n\n",
+      "A short intermediate paragraph keeps the block count moderate and gives the splitter a finalized boundary between the heading and the following content.\n\n",
+      "## Third section\n\nThe closing paragraph adds enough words to make the document long without introducing unsupported syntax. All content here is synthetic benchmark material.\n\n",
+      "The final line settles the tail into the completed prefix and checks that the last block still renders through the same Markdown boundary.\n"
+    ]
+  },
+  {
+    "workload": "single_huge_tail",
+    "cadenceMs": 30,
+    "chunks": [
+      "## Huge tail control\n\nA short completed introduction establishes one stable block before the long tail begins.\n\n",
+      "The single huge tail starts with ordinary prose and continues without a blank line so the tail remains one live block while it grows across fixed cadence updates. ",
+      "It repeats deterministic sentences about streaming layout, cached block parsing, and settled frame work to create a long trailing block without private data. ",
+      "The final chunk closes the same paragraph with one last clause so the whole answer settles into the completed document. ",
+      "End of synthetic huge tail.\n"
+    ]
+  },
+  {
+    "workload": "cross_document_fallback",
+    "cadenceMs": 30,
+    "chunks": [
+      "# Cross-document fallback\n\nThis answer begins with safe blocks before an unsupported construct forces whole-document fallback.\n\n",
+      "A short second paragraph is still safe while it is finalized by a blank line.\n\n",
+      "- first list item\n- second list item\n",
+      "The list stays in the answer and the renderer keeps exact whole-document parity after fallback is sticky.\n"
+    ]
+  },
+  {
+    "workload": "short_control",
+    "cadenceMs": 30,
+    "chunks": [
+      "Short control paragraph.",
+      " Second chunk completes the answer.\n"
+    ]
+  }
+]

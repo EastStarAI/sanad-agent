@@ -179,26 +179,39 @@ reasoning streams are discarded.
 ### Markdown content
 
 `thinking` (Thoughts) and Final Answer pass through the application-owned
-`AppMarkdownRenderer` boundary. Both running and completed text always use the
-final-answer `MarkdownBody` renderer with the same complete
-`MarkdownStyleSheet`, link handling, and inline-code builder. The inline-code
-builder returns a `Text.rich` so MarkdownBuilder merges it into the paragraph's
-single rich text; any other widget becomes a separate `Wrap` child and breaks
-text flow around the chip. LTR-only messages keep a single-line `WidgetSpan`
-chip only while the code fits on one paragraph line; wider code falls back to
-the padded styled `TextSpan` flow along with messages containing RTL text,
-using the same monospace code colors, because Flutter 3.47 lays multiple
-`WidgetSpan` placeholders out in source order instead of bidi visual order and
-a wrapped `WidgetSpan` child exceeds the package's forced paragraph strut
-height. Arabic-direction code spans follow the paragraph's RTL order, while
-LTR code spans are isolated with LRI/PDI so leading punctuation and paths stay
-LTR. The former
-progressive Markdown dependency has been removed, so conversation content has
-only one Markdown implementation. `AppMarkdownRenderer` does not synthesize
-newline or content-length milestone keys; timeline identity remains owned by
-the surrounding canonical event tile. There is no content-length threshold and no
-separate card, disclosure, measurement probe, bounded viewport, or nested
-scrollbar for streaming text.
+`AppMarkdownRenderer` boundary. Static callers keep the locked single-document
+`MarkdownBody` renderer; running and completed assistant rows use assistant
+block mode with the same complete effective `MarkdownStyleSheet`, link
+handling, inline-code builder, and block spacing. Completed blocks are parsed
+and built once and reused from a bounded conversation-scoped parse handoff
+keyed by presented device, session, `historyOpenRevision`, and account
+ownership epoch; only the trailing block renders live Markdown on each
+streaming revision. A conservative finalized-line splitter promotes
+blank-closed paragraphs, blank-terminated ATX headings, and closed fenced code
+blocks; the first unsafe or unproven construct switches that row lineage to
+sticky whole-document fallback with exact output parity. There is no plain-text
+phase, masking, or synthetic display. Whole-message direction and RTL are
+exact memoized predicates owned by the row: a late Arabic tail flips earlier
+LTR inline code rendering as a child rebuild without reparsing the cached AST.
+The block renderer keeps one stable wrapper so a single completed block is not
+remounted when the live tail appears.
+
+The inline-code builder returns a `Text.rich` so MarkdownBuilder merges it into
+the paragraph's single rich text; any other widget becomes a separate `Wrap`
+child and breaks text flow around the chip. LTR-only messages keep a
+single-line `WidgetSpan` chip only while the code fits on one paragraph line;
+wider code falls back to the padded styled `TextSpan` flow along with messages
+containing RTL text, using the same monospace code colors, because Flutter 3.47
+lays multiple `WidgetSpan` placeholders out in source order instead of bidi
+visual order and a wrapped `WidgetSpan` child exceeds the package's forced
+paragraph strut height. Arabic-direction code spans follow the paragraph's RTL
+order, while LTR code spans are isolated with LRI/PDI so leading punctuation and
+paths stay LTR. The former progressive Markdown dependency has been removed, so
+conversation content has only one Markdown implementation.
+`AppMarkdownRenderer` does not synthesize newline or content-length milestone
+keys; timeline identity remains owned by the surrounding canonical event tile.
+There is no content-length threshold and no separate card, disclosure,
+measurement probe, bounded viewport, or nested scrollbar for streaming text.
 Long content grows naturally inside the conversation timeline. Programming and
 untyped code blocks are LTR and open their horizontal viewport from the left.
 Fenced `text` blocks detect their own content direction and use it for both text
@@ -259,8 +272,11 @@ adopts those principles without a nested reasoning viewport.
   `EventKind.thinking`, `EventKind.reasoning`, and `EventKind.finalAnswer`.
 - Codex commentary never enters reasoning or final-answer content.
 - Distinct Codex reasoning-summary parts retain a valid Markdown boundary.
-- `thinking` (Thoughts) and Final Answer share one primary Markdown renderer;
-  reasoning never renders as a Markdown bubble.
+- `thinking` (Thoughts) and Final Answer share one primary Markdown renderer
+  boundary; assistant rows render completed blocks once, keep the trailing
+  block live Markdown, preserve exact whole-message direction/RTL as a render
+  invalidation, and hand off parse state through the conversation-scoped
+  bounded cache; reasoning never renders as a Markdown bubble.
 - `thinking` renders with no header label or icon; reasoning feeds only the
   transient, single-line `ConversationActivityTile` (`spinner + "Thinking:" +
   first five words`) while running and never creates an independent timeline

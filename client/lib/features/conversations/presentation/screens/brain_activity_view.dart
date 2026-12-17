@@ -33,8 +33,9 @@ import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/turn_replay_error_message.dart';
-import '../widgets/sidebar/sidebar_composition.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
 /// sourced from the active conversation repository.
@@ -124,23 +125,23 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
 }
 
 class _BrainActivityViewState extends State<BrainActivityView> with CompletionPaintObserver<BrainActivityView> {
-  static const double _bottomFollowThreshold = 1;
-  static const Duration _newAgentFollowScrollDuration = Duration(milliseconds: 280);
   static const int _maxAutomaticHistoryFillPages = 3;
   static const int _maxHistoryRetryAttempts = 3;
 
   final ScrollController _scrollController = ScrollController(
     keepScrollOffset: false,
   );
+  late final ConversationTailFollow _tailFollow = ConversationTailFollow(_scrollController);
+  int get _scrollGeneration => _tailFollow.generation;
+  set _scrollGeneration(int value) => _tailFollow.generation = value;
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
   final Map<String, GlobalKey> _eventViewportKeys = {};
-  double _composerHeight = 140.0;
+  double _composerHeight = ConversationTimelineGeometry.defaultComposerHeight;
   bool _hasMeasuredComposer = false;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
-  int _scrollGeneration = 0;
   ScrollMetrics? _lastScrollMetrics;
   bool _awaitingLocalUserMessage = false;
   bool _hasPendingManualScrollAnchor = false;
@@ -162,8 +163,10 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   bool _openAtTail = false;
   bool _hasResolvedOpeningTailAlignment = true;
   double? _openingTailAnchorPixels;
-  bool _autoFollowEligible = false;
-  bool _isFollowingTail = false;
+  bool get _autoFollowEligible => _tailFollow.autoFollowEligible;
+  set _autoFollowEligible(bool value) => _tailFollow.autoFollowEligible = value;
+  bool get _isFollowingTail => _tailFollow.isFollowingTail;
+  set _isFollowingTail(bool value) => _tailFollow.isFollowingTail = value;
   String? _attemptedAnchorEventId;
   int _automaticOlderHistoryFillPages = 0;
   int _automaticNewerHistoryFillPages = 0;
@@ -692,11 +695,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     });
   }
 
-  bool get _isAtBottom {
-    if (!_scrollController.hasClients) return true;
-    final position = _scrollController.position;
-    return position.maxScrollExtent - position.pixels <= _bottomFollowThreshold;
-  }
+  bool get _isAtBottom => _tailFollow.isAtBottom;
 
   void _requestOlderHistory() {
     if (!widget.hasOlderHistory ||
@@ -742,7 +741,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     _lastScrollMetrics = metrics;
     return previous != null &&
         metrics.viewportDimension < previous.viewportDimension &&
-        previous.maxScrollExtent - previous.pixels <= _bottomFollowThreshold;
+        previous.maxScrollExtent - previous.pixels <= ConversationTailFollow.bottomFollowThreshold;
   }
 
   bool _handleScrollNotification(Notification notification) {
@@ -876,10 +875,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final eventBox = _eventViewportKeys[eventId]?.currentContext?.findRenderObject() as RenderBox?;
       if (eventBox == null || !eventBox.attached) {
         final position = _scrollController.position;
-        final probeTarget = position.maxScrollExtent;
-        if ((probeTarget - position.pixels).abs() > 0.5) {
-          _scrollController.jumpTo(probeTarget);
-        }
+        _tailFollow.jumpIfDifferent(position.maxScrollExtent);
         if (remainingFrames > 1) {
           _scheduleEventReveal(
             eventId,
@@ -896,18 +892,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final visibleBottom = viewportOrigin + viewport.size.height - _visibleContentBottomInset;
       final eventTop = eventBox.localToGlobal(Offset.zero).dy;
       final eventBottom = eventTop + eventBox.size.height;
-      final fullyVisible = eventTop >= visibleTop - 0.5 && eventBottom <= visibleBottom + 0.5;
-      if (fullyVisible && !probedForLayout) return;
-      if (eventBottom <= visibleBottom + 0.5 && !probedForLayout) return;
-
-      final position = _scrollController.position;
-      final target = (position.pixels + eventBottom - visibleBottom).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
+      _tailFollow.revealEvent(
+        eventTop: eventTop,
+        eventBottom: eventBottom,
+        visibleTop: visibleTop,
+        visibleBottom: visibleBottom,
+        probedForLayout: probedForLayout,
       );
-      if ((target - position.pixels).abs() > 0.5) {
-        _scrollController.jumpTo(target);
-      }
     });
   }
 
@@ -925,7 +916,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   }
 
   Future<void> _runNewAgentFollowScroll(int generation, double target) async {
-    await _scrollController.animateTo(target, duration: _newAgentFollowScrollDuration, curve: Curves.easeOutCubic);
+    await _tailFollow.animateToBottom(target);
     if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
       return;
     }
@@ -951,8 +942,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   }
 
   void _jumpToBottomNow() {
-    if (!_scrollController.hasClients) return;
-    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    _tailFollow.jumpToBottom();
   }
 
   void _activateTailFollowAtBoundary({int remainingFrames = 2}) {
@@ -971,8 +961,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _activateTailFollowAtBoundary(remainingFrames: remainingFrames - 1);
         return;
       }
-      if (reachedBoundary != true) return;
-      _isFollowingTail = true;
+      if (!_tailFollow.activateAtBoundary(reachedBoundary: reachedBoundary == true)) return;
       _revealFollowedEvent(_timelineItems.last.id);
     });
   }
@@ -986,7 +975,10 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (latestBox != null && latestBox.attached) {
       final viewportBottom = viewport.localToGlobal(Offset.zero).dy + viewport.size.height - _visibleContentBottomInset;
       final latestBottom = latestBox.localToGlobal(Offset.zero).dy + latestBox.size.height;
-      return latestBottom >= viewportBottom - 0.5;
+      return _tailFollow.reachedComposerBoundary(
+        latestContentBottom: latestBottom,
+        visibleContentBottom: viewportBottom,
+      );
     }
 
     if (!_scrollController.hasClients) return null;
@@ -1108,8 +1100,8 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.paddingOf(context).top + 48.0;
-    final bottomPadding = _composerHeight + 12.0;
+    final topPadding = ConversationTimelineGeometry.topContentInset(MediaQuery.paddingOf(context).top);
+    final bottomPadding = ConversationTimelineGeometry.bottomContentInset(_composerHeight);
     _visibleContentTopInset = topPadding;
     _visibleContentBottomInset = bottomPadding;
 
@@ -1123,7 +1115,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         color: Colors.transparent,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: SidebarBreakpoints.maxConversationWidth),
+            constraints: const BoxConstraints(maxWidth: ConversationTimelineGeometry.maxContentWidth),
             child: NewChatView(
               onSendMessage: _handleSendMessage,
               onStop: widget.onStop,
@@ -1137,7 +1129,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       clock: _clockNotifier,
       child: Container(
         color: Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+        padding: ConversationTimelineGeometry.outerPadding,
         child: Stack(
           children: [
             Positioned.fill(
@@ -1190,7 +1182,10 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                       anchor: anchor,
                                       slivers: [
                                         SliverPadding(
-                                          padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),
+                                          padding: ConversationTimelineGeometry.sliverPadding(
+                                            top: topPadding,
+                                            bottom: 0,
+                                          ),
                                           sliver: SliverList.builder(
                                             itemCount: anchorIndex,
                                             itemBuilder: (context, index) {
@@ -1199,7 +1194,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                               return Center(
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
-                                                    maxWidth: SidebarBreakpoints.maxConversationWidth,
+                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
                                                   ),
                                                   child: _buildViewportTrackedItem(item),
                                                 ),
@@ -1209,7 +1204,10 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                         ),
                                         SliverPadding(
                                           key: _conversationAnchorKey,
-                                          padding: EdgeInsets.fromLTRB(8, 8, 8, bottomPadding),
+                                          padding: ConversationTimelineGeometry.sliverPadding(
+                                            top: ConversationTimelineGeometry.anchorSliverTopGap,
+                                            bottom: bottomPadding,
+                                          ),
                                           sliver: SliverList.builder(
                                             itemCount: _timelineItems.length - anchorIndex,
                                             itemBuilder: (context, index) {
@@ -1218,7 +1216,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                               return Center(
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
-                                                    maxWidth: SidebarBreakpoints.maxConversationWidth,
+                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
                                                   ),
                                                   child: _buildViewportTrackedItem(item),
                                                 ),
@@ -1254,7 +1252,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(
-                          maxWidth: SidebarBreakpoints.maxConversationWidth,
+                          maxWidth: ConversationTimelineGeometry.maxContentWidth,
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
