@@ -912,10 +912,11 @@ pending -> recovered
 - While pending or delivering, the temporary bubble follows the latest live
   activity. `delivered` removes the badge and delete action, deduplicates by raw
   request id, and repositions the same bubble immediately after its causal
-  anchor; a `user_row` delivery removes the transient projection once the
-  canonical user row arrives as its own event, never synthesizing over the
-  durable row. A legacy delivered event without an anchor preserves existing
-  order until authoritative history hydration.
+  anchor; a `user_row` delivery keeps the existing transient row and its
+  attachment grid, updating delivered metadata, until the canonical user row
+  arrives as its own event and replaces it by raw request id, with no blank frame
+  and never synthesizing over the durable row. A legacy delivered event without
+  an anchor preserves existing order until authoritative history hydration.
 - `session.pending_steer_cancel` carries the session and steer request ids plus
   its own command request id and, from current Clients, an additive optional
   `recovery_owner_token`. The bubble remains visible with disabled progress
@@ -944,7 +945,9 @@ pending -> recovered
   recovery subscription: it prepends the deleted text once to the target
   session's persisted draft (deduping by request id across restart), works while
   another conversation or no conversation is selected, updates only the target
-  persisted draft, and never mutates the currently selected composer.
+  persisted draft, and never mutates the currently selected composer. Recovery
+  restores text only; additional attachment descriptors are informational and
+  never restore files to the composer or re-admit them.
 
 #### Atomic send-now promotion (Plan 566)
 
@@ -1105,9 +1108,10 @@ still-staged files of its admission (`attachment_id`, `safe_name`, `mime_type`,
 items omit the field. Stop, `pending_delete`, and `daemon_restart` outcomes
 include those descriptors for pending and queued inputs, and recovered pending
 rows keep their `attachment_ids` across `recovered`. Recovery snapshots never
-claim staged rows, never resend input, and older clients safely ignore the
-additive field. One-use recovery grants and composer restored-file previews
-remain a separate follow-up.
+claim staged rows, never resend input, restore text only to the owning target
+draft, and never restore attachment files to the composer; older clients safely
+ignore the additive field. One-use recovery grants and composer restored-file
+previews remain a separate follow-up.
 
 The originating client prepends the recovered text to the existing draft once,
 without auto-send or extra blank lines, persists the session draft first, and

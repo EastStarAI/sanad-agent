@@ -1,8 +1,8 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in_progress
+status: done
 current_gate: G6
-remaining: "G6"
+remaining: ""
 ---
 
 # 622 — Steer attachment delivery and refusal on first-class user rows
@@ -109,8 +109,11 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Carry public, path-free staged attachment descriptors on the pending steer snapshot/payload and Client projection, render the pending user row with the shared attachment UI, and keep delivery/hydration deduplicated without an agent-side change unless the snapshot lacks descriptors.
 - [x] Focused client/agent tests, analyzers, and file-size ratchet guards green; update owning docs; tick and commit/push.
   - Green: agent `pending_input_repository_test.dart` 14 passed; `pending_steer_send_now_test.dart` 30 passed; `pending_steer_send_now_coordinator_test.dart` 13 passed; `hosted_binary_relay_test.dart` 7 passed; `local_gateway_transport_test.dart` 26 passed; client `pending_steer_attachments_test.dart` 4 passed; `pending_steer_projection_test.dart` 4 passed; `device_conversation_event_handler_test.dart` 45 passed; `fvm dart analyze` and `fvm flutter analyze` clean; schema snapshot test 11 passed; agent and client file-size ratchet guards 4 and 3 passed with no bound raised. No graph is present in this worktree, so graph maintenance was not applicable; all generated pending descriptors are path-free public projections derived at read time, and staged preview media resolves only exact session/media scope.
-- [ ] Re-check 3 Finding 1: keep the transient pending row and attachment thumbnail visible after a `delivered` `delivery_mode: user_row` lifecycle event until the canonical user row replaces it by request identity; add lifecycle-first widget/projection coverage asserting between lifecycle and canonical events that the row and thumbnail never disappear, then after canonical arrival that exactly one row remains.
-- [ ] Re-check 3 Finding 2 (scope confirmation, no code change): Delete and Stop recovery restore text only to the target persisted draft; returning staged file attachments to the composer remains explicitly out of scope and belongs to the PR #538 one-use recovery follow-up. State this in the task record and QA matrix.
+- [x] Re-check 3 Finding 1: keep the transient pending row and attachment thumbnail visible after a `delivered` `delivery_mode: user_row` lifecycle event until the canonical user row replaces it by request identity; add lifecycle-first widget/projection coverage asserting between lifecycle and canonical events that the row and thumbnail never disappear, then after canonical arrival that exactly one row remains.
+  - Red-before: `client/test/widget/pending_steer_attachments_test.dart:112` missing retained row/thumbnail after delivered lifecycle; `client/test/unit/stores/pending_steer_projection_test.dart:144` `Expected: ['user_steer-1'] / Actual: []`; `client/test/unit/services/device_conversation_event_handler_test.dart:1596,1649` `Expected: an object with length of <1> / Actual: []` (all exit 1).
+  - Green: `pending_steer_attachments_test.dart` 5 passed; `pending_steer_projection_test.dart` 5 passed; `device_conversation_event_handler_test.dart` 45 passed; `pending_steer_event_tile_test.dart` 6 passed; `user_message_tile_test.dart` 27 passed; `session_messages_cubit_stop_recovery_test.dart` 16 passed; `fvm flutter analyze` clean; client `file_size_ratchet_guard_test.dart` 3 passed with no bound raised. Lifecycle-first delivery now retains the transient row and its attachment grid (updating delivered metadata and preserving thumbnails even if the delivered payload omits descriptors) until the canonical root row replaces it by request identity; no row is synthesized without an existing transient projection.
+- [x] Re-check 3 Finding 2 (scope confirmation, no code change): Delete and Stop recovery restore text only to the target persisted draft; returning staged file attachments to the composer remains explicitly out of scope and belongs to the PR #538 one-use recovery follow-up. State this in the task record and QA matrix.
+  - Documented in this task record (Acceptance Criteria and Follow-ups), `docs/qa_maintenance/task36_authoritative_steer_queue_stop_recovery_matrix.md`, and owning Client/protocol/cache contracts; production code unchanged for Delete attachment-return scope.
 
 ## Acceptance Criteria
 
@@ -126,6 +129,7 @@ Owner decisions (12-15/16) and the studied recommendation:
 - [x] Stop, pending-delete, and restart recovery preserve pending-row attachment ids and include additive staged attachment metadata on each recovered item; recovery never resends and restores text only to the target persisted draft. Returning recovered files to the composer is explicitly out of scope for Plan 622 and remains the PR #538 follow-up.
 - [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` pass; focused tests, schema snapshots, and file-size ratchet guards pass; no ratchet bound was raised.
 - [x] Owning docs and protocol/schema/QA contracts describe the delivered behavior and the follow-up boundary.
+- [x] Lifecycle-first delivered `user_row` lifecycle keeps the existing transient row and attachment grid until the canonical root row replaces it by raw request identity, with no blank frame or duplicate; Delete/Stop recovery restores text only, and returning recovered files to the composer remains explicitly out of scope.
 
 ## Definition of Done
 
@@ -145,4 +149,4 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ## Current status
 
-Status: **in-progress** — G0–G5 closed and G6 reopened for Re-check 3: delivery must retain the transient pending row and attachment thumbnail until the canonical user row replaces it by request identity, and Delete attachment-return scope is explicitly text-only draft restoration (composer file restoration remains PR #538 follow-up). PR #624 remains Draft.
+Status: **done** — G0–G6 closed, including Re-check 3: lifecycle-first delivery retains the transient row and attachment thumbnail until canonical root-row replacement by request identity, and Delete/Stop attachment file restoration is explicitly out of scope (text-only draft restoration; PR #538 follow-up). PR #624 remains Draft for coordinator-owned review and merge; PR #538 remains open separately.

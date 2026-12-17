@@ -84,9 +84,10 @@ class PendingSteerProjection {
               (event.id != transientEventId || _isDurableRootUserRow(event)),
         )
         .firstOrNull;
-    final hasTransientProjection = _conversation.events.any(
-      (event) => event.id == transientEventId,
-    );
+    final transientEvent = _conversation.events
+        .where((event) => event.id == transientEventId)
+        .firstOrNull;
+    final hasTransientProjection = transientEvent != null;
     if (durableEvent != null) {
       if (_isDurableRootUserRow(durableEvent)) {
         _removeTransientProjection(record.requestId, durableEventId: durableEvent.id);
@@ -96,26 +97,19 @@ class PendingSteerProjection {
         return;
       }
       _conversation.removeById(transientEventId);
-    } else if (record.state == PendingSteerState.delivered) {
-      if (record.deliveryMode == 'user_row') {
-        // Promotion/delivery into a separate user row is complete once the
-        // lifecycle row is delivered; the durable row arrives as its own
-        // canonical event, never synthesized from pending metadata.
-        _conversation.removeById(transientEventId);
-        return;
-      }
-      if (!hasTransientProjection) {
-        // A delivered lifecycle row is metadata for a durable history message,
-        // not authority to synthesize that message outside the loaded slice.
-        return;
-      }
-    }
-    if (record.state == PendingSteerState.delivered &&
-        record.deliveryMode == 'user_row') {
-      _conversation.removeById(transientEventId);
+    } else if (record.state == PendingSteerState.delivered &&
+        !hasTransientProjection) {
+      // A delivered lifecycle row without an existing transient row is
+      // metadata for a durable message, not authority to synthesize that
+      // message outside the loaded slice.
       return;
     }
-    final base = durableEvent;
+    // Keep an existing transient row through delivery (including lifecycle-
+    // first `user_row` delivery) until the canonical root row replaces it;
+    // reuse that row as base so its attachment thumbnails survive a delivered
+    // payload that omits descriptors.
+    final base = durableEvent ??
+        (record.state == PendingSteerState.delivered ? transientEvent : null);
     _conversation.apply(
       CanonicalEvent(
         id: base?.id ?? transientEventId,

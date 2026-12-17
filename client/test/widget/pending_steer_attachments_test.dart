@@ -66,6 +66,94 @@ void main() {
     expect(cancelledRequestId, 'steer-1');
   });
 
+  testWidgets('pending steer lifecycle-first delivery keeps row and thumbnail until canonical row', (tester) async {
+    store.applyPendingSteer(_pendingRecord(attachments: _attachments));
+    final loader = _FakeAttachmentLoader();
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SizedBox(
+              width: 600,
+              child: StreamBuilder<List<CanonicalEvent>>(
+                stream: store.messages,
+                initialData: store.currentMessages,
+                builder: (context, snapshot) {
+                  final messages = snapshot.data ?? const <CanonicalEvent>[];
+                  if (messages.isEmpty) return const SizedBox.shrink();
+                  return UserMessageTile(
+                    event: messages.first,
+                    sessionId: 'session-1',
+                    attachmentMediaLoader: loader,
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('user_attachment_grid')), findsOneWidget);
+    expect(find.byKey(const ValueKey('user_attachment_image-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('user_file_attachment_file-1')), findsOneWidget);
+
+    store.applyPendingSteer(
+      _pendingRecord(
+        state: PendingSteerState.delivered,
+        revision: 2,
+        messageId: 'message-1',
+        turnId: 'turn-1',
+        deliveryMode: 'user_row',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      store.currentMessages.where((event) => event.requestId == 'steer-1').map((event) => event.id),
+      ['user_steer-1'],
+    );
+    expect(find.byType(UserMessageTile), findsOneWidget);
+    expect(find.byKey(const Key('user_attachment_grid')), findsOneWidget);
+    expect(find.byKey(const ValueKey('user_attachment_image-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('user_file_attachment_file-1')), findsOneWidget);
+    expect(find.text('Pending'), findsNothing);
+
+    final durable = CanonicalEvent(
+      id: 'history:session-1:10:user_message:1',
+      kind: EventKind.userMessage,
+      text: 'Steer with files',
+      timestamp: DateTime.utc(2026, 12, 17, 10),
+      sessionId: 'session-1',
+      runId: 'run-1',
+      metadata: {
+        'request_id': 'steer-1',
+        'message_id': 'message-1',
+        'turn_id': 'turn-1',
+        'input_kind': 'root_turn',
+        'replay_eligible': true,
+        'attachments': _attachments,
+      },
+    );
+    store.apply(durable);
+    await tester.pumpAndSettle();
+
+    expect(
+      store.currentMessages.where((event) => event.requestId == 'steer-1').map((event) => event.id),
+      [durable.id],
+    );
+    expect(find.byType(UserMessageTile), findsOneWidget);
+    expect(find.byKey(const Key('user_attachment_grid')), findsOneWidget);
+    expect(
+      tester
+          .widgetList<UserAttachmentCard>(find.byType(UserAttachmentCard))
+          .map((card) => card.attachment.id)
+          .toList(),
+      ['image-1', 'file-1'],
+    );
+    expect(find.text('Pending'), findsNothing);
+  });
+
   test('pending steer attachments survive hydration, reconnect, and delivered transition without duplicates', () {
     store.applyPendingSteer(_pendingRecord(attachments: _attachments));
     expect(store.currentMessages.single.userAttachments.map((item) => item.id), [
