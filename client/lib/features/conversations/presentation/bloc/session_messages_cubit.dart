@@ -892,16 +892,14 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     List<Map<String, dynamic>> attachments = const [],
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
-    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
-    void Function(String sessionId)? onSessionCreated,
+    AttachmentUploadProgressCallback? onAttachmentUploadProgress, void Function(String sessionId)? onSessionCreated,
   }) => _submissionCoordinator.sendMessage(
     text,
     intent: intent,
     attachments: attachments,
     omitThinkingMode: omitThinkingMode,
     sendStamp: sendStamp,
-    onAttachmentUploadProgress: onAttachmentUploadProgress,
-    onSessionCreated: onSessionCreated,
+    onAttachmentUploadProgress: onAttachmentUploadProgress, onSessionCreated: onSessionCreated,
   );
 
   Future<void> steerMessage(String text, {required String requestId}) =>

@@ -7,6 +7,8 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'session_cubit.dart';
 import 'session_messages_state.dart';
 
+typedef AttachmentUploadProgressCallback = void Function(int fileIndex, double progress);
+
 /// Owns user-message submission for [SessionMessagesCubit]: eager session
 /// creation, attachment admission/dispatch with hosted upload progress,
 /// thinking-mode application, and the correlation request persisted for
@@ -52,7 +54,7 @@ class SessionMessageSubmissionCoordinator {
     List<Map<String, dynamic>> attachments = const [],
     bool omitThinkingMode = false,
     SendLatencyStamp? sendStamp,
-    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+    AttachmentUploadProgressCallback? onAttachmentUploadProgress,
     void Function(String sessionId)? onSessionCreated,
   }) async {
     final agent = getCurrentAgent();
