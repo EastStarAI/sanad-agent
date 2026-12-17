@@ -34,6 +34,7 @@ import 'package:sanad_agent/evolution/db/session_projection_revision_repository.
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
+import 'package:sanad_agent/interfaces/runtime/compaction_lifecycle_broadcaster.dart';
 import 'package:sanad_agent/plugins/base_plugin.dart';
 import 'package:sanad_agent/plugins/plugin_manager.dart';
 import 'package:test/test.dart';
@@ -475,6 +476,38 @@ class _HistoryProjectionRejectingAdapter implements LLMAdapter {
   }) async* {
     callCount++;
     throw _rejection();
+  }
+}
+
+class _CountingCompactionCoordinator extends CompactionCoordinator {
+  _CountingCompactionCoordinator({
+    required super.engine,
+    required super.boundaries,
+    required super.activation,
+    required super.projectionBuilder,
+    super.onLifecycleEvent,
+  });
+
+  int postBoundaryReconcileCalls = 0;
+
+  @override
+  bool reconcilePostBoundaryUsage({
+    required String compactionId,
+    required String requestId,
+    required DateTime observedAt,
+    required int inputTokens,
+    int? cachedTokens,
+    required RouteSignature routeSignature,
+  }) {
+    postBoundaryReconcileCalls++;
+    return super.reconcilePostBoundaryUsage(
+      compactionId: compactionId,
+      requestId: requestId,
+      observedAt: observedAt,
+      inputTokens: inputTokens,
+      cachedTokens: cachedTokens,
+      routeSignature: routeSignature,
+    );
   }
 }
 
@@ -1883,4 +1916,88 @@ void main() {
       },
     );
   }
+
+  test(
+    '100 usage-bearing streamed chunks emit one post-boundary enrichment and one coordinator call',
+    () async {
+      final events = <CompactionLifecycleEvent>[];
+      final completedResponses = <String>[];
+      final broadcaster = CompactionLifecycleBroadcaster((response) {
+        final type = response.message.metadata?['canonical_event_type'];
+        if (type == 'context_compaction.completed') {
+          completedResponses.add(response.eventId);
+        }
+      });
+      final counting = _CountingCompactionCoordinator(
+        engine: getIt<ContextCompactionEngine>(),
+        boundaries: boundaries,
+        activation: activation,
+        projectionBuilder: projectionBuilder,
+        onLifecycleEvent: (event) {
+          events.add(event);
+          broadcaster.handle(event);
+        },
+      );
+      coordinator = counting;
+      getIt.unregister<CompactionCoordinator>();
+      getIt.registerSingleton<CompactionCoordinator>(counting);
+
+      final outcome = await prepareActiveCompactionBoundary();
+      final initialCompleted = events
+          .where((event) => event.status == CompactionStatus.completed)
+          .toList();
+      expect(initialCompleted, hasLength(1));
+      final completionId = initialCompleted.single.eventId;
+      completedResponses.clear();
+
+      final chunks = <AgentResponse>[
+        AgentResponse(
+          message: Message(role: MessageRole.assistant, content: 'prefix'),
+          finishReason: LLMFinishReason.unknown,
+          usage: null,
+        ),
+        for (var i = 0; i < 100; i++)
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: i == 99 ? 'done' : 'chunk $i',
+            ),
+            finishReason: i == 99
+                ? LLMFinishReason.stop
+                : LLMFinishReason.unknown,
+            usage: const {'prompt_tokens': 1420, 'completion_tokens': 18},
+          ),
+      ];
+      final adapter = _StreamingTestAdapter(streamChunks: () => chunks);
+      runtimeService.turnAdapter = adapter;
+      final runner = AgentRunner(
+        adapter,
+        registry,
+        sessionManager,
+        existingSessionId: 'session-stream',
+      );
+      await runner
+          .streamMessage(
+            'What is next?',
+            requestId: 'turn-single-emission',
+            providerId: 'provider-1',
+            model: 'gpt-4o',
+          )
+          .drain();
+
+      final record = boundaries.findById(outcome.compactionId);
+      expect(record, isNotNull);
+      expect(record!.metrics?.providerConfirmedRequestTokensAfter, 1420);
+      expect(record.diagnostics?.postBoundary.status, 'confirmed');
+
+      final completedEvents = events
+          .where((event) => event.status == CompactionStatus.completed)
+          .toList();
+      expect(completedEvents, hasLength(2));
+      expect(completedEvents.last.eventId, completionId);
+      expect(completedResponses, hasLength(1));
+      expect(completedResponses.single, completionId);
+      expect(counting.postBoundaryReconcileCalls, 1);
+    },
+  );
 }

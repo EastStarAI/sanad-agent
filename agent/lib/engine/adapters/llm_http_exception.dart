@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -72,11 +73,84 @@ class LlmHttpException implements IOException {
   );
   static const int _maxDurationMilliseconds = 9223372036854775;
 
-  Duration? get retryAfter {
-    return resolveRetryAfter(
+  /// Named policy bound for a trusted ChatGPT/Codex usage-window reset.
+  ///
+  /// A reset outside this horizon is rejected rather than clamped: the daemon
+  /// never benches a provider or schedules a turn on an implausible deadline.
+  static const Duration usageWindowResetMaxHorizon = Duration(days: 7);
+
+  /// The error type of the evidenced usage-limit envelope.
+  static const String _usageWindowErrorType = 'usage_limit_reached';
+
+  Duration? get retryAfter => resolveRetryHint(DateTime.now().toUtc())?.retryAfter;
+
+  /// The validated usage-window reset this response carries, if any.
+  ///
+  /// Distinct from [retryAfter]: only a recognized usage-limit envelope with a
+  /// trustworthy reset on an HTTP 429 produces a value, so callers can tell a
+  /// closed account window from an ordinary throttle hint.
+  Duration? get usageWindowReset {
+    final hint = resolveRetryHint(DateTime.now().toUtc());
+    return hint != null && hint.isUsageWindowReset ? hint.retryAfter : null;
+  }
+
+  /// Whether [body] is the structured usage-limit envelope.
+  ///
+  /// The single owner of that decision: an ordinary body that merely mentions
+  /// the token is never mistaken for the envelope. It is deliberately
+  /// independent of both status and hint validity: a structured 429 with no
+  /// parseable reset is still the closed-window envelope.
+  bool get isUsageWindowEnvelope => isStructuredUsageWindowEnvelope(body);
+
+  /// Resolves every retry hint of this response exactly once against one UTC
+  /// instant, so an observer reads the deadline and its meaning from one result.
+  RetryAfterHint? get retryAfterHint => resolveRetryHint(DateTime.now().toUtc());
+
+  /// The single overridable retry-resolution boundary of one response.
+  ///
+  /// Usage-window reset extraction is scoped to HTTP 429: any other status
+  /// resolves only the generic header sources. A structured envelope never
+  /// supplies a reset outside 429.
+  RetryAfterHint? resolveRetryHint(DateTime now) {
+    final at = now.toUtc();
+    final resolution = _resolveRetryAfter(
       headers: headers,
       body: body,
-      now: DateTime.now().toUtc(),
+      now: at,
+      allowUsageWindow: statusCode == 429,
+    );
+    if (resolution == null) return null;
+    return RetryAfterHint(
+      retryAfter: resolution.duration,
+      isUsageWindowReset: resolution.source == _RetryAfterSource.usageWindowReset,
+      isUsageWindowEnvelope: statusCode == 429 && isStructuredUsageWindowEnvelope(body),
+    );
+  }
+
+  /// Whether [body] decodes to the structured usage-limit envelope.
+  static bool isStructuredUsageWindowEnvelope(String body) {
+    return _usageWindowEnvelope(body) != null;
+  }
+
+  /// Resolves the retry hint of one response against a single UTC instant.
+  static RetryAfterHint? resolveRetryAfterHint({
+    required Map<String, String> headers,
+    required String body,
+    DateTime? now,
+    bool allowUsageWindow = true,
+  }) {
+    final at = (now ?? DateTime.now()).toUtc();
+    final resolution = _resolveRetryAfter(
+      headers: headers,
+      body: body,
+      now: at,
+      allowUsageWindow: allowUsageWindow,
+    );
+    if (resolution == null) return null;
+    return RetryAfterHint(
+      retryAfter: resolution.duration,
+      isUsageWindowReset: resolution.source == _RetryAfterSource.usageWindowReset,
+      isUsageWindowEnvelope: allowUsageWindow && _usageWindowEnvelope(body) != null,
     );
   }
 
@@ -93,6 +167,24 @@ class LlmHttpException implements IOException {
       now: (now ?? DateTime.now()).toUtc(),
     );
     return resolved?.duration;
+  }
+
+  /// Resolves the validated usage-window reset carried by the recognized
+  /// ChatGPT/Codex usage-limit envelope, in daemon UTC.
+  ///
+  /// Returns null for every other body, for a rejected value (non-finite,
+  /// non-positive, already expired, or beyond [usageWindowResetMaxHorizon]),
+  /// and when the envelope carries no reset field at all.
+  static Duration? resolveUsageWindowReset({
+    required Map<String, String> headers,
+    required String body,
+    DateTime? now,
+  }) {
+    return _parseUsageWindowReset(
+      _normalizeHeaders(headers),
+      body,
+      now: (now ?? DateTime.now()).toUtc(),
+    );
   }
 
   @override
@@ -114,19 +206,81 @@ class LlmHttpException implements IOException {
     required Map<String, String> headers,
     required String body,
     required DateTime now,
+    bool allowUsageWindow = true,
   }) {
+    final normalizedHeaders = _normalizeHeaders(headers);
+    final usageReset = allowUsageWindow
+        ? _parseUsageWindowReset(normalizedHeaders, body, now: now)
+        : null;
+
+    // A validated usage-window reset outranks a shorter or zero generic
+    // throttle header, while a separately valid later request constraint is
+    // still honoured as the effective deadline. For this envelope every
+    // independently valid header constraint is compared, so an earlier zero
+    // constraint cannot hide a later one.
+    if (usageReset != null) {
+      var effective = usageReset;
+      for (final constraint in _resolveHeaderConstraints(
+        normalizedHeaders,
+        now: now,
+      )) {
+        if (constraint.duration > effective) effective = constraint.duration;
+      }
+      return _RetryAfterResolution(
+        effective,
+        _RetryAfterSource.usageWindowReset,
+      );
+    }
+
+    final headerResolution = _resolveHeaderConstraint(
+      normalizedHeaders,
+      now: now,
+    );
+    if (headerResolution != null) return headerResolution;
+
+    final bodyReset = _parseBodyReset(body, now: now);
+    if (bodyReset != null) {
+      return _RetryAfterResolution(bodyReset, _RetryAfterSource.bodyReset);
+    }
+
+    return null;
+  }
+
+  static Map<String, String> _normalizeHeaders(Map<String, String> headers) {
     final normalizedHeaders = <String, String>{};
     for (final entry in headers.entries) {
       normalizedHeaders[entry.key.toLowerCase()] = entry.value;
     }
+    return normalizedHeaders;
+  }
 
+  /// The legacy first-valid header source, used everywhere except the
+  /// validated usage-window envelope.
+  static _RetryAfterResolution? _resolveHeaderConstraint(
+    Map<String, String> normalizedHeaders, {
+    required DateTime now,
+  }) {
+    final constraints = _resolveHeaderConstraints(
+      normalizedHeaders,
+      now: now,
+    );
+    return constraints.isEmpty ? null : constraints.first;
+  }
+
+  /// Every independently valid header constraint of the response, in legacy
+  /// precedence order. A zero or malformed earlier source never hides a later
+  /// valid one.
+  static List<_RetryAfterResolution> _resolveHeaderConstraints(
+    Map<String, String> normalizedHeaders, {
+    required DateTime now,
+  }) {
+    final constraints = <_RetryAfterResolution>[];
     final retryAfterMs = _parseRetryAfterMs(
       normalizedHeaders['retry-after-ms'],
     );
     if (retryAfterMs != null) {
-      return _RetryAfterResolution(
-        retryAfterMs,
-        _RetryAfterSource.retryAfterMs,
+      constraints.add(
+        _RetryAfterResolution(retryAfterMs, _RetryAfterSource.retryAfterMs),
       );
     }
 
@@ -135,7 +289,9 @@ class LlmHttpException implements IOException {
       now: now,
     );
     if (retryAfter != null) {
-      return _RetryAfterResolution(retryAfter, _RetryAfterSource.retryAfter);
+      constraints.add(
+        _RetryAfterResolution(retryAfter, _RetryAfterSource.retryAfter),
+      );
     }
 
     final providerReset = _parseProviderResetHeaders(
@@ -143,18 +299,117 @@ class LlmHttpException implements IOException {
       now: now,
     );
     if (providerReset != null) {
-      return _RetryAfterResolution(
-        providerReset,
-        _RetryAfterSource.providerResetHeader,
+      constraints.add(
+        _RetryAfterResolution(
+          providerReset,
+          _RetryAfterSource.providerResetHeader,
+        ),
       );
     }
 
-    final bodyReset = _parseBodyReset(body, now: now);
-    if (bodyReset != null) {
-      return _RetryAfterResolution(bodyReset, _RetryAfterSource.bodyReset);
-    }
+    return constraints;
+  }
 
-    return null;
+  /// Reads the validated reset from the recognized usage-limit envelope.
+  ///
+  /// Only `error.type == usage_limit_reached` opts into this source: no other
+  /// provider body format and no root-level field is inferred.
+  static Duration? _parseUsageWindowReset(
+    Map<String, String> normalizedHeaders,
+    String body, {
+    required DateTime now,
+  }) {
+    final error = _usageWindowEnvelope(body);
+    if (error == null) return null;
+
+    final absolute = _usageWindowAbsoluteReset(
+      error['resets_at'],
+      now: now,
+      providerNow: _responseDate(normalizedHeaders),
+    );
+    if (absolute != null) return absolute;
+    return _usageWindowRelativeReset(error['resets_in_seconds']);
+  }
+
+  static Map<String, dynamic>? _usageWindowEnvelope(String body) {
+    if (body.isEmpty) return null;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    final error = decoded['error'];
+    if (error is! Map) return null;
+    if (error['type'] != _usageWindowErrorType) return null;
+    return Map<String, dynamic>.from(error);
+  }
+
+  /// The provider's own clock from the response `Date`, when it is usable.
+  ///
+  /// Comparing a provider timestamp against the provider's clock and then
+  /// translating the remaining interval to daemon UTC keeps a skewed clock
+  /// from shortening or lengthening the wait.
+  static DateTime? _responseDate(Map<String, String> normalizedHeaders) {
+    final raw = normalizedHeaders['date'];
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      return HttpDate.parse(raw.trim()).toUtc();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Duration? _usageWindowAbsoluteReset(
+    Object? raw, {
+    required DateTime now,
+    required DateTime? providerNow,
+  }) {
+    final seconds = _usageWindowSeconds(raw);
+    if (seconds == null || seconds <= 0) return null;
+    // Validate the interval against the provider clock before any conversion,
+    // so an implausible magnitude can neither overflow nor throw.
+    final reference = providerNow ?? now;
+    final deltaSeconds =
+        seconds - reference.millisecondsSinceEpoch / 1000.0;
+    return _boundedDuration(deltaSeconds);
+  }
+
+  static Duration? _usageWindowRelativeReset(Object? raw) {
+    return _boundedDuration(_usageWindowSeconds(raw));
+  }
+
+  /// Converts an already validated-seconds interval into a duration, or null.
+  ///
+  /// The value must be positive, no larger than [usageWindowResetMaxHorizon],
+  /// and large enough to survive the conversion (a positive input that rounds
+  /// to zero is rejected rather than accepted as an immediate reset).
+  static Duration? _boundedDuration(double? seconds) {
+    if (seconds == null || seconds.isNaN || seconds.isInfinite) return null;
+    if (seconds <= 0) return null;
+    if (seconds > usageWindowResetMaxHorizon.inSeconds) return null;
+    final microseconds = (seconds * Duration.microsecondsPerSecond).round();
+    if (microseconds <= 0) return null;
+    return Duration(microseconds: microseconds);
+  }
+
+  /// Reads an explicit-seconds field as a finite positive-capable number.
+  ///
+  /// Units are the field's own contract: a value is never re-interpreted as
+  /// milliseconds, so an out-of-range magnitude is rejected by the caller's
+  /// bound instead of being guessed.
+  static double? _usageWindowSeconds(Object? raw) {
+    final double? value;
+    if (raw is num) {
+      value = raw.toDouble();
+    } else if (raw is String) {
+      value = double.tryParse(raw.trim());
+    } else {
+      value = null;
+    }
+    if (value == null || value.isNaN || value.isInfinite) return null;
+    return value;
   }
 
   static Duration? _parseRetryAfterMs(String? raw) {
@@ -421,6 +676,24 @@ class LlmHttpException implements IOException {
   }
 }
 
+/// The retry hint of one response, resolved against one UTC instant.
+class RetryAfterHint {
+  /// The effective wait the response asks for.
+  final Duration retryAfter;
+
+  /// Whether the hint comes from a validated usage-window reset.
+  final bool isUsageWindowReset;
+
+  /// Whether the body is the structured usage-limit envelope.
+  final bool isUsageWindowEnvelope;
+
+  const RetryAfterHint({
+    required this.retryAfter,
+    required this.isUsageWindowReset,
+    required this.isUsageWindowEnvelope,
+  });
+}
+
 class _RetryAfterResolution {
   final Duration duration;
   final _RetryAfterSource source;
@@ -432,5 +705,6 @@ enum _RetryAfterSource {
   retryAfterMs,
   retryAfter,
   providerResetHeader,
+  usageWindowReset,
   bodyReset,
 }

@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'package:http/http.dart' as http;
-import 'package:sanad_agent/cli/client/local_gateway_cli_client.dart';
+import 'package:sanad_agent/cli/client/local_gateway_client_connector.dart';
 import 'package:sanad_agent/cli/discovery/local_gateway_discovery.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
@@ -709,7 +709,7 @@ void main() {
       });
 
       await expectLater(
-        LocalGatewayCliClient.discoverAndConnect(
+        LocalGatewayClientConnector.discoverAndConnect(
           sanadHomeOverride: home.path,
           urlOverride: 'ws://127.0.0.1:${server.port}/gateway',
         ),

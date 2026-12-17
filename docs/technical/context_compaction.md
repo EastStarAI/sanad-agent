@@ -129,7 +129,11 @@ Removing `ContextEngine` does **not** alter these independent paths:
   bounded, and a fitted thin side that rounds to zero keeps one pixel instead
   of producing a non-finite scale. An image without recorded dimensions is
   bounded by the same per-image ceiling instead of its transport size, and
-  declared `media_bytes` keep byte-based accounting. The estimate therefore never charges
+  declared `media_bytes` keep byte-based accounting. The shared
+  `ImageMediaAccounting` owner (`agent/lib/capabilities/image/image_media_accounting.dart`)
+  owns the image pricing constants and formula and classifies encoded media
+  with bounded prefix parsing and iterative scans rather than payload regexes;
+  estimators delegate to it. The estimate therefore never charges
   the serialized transport for opaque replay or encoded media, and confirmed
   baseline deltas reuse that same basis. Ordering fingerprints are unchanged,
   so a baseline measured on a different (for example pre-repair) pricing basis
@@ -522,10 +526,13 @@ in `messages.data`; no duplicate tool/media blobs enter compaction rows. The
 fingerprint excludes mutable per-turn metrics and relocates the same logical
 anchor when recovery/edit gives its row a new AUTOINCREMENT id.
 
-The completed lifecycle event may be republished with the same deterministic
-event id after provider reconciliation. Live clients fold that update into the
-existing tile, and history hydration reads the same confirmed value. Later
-tool-loop responses cannot replace the first confirmed value.
+One compaction produces exactly one completed lifecycle event on successful
+activation plus at most one same-id enrichment republish when
+`provider_confirmed_request_tokens_after` first becomes available. Live clients
+fold that update into the existing tile, and history hydration reads the same
+confirmed value. Later tool-loop responses and repeated identical
+confirmations cannot replace the first confirmed value; a repeat confirmation is
+a daemon no-op that emits nothing and writes nothing.
 Client transport deduplication therefore distinguishes exact redelivery from a
 same-id payload enrichment: the cache key includes a canonical payload
 fingerprint, so the enriched event is applied once without minting a competing
