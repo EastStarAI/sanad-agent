@@ -470,18 +470,13 @@ void main() {
   Future<UserAttachment> stageAttachment({
     required String admissionId,
     String fileName = 'steer-file.png',
+    List<int>? bytes,
   }) async {
     final upload = await attachmentStore.create(fileName: fileName);
-    await attachmentStore.write(upload, [
-      0x89,
-      0x50,
-      0x4e,
-      0x47,
-      0x0d,
-      0x0a,
-      0x1a,
-      0x0a,
-    ]);
+    await attachmentStore.write(
+      upload,
+      bytes ?? const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    );
     return attachmentStore.commit(
       upload,
       sessionId: sessionId,
@@ -1617,6 +1612,123 @@ void main() {
         runtime.pendingInputs.find(sessionId, 'req-late-steer')!.state,
         PendingSteerState.delivered,
       );
+    },
+  );
+
+  test(
+    'ordinary steer delivery isolates a bad attachment steer from valid text and attachment steers',
+    () async {
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-isolate', message: 'Use gate tool'),
+      );
+      await gateTool.started.future.timeout(const Duration(seconds: 5));
+      final badAttachment = await stageAttachment(
+        admissionId: 'req-isolate-bad',
+        fileName: 'bad-isolate.txt',
+        bytes: utf8.encode('bad isolated bytes'),
+      );
+      final goodAttachment = await stageAttachment(
+        admissionId: 'req-isolate-good',
+        fileName: 'good-isolate.txt',
+        bytes: utf8.encode('good isolated bytes'),
+      );
+      state.db.execute(
+        'UPDATE user_attachments SET admission_id = ? WHERE attachment_id = ?',
+        ['req-foreign-admission', badAttachment.id],
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-isolate-bad',
+          message: 'Bad isolated file',
+          attachmentIds: [badAttachment.id],
+        ),
+      );
+      await orchestrator.handleEvent(
+        steer('req-isolate-text', message: 'Valid isolated text'),
+      );
+      await orchestrator.handleEvent(
+        think(
+          'req-isolate-good',
+          message: 'Valid isolated file',
+          attachmentIds: [goodAttachment.id],
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-isolate-bad') != null &&
+            runtime.pendingInputs.find(sessionId, 'req-isolate-text') != null &&
+            runtime.pendingInputs.find(sessionId, 'req-isolate-good') != null,
+        reason: 'isolated pending steers persisted',
+      );
+
+      gateTool.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Valid isolated file') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'valid steers delivered after bad attachment refusal',
+      );
+
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-isolate-bad')!.state,
+        PendingSteerState.pending,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-isolate-text')!.state,
+        PendingSteerState.delivered,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-isolate-good')!.state,
+        PendingSteerState.delivered,
+      );
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-isolate-good')!.attachmentIds,
+        [goodAttachment.id],
+      );
+      final persisted = persistedMessages();
+      expect(
+        persisted.where(
+          (message) => message.metadata?['request_id'] == 'req-isolate-bad',
+        ),
+        isEmpty,
+      );
+      final deliveredRows = persisted
+          .where(
+            (message) =>
+                message.metadata?['request_id'] == 'req-isolate-text' ||
+                message.metadata?['request_id'] == 'req-isolate-good',
+          )
+          .toList(growable: false);
+      expect(deliveredRows.map((message) => message.content).toList(), [
+        'Valid isolated text',
+        'Valid isolated file',
+      ]);
+      expect(
+        deliveredRows.last.attachments.map((attachment) => attachment.id),
+        [goodAttachment.id],
+      );
+      expect(
+        state.db.select(
+          'SELECT status FROM user_attachments WHERE attachment_id = ?',
+          [badAttachment.id],
+        ).single['status'],
+        'staged',
+      );
+      expect(
+        state.db.select(
+          'SELECT status FROM user_attachments WHERE attachment_id = ?',
+          [goodAttachment.id],
+        ).single['status'],
+        'attached',
+      );
+      final providerUsers = adapter.providerRequests.last
+          .where((message) => message.role == MessageRole.user)
+          .map((message) => message.content)
+          .toList(growable: false);
+      expect(providerUsers, isNot(contains('Bad isolated file')));
+      expect(providerUsers, contains('Valid isolated text'));
+      expect(providerUsers, contains('Valid isolated file'));
     },
   );
 

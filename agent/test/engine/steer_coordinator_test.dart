@@ -231,6 +231,47 @@ void main() {
     expect(callbacks.released, ['request-late-restore']);
     expect(coordinator.snapshot().single.requestId, 'request-late-restore');
   });
+
+  test(
+    'ordinary steer delivery isolates a bad attachment steer from valid text '
+    'and attachment steers',
+    () {
+      final coordinator = SteerCoordinator(sessionId: 'session-isolate');
+      coordinator.steerEvent(
+        'bad file steer',
+        requestId: 'request-bad-file',
+        attachmentIds: const ['attachment-bad'],
+      );
+      coordinator.steerEvent(
+        'valid text steer',
+        requestId: 'request-valid-text',
+      );
+      coordinator.steerEvent(
+        'valid file steer',
+        requestId: 'request-valid-file',
+        attachmentIds: const ['attachment-good'],
+      );
+      final callbacks = _CapturingCallbacks(
+        supportsAttachmentSteerDelivery: true,
+        loader: (steer) => [_attachment(steer.attachmentIds.single)],
+        commitErrorFor: (steer) => steer.requestId == 'request-bad-file'
+            ? StateError('claim failed')
+            : null,
+      );
+
+      expect(coordinator.appendPendingSteersAsUserRows(callbacks), 2);
+      expect(
+        callbacks.history.map((message) => message.content).toList(),
+        ['valid text steer', 'valid file steer'],
+      );
+      expect(
+        callbacks.history.last.attachments.single.id,
+        'attachment-good',
+      );
+      expect(callbacks.released, ['request-bad-file']);
+      expect(coordinator.snapshot().single.requestId, 'request-bad-file');
+    },
+  );
 }
 
 UserAttachment _attachment(String id) => UserAttachment(
@@ -254,12 +295,14 @@ class _CapturingCallbacks extends SteerCallbacks {
   final bool supportsAttachmentSteerDelivery;
   final List<UserAttachment> Function(PendingSteer steer)? loader;
   final Object? commitError;
+  final Object? Function(PendingSteer steer)? commitErrorFor;
 
   _CapturingCallbacks({
     List<Message> initialHistory = const [],
     this.supportsAttachmentSteerDelivery = false,
     this.loader,
     this.commitError,
+    this.commitErrorFor,
   }) {
     history.addAll(initialHistory);
   }
@@ -309,13 +352,17 @@ class _CapturingCallbacks extends SteerCallbacks {
 
   @override
   void commitPendingSteerDelivery(List<PendingSteerPlacement> placements) {
-    final error = commitError;
-    if (error != null) throw error;
-    assistantSupersededAtCommit = history.any(
-      (message) =>
-          message.role == MessageRole.assistant &&
-          message.metadata?['superseded_by_steer'] == true,
-    );
+    for (final placement in placements) {
+      final error = commitErrorFor?.call(placement.steer) ?? commitError;
+      if (error != null) throw error;
+    }
+    assistantSupersededAtCommit =
+        assistantSupersededAtCommit ||
+        history.any(
+          (message) =>
+              message.role == MessageRole.assistant &&
+              message.metadata?['superseded_by_steer'] == true,
+        );
     commits.add(placements);
   }
 

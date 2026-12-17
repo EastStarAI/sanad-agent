@@ -177,28 +177,25 @@ class SteerCoordinator {
   }) {
     if (_pendingSteers.isEmpty) return 0;
     final candidates = List<PendingSteer>.unmodifiable(_pendingSteers);
-    if (candidates.any((steer) => steer.hasAttachments) &&
-        !callbacks.supportsAttachmentSteerDelivery) {
-      _logger.fine(
-        'Attachment steer delivery has no atomic commit owner; keeping it '
-        'pending.',
-      );
-      return 0;
-    }
-    final pending = candidates
-        .where(callbacks.reservePendingSteer)
-        .toList(growable: false);
-    if (pending.isEmpty) return 0;
-    final assistantIndex = supersedeLastAssistant
-        ? callbacks.lastAssistantIndex()
-        : -1;
-    final previousAssistantMetadata = assistantIndex == -1
-        ? null
-        : callbacks.messageMetadataAt(assistantIndex);
-    final added = <PendingSteer>[];
-    final placements = <PendingSteerPlacement>[];
-    try {
-      for (final steer in pending) {
+    var delivered = 0;
+    for (final steer in candidates) {
+      if (steer.hasAttachments && !callbacks.supportsAttachmentSteerDelivery) {
+        _logger.fine(
+          'Attachment steer delivery has no atomic commit owner; keeping it '
+          'pending.',
+        );
+        continue;
+      }
+      if (!callbacks.reservePendingSteer(steer)) continue;
+      final historyLengthBefore = callbacks.historyLength;
+      final assistantIndex = supersedeLastAssistant
+          ? callbacks.lastAssistantIndex()
+          : -1;
+      final previousAssistantMetadata = assistantIndex == -1
+          ? null
+          : callbacks.messageMetadataAt(assistantIndex);
+      var stagedSupersession = false;
+      try {
         final attachments = steer.hasAttachments
             ? callbacks.loadPendingSteerAttachments(steer)
             : const <UserAttachment>[];
@@ -215,51 +212,50 @@ class SteerCoordinator {
             },
           ),
         );
-        added.add(steer);
-        placements.add(
+        if (assistantIndex != -1) {
+          callbacks.updateMessage(
+            assistantIndex,
+            metadata: {
+              ...?previousAssistantMetadata,
+              'superseded_by_steer': true,
+            },
+          );
+          stagedSupersession = true;
+        }
+        callbacks.commitPendingSteerDelivery([
           PendingSteerPlacement(
             steer: steer,
             anchorIndex: callbacks.historyLength - 1,
           ),
+        ]);
+      } catch (error) {
+        callbacks.rollbackAddedUserMessages(
+          callbacks.historyLength - historyLengthBefore,
         );
-      }
-      if (assistantIndex != -1) {
-        callbacks.updateMessage(
-          assistantIndex,
-          metadata: {
-            ...?previousAssistantMetadata,
-            'superseded_by_steer': true,
-          },
-        );
-      }
-      callbacks.commitPendingSteerDelivery(placements);
-    } catch (error) {
-      callbacks.rollbackAddedUserMessages(added.length);
-      if (assistantIndex != -1) {
-        callbacks.restoreMessageMetadata(
-          assistantIndex,
-          previousAssistantMetadata,
-        );
-      }
-      for (final steer in pending) {
+        if (stagedSupersession) {
+          callbacks.restoreMessageMetadata(
+            assistantIndex,
+            previousAssistantMetadata,
+          );
+        }
         callbacks.releasePendingSteerAfterDeliveryFailure(steer);
+        final isSteerLocalRefusal =
+            error is AttachmentStoreException ||
+            error is SteerAttachmentClaimException ||
+            error is StateError;
+        if (steer.hasAttachments && isSteerLocalRefusal) {
+          _logger.warning(
+            'Attachment steer delivery was refused (${error.runtimeType}); '
+            'the steer stays pending.',
+          );
+          continue;
+        }
+        rethrow;
       }
-      final isSteerLocalRefusal =
-          error is AttachmentStoreException ||
-          error is SteerAttachmentClaimException ||
-          error is StateError;
-      if (pending.any((steer) => steer.hasAttachments) &&
-          isSteerLocalRefusal) {
-        _logger.warning(
-          'Attachment steer delivery was refused (${error.runtimeType}); '
-          'the steer stays pending.',
-        );
-        return 0;
-      }
-      rethrow;
+      _pendingSteers.remove(steer);
+      delivered++;
     }
-    _pendingSteers.removeWhere(pending.contains);
-    return pending.length;
+    return delivered;
   }
 }
 
