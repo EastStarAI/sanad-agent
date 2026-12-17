@@ -120,6 +120,7 @@ abstract final class CompactionOperationCodec {
       completedAt: row['completed_at'] == null
           ? null
           : DateTime.parse(row['completed_at'] as String),
+      supersededByTurnId: row['superseded_by_turn_id'] as String?,
     );
   }
 

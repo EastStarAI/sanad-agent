@@ -30,9 +30,7 @@ import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -59,7 +57,6 @@ void main() {
   late AgentStateDatabase state;
   late SessionManager sessions;
   late PersistedRuntimeStateRepository runtime;
-  late CompactionBoundaryRepository compactionBoundaries;
   late AttachmentStore attachmentStore;
   late Directory tempHomeDir;
   late Config config;
@@ -83,11 +80,6 @@ void main() {
 
     runtime = PersistedRuntimeStateRepository.fromState(state);
     GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(runtime);
-
-    compactionBoundaries = CompactionBoundaryRepository(
-      state,
-      SessionHistoryRevisionRepository(state),
-    );
 
     tempHomeDir = Directory.systemTemp.createTempSync('replay_boundary_test_');
     final configFile = File('${tempHomeDir.path}/config.yaml');
@@ -178,7 +170,6 @@ void main() {
       orchestrator: orchestrator,
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: compactionBoundaries,
       bridge: _TestEnvelopeBridge(),
       attachmentStore: attachmentStore,
       idleWaitTimeout: const Duration(milliseconds: 100),

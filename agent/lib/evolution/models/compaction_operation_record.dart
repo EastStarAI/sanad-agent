@@ -28,6 +28,7 @@ class CompactionOperationRecord {
   final String? diagnosticsJson;
   final DateTime startedAt;
   final DateTime? completedAt;
+  final String? supersededByTurnId;
 
   CompactionOperationRecord({
     required this.compactionId,
@@ -48,6 +49,7 @@ class CompactionOperationRecord {
     this.diagnosticsJson,
     required this.startedAt,
     this.completedAt,
+    this.supersededByTurnId,
   }) : assert(compactionId.isNotEmpty),
        assert(sessionId.isNotEmpty),
        assert(
@@ -73,6 +75,8 @@ class CompactionOperationRecord {
        assert(sourceRange.end.rowId < retainedTailRange.start.rowId);
 
   bool get isTerminal => status.isTerminal;
+
+  bool get isSuperseded => supersededByTurnId != null;
 
   bool get isAuthoritativeProjection =>
       status == CompactionStatus.completed && internalSummary != null;
@@ -146,6 +150,7 @@ class CompactionOperationRecord {
       diagnosticsJson: diagnosticsJson,
       startedAt: startedAt,
       completedAt: completedAt,
+      supersededByTurnId: supersededByTurnId,
     );
   }
 }
