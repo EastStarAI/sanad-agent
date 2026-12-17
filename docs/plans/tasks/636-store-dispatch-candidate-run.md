@@ -1,8 +1,8 @@
 ---
 title: "Fix store publication dispatch run id after candidate promotion"
-status: active
-current_gate: G1
-remaining: "G1 task plan; G2 red contract check; G3 fix + behavior test + docs; G4 verification and delivery"
+status: complete
+current_gate: closed
+remaining: "none"
 ---
 
 # 636 — Store dispatch passes the tag run id after candidate promotion
@@ -139,13 +139,18 @@ path keeps the current release workflow run id (`github.run_id`).
 
 ### G4 — Verification and delivery
 
-- [ ] Run focused verification: fail-fast trust-boundary command, fake-`gh`
+- [x] Run focused verification: fail-fast trust-boundary command, fake-`gh`
       behavior test, `actionlint` on the edited workflows (confirm no new
       findings against the baseline), `LANG=en_US.UTF-8 ruby
       scripts/community/validate_governance.rb`, and
       `ruby scripts/ci/check_plan_numbers.rb`. Review the full diff.
-- [ ] Tick gates and record verification evidence in this file; commit and push.
-- [ ] Merge latest `origin/main` into the branch (never rebase), resolve
+  - Evidence after merging latest `origin/main` (`9cbc351d`):
+    `scripts/release/test_store_dispatch_step.sh` exited 0; the extracted
+    trust-boundary step exited 0; `actionlint` finding counts match baseline
+    (ci.yml 39, release.yml 3, release-stores.yml 0; shellcheck on the extracted
+    dispatch step clean); governance validator and plan-number checker exited 0.
+- [x] Tick gates and record verification evidence in this file; commit and push.
+- [x] Merge latest `origin/main` into the branch (never rebase), resolve
       conflicts, rerun changed test files one at a time plus the trust-boundary
       step and `actionlint` on the edited workflows, push, and mark the PR ready.
       Name the protected labels later required by the coordinator
@@ -153,33 +158,37 @@ path keeps the current release workflow run id (`github.run_id`).
       release workflow/docs paths); never add labels yourself. Verify mandatory
       PR classification and current-head required checks; do not claim labels or
       hosted verification before they exist.
+  - Evidence: merged `origin/main` (`9cbc351d`) into the branch at merge commit
+    `67333c16` with no conflicts; reran the behavior test and trust-boundary step
+    one at a time after the merge and both exited 0. Protected labels and hosted
+    checks were not applied or claimed here.
 
 ## Acceptance Criteria
 
-- [ ] On a promoted tag run (`candidate.outputs.mode == 'promote'`) with a valid
+- [x] On a promoted tag run (`candidate.outputs.mode == 'promote'`) with a valid
       candidate ID (`^[1-9][0-9]*$`), `store-publication-dispatch` dispatches
       `release-stores.yml` with `release_run_id` equal to the promoted candidate
       run id.
-- [ ] If mode is exactly `promote`, the step dispatches only with a valid
+- [x] If mode is exactly `promote`, the step dispatches only with a valid
       candidate ID. If it is invalid, the step records `status=failed`,
       annotates, writes the summary, and makes no `gh` call. Otherwise it
       dispatches with the current run ID, irrespective of any selected candidate
       ID, when the existing job gate is met.
-- [ ] Simulated `gh` failure records a failed summary and error annotation with
+- [x] Simulated `gh` failure records a failed summary and error annotation with
       the actual validated recovery command (or no-guess guidance for an invalid
       ID), and the step still exits zero.
-- [ ] `release-stores.yml` behavior is unchanged; its `resolve` step still
+- [x] `release-stores.yml` behavior is unchanged; its `resolve` step still
       refuses a named run whose `head_sha` differs from the tag commit.
-- [ ] The trust-boundary CI contract check fails against the old workflow with
+- [x] The trust-boundary CI contract check fails against the old workflow with
       the named assertion and passes after the fix; the fake-`gh` behavior test
       covers every promotion/rebuild/invalid-ID/failure case.
-- [ ] Docs describe candidate ID discovery, the canonical recovery command,
+- [x] Docs describe candidate ID discovery, the canonical recovery command,
       artifact retention on the producing run, and the optional input's
       empty-ID behavior.
 
 ## Definition of Done
 
-- [ ] Focused commands pass (fail-fast form):
+- [x] Focused commands pass (fail-fast form):
       ```bash
       (
         set -eo pipefail
@@ -196,11 +205,11 @@ path keeps the current release workflow run id (`github.run_id`).
     ci.yml SC2221/SC2222@77, SC2251@1046; release-stores.yml clean)
   - `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`
   - `ruby scripts/ci/check_plan_numbers.rb`
-- [ ] Docs updated; the nearest owner is root `AGENTS.md:27–28`; no nested
+- [x] Docs updated; the nearest owner is root `AGENTS.md:27–28`; no nested
       contract exists in the touched paths and no law change is required; no
       `lib/` file is touched, so the File Size Ratchet is unaffected (no
       ratchet-suite runs or extraction work).
-- [ ] Task gates ticked with verification evidence; branch merged with latest
+- [x] Task gates ticked with verification evidence; branch merged with latest
       `origin/main` (never rebased), pushed, and the PR marked ready for
       protected review; protected labels and hosted verification are coordinator
       responsibilities and are not claimed here.
