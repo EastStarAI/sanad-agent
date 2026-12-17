@@ -1,5 +1,8 @@
 import 'dart:math' as math;
 
+// ignore: depend_on_referenced_packages
+import 'package:characters/characters.dart';
+
 import 'markdown_line_safety.dart';
 
 /// Tuning for the frame-driven streamed reveal.
@@ -39,17 +42,15 @@ class StreamRevealBuffer {
 
   String _source = '';
   int _revealedUtf16 = 0;
-  int _targetGraphemes = 0;
   int _revealedGraphemes = 0;
-  int _countedUtf16 = 0;
-  int _countedClusterStart = 0;
   double _credit = 0;
   int _structuralReleases = 0;
+  final List<int> _clusterEnds = <int>[];
   final _StructuralScan _scan = _StructuralScan();
 
   int get revealedUtf16 => _revealedUtf16;
   int get targetUtf16 => _source.length;
-  int get targetGraphemes => _targetGraphemes;
+  int get targetGraphemes => _clusterEnds.length;
   int get revealedGraphemes => _revealedGraphemes;
   bool get hasBacklog => _revealedUtf16 < _source.length;
   int get structuralReleases => _structuralReleases;
@@ -62,22 +63,25 @@ class StreamRevealBuffer {
   /// Updates the canonical target. [append] asserts the caller proved [source]
   /// extends the previous target; otherwise extension is detected by content.
   void updateTarget(String source, {bool append = false}) {
+    final previousSource = _source;
     final extendsTarget = append
-        ? source.length >= _source.length
-        : source.length >= _source.length && source.startsWith(_source);
+        ? source.length >= previousSource.length
+        : source.length >= previousSource.length && source.startsWith(previousSource);
     if (!extendsTarget) {
       _source = source;
       _revealedUtf16 = 0;
       _revealedGraphemes = 0;
       _credit = 0;
-      _targetGraphemes = 0;
-      _countedUtf16 = 0;
-      _countedClusterStart = 0;
+      _clusterEnds.clear();
       _scan.reset(0);
-    } else {
+      _appendClusterSuffix();
+    } else if (source.length > previousSource.length) {
+      _source = source;
+      _appendClusterSuffix();
+      _reconcileRevealedBoundary();
+    } else if (source != previousSource) {
       _source = source;
     }
-    _recountTarget();
     _scan.scan(_source);
   }
 
@@ -94,7 +98,7 @@ class StreamRevealBuffer {
     if (dtMicros <= 0) return false;
     final dtSeconds = dtMicros / Duration.microsecondsPerSecond;
 
-    final backlog = _targetGraphemes - _revealedGraphemes;
+    final backlog = _clusterEnds.length - _revealedGraphemes;
     if (backlog <= 0) {
       _credit = 0;
       return false;
@@ -122,7 +126,11 @@ class StreamRevealBuffer {
         _credit = 0;
         break;
       }
-      final next = _nextClusterEnd(_source, _revealedUtf16);
+      if (_revealedGraphemes >= _clusterEnds.length) {
+        _credit = 0;
+        break;
+      }
+      final next = _clusterEnds[_revealedGraphemes];
       if (next > limit) {
         _credit = 0;
         break;
@@ -139,7 +147,7 @@ class StreamRevealBuffer {
   void flush() {
     if (_revealedUtf16 != _source.length) {
       _revealedUtf16 = _source.length;
-      _revealedGraphemes = _targetGraphemes;
+      _revealedGraphemes = _clusterEnds.length;
     }
     _credit = 0;
     _scan.reset(_revealedUtf16);
@@ -148,11 +156,9 @@ class StreamRevealBuffer {
   void reset() {
     _source = '';
     _revealedUtf16 = 0;
-    _targetGraphemes = 0;
     _revealedGraphemes = 0;
-    _countedUtf16 = 0;
-    _countedClusterStart = 0;
     _credit = 0;
+    _clusterEnds.clear();
     _scan.reset(0);
   }
 
@@ -185,106 +191,39 @@ class StreamRevealBuffer {
     return math.min(frontier, source.length);
   }
 
-  void _recountTarget() {
-    final length = _source.length;
-    if (length == _countedUtf16) return;
-    if (length < _countedUtf16) {
-      _targetGraphemes = 0;
-      _countedUtf16 = 0;
-      _countedClusterStart = 0;
+  void _appendClusterSuffix() {
+    if (_clusterEnds.isEmpty) {
+      _appendClustersFrom(0);
+      return;
     }
-    if (_countedUtf16 > 0 && _countedClusterStart < _countedUtf16) {
-      // Recount the last counted cluster: an appended ZWJ or combining mark can
-      // extend it.
-      _targetGraphemes -= 1;
-    } else if (_countedUtf16 == 0) {
-      _countedClusterStart = 0;
+    // Recompute from the start of the trailing cluster only. An append that
+    // adds a combining mark, emoji modifier, ZWJ sequence, or regional pair can
+    // extend that cluster; earlier clusters are unchanged.
+    final lastIndex = _clusterEnds.length - 1;
+    final suffixStart = lastIndex == 0 ? 0 : _clusterEnds[lastIndex - 1];
+    _clusterEnds.removeRange(lastIndex, _clusterEnds.length);
+    _appendClustersFrom(suffixStart);
+  }
+
+  void _appendClustersFrom(int start) {
+    var offset = start;
+    for (final cluster in _source.substring(start).characters) {
+      offset += cluster.length;
+      _clusterEnds.add(offset);
     }
-    var cursor = _countedClusterStart;
-    var counted = 0;
-    while (cursor < length) {
-      _countedClusterStart = cursor;
-      cursor = _nextClusterEnd(_source, cursor);
-      counted += 1;
+  }
+
+  void _reconcileRevealedBoundary() {
+    var count = 0;
+    while (count < _clusterEnds.length && _clusterEnds[count] <= _revealedUtf16) {
+      count += 1;
     }
-    _targetGraphemes += counted;
-    _countedUtf16 = length;
+    _revealedGraphemes = count;
   }
 
   static int _countGraphemes(String source, int start, int end) {
-    var cursor = start;
-    var count = 0;
-    while (cursor < end) {
-      final next = _nextClusterEnd(source, cursor);
-      cursor = math.min(next, end);
-      count += 1;
-    }
-    return count;
-  }
-
-  static int _nextClusterEnd(String source, int start) {
-    final length = source.length;
-    if (start >= length) return length;
-    var pos = start;
-    final rune = _runeAt(source, pos);
-    pos += _runeLength(source, pos);
-    if (_isRegionalIndicator(rune)) {
-      if (pos < length) {
-        final next = _runeAt(source, pos);
-        if (_isRegionalIndicator(next)) pos += _runeLength(source, pos);
-      }
-      return pos;
-    }
-    while (pos < length) {
-      final next = _runeAt(source, pos);
-      if (next == 0x200D) {
-        pos += _runeLength(source, pos);
-        if (pos < length) {
-          pos += _runeLength(source, pos);
-        }
-        continue;
-      }
-      if (_isExtendRune(next) || next == 0x20E3) {
-        pos += _runeLength(source, pos);
-        continue;
-      }
-      break;
-    }
-    return pos;
-  }
-
-  static int _runeAt(String source, int index) {
-    final unit = source.codeUnitAt(index);
-    if (unit >= 0xD800 && unit <= 0xDBFF && index + 1 < source.length) {
-      final low = source.codeUnitAt(index + 1);
-      if (low >= 0xDC00 && low <= 0xDFFF) {
-        return 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-      }
-    }
-    return unit;
-  }
-
-  static int _runeLength(String source, int index) {
-    final unit = source.codeUnitAt(index);
-    if (unit >= 0xD800 && unit <= 0xDBFF && index + 1 < source.length) {
-      final low = source.codeUnitAt(index + 1);
-      if (low >= 0xDC00 && low <= 0xDFFF) return 2;
-    }
-    return 1;
-  }
-
-  static bool _isRegionalIndicator(int rune) => rune >= 0x1F1E6 && rune <= 0x1F1FF;
-
-  static bool _isExtendRune(int rune) {
-    return (rune >= 0x0300 && rune <= 0x036F) ||
-        (rune >= 0x1AB0 && rune <= 0x1AFF) ||
-        (rune >= 0x1DC0 && rune <= 0x1DFF) ||
-        (rune >= 0x20D0 && rune <= 0x20FF) ||
-        (rune >= 0xFE20 && rune <= 0xFE2F) ||
-        (rune >= 0xFE00 && rune <= 0xFE0F) ||
-        (rune >= 0xE0100 && rune <= 0xE01EF) ||
-        (rune >= 0x1F3FB && rune <= 0x1F3FF) ||
-        (rune >= 0xE0020 && rune <= 0xE007F);
+    if (end <= start) return 0;
+    return source.substring(start, end).characters.length;
   }
 }
 

@@ -112,7 +112,7 @@ void main() {
 
   group('StreamRevealBuffer graphemes', () {
     test('never splits surrogate pairs, combining marks, or ZWJ emoji', () {
-      const source = 'a\u0301b👨‍👩‍👧‍👦c';
+      const source = 'a\u0301b👨‍👩‍👧‍👦c\n';
       final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000))
         ..updateTarget(source);
       final offsets = <int>[];
@@ -122,10 +122,41 @@ void main() {
       }
 
       expect(offsets.last, source.length);
-      const boundaries = <int>{0, 2, 3, 14, 15};
+      const boundaries = <int>{0, 2, 3, 14, 15, 16};
       for (final offset in offsets) {
         expect(boundaries.contains(offset), isTrue, reason: 'offset $offset split a cluster');
       }
+    });
+
+    test('late combining mark reconciles an already revealed boundary during a pause', () {
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget('e');
+      _advanceUntilIdle(buffer);
+      expect(buffer.revealedUtf16, 1);
+      buffer.updateTarget('e\u0301', append: true);
+      expect(buffer.targetGraphemes, 1);
+      expect(buffer.revealedUtf16, 1);
+      for (var i = 0; i < 10 && buffer.hasBacklog; i += 1) {
+        buffer.advance(const Duration(milliseconds: 25));
+      }
+      expect(buffer.revealedUtf16, 2);
+      expect(buffer.revealedGraphemes, 1);
+    });
+
+    test('Arabic combining mark never exposes the base without its mark', () {
+      const source = 'بَ';
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 40),
+      )..updateTarget(source);
+      final seen = <int>{};
+      for (var i = 0; i < 20 && buffer.hasBacklog; i += 1) {
+        buffer.advance(const Duration(milliseconds: 25));
+        seen.add(buffer.revealedUtf16);
+      }
+      expect(seen.contains(1), isFalse, reason: 'base must not split before the Arabic mark');
+      expect(buffer.revealedUtf16, source.length);
+      expect(buffer.revealedGraphemes, 1);
     });
   });
 
