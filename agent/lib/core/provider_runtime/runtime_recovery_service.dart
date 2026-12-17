@@ -938,11 +938,14 @@ class RuntimeRecoveryService {
   }
 
   /// Whether [notice] still names the durable work item that owns its wait.
+  ///
+  /// Absent work stays the handler's own path (it converts an ownerless wait
+  /// into a blocked notice); only a contradictory owner refuses the claim.
   bool _ownsRestoredWait(RuntimeNotice notice) {
     final store = _persistedState;
     if (store == null) return true;
     final work = store.findActiveWorkItem(notice.sessionId);
-    if (work == null) return false;
+    if (work == null) return true;
     final ownerRunId = work.continuationMetadata['owner_run_id']?.toString();
     if (notice.runId != null &&
         ownerRunId != null &&

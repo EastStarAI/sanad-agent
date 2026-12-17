@@ -602,7 +602,22 @@ void main() {
           claims++;
         });
 
-        // An overdue wait with no durable work item has no owner to claim it.
+        // An overdue wait whose durable work is owned by another run is not
+        // claimed by this notice.
+        _seedSession(state, 's-owned');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-owned',
+            sessionId: 's-owned',
+            requestId: 'req-owned',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.waiting,
+            continuationMetadata: const {'owner_run_id': 'other-run'},
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
         persisted.upsertNotice(
           sessionId: 's-owned',
           requestId: 'req-owned',
@@ -621,28 +636,10 @@ void main() {
 
         service.restoreActiveNotices();
         await timers.last.fire();
-        expect(claims, 0, reason: 'no durable work owns the wait');
-
-        // A wait whose durable work still owns it is claimed exactly once,
-        // even if a restored callback fires again.
-        _seedSession(state, 's-owned');
-        persisted.insertWorkItem(
-          SessionWorkItem(
-            workItemId: 'work-owned',
-            sessionId: 's-owned',
-            requestId: 'req-owned',
-            sequence: 1,
-            attempt: 0,
-            state: SessionWorkState.waiting,
-            continuationMetadata: const {'owner_run_id': 'other-run'},
-            createdAt: DateTime.now(),
-            updatedAt: DateTime.now(),
-          ),
-        );
-        service.restoreActiveNotices();
-        await timers.last.fire();
         expect(claims, 0, reason: 'a different run owns the waiting work');
 
+        // The same wait with its real owner is claimed exactly once, even if a
+        // restored callback fires again.
         persisted.updateWorkItem(
           persisted.findWorkItem('work-owned')!.copyWith(
             continuationMetadata: const {'owner_run_id': 'run-owned'},
