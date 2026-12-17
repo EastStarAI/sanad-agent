@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/image/image_policy.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -1228,6 +1229,84 @@ void main() {
         expect(richResult.blocks[1], isA<ToolImageBlock>());
       },
     );
+
+    test('Task 635: near-cap tool image preflight is linear and bounded', () {
+      const codec = CodexResponsesCodec(
+        issuer: 'openai-codex|codex_responses|https://chatgpt.com/backend-api/codex',
+        defaultProvider: 'openai-codex',
+      );
+      final atCap = ToolExecutionResult(
+        blocks: [
+          ToolTextBlock(text: 'image'),
+          ToolImageBlock(
+            dataBase64: 'A' * ImagePolicy.maxBase64Chars,
+            mimeType: 'image/png',
+            width: 1,
+            height: 1,
+            detail: ToolImageDetail.high,
+          ),
+        ],
+      );
+      final history = [
+        Message(role: MessageRole.user, content: 'inspect'),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'call_cap', name: 'view_image', arguments: {}),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          content: atCap.displayText,
+          toolCallId: 'call_cap',
+          toolResult: atCap,
+        ),
+      ];
+      final body = codec.buildRequest(
+        history: history,
+        model: 'gpt-5.4',
+        options: const LLMRequestOptions(),
+        stream: true,
+      );
+      expect(body['input'], isNotEmpty);
+
+      final overCap = ToolExecutionResult(
+        blocks: [
+          ToolTextBlock(text: 'image'),
+          ToolImageBlock(
+            dataBase64: 'A' * (ImagePolicy.maxBase64Chars + 4),
+            mimeType: 'image/png',
+            width: 1,
+            height: 1,
+            detail: ToolImageDetail.high,
+          ),
+        ],
+      );
+      final overHistory = [
+        Message(role: MessageRole.user, content: 'inspect'),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'call_over', name: 'view_image', arguments: {}),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          content: overCap.displayText,
+          toolCallId: 'call_over',
+          toolResult: overCap,
+        ),
+      ];
+      expect(
+        () => codec.buildRequest(
+          history: overHistory,
+          model: 'gpt-5.4',
+          options: const LLMRequestOptions(),
+          stream: true,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    });
 
     test('preflight rejects malformed tool history before network', () async {
       var sent = false;

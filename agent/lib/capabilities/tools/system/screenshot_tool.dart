@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,11 +10,12 @@ import '../../../core/models/tool_execution_result.dart';
 import '../../../core/provider_runtime/route_capability_resolver.dart';
 import '../../../infrastructure/platform/automation_service_factory.dart';
 import '../../../infrastructure/platform/automation_service_interface.dart';
-import '../../image/image_policy.dart';
+import '../../image/image_preparation.dart';
 import '../../image/image_worker.dart';
 import '../../models/local_tool_spec.dart';
 import '../base_tool.dart';
 import '../runtime/spec_backed_tool.dart';
+import '../tool_image_preparation.dart';
 
 class ScreenshotTool extends SpecBackedTool {
   ScreenshotTool({
@@ -23,12 +23,12 @@ class ScreenshotTool extends SpecBackedTool {
     ImageWorker? imageWorker,
     Directory? screenshotDirectory,
   }) : _automationService = automationService,
-       _imageWorker = imageWorker ?? ImageWorker(),
+       _preparation = ImagePreparation(worker: imageWorker ?? ImageWorker()),
        _screenshotDirectory = screenshotDirectory;
 
   static final _logger = Logger('ScreenshotTool');
   final AutomationServiceInterface? _automationService;
-  final ImageWorker _imageWorker;
+  final ImagePreparation _preparation;
 
   /// Optional override for the `Downloads/AgentScreenshots` destination so
   /// automated tests never write capture files into a real user profile.
@@ -149,11 +149,13 @@ class ScreenshotTool extends SpecBackedTool {
             ' The screenshot image was not attached because the active model route does not accept image input.',
       );
     }
-    final processed = await _imageWorker.process(
-      bytes,
+    final processed = await prepareToolImageBytes(
+      preparation: _preparation,
+      bytes: bytes,
       detail: ToolImageDetail.auto,
+      context: context,
     );
-    if (processed is ImagePolicyFailure) {
+    if (processed is ImagePreparationFailure) {
       _logger.warning(
         'Screenshot image was not attached to the model: ${processed.message}',
       );
@@ -162,13 +164,13 @@ class ScreenshotTool extends SpecBackedTool {
         note: ' The screenshot image was not attached: ${processed.message}',
       );
     }
-    final success = processed as ImagePolicySuccess;
+    final prepared = (processed as ImagePreparationSuccess).image;
     return (
       image: ToolImageBlock(
-        dataBase64: base64.encode(success.bytes),
-        mimeType: success.mimeType,
-        width: success.width,
-        height: success.height,
+        dataBase64: prepared.base64,
+        mimeType: prepared.mimeType,
+        width: prepared.width!,
+        height: prepared.height!,
         detail: ToolImageDetail.auto,
       ),
       note: '',
