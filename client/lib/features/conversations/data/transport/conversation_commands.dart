@@ -75,6 +75,8 @@ class ConversationCommands {
          conversationStore: conversationStore,
          mapper: mapper,
          onSessionHydrated: onSessionHydrated,
+         outbox: outbox,
+         deviceId: deviceId,
        ),
        _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,

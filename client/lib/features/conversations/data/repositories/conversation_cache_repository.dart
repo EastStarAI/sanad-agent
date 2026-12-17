@@ -44,6 +44,7 @@ class ConversationCacheRepository {
   final Map<String, DeviceConfig> _latestDevices = {};
   final Set<String> _unscopedAdmissionSeen = {};
   StreamSubscription<DeviceConfig>? _resynchronizationsSubscription;
+  StreamSubscription<ComposerOutboxEntry?>? _outboxSubscription;
 
   ConversationCacheRepository({
     required ConversationCacheStore cache,
@@ -57,6 +58,13 @@ class ConversationCacheRepository {
        _outbox = outbox {
     _outbox?.onDraftPendingMarker = (deviceId, sessionId, requestId) =>
         markSessionDraftAwaitingAcceptance(deviceId, sessionId, requestId);
+    final outbox = _outbox;
+    if (outbox != null) {
+      _outboxSubscription = outbox.changes.listen((entry) {
+        if (entry == null || entry.state != ComposerOutboxState.failed) return;
+        releaseRefusedDraft(entry.deviceId, entry.sessionId, entry.requestId);
+      });
+    }
     final source = _transport;
     if (source is ConversationResynchronizationSource) {
       _resynchronizationsSubscription = (source as ConversationResynchronizationSource).resynchronizations.listen(
@@ -243,6 +251,9 @@ class ConversationCacheRepository {
       unawaited(resynchronizationsSubscription.cancel());
     }
     _resynchronizationsSubscription = null;
+    final outboxSubscription = _outboxSubscription;
+    if (outboxSubscription != null) unawaited(outboxSubscription.cancel());
+    _outboxSubscription = null;
     for (final subscription in _sessionPublications.values) {
       unawaited(subscription.cancel());
     }

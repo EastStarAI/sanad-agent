@@ -89,6 +89,10 @@ class ComposerOutbox {
   /// Entries kept per session; eviction drops the oldest first.
   static const int perSessionBound = 20;
 
+  /// Clock skew allowed between the client's shownAt and daemon timestamps
+  /// when proving absence from an exhausted history page.
+  static const Duration completenessSkewMargin = Duration(minutes: 10);
+
   final ComposerOutboxPersistence persistence;
   final Map<String, ComposerOutboxEntry> _entries = {};
   final StreamController<ComposerOutboxEntry?> _changes = StreamController<ComposerOutboxEntry?>.broadcast();
@@ -164,6 +168,11 @@ class ComposerOutbox {
   List<ComposerOutboxEntry> entriesForSession(String deviceId, String sessionId) => _entries.values
       .where((entry) => entry.deviceId == deviceId && entry.sessionId == sessionId)
       .toList(growable: false);
+
+  List<ComposerOutboxEntry> sendingEntriesFor(String deviceId, String sessionId) => entriesForSession(
+    deviceId,
+    sessionId,
+  ).where((entry) => entry.state == ComposerOutboxState.sending).toList(growable: false);
 
   /// Journals a proven pre-accept refusal: the entry survives as `failed` only
   /// while the draft holds the text.
@@ -324,6 +333,53 @@ class ComposerOutbox {
       withDrawn.add(entry.requestId);
     }
     return withDrawn;
+  }
+
+  /// Settles the outbox against one authoritative history page and returns
+  /// the request ids whose local rows must be withdrawn.
+  ///
+  /// - A durable row naming the same request retires the entry; an ordinary
+  ///   root keeps its upgraded row, while a non-root durable row withdraws it.
+  /// - Only an exhausted page (`hasMore == false && hasNewer == false`) whose
+  ///   oldest durable row predates `shownAt - completenessSkewMargin` proves
+  ///   absence: the entry fails and the row is withdrawn. Partial, newer-only,
+  ///   or non-predating pages fail closed and leave the entry `sending`.
+  List<String> settleHistoryPage({
+    required String deviceId,
+    required String sessionId,
+    required List<CanonicalEvent> events,
+    required bool hasMore,
+    required bool hasNewer,
+  }) {
+    final withdrawn = <String>[];
+    final entries = _entries.values
+        .where(
+          (entry) =>
+              entry.deviceId == deviceId &&
+              entry.sessionId == sessionId &&
+              entry.state == ComposerOutboxState.sending,
+        )
+        .toList(growable: false);
+    if (entries.isEmpty) return withdrawn;
+    final durable = events.where((event) => !OptimisticUserRow.isProjected(event)).toList(growable: false);
+    DateTime? oldest;
+    for (final event in durable) {
+      if (oldest == null || event.timestamp.isBefore(oldest)) oldest = event.timestamp;
+    }
+    for (final entry in entries) {
+      final matching = durable.where((event) => event.requestId == entry.requestId).toList(growable: false);
+      if (matching.isNotEmpty) {
+        final ordinaryRoot = matching.any(OptimisticUserRow.isOrdinaryRoot);
+        retire(requestId: entry.requestId);
+        if (!ordinaryRoot) withdrawn.add(entry.requestId);
+        continue;
+      }
+      if (hasMore || hasNewer || oldest == null) continue;
+      if (!oldest.isBefore(entry.shownAt.subtract(completenessSkewMargin))) continue;
+      markFailed(entry.requestId);
+      withdrawn.add(entry.requestId);
+    }
+    return withdrawn;
   }
 
   /// Completes every enqueued durable write.

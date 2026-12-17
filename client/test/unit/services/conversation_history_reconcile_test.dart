@@ -4,6 +4,8 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -924,6 +926,112 @@ void main() {
       expect(store.historyNextCursor, 'cursor-202');
     });
   });
+
+  group('local send history settlement', () {
+    late ComposerOutbox outbox;
+    late ConversationCommands localCommands;
+
+    setUp(() {
+      store.activateSession('session-1');
+      outbox = ComposerOutbox(persistence: _HistoryOutboxPersistence());
+      localCommands = ConversationCommands(
+        gateway: gateway,
+        conversationStore: store,
+        mapper: UnifiedDeviceMapper(),
+        outbox: outbox,
+        deviceId: 'agent-1',
+      );
+    });
+
+    void seedSend(String requestId, String text) {
+      outbox.beginLocalSend(
+        deviceId: 'agent-1',
+        sessionId: 'session-1',
+        requestId: requestId,
+        text: text,
+        now: DateTime.now().toUtc(),
+      );
+      store.projectLocalUserMessage(
+        OptimisticUserRow.build(
+          requestId: requestId,
+          sessionId: 'session-1',
+          text: text,
+          timestamp: DateTime.now().toUtc(),
+        ),
+      );
+    }
+
+    Map<String, dynamic> row(String requestId, {required String createdAt}) => {
+      'id': 'evt-$requestId',
+      'event_id': 'evt-$requestId',
+      'message_id': 'msg-$requestId',
+      'sender': 'user',
+      'type': 'user_message',
+      'content': 'hello',
+      'created_at': createdAt,
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'input_kind': 'root_turn',
+    };
+
+    test('a durable history row retires its outbox entry and keeps only the daemon row', () async {
+      seedSend('req-durable', 'hello');
+      seedSend('req-pending', 'pending');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('req-durable', createdAt: DateTime.now().toUtc().toIso8601String())],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+      );
+      await future;
+
+      expect(outbox.entryFor('req-durable'), isNull);
+      expect(outbox.entryFor('req-pending')!.state, ComposerOutboxState.sending);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected).single.requestId, 'req-pending');
+      final durable = store.currentMessages.where((e) => e.requestId == 'req-durable').toList();
+      expect(durable, hasLength(1));
+      expect(OptimisticUserRow.isProjected(durable.single), isFalse);
+    });
+
+    test('an exhausted page with a predating oldest row proves absence and withdraws the row', () async {
+      seedSend('req-absent', 'gone');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')],
+        hasMore: false,
+        hasNewer: false,
+      );
+      await future;
+
+      expect(outbox.entryFor('req-absent')!.state, ComposerOutboxState.failed);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected), isEmpty);
+    });
+
+    test('a partial page missing the request keeps the entry sending and the live row', () async {
+      seedSend('req-partial', 'waiting');
+
+      final future = localCommands.loadSessionHistory('session-1');
+      answer(
+        rows: [row('old', createdAt: '2020-01-01T00:00:00.000Z')],
+        hasMore: true,
+        nextCursor: 'cursor-1',
+      );
+      await future;
+
+      expect(outbox.entryFor('req-partial')!.state, ComposerOutboxState.sending);
+      expect(store.currentMessages.where(OptimisticUserRow.isProjected).single.requestId, 'req-partial');
+    });
+  });
+}
+
+class _HistoryOutboxPersistence implements ComposerOutboxPersistence {
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => const [];
+
+  @override
+  Future<void> save(List<ComposerOutboxEntry> entries) async {}
 }
 
 Map<String, dynamic> _row(int id) => {

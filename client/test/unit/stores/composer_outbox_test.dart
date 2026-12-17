@@ -139,4 +139,81 @@ void main() {
       isTrue,
     );
   });
+
+  group('history completeness', () {
+    CanonicalEvent row(String requestId, {required DateTime at, Map<String, dynamic>? metadata}) => CanonicalEvent(
+      id: 'user_$requestId',
+      kind: EventKind.userMessage,
+      status: EventStatus.done,
+      text: 'hi',
+      timestamp: at,
+      sessionId: 's1',
+      metadata: {'request_id': requestId, 'input_kind': 'root_turn', ...?metadata},
+    );
+
+    test('a durable row in history retires the sending entry', () async {
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'hi', now: now);
+      final withdrawn = outbox.settleHistoryPage(
+        deviceId: 'd1',
+        sessionId: 's1',
+        events: [row('r1', at: now)],
+        hasMore: false,
+        hasNewer: false,
+      );
+      expect(withdrawn, isEmpty);
+      expect(outbox.hasLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1'), isFalse);
+      expect(outbox.entryFor('r1'), isNull);
+    });
+
+    test('a partial page without the request keeps the entry sending', () async {
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'hi', now: now);
+      final withdrawn = outbox.settleHistoryPage(
+        deviceId: 'd1',
+        sessionId: 's1',
+        events: [row('other', at: now.subtract(const Duration(hours: 1)))],
+        hasMore: true,
+        hasNewer: false,
+      );
+      expect(withdrawn, isEmpty);
+      expect(outbox.entryFor('r1')!.state, ComposerOutboxState.sending);
+    });
+
+    test('an exhausted page whose oldest row predates shownAt proves absence', () async {
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'hi', now: now);
+      final withdrawn = outbox.settleHistoryPage(
+        deviceId: 'd1',
+        sessionId: 's1',
+        events: [row('older', at: now.subtract(const Duration(hours: 1)))],
+        hasMore: false,
+        hasNewer: false,
+      );
+      expect(withdrawn, ['r1']);
+      expect(outbox.entryFor('r1')!.state, ComposerOutboxState.failed);
+    });
+
+    test('an exhausted page whose oldest row does not predate shownAt fails closed', () async {
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'hi', now: now);
+      final withdrawn = outbox.settleHistoryPage(
+        deviceId: 'd1',
+        sessionId: 's1',
+        events: [row('newer', at: now.add(const Duration(seconds: 5)))],
+        hasMore: false,
+        hasNewer: false,
+      );
+      expect(withdrawn, isEmpty);
+      expect(outbox.entryFor('r1')!.state, ComposerOutboxState.sending);
+    });
+
+    test('settlement never touches another device or session entry', () async {
+      outbox.beginLocalSend(deviceId: 'd2', sessionId: 's2', requestId: 'r1', text: 'hi', now: now);
+      outbox.settleHistoryPage(
+        deviceId: 'd1',
+        sessionId: 's1',
+        events: [row('r1', at: now), row('old', at: now.subtract(const Duration(hours: 1)))],
+        hasMore: false,
+        hasNewer: false,
+      );
+      expect(outbox.entryFor('r1')!.state, ComposerOutboxState.sending);
+    });
+  });
 }

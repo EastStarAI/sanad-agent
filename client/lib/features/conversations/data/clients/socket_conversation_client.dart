@@ -33,6 +33,7 @@ import 'package:sanad_client/features/conversations/domain/models/turn_replay_re
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/stores/local_send_row_restore.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -171,6 +172,12 @@ class SocketConversationClient
   void activateSession(String sessionId) {
     _resyncCoordinator.markSessionResolved(sessionId);
     _store.activateSession(sessionId);
+    LocalSendRowRestore.restore(
+      store: _store,
+      outbox: _outbox,
+      deviceId: _config.id,
+      sessionId: sessionId,
+    );
   }
 
   @override

@@ -11,7 +11,9 @@ import 'package:sanad_client/features/conversations/domain/models/history_hydrat
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
+import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/stores/local_send_row_restore.dart';
 
 /// One authoritative history slice: the rows plus the pagination truth that
 /// describes their older and newer edges, and the daemon's rewrite-only
@@ -51,6 +53,8 @@ class ConversationHistoryCommands {
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
   final void Function(String sessionId)? _onSessionHydrated;
+  final ComposerOutbox? _outbox;
+  final String? _deviceId;
   int _historyHydrationGeneration = 0;
   Future<List<CanonicalEvent>>? _olderHistoryLoad;
   String? _olderHistoryCursor;
@@ -62,10 +66,14 @@ class ConversationHistoryCommands {
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
     void Function(String sessionId)? onSessionHydrated,
+    ComposerOutbox? outbox,
+    String? deviceId,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
-       _onSessionHydrated = onSessionHydrated;
+       _onSessionHydrated = onSessionHydrated,
+       _outbox = outbox,
+       _deviceId = deviceId;
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
@@ -77,6 +85,12 @@ class ConversationHistoryCommands {
         intent == HistoryHydrationIntent.reconcileTail && anchorEventId == null;
     final restoredRetainedHistory = _conversationStore.activateSession(
       sessionId,
+    );
+    LocalSendRowRestore.restore(
+      store: _conversationStore,
+      outbox: _outbox,
+      deviceId: _deviceId,
+      sessionId: sessionId,
     );
     final retained = _captureHistorySlice();
     final retainedEvents = retained.events;
@@ -202,6 +216,7 @@ class ConversationHistoryCommands {
         nextNewerCursor: resolved.nextNewerCursor,
         displayedHistoryGeneration: resolved.displayedHistoryGeneration,
       );
+      _settleHistory(resolved.events, hasMore: resolved.hasMore, hasNewer: resolved.hasNewer);
       _conversationStore.setQueuedMessages(queuedEvents);
       final rawStopRecovery = payload['stop_draft_recovery'];
       final hasRuntimeState =
@@ -681,12 +696,14 @@ class ConversationHistoryCommands {
     _throwHistoryError(result);
     final payload = Map<String, dynamic>.from(result['payload'] as Map? ?? {});
     final events = _mapper.mapHistory(payload['messages'] as List? ?? const []);
+    final hasMore = payload['has_more'] == true;
     _conversationStore.prependHistory(
       events,
-      hasMore: payload['has_more'] == true,
+      hasMore: hasMore,
       nextCursor: payload['next_cursor']?.toString(),
       requestedCursor: cursor,
     );
+    _settleHistory(events, hasMore: hasMore, hasNewer: true);
     return List<CanonicalEvent>.from(_conversationStore.currentMessages);
   }
 
@@ -743,13 +760,42 @@ class ConversationHistoryCommands {
     final events = _mapper.mapHistory(
       payload['messages'] as List? ?? const [],
     );
+    final hasNewer = payload['has_newer'] == true;
     _conversationStore.appendHistory(
       events,
-      hasNewer: payload['has_newer'] == true,
+      hasNewer: hasNewer,
       nextNewerCursor: payload['next_newer_cursor']?.toString(),
       requestedCursor: cursor,
     );
+    _settleHistory(events, hasMore: true, hasNewer: hasNewer);
     return List<CanonicalEvent>.from(_conversationStore.currentMessages);
+  }
+
+  void _settleHistory(
+    List<CanonicalEvent> events, {
+    required bool hasMore,
+    required bool hasNewer,
+  }) {
+    final outbox = _outbox;
+    final deviceId = _deviceId;
+    final sessionId = _conversationStore.currentSessionId;
+    if (outbox == null || deviceId == null || sessionId == null) return;
+    final withdrawn = outbox.settleHistoryPage(
+      deviceId: deviceId,
+      sessionId: sessionId,
+      events: events,
+      hasMore: hasMore,
+      hasNewer: hasNewer,
+    );
+    for (final requestId in withdrawn) {
+      _conversationStore.settleLocalUserMessage(requestId);
+    }
+    LocalSendRowRestore.restore(
+      store: _conversationStore,
+      outbox: outbox,
+      deviceId: deviceId,
+      sessionId: sessionId,
+    );
   }
 
   void _throwHistoryError(Map<String, dynamic> result) {
