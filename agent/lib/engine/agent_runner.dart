@@ -82,7 +82,7 @@ class PendingSteerDeliveryCommit {
   });
 }
 
-class AgentRunner
+class AgentRunner with ModelStepImagePreparationHost
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
@@ -223,17 +223,6 @@ class AgentRunner
   /// True between turn admission and the end of that turn's entry point.
   /// Only an admitted turn may move [_turnCapabilityProfile] to a new route.
   bool _turnCapabilityProfileAdmitted = false;
-
-  static bool _profileMatchesRoute(
-    RouteCapabilityProfile? profile,
-    String? providerInstanceId,
-    String? modelId,
-  ) =>
-      profile != null &&
-      providerInstanceId != null &&
-      modelId != null &&
-      profile.providerInstanceId.trim() == providerInstanceId.trim() &&
-      profile.modelId.trim() == modelId.trim();
 
   /// Completes once the most recently cancelled turn stream has unwound.
   @visibleForTesting
@@ -733,6 +722,7 @@ class AgentRunner
 
   void _beginModelStep() {
     currentModelStepId = 'model_step_${const Uuid().v4()}';
+    beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
     _contextUsageSnapshotFuture = null;
     _compactionOrchestrator.confirmedWireProof = null;
@@ -810,6 +800,7 @@ class AgentRunner
 
       return response;
     } finally {
+      disposeModelStepImagePreparation();
       _turnRoute.setTurnRequestId(null);
       _turnCapabilityProfileAdmitted = false;
     }
@@ -890,7 +881,7 @@ class AgentRunner
     final mId = routing.model ?? _turnRoute.effectiveModel;
 
     final existingProfile = _turnCapabilityProfile;
-    final matchesRoute = _profileMatchesRoute(existingProfile, pId, mId);
+    final matchesRoute = existingProfile?.matchesRoute(pId, mId) ?? false;
 
     final profile = matchesRoute
         ? existingProfile
@@ -933,11 +924,8 @@ class AgentRunner
       cancellationScope: cancellationScope,
       routeCapabilitySnapshot: profile?.rawOverride,
       routeCapabilityProfile: profile,
-      attachmentStore:
-          _attachmentStore ??
-          (getIt.isRegistered<AttachmentStore>()
-              ? getIt<AttachmentStore>()
-              : null),
+      attachmentStore: attachmentStore,
+      imagePreparationContext: stepImagePreparationContext,
     );
   }
 
@@ -1056,8 +1044,10 @@ class AgentRunner
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
-    var effectiveHistory = await _prepareProviderHistory(
-      runtimeSystemPrompt: runtimeSystemPrompt,
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    var effectiveHistory = await continuation.withLeakInstructionFrom(
+      () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+      applyLeakInstruction,
     );
 
     final routing = _turnRoute.resolveTurnRouting();
@@ -1239,8 +1229,9 @@ class AgentRunner
           finalizeMissing('route_failover');
         }
         try {
-          effectiveHistory = await _prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = await continuation.withLeakInstructionFrom(
+            () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
@@ -1299,7 +1290,13 @@ class AgentRunner
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
-
+    if (continuation.claimLeakRetryFor(responseMessage)) {
+      _settleProviderRequest();
+      return await _getNextResponse(
+        runtimeSystemPrompt: runtimeSystemPrompt,
+        continuation: continuation,
+      );
+    }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
       await pluginManager.notifyMessage(responseMessage);
@@ -1661,7 +1658,7 @@ class AgentRunner
     String? providerInstanceId,
     String? modelId,
   ) =>
-      _profileMatchesRoute(_turnCapabilityProfile, providerInstanceId, modelId);
+      _turnCapabilityProfile?.matchesRoute(providerInstanceId, modelId) ?? false;
 
   @override
   void resolveTurnCapabilityProfile({
@@ -1733,6 +1730,7 @@ class AgentRunner
 
   @override
   void endTurnCapabilityAdmission() {
+    disposeModelStepImagePreparation();
     _turnCapabilityProfileAdmitted = false;
   }
 

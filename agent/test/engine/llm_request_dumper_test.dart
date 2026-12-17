@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/llm_payload_sanitizer.dart';
 import 'package:sanad_agent/engine/llm_request_dumper.dart';
 
 void main() {
@@ -199,6 +200,41 @@ void main() {
         );
       },
     );
+
+    test('Task 635: large diagnostic image and base64 strings redact linearly', () async {
+      final largeUri = 'data:image/png;base64,${'A' * 6521120}';
+      final original = {'type': 'input_image', 'image_url': largeUri};
+      final sanitized = LLMPayloadSanitizer.sanitizePayload(original);
+      expect(sanitized['type'], 'image_redacted');
+      expect(sanitized['decoded_bytes'], (6521120 * 3) ~/ 4);
+      expect(largeUri.length, 6521142, reason: 'original request remains unchanged');
+      expect(original['image_url'], largeUri);
+
+      final binary = 'A' * 6500000;
+      final sanitizedBinary = LLMPayloadSanitizer.sanitizePayload(binary);
+      expect(
+        sanitizedBinary,
+        '[binary payload redacted: mime=unknown, bytes=${(6500000 * 3) ~/ 4}]',
+      );
+
+      final malformed = 'data:image/png;base64,${'!' * 6500000}';
+      final sanitizedMalformed = LLMPayloadSanitizer.sanitizePayload(malformed);
+      expect(sanitizedMalformed, contains('redacted'));
+      expect(sanitizedMalformed, isNot(contains('!!!!')));
+
+      final noHeaderSeparator = 'data:${'A' * 6500000}';
+      final sanitizedNoHeader = LLMPayloadSanitizer.sanitizePayload(
+        noHeaderSeparator,
+      );
+      expect(sanitizedNoHeader, contains('redacted'));
+      expect('$sanitizedNoHeader'.length, lessThan(200));
+
+      final overlongHeader =
+          'data:image/${'a' * 600};base64,${'A' * 16}';
+      final sanitizedHeader = LLMPayloadSanitizer.sanitizePayload(overlongHeader);
+      expect(sanitizedHeader, contains('redacted'));
+      expect('$sanitizedHeader'.length, lessThan(200));
+    });
 
     test('dumpRequest recursively redacts secrets inside payload', () async {
       LLMRequestDumper.environmentOverride = {'DUMP_REQUESTS': 'true'};

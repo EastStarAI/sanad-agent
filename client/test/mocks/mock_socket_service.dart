@@ -32,6 +32,7 @@ class FakeSanadSocketService extends SanadSocketService {
   final bool _fakeLocalTransport;
   Completer<List<String>>? hostedAdmissionCompleter;
   List<Map<String, dynamic>>? capturedHostedAttachments;
+  void Function(int fileIndex, double progress)? lastHostedAttachmentProgress;
   SocketLifecycleState _fakeLifecycleState = SocketLifecycleState.disconnected;
   Map<String, dynamic>? autoCapabilitiesPayload = const <String, dynamic>{};
 
@@ -56,8 +57,10 @@ class FakeSanadSocketService extends SanadSocketService {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) {
     capturedHostedAttachments = attachments;
+    lastHostedAttachmentProgress = onProgress;
     return hostedAdmissionCompleter?.future ??
         Future.value([
           for (var index = 0; index < attachments.length; index++) 'hosted-attachment-$index',

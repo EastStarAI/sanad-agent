@@ -236,6 +236,7 @@ class SocketConversationClient
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -247,6 +248,7 @@ class SocketConversationClient
     attachments: attachments,
     intent: intent,
     sendStamp: sendStamp,
+    onAttachmentUploadProgress: onAttachmentUploadProgress,
   );
 
   @override

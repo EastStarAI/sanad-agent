@@ -182,7 +182,7 @@ const Map<String, String> intentionalEnglish = <String, String>{
       'in-memory placeholder title replaced as soon as the session loads',
   'lib/features/conversations/presentation/bloc/session_cubit.dart|Loading...':
       'in-memory placeholder title replaced as soon as the session loads',
-  r'lib/features/conversations/presentation/bloc/session_messages_cubit.dart|${text.substring(0, 77)}...':
+  r'lib/features/conversations/presentation/bloc/session_message_submission_coordinator.dart|${text.substring(0, 77)}...':
       'transport truncation marker applied to raw provider text',
   'lib/features/conversations/presentation/widgets/tools/memory_tool_tile.dart|remove':
       'protocol action token compared, never rendered as copy',
