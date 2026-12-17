@@ -398,6 +398,24 @@ parity against today's single-document renderer.
       label/order comparison against the locked renderer and Driver text.
       Oracle-only: no production divergence was found (no red-before line);
       parity 11/11 green, source-copy and link assertions preserved.
+- [ ] (7, re-check 2) Fence candidate validity must match the pinned markdown
+      7.3.1 fence regex as well as its marker/trim rules (or fall back on
+      unproven candidates). Add the `~~~\na\n~~~\u2028\nb\n\nc` fixture to the
+      prefix oracle alongside NBSP, and scan the same class (other Unicode
+      whitespace/line separators) in one property-style test.
+- [ ] (8, re-check 4) Clear the outgoing injected `_handle.cache` on scope
+      replacement; test A → B across an epoch with A still externally
+      referenced.
+- [ ] (9, re-check 6) Parameterize the distinct-ID settle selection/clipboard
+      oracle for both LTR-first and RTL-first fixtures; keep it labelled
+      oracle-only.
+- [ ] (10, re-check 1 measurement enablement) Add ONE compile-time, default-off
+      arm selector (for example `--dart-define=SANAD_MARKDOWN_ARM=locked`,
+      never set in release builds) so the SAME assistant call site in
+      `event_tile.dart` renders the locked renderer in the BEFORE arm with the
+      same probes/witnesses; filter probe attribution to assistant rows (or
+      report static Markdown separately). Document how to run each arm in G8's
+      task section. Do not run matched profile measurement; G8 remains open.
 
 ## Acceptance Criteria
 
