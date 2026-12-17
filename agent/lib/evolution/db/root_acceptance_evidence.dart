@@ -273,6 +273,85 @@ class RootAcceptanceStore {
 
   const RootAcceptanceStore();
 
+  /// Selects active root candidates using the identity column before any
+  /// payload decode, with a guarded legacy JSON fallback for rows whose
+  /// `input_kind` column was never populated. Malformed legacy rows remain
+  /// candidates so callers can fail closed instead of skipping corruption.
+  static List<Row> _selectActiveRootCandidates({
+    required Database db,
+    required String sessionId,
+    String? requestId,
+    String? messageId,
+  }) {
+    final identityColumn = messageId != null ? 'message_id' : 'request_id';
+    final identityValue = messageId ?? requestId;
+    assert(identityValue != null && identityValue.isNotEmpty);
+    return db.select(
+      '''
+      SELECT * FROM messages
+      WHERE session_id = ? AND $identityColumn = ?
+        AND COALESCE(history_status, ?) = ?
+        AND (
+          input_kind = ?
+          OR (
+            input_kind IS NULL
+            AND (
+              NOT json_valid(data)
+              OR CASE WHEN json_valid(data)
+                THEN json_type(data) END != 'object'
+              OR COALESCE(
+                   CASE WHEN json_valid(data)
+                     THEN json_extract(data, '\$.role') END,
+                   ''
+                 ) IN ('user', '')
+            )
+            AND COALESCE(
+                 CASE WHEN json_valid(data)
+                   THEN json_extract(data, '\$.metadata.input_kind') END,
+                 ''
+               ) != ?
+            AND COALESCE(
+                 CASE WHEN json_valid(data)
+                   THEN json_extract(data, '\$.metadata.steer') END,
+                 0
+               ) != 1
+          )
+        )
+      ORDER BY id DESC
+      ''',
+      [
+        sessionId,
+        identityValue,
+        MessageHistoryIdentity.active,
+        MessageHistoryIdentity.active,
+        MessageHistoryIdentity.rootTurn,
+        MessageHistoryIdentity.steer,
+      ],
+    );
+  }
+
+  static ({List<Message> roots, bool corrupt}) _decodeRootCandidates(
+    Iterable<Row> rows,
+  ) {
+    final roots = <Message>[];
+    for (final row in rows) {
+      try {
+        final message = MessageHistoryIdentity.fromRow(row);
+        if (!MessageHistoryIdentity.isRootUser(message)) {
+          if (row['input_kind']?.toString() ==
+              MessageHistoryIdentity.rootTurn) {
+            return (roots: const <Message>[], corrupt: true);
+          }
+          continue;
+        }
+        roots.add(message);
+      } catch (_) {
+        return (roots: const <Message>[], corrupt: true);
+      }
+    }
+    return (roots: roots, corrupt: false);
+  }
+
   /// Classifies a raw send against durable acceptance evidence before any
   /// repair or new work is attempted.
   ///
@@ -283,35 +362,30 @@ class RootAcceptanceStore {
     required String requestId,
     required String incomingDigest,
   }) {
-    final rows = db.select(
-      '''
-      SELECT * FROM messages
-      WHERE session_id = ? AND request_id = ?
-        AND COALESCE(history_status, ?) = ?
-      ORDER BY id DESC LIMIT 2
-      ''',
-      [
-        sessionId,
-        requestId,
-        MessageHistoryIdentity.active,
-        MessageHistoryIdentity.active,
-      ],
+    final rows = _selectActiveRootCandidates(
+      db: db,
+      sessionId: sessionId,
+      requestId: requestId,
     );
-    final rootRows = [
-      for (final row in rows)
-        if (MessageHistoryIdentity.isRootUser(
-          MessageHistoryIdentity.fromRow(row),
-        ))
-          row,
-    ];
-    if (rootRows.isEmpty) {
+    final decoded = _decodeRootCandidates(rows);
+    if (decoded.corrupt) {
+      final first = rows.isEmpty ? null : rows.first;
+      return RootAcceptanceClassification(
+        kind: RootAcceptanceClassificationKind.expired,
+        code: 'acceptance_evidence_expired',
+        requestId: requestId,
+        messageId: first?['message_id']?.toString(),
+        turnId: first?['turn_id']?.toString(),
+      );
+    }
+    final rootMessages = decoded.roots;
+    if (rootMessages.isEmpty) {
       return RootAcceptanceClassification(
         kind: RootAcceptanceClassificationKind.acceptedNew,
         requestId: requestId,
       );
     }
-    final row = rootRows.first;
-    final message = MessageHistoryIdentity.fromRow(row);
+    final message = rootMessages.first;
     final identity = MessageHistoryIdentity.read(message);
     final rawEvidence = message.metadata?[RootAcceptanceEvidence.metadataKey];
     final hasEvidenceKey = message.metadata?.containsKey(
@@ -323,7 +397,7 @@ class RootAcceptanceStore {
       sessionId: sessionId,
       requestId: requestId,
     );
-    if (rootRows.length > 1) {
+    if (rootMessages.length > 1) {
       // Ambiguous duplicate roots fail closed.
       return RootAcceptanceClassification(
         kind: RootAcceptanceClassificationKind.expired,
@@ -427,23 +501,13 @@ class RootAcceptanceStore {
     required String sessionId,
     required String messageId,
   }) {
-    final rows = db.select(
-      '''
-      SELECT * FROM messages
-      WHERE session_id = ? AND message_id = ?
-        AND COALESCE(history_status, ?) = ?
-      ORDER BY id DESC LIMIT 2
-      ''',
-      [
-        sessionId,
-        messageId,
-        MessageHistoryIdentity.active,
-        MessageHistoryIdentity.active,
-      ],
+    final rows = _selectActiveRootCandidates(
+      db: db,
+      sessionId: sessionId,
+      messageId: messageId,
     );
-    if (rows.length != 1) return false;
-    final message = MessageHistoryIdentity.fromRow(rows.first);
-    return MessageHistoryIdentity.isRootUser(message);
+    final decoded = _decodeRootCandidates(rows);
+    return !decoded.corrupt && decoded.roots.length == 1;
   }
 
   /// Validates [workItem] using message/turn identity carried in its payload
@@ -501,47 +565,15 @@ class RootAcceptanceStore {
     final normalizedRequest = workRequestId?.trim();
     if (normalizedRequest == null || normalizedRequest.isEmpty) return false;
 
-    List<Row> rows;
-    if (messageId != null && messageId.isNotEmpty) {
-      rows = db.select(
-        '''
-        SELECT * FROM messages
-        WHERE session_id = ? AND message_id = ?
-          AND COALESCE(history_status, ?) = ?
-        ORDER BY id DESC LIMIT 2
-        ''',
-        [
-          sessionId,
-          messageId,
-          MessageHistoryIdentity.active,
-          MessageHistoryIdentity.active,
-        ],
-      );
-    } else {
-      rows = db.select(
-        '''
-        SELECT * FROM messages
-        WHERE session_id = ? AND request_id = ?
-          AND COALESCE(history_status, ?) = ?
-        ORDER BY id DESC LIMIT 2
-        ''',
-        [
-          sessionId,
-          normalizedRequest,
-          MessageHistoryIdentity.active,
-          MessageHistoryIdentity.active,
-        ],
-      );
-    }
-    final rootRows = [
-      for (final row in rows)
-        if (MessageHistoryIdentity.isRootUser(
-          MessageHistoryIdentity.fromRow(row),
-        ))
-          row,
-    ];
-    if (rootRows.length != 1) return false;
-    final message = MessageHistoryIdentity.fromRow(rootRows.first);
+    final rows = _selectActiveRootCandidates(
+      db: db,
+      sessionId: sessionId,
+      messageId: messageId != null && messageId.isNotEmpty ? messageId : null,
+      requestId: normalizedRequest,
+    );
+    final decoded = _decodeRootCandidates(rows);
+    if (decoded.corrupt || decoded.roots.length != 1) return false;
+    final message = decoded.roots.first;
     final identity = MessageHistoryIdentity.read(message);
     if (identity.requestId != normalizedRequest) return false;
     if (turnId != null &&

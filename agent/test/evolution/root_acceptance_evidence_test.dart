@@ -375,4 +375,190 @@ void main() {
       isFalse,
     );
   });
+
+  test('malformed active root candidates fail closed as expired', () {
+    insertWorkItem(
+      workItemId: 'work-malformed-root',
+      requestId: 'req-malformed-root',
+      state: SessionWorkState.running,
+    );
+    state.db.execute(
+      '''
+      INSERT INTO messages (
+        session_id, data, message_id, turn_id, history_status,
+        input_kind, request_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        sessionId,
+        '{not-json',
+        'root-malformed-1',
+        'turn-malformed-1',
+        MessageHistoryIdentity.active,
+        MessageHistoryIdentity.rootTurn,
+        'req-malformed-root',
+      ],
+    );
+    final rootTurn = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-malformed-root',
+      incomingDigest: 'any-digest',
+    );
+    expect(rootTurn.kind, RootAcceptanceClassificationKind.expired);
+    expect(rootTurn.code, 'acceptance_evidence_expired');
+    expect(
+      RootAcceptanceStore.verifyForWorkItem(
+        db: state.db,
+        sessionId: sessionId,
+        workItemId: 'work-malformed-root',
+        requestId: 'req-malformed-root',
+        messageId: 'root-malformed-1',
+        turnId: 'turn-malformed-1',
+        attempt: 0,
+      ),
+      isFalse,
+    );
+  });
+
+  test('malformed legacy root candidates fail closed as expired', () {
+    insertWorkItem(
+      workItemId: 'work-malformed-legacy',
+      requestId: 'req-malformed-legacy',
+      state: SessionWorkState.running,
+    );
+    state.db.execute(
+      '''
+      INSERT INTO messages (
+        session_id, data, message_id, turn_id, history_status,
+        input_kind, request_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        sessionId,
+        '{not-json',
+        'root-malformed-legacy-1',
+        'turn-malformed-legacy-1',
+        MessageHistoryIdentity.active,
+        null,
+        'req-malformed-legacy',
+      ],
+    );
+    final legacy = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-malformed-legacy',
+      incomingDigest: 'any-digest',
+    );
+    expect(legacy.kind, RootAcceptanceClassificationKind.expired);
+    expect(legacy.code, 'acceptance_evidence_expired');
+    expect(
+      RootAcceptanceStore.verifyForWorkItem(
+        db: state.db,
+        sessionId: sessionId,
+        workItemId: 'work-malformed-legacy',
+        requestId: 'req-malformed-legacy',
+        messageId: null,
+        turnId: 'turn-malformed-legacy-1',
+        attempt: 0,
+      ),
+      isFalse,
+    );
+  });
+
+  test('root behind non-root rows sharing request_id is still classified',
+      () {
+    insertWorkItem(
+      workItemId: 'work-hidden',
+      requestId: 'req-hidden',
+      state: SessionWorkState.running,
+    );
+    final commit = db.appendRootUserMessage(
+      sessionId,
+      root(
+        requestId: 'req-hidden',
+        content: 'hidden root',
+        messageId: 'root-hidden-1',
+        turnId: 'turn-hidden-1',
+      ),
+    );
+    final evidence = RootAcceptanceEvidence.tryParse(
+      commit.message.metadata?[RootAcceptanceEvidence.metadataKey],
+    )!;
+    for (var index = 0; index < 2; index++) {
+      MessageHistoryIdentity.persist(
+        state.db,
+        sessionId,
+        Message(
+          role: MessageRole.assistant,
+          content: 'assistant row $index',
+          metadata: {
+            'request_id': 'req-hidden',
+            'message_id': 'assistant-hidden-$index',
+            'turn_id': 'turn-hidden-1',
+            'history_status': MessageHistoryIdentity.active,
+          },
+        ),
+      );
+    }
+    MessageHistoryIdentity.persist(
+      state.db,
+      sessionId,
+      Message(
+        role: MessageRole.user,
+        content: 'steer behind root',
+        metadata: {
+          'request_id': 'req-hidden',
+          'message_id': 'steer-hidden-1',
+          'turn_id': 'turn-hidden-1',
+          'input_kind': MessageHistoryIdentity.steer,
+          'history_status': MessageHistoryIdentity.active,
+        },
+      ),
+    );
+
+    final duplicate = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-hidden',
+      incomingDigest: evidence.payloadDigest,
+    );
+    expect(duplicate.kind, RootAcceptanceClassificationKind.duplicateNoOp);
+    expect(duplicate.code, 'duplicate_request');
+    expect(duplicate.messageId, 'root-hidden-1');
+
+    final conflict = store.classify(
+      db: state.db,
+      sessionId: sessionId,
+      requestId: 'req-hidden',
+      incomingDigest: 'different-digest',
+    );
+    expect(conflict.kind, RootAcceptanceClassificationKind.conflict);
+    expect(conflict.code, 'request_id_conflict');
+
+    expect(
+      RootAcceptanceStore.verifyForWorkItem(
+        db: state.db,
+        sessionId: sessionId,
+        workItemId: 'work-hidden',
+        requestId: 'req-hidden',
+        messageId: null,
+        turnId: 'turn-hidden-1',
+        attempt: 0,
+      ),
+      isTrue,
+    );
+    expect(
+      RootAcceptanceStore.verifyForWorkItem(
+        db: state.db,
+        sessionId: sessionId,
+        workItemId: 'work-hidden',
+        requestId: 'req-hidden',
+        messageId: 'root-hidden-1',
+        turnId: 'turn-hidden-1',
+        attempt: 0,
+      ),
+      isTrue,
+    );
+  });
 }
