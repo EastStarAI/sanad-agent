@@ -1239,11 +1239,30 @@ void main() {
     restoredClient.dispose();
     outbox.dispose();
   });
+
+  test('sendMessage on an idle active session projects the row and outbox through the client wiring', () async {
+    final outbox = ComposerOutbox(persistence: _SeededClientOutboxPersistence()..entries = const []);
+    final wiredClient = SocketConversationClient(
+      config: DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true),
+      socketService: socket,
+      capabilitiesStore: DeviceCapabilitiesStore(
+        createTestResolver(cloudSocket: socket, localSocket: socket),
+      ),
+      outbox: outbox,
+    );
+    wiredClient.activateSession('session-1');
+    final requestId = await wiredClient.sendMessage('hello', sessionId: 'session-1');
+    expect(requestId, isNotNull);
+    expect(wiredClient.currentMessages.single.requestId, requestId);
+    expect(wiredClient.currentMessages.single.metadata?['local_send_state'], 'sending');
+    expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId!), isTrue);
+    wiredClient.dispose();
+    outbox.dispose();
+  });
 }
 
 class _SeededClientOutboxPersistence implements ComposerOutboxPersistence {
-  @override
-  Future<List<ComposerOutboxEntry>> load() async => [
+  List<ComposerOutboxEntry> entries = [
     ComposerOutboxEntry(
       deviceId: 'agent-1',
       sessionId: 'session-1',
@@ -1253,6 +1272,9 @@ class _SeededClientOutboxPersistence implements ComposerOutboxPersistence {
       shownAt: DateTime.utc(2026, 12, 18, 9),
     ),
   ];
+
+  @override
+  Future<List<ComposerOutboxEntry>> load() async => List.of(entries);
 
   @override
   Future<void> save(List<ComposerOutboxEntry> entries) async {}

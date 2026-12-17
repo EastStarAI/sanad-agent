@@ -2580,6 +2580,85 @@ void main() {
       expect(outbox.entries, isEmpty);
     });
 
+    test('a busy session writes nothing', () async {
+      store.applyExecutionPayload({
+        'session_id': 'session-1',
+        'state': 'running',
+        'work_item_id': 'work-1',
+        'request_id': 'req-busy',
+        'revision': 1,
+        'updated_at': '2026-12-18T09:00:00Z',
+      });
+      expect(store.isSessionProcessing('session-1'), isTrue);
+      await localCommands.sendMessage('busy');
+
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('steer and attachment sends write nothing', () async {
+      await localCommands.steerMessage('promoted', requestId: 'req-steer', sessionId: 'session-1');
+      expect(outbox.entries, isEmpty);
+      expect(store.currentMessages, isEmpty);
+
+      socket.hostedAdmissionCompleter = Completer<List<String>>();
+      final send = localCommands.sendMessageWithAttachments(
+        'inspect',
+        sessionId: 'session-1',
+        attachments: const [
+          {
+            'name': 'private.png',
+            'mime_type': 'image/png',
+            'size_bytes': 1,
+            'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'data_base64': 'AA==',
+          },
+        ],
+      );
+      await Future<void>.delayed(Duration.zero);
+      socket.hostedAdmissionCompleter!.complete(['opaque-attachment']);
+      await send;
+      expect(store.currentMessages, isEmpty);
+      expect(outbox.entries, isEmpty);
+    });
+
+    test('a disconnected gateway writes nothing and a disconnect after projection keeps sending', () async {
+      socket.setConnected(false);
+      expect(await localCommands.sendMessage('offline'), isNull);
+      expect(outbox.entries, isEmpty);
+
+      socket.setConnected(true);
+      await localCommands.sendMessage('stays');
+      final requestId = (socket.capturedCommands.last['payload'] as Map)['request_id'] as String;
+      expect(outbox.entries, hasLength(1));
+      socket.setConnected(false);
+      expect(store.currentMessages.single.requestId, requestId);
+      expect(outbox.hasLocalSend(deviceId: 'agent-1', sessionId: 'session-1', requestId: requestId), isTrue);
+    });
+
+    test('replay writes nothing to the local row or outbox', () async {
+      final future = localCommands.replayTurn(
+        sessionId: 'session-1',
+        targetRequestId: 'req-old',
+        action: TurnReplayAction.edit,
+        message: 'edited',
+      );
+      final payload = socket.capturedCommands.single['payload'] as Map<String, dynamic>;
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session.turn_replay_result',
+        'payload': {
+          'request_id': payload['request_id'],
+          'outcome': 'accepted',
+          'replay_safety': 'safe',
+          'requires_confirmation': false,
+        },
+      });
+      await future;
+      expect(outbox.entries, isEmpty);
+      expect(store.currentMessages, isEmpty);
+    });
+
     test('an optional outbox keeps existing no-outbox sends unprojected', () async {
       await commands.sendMessage('plain', sessionId: 'session-1');
       expect(store.currentMessages, isEmpty);

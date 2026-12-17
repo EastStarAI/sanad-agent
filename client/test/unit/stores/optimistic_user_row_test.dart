@@ -130,4 +130,46 @@ void main() {
     expect(state.events.where(OptimisticUserRow.isProjected), isEmpty);
     expect(state.events, hasLength(1));
   });
+
+  test('a queued row for the same request withdraws the projected row', () {
+    final state = ConversationState();
+    state.insertLocalUserRow(localRow(requestId: 'req-1'));
+    state.apply(
+      CanonicalEvent(
+        id: 'queued_req-1',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        text: 'hello',
+        timestamp: now.add(const Duration(seconds: 1)),
+        sessionId: 'session-1',
+        metadata: const {'request_id': 'req-1', 'queued': true},
+      ),
+    );
+    expect(state.events.where(OptimisticUserRow.isProjected), isEmpty);
+    expect(state.events, hasLength(1));
+    expect(state.events.single.metadata?['queued'], isTrue);
+  });
+
+  test('an explicit event_id echo keeps the slot key and a different request id after upgrade stays distinct', () {
+    final state = ConversationState();
+    state.insertLocalUserRow(localRow(requestId: 'req-1'));
+    state.apply(
+      CanonicalEvent(
+        id: 'server_event_1',
+        eventId: 'evt-1',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        text: 'hello',
+        timestamp: now.add(const Duration(seconds: 2)),
+        sessionId: 'session-1',
+        metadata: const {'request_id': 'req-1', 'event_id': 'evt-1', 'input_kind': 'root_turn'},
+      ),
+    );
+    expect(state.events.single.id, 'server_event_1');
+    expect(state.events.single.metadata?[OptimisticUserRow.slotKey], 'req-1');
+
+    state.apply(echo(requestId: 'req-2', id: 'server_event_2'));
+    expect(state.events, hasLength(2));
+    expect(state.events.where((e) => e.requestId == 'req-2'), hasLength(1));
+  });
 }

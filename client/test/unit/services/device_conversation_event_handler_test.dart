@@ -1914,6 +1914,73 @@ void main() {
       expect(outbox.entryFor('req-solo')!.state, ComposerOutboxState.failed);
     });
 
+    test('a failure answer identified only by origin_message_id keeps the row', () async {
+      seedLocalSend('req-origin');
+      socket.eventRouter.routeEvent(
+        _envelope('final_answer', {
+          'content': 'The turn failed after acceptance.',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-origin',
+          'run_id': 'run-1',
+          'origin_message_id': 'msg-origin-only',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), hasLength(1));
+      expect(outbox.entryFor('req-origin')!.state, ComposerOutboxState.sending);
+      final answer = store.currentMessages.firstWhere((e) => e.kind == EventKind.finalAnswer);
+      expect(answer.metadata?['origin_message_id'], 'msg-origin-only');
+    });
+
+    test('stop recovery before acceptance removes the row and fails the entry', () async {
+      seedLocalSend('req-stop');
+      socket.eventRouter.routeEvent(
+        _envelope('session.stop_draft_recovery', {
+          'session_id': 'session-1',
+          'stop_request_id': 'stop-1',
+          'items': [
+            {'request_id': 'req-stop', 'source': 'pending_steer', 'text': 'hello'},
+          ],
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(projectedRows(), isEmpty);
+      expect(outbox.entryFor('req-stop')!.state, ComposerOutboxState.failed);
+    });
+
+    test('stop recovery after acceptance keeps the upgraded daemon row', () async {
+      seedLocalSend('req-accepted');
+      socket.eventRouter.routeEvent(
+        _envelope('user_message', {
+          'content': 'hello',
+          'status': 'done',
+          'session_id': 'session-1',
+          'request_id': 'req-accepted',
+          'event_id': 'server_user_1',
+          'input_kind': 'root_turn',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      socket.eventRouter.routeEvent(
+        _envelope('session.stop_draft_recovery', {
+          'session_id': 'session-1',
+          'stop_request_id': 'stop-2',
+          'items': [
+            {'request_id': 'req-accepted', 'source': 'pending_steer', 'text': 'hello'},
+          ],
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final rows = store.currentMessages.where((e) => e.requestId == 'req-accepted').toList();
+      expect(rows, hasLength(1));
+      expect(OptimisticUserRow.isProjected(rows.single), isFalse);
+    });
+
     test('a pending-steer record for the same request withdraws the row and retires the entry', () async {
       seedLocalSend('req-steer');
       socket.eventRouter.routeEvent(

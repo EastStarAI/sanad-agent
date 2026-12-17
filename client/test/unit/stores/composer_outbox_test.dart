@@ -1,4 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+
+import '../../helpers/fake_conversation_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sanad_client/features/conversations/data/persistence/shared_preferences_composer_outbox_persistence.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -228,5 +236,105 @@ void main() {
     outbox.retire(requestId: 'r1', deviceId: 'd1', sessionId: 's1');
     expect(outbox.entriesForSession('d1', 's1'), isEmpty);
     expect(outbox.entriesForSession('d2', 's2').single.state, ComposerOutboxState.sending);
+  });
+
+  group('ownership boundaries', () {
+    test('the outbox domain file imports no data or DI code', () {
+      final source = File('lib/features/conversations/domain/stores/composer_outbox.dart').readAsStringSync();
+      expect(source, isNot(contains('data/')));
+      expect(source, isNot(contains('core/di')));
+      expect(source, isNot(contains('injection')));
+    });
+
+    test('authoritative session deletion retires that session entries', () async {
+      final cacheStore = ConversationCacheStore();
+      final repository = FakeConversationRepository();
+      final cacheRepository = ConversationCacheRepository(
+        cache: cacheStore,
+        transport: repository,
+        outbox: outbox,
+      );
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r1', text: 'one', now: now);
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's2', requestId: 'r2', text: 'two', now: now);
+
+      cacheRepository.applySessionDeleted('d1', 's1');
+
+      expect(outbox.entriesForSession('d1', 's1'), isEmpty);
+      expect(outbox.entriesForSession('d1', 's2'), hasLength(1));
+
+      outbox.beginLocalSend(deviceId: 'd1', sessionId: 's3', requestId: 'r3', text: 'three', now: now);
+      cacheRepository.applySessionUpdated(
+        'd1',
+        Session.fromJson({
+          'id': 's3',
+          'title': 'Partial list omits other sessions',
+          'created_at': '2026-12-18T09:00:00Z',
+          'updated_at': '2026-12-18T09:01:00Z',
+        }),
+      );
+      expect(
+        outbox.entriesForSession('d1', 's3'),
+        hasLength(1),
+        reason: 'only authoritative session deletion retires outbox entries',
+      );
+      cacheRepository.dispose();
+      cacheStore.dispose();
+      await repository.dispose();
+    });
+  });
+
+  test('proven absence keeps the failed entry when the draft holds newer text', () async {
+    final cacheStore = ConversationCacheStore();
+    final repository = FakeConversationRepository();
+    final cacheRepository = ConversationCacheRepository(
+      cache: cacheStore,
+      transport: repository,
+      outbox: outbox,
+    );
+    addTearDown(() async {
+      cacheRepository.dispose();
+      cacheStore.dispose();
+      await repository.dispose();
+    });
+    cacheRepository.setSessionDraft(
+      'd1',
+      's1',
+      ConversationDraft(
+        text: 'newer draft text',
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        pendingRequestId: 'r-old',
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    outbox.beginLocalSend(deviceId: 'd1', sessionId: 's1', requestId: 'r-old', text: 'older text', now: now);
+
+    final withdrawn = outbox.settleHistoryPage(
+      deviceId: 'd1',
+      sessionId: 's1',
+      events: [
+        CanonicalEvent(
+          id: 'user_older',
+          kind: EventKind.userMessage,
+          status: EventStatus.done,
+          text: 'hi',
+          timestamp: now.subtract(const Duration(hours: 1)),
+          sessionId: 's1',
+          metadata: const {'request_id': 'older', 'input_kind': 'root_turn'},
+        ),
+      ],
+      hasMore: false,
+      hasNewer: false,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(withdrawn, ['r-old']);
+    expect(outbox.entryFor('r-old')!.state, ComposerOutboxState.failed);
+    final draft = cacheRepository.sessionDraft('d1', 's1');
+    expect(draft?.text, 'newer draft text');
+    expect(draft?.pendingRequestId, isNull);
   });
 }

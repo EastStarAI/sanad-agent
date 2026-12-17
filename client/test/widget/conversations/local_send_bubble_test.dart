@@ -6,6 +6,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
+import 'package:sanad_client/features/conversations/domain/models/optimistic_user_row.dart';
 import 'package:sanad_client/features/conversations/domain/stores/composer_outbox.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/stores/local_send_row_restore.dart';
@@ -268,5 +269,259 @@ void main() {
     );
     await messagesController.close();
     store.dispose();
+  });
+
+  testWidgets('echo-held frame shows one bubble with an empty composer, then upgrades in place and survives disconnect', (tester) async {
+    await tester.runAsync(() => seed(seeded: const []));
+    final store = DeviceConversationStore()..activateSession(sessionId);
+    outbox.beginLocalSend(
+      deviceId: agent.id,
+      sessionId: sessionId,
+      requestId: requestId,
+      text: text,
+      now: DateTime.utc(2026, 12, 18, 9),
+    );
+    store.projectLocalUserMessage(
+      OptimisticUserRow.build(
+        requestId: requestId,
+        sessionId: sessionId,
+        text: text,
+        timestamp: DateTime.utc(2026, 12, 18, 9),
+      ),
+    );
+    cacheRepository.setSessionDraft(agent.id, sessionId, draft(pendingRequestId: requestId));
+
+    final messagesController = StreamController<List<CanonicalEvent>>.broadcast();
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      wrapWithToastification: true,
+      child: Column(
+        children: [
+          Expanded(
+            child: BrainActivityView(
+              messagesStream: messagesController.stream,
+              initialMessages: store.currentMessages,
+              onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+              sessionId: sessionId,
+              composerSessionId: sessionId,
+              visualState: ConversationVisualState.activeSession,
+            ),
+          ),
+          ConversationInputPanel(
+            sessionId: sessionId,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+          ),
+        ],
+      ),
+    );
+    messagesController.add(store.currentMessages);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.descendant(of: find.byType(BrainActivityView), matching: find.text(text)), findsOneWidget);
+    expect(find.descendant(of: find.byType(ConversationInputPanel), matching: find.text(text)), findsNothing);
+
+    socket.setConnected(false);
+    await tester.pump();
+    expect(find.descendant(of: find.byType(BrainActivityView), matching: find.text(text)), findsOneWidget);
+    expect(find.descendant(of: find.byType(ConversationInputPanel), matching: find.text(text)), findsNothing);
+
+    store.apply(
+      OptimisticUserRow.build(
+        requestId: requestId,
+        sessionId: sessionId,
+        text: text,
+        timestamp: DateTime.utc(2026, 12, 18, 9),
+      ).copyWith(
+        id: 'server_user_1',
+        metadata: const {'request_id': requestId, 'input_kind': 'root_turn', 'event_id': 'server_user_1'},
+      ),
+    );
+    messagesController.add(store.currentMessages);
+    await tester.pump();
+    await tester.pump();
+
+    final rows = store.currentMessages.where((event) => event.requestId == requestId).toList();
+    expect(rows, hasLength(1));
+    expect(OptimisticUserRow.isProjected(rows.single), isFalse);
+    expect(rows.single.metadata?[OptimisticUserRow.slotKey], requestId);
+    expect(find.descendant(of: find.byType(BrainActivityView), matching: find.text(text)), findsOneWidget);
+    await messagesController.close();
+    store.dispose();
+  });
+
+  testWidgets('proven refusal removes the bubble and returns text to the composer', (tester) async {
+    await tester.runAsync(() => seed(seeded: const []));
+    final store = DeviceConversationStore()..activateSession(sessionId);
+    outbox.beginLocalSend(
+      deviceId: agent.id,
+      sessionId: sessionId,
+      requestId: requestId,
+      text: text,
+      now: DateTime.utc(2026, 12, 18, 9),
+    );
+    store.projectLocalUserMessage(
+      OptimisticUserRow.build(
+        requestId: requestId,
+        sessionId: sessionId,
+        text: text,
+        timestamp: DateTime.utc(2026, 12, 18, 9),
+      ),
+    );
+    cacheRepository.setSessionDraft(agent.id, sessionId, draft(pendingRequestId: requestId));
+    final messagesController = StreamController<List<CanonicalEvent>>.broadcast();
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      wrapWithToastification: true,
+      child: Column(
+        children: [
+          Expanded(
+            child: BrainActivityView(
+              messagesStream: messagesController.stream,
+              initialMessages: store.currentMessages,
+              onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+              sessionId: sessionId,
+              composerSessionId: sessionId,
+              visualState: ConversationVisualState.activeSession,
+            ),
+          ),
+          ConversationInputPanel(
+            sessionId: sessionId,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+          ),
+        ],
+      ),
+    );
+    messagesController.add(store.currentMessages);
+    await tester.pump();
+    await tester.pump();
+
+    await tester.runAsync(() async {
+      final withdrawn = outbox.settleCanonicalEvent(
+        CanonicalEvent(
+          id: 'answer-refused',
+          kind: EventKind.finalAnswer,
+          status: EventStatus.done,
+          text: 'Error: Workspace folder is unavailable.',
+          timestamp: DateTime.utc(2026, 12, 18, 9, 1),
+          sessionId: sessionId,
+          metadata: const {'request_id': requestId, 'error_code': 'turn_failed'},
+        ),
+        deviceId: agent.id,
+      );
+      expect(withdrawn, requestId);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      cacheRepository.releaseRefusedDraft(agent.id, sessionId, requestId);
+      await Future<void>.delayed(Duration.zero);
+    });
+    if (store.settleLocalUserMessage(requestId)) messagesController.add(store.currentMessages);
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.byWidgetPredicate((widget) => widget is Text && widget.data == text),
+      findsNothing,
+      reason: 'the refused bubble is gone',
+    );
+    expect(find.descendant(of: find.byType(ConversationInputPanel), matching: find.text(text)), findsWidgets);
+    await messagesController.close();
+    store.dispose();
+  });
+
+  testWidgets('a non-projected New Conversation draft keeps composer text and shows no bubble', (tester) async {
+    await tester.runAsync(() => seed(seeded: const []));
+    cacheRepository.setSessionDraft(
+      agent.id,
+      sessionId,
+      ConversationDraft(
+        text: text,
+        workspaceId: null,
+        providerId: null,
+        model: null,
+        thinkingMode: null,
+        permissionMode: null,
+        pendingRequestId: null,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    final messagesController = StreamController<List<CanonicalEvent>>.broadcast();
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      wrapWithToastification: true,
+      child: Column(
+        children: [
+          Expanded(
+            child: BrainActivityView(
+              messagesStream: messagesController.stream,
+              initialMessages: const [],
+              onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+              sessionId: sessionId,
+              composerSessionId: sessionId,
+              visualState: ConversationVisualState.activeSession,
+            ),
+          ),
+          ConversationInputPanel(
+            sessionId: null,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byWidgetPredicate((widget) => widget is Text && widget.data == text), findsNothing);
+    expect(find.text(text), findsWidgets, reason: 'a non-projected send keeps the composer text');
+    await messagesController.close();
+  });
+
+  testWidgets('a post-send draft edit is never clobbered when the pending entry is released', (tester) async {
+    await tester.runAsync(() => seed(seeded: const []));
+    cacheRepository.setSessionDraft(agent.id, sessionId, draft(pendingRequestId: requestId));
+    outbox.beginLocalSend(deviceId: agent.id, sessionId: sessionId, requestId: requestId, text: text);
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: messagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(
+        sessionId: sessionId,
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+
+    await tester.enterText(find.byKey(const Key('chat_input')), 'newer draft text');
+    await tester.pump();
+    expect(find.text('newer draft text'), findsWidgets);
+    await tester.runAsync(() async {
+      cacheRepository.releaseRefusedDraft(agent.id, sessionId, requestId);
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('newer draft text'), findsWidgets);
+    expect(find.text(text), findsNothing);
   });
 }
