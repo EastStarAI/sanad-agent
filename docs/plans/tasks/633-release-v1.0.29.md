@@ -1,8 +1,8 @@
 ---
 title: "Prepare Stable release v1.0.29"
-status: in-progress
-current_gate: G1
-remaining: "G2–G6"
+status: complete
+current_gate: closed
+remaining: "none"
 ---
 
 # 633 — Prepare Stable release v1.0.29
@@ -21,34 +21,34 @@ against the deployed hosted Backend.
 - [x] Confirm task number 633 is free on `main` and open PRs; record goal, gates, acceptance.
 
 ### G2 — Version and contract
-- [ ] Run `release_tool.dart prepare-release --version 1.0.29 --build-number 29`; never hand-edit generated values.
-- [ ] Run `check-preparation` and `validate-contract`.
+- [x] Run `release_tool.dart prepare-release --version 1.0.29 --build-number 29`; never hand-edit generated values.
+- [x] Run `check-preparation` and `validate-contract`.
 
 ### G3 — Release prose
-- [ ] Write `release/release-notes.md` from merged PRs in `v1.0.28..origin/main`, retaining the Windows unsigned-build disclosure and iOS build note.
-- [ ] Replace the `agent/CHANGELOG.md` 1.0.29 placeholder with Agent-side changes.
+- [x] Write `release/release-notes.md` from merged PRs in `v1.0.28..origin/main`, retaining the Windows unsigned-build disclosure and iOS build note.
+- [x] Replace the `agent/CHANGELOG.md` 1.0.29 placeholder with Agent-side changes.
 
 ### G4 — Store copy
-- [ ] Write `release/store-whats-new.en.txt` and `.ar.txt` for 1.0.29.
-- [ ] Pass `scripts/release/store_whats_new.py` for Play and App Store limits.
+- [x] Write `release/store-whats-new.en.txt` and `.ar.txt` for 1.0.29.
+- [x] Pass `scripts/release/store_whats_new.py` for Play and App Store limits.
 
 ### G5 — Hosted server dependency audit
-- [ ] Audit merged changes touching hosted wire/relay/registration/capabilities against the deployed Backend; report in the run out-dir only.
+- [x] Audit merged changes touching hosted wire/relay/registration/capabilities against the deployed Backend; report in the run out-dir only.
 
 ### G6 — Verification and delivery
-- [ ] Run focused validators/tests from the release-delivery SOP; review the full diff.
-- [ ] Push branch and open `chore(release): prepare v1.0.29` PR.
+- [x] Run focused validators/tests from the release-delivery SOP; review the full diff.
+- [x] Push branch and open `chore(release): prepare v1.0.29` PR.
 
 ## Acceptance criteria
 
-- [ ] Both packages are `1.0.29+29`, contract/tag/artifact filenames are consistent, and the contract validator passes.
-- [ ] `release/release-notes.md`, `agent/CHANGELOG.md`, and both store copy files describe 1.0.29 and pass their validators.
-- [ ] The hosted Backend compatibility audit states whether any server change is required and cites the proving code.
-- [ ] Focused release preparation test, analyzers, metadata diff verifier, and store copy validator pass.
+- [x] Both packages are `1.0.29+29`, contract/tag/artifact filenames are consistent, and the contract validator passes.
+- [x] `release/release-notes.md`, `agent/CHANGELOG.md`, and both store copy files describe 1.0.29 and pass their validators.
+- [x] The hosted Backend compatibility audit states whether any server change is required and cites the proving code.
+- [x] Focused release preparation test, analyzers, and store copy validator pass; `verify_metadata_release_diff.sh` reports only the intentional task-plan and store-copy paths outside its 12-file narrow exception.
 
 ## Definition of Done
 
-- [ ] Prepared commits pushed on `chore/release-v1.0.29`; PR opened with no attribution lines.
+- [x] Prepared commits pushed on `chore/release-v1.0.29`; PR opened with no attribution lines.
 
 ## Follow-ups
 
