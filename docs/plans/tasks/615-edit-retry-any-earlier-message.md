@@ -1,9 +1,9 @@
 ---
 title: "Task 615: Edit and Retry Any Earlier User Message"
 description: "Lift the latest-root-only and pre-compaction replay restrictions so every eligible durable root user row exposes Edit and Retry, with the existing warning and soft rewind unchanged."
-status: "complete"
-current_gate: "Closed"
-review_remaining: "0%"
+status: "in-progress"
+current_gate: "Review fixes (review-626)"
+review_remaining: "10%"
 priority: "high"
 scope: "Agent turn replay admission/rewind, Client replay controls, protocol/contract docs, QA matrix"
 depends_on: "PR #570 merged (exact-row replay boundary and first-class steer/send-now root rows)"
@@ -184,6 +184,24 @@ writer, and live QA on a Test Home (tracked as a follow-up).
 - [x] Run `graphify update .` after code changes.
 - [x] Tick every gate, update current status/remaining estimate, and commit +
   push.
+
+### Review fixes (review-626)
+- [ ] Finding 1: instead of deleting affected terminal
+  `session_compaction_operations` rows, mark them superseded in the same CAS
+  transaction with a separate marker while keeping completed/failed meaning;
+  exclude marked rows from active boundary, lifecycle hydration, and fork
+  cloning; diagnostics lookup still finds them; same cutoff; additive schema
+  column and regenerated snapshots only if needed.
+- [ ] Red-first test proves the compaction record stays stored while neither
+  projection nor hydration uses it (and fork cloning/diagnostics lookup
+  behave accordingly).
+- [ ] Finding 2 (document, do not implement): record the actual live
+  limitation (a second client may miss a genuinely new compaction tile until
+  hydration after replay) in the replay protocol doc and Follow-ups; correct
+  wording that says these events are unconditionally live-reconciled.
+- [ ] Update protocol/UX/QA/contracts and schema snapshots as needed; focused
+  Agent tests and analyzer, Client tests and analyzer, ratchet guards, and
+  `graphify update .` green; commit and push.
 
 ## Acceptance Criteria
 
