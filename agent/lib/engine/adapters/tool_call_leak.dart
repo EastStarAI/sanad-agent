@@ -149,6 +149,17 @@ List<_Span> _protectedSpans(String text) {
 
   final spans = <_Span>[...fences];
 
+  // Markdown blockquote lines quote their content explicitly.
+  offset = 0;
+  for (final line in text.split('\n')) {
+    final lineStart = offset;
+    final lineEnd = lineStart + line.length;
+    offset = lineEnd + 1;
+    if (line.trimLeft().startsWith('>')) {
+      spans.add(_Span(lineStart, lineEnd));
+    }
+  }
+
   // Inline code and quoted spans inside non-fenced text.
   var index = 0;
   while (index < text.length) {
@@ -166,14 +177,15 @@ List<_Span> _protectedSpans(String text) {
         continue;
       }
     }
-    if (char == '"' || char == "'") {
+    final closingQuote = _closingQuoteFor(char);
+    if (closingQuote != null) {
       if (char == "'" &&
           index > 0 &&
           _isWordChar(text.codeUnitAt(index - 1))) {
         index++;
         continue;
       }
-      final close = _findClosing(text, index, char);
+      final close = _findClosing(text, index, closingQuote);
       if (close != -1) {
         spans.add(_Span(index, close + 1));
         index = close + 1;
@@ -191,6 +203,15 @@ _Span? _fenceAt(List<_Span> fences, int index) {
   }
   return null;
 }
+
+String? _closingQuoteFor(String opening) => switch (opening) {
+      '"' => '"',
+      "'" => "'",
+      '“' => '”',
+      '‘' => '’',
+      '«' => '»',
+      _ => null,
+    };
 
 int _findClosing(String text, int openIndex, String delimiter) {
   final newline = text.indexOf('\n', openIndex + 1);

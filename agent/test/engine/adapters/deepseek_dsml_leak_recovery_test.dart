@@ -176,6 +176,13 @@ void main() {
         'The markup opens with `<｜DSML｜ invoke name="shell_command" string="true">` '
             'and then continues as text.',
         'The model printed "<｜DSML｜ invoke name=\\"shell_command\\" string=\\"true\\">" once.',
+        'The serialized form was “ to=functions.read_file ”.',
+        'The serialized form was " to=functions.read_file ".',
+        'The serialized form was ‘ to=functions.read_file ’.',
+        'The serialized form was “<｜DSML｜ invoke name="shell_command" string="true">”.',
+        'The serialized form was "<｜DSML｜ invoke name=\\"shell_command\\" string=\\"true\\">".',
+        '> to=functions.read_file\n> <｜DSML｜ invoke name="shell_command" string="true">',
+        '  > “ to=functions.read_file ”',
         'The payload is {"cmd": "ls -la", "description": "List workspace"}.',
       ];
       for (final content in cases) {
@@ -192,6 +199,28 @@ void main() {
         expect(response.message.content, content);
         expect(response.message.metadata?[_causeKey], isNot(_causeValue));
       }
+    });
+
+    test('streamed quoted and blockquoted mentions emit unchanged content', () async {
+      const full = 'A quoted “ to=functions.read_file ” and\n'
+          '> to=functions.read_file\nend.';
+      final chunks = _hostileChunks(full);
+      final adapter = _chatAdapter(
+        MockClient((_) async => _utf8Response(_chatSse(chunks))),
+      );
+
+      final responses = await adapter
+          .generateStream(
+            [Message(role: MessageRole.user, content: 'explain')],
+            modelOverride: deepseek,
+          )
+          .toList();
+      final emitted = responses
+          .map((response) => response.message.content ?? '')
+          .join();
+
+      expect(emitted, full);
+      expect(responses.last.finishReason, LLMFinishReason.stop);
     });
 
     test('split fenced stream mentioning DSML emits unchanged content', () async {

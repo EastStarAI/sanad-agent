@@ -540,7 +540,8 @@ as incomplete by one shared adapter owner used by both Responses and Chat
 routes. The conservative patterns are the Codex/Harmony
 `to=functions.<name>` boundary form, a Codex-CLI shell-JSON call only after an
 action lead-in line, and the recorded DeepSeek DSML `invoke`/`calls` shape;
-fenced, inline, and clearly quoted mentions remain ordinary content. Streamed
+fenced, inline, smart-quoted, straight-quoted, and Markdown blockquoted
+mentions remain ordinary content. Streamed
 content is staged from the first ambiguous candidate derived from the same
 pattern grammar until the final wire call list is known, so leaked bytes never reach the user, non-leak text is released
 unchanged, and a leaked response clears its visible text and drops provider
