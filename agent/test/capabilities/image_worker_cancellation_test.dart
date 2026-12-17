@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -45,6 +47,47 @@ void main() {
         ),
         throwsA(isA<ImageProcessingCancelled>()),
       );
+    });
+
+    test('cancellation during isolate spawn never leaks an unhandled error', () async {
+      final gate = Completer<void>();
+      final worker = ImageWorker(
+        spawn: (entryPoint, message) async {
+          await gate.future;
+          return Isolate.spawn<List<Object>>(
+            entryPoint,
+            message,
+            errorsAreFatal: true,
+          );
+        },
+      );
+      final cancellation = ImageProcessingCancellation();
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        final result = worker.process(
+          largePng,
+          detail: ToolImageDetail.auto,
+          cancellation: cancellation,
+        );
+        final expectation = expectLater(
+          result,
+          throwsA(isA<ImageProcessingCancelled>()),
+        );
+        await Future<void>.delayed(Duration.zero);
+        cancellation.cancel();
+        await Future<void>.delayed(Duration.zero);
+        gate.complete();
+        await expectation;
+      }, (error, stack) {
+        zoneErrors.add(error);
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(zoneErrors, isEmpty);
+      final next = await worker.process(
+        smallJpeg,
+        detail: ToolImageDetail.auto,
+      );
+      expect(next, isA<ImagePolicySuccess>());
     });
 
     test('cancels queued and active jobs and releases permits', () async {

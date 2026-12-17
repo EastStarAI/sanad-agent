@@ -49,11 +49,21 @@ final class ImageProcessingCancellation {
   }
 }
 
+typedef ImageIsolateSpawner =
+    Future<Isolate> Function(
+      void Function(List<Object>) entryPoint,
+      List<Object> message,
+    );
+
 class ImageWorker {
-  ImageWorker({Duration timeout = ImagePolicy.processingTimeout})
-    : _timeout = timeout;
+  ImageWorker({
+    Duration timeout = ImagePolicy.processingTimeout,
+    ImageIsolateSpawner? spawn,
+  }) : _timeout = timeout,
+       _spawn = spawn;
 
   final Duration _timeout;
+  final ImageIsolateSpawner? _spawn;
   static final _semaphore = _AsyncSemaphore(ImagePolicy.maxConcurrency);
 
   Future<ImagePolicyResult> process(
@@ -109,9 +119,13 @@ class ImageWorker {
     Isolate? isolate;
     Timer? timer;
     var cancelled = false;
+    var spawnResolved = false;
     final completer = Completer<ImagePolicyResult>();
     void onCancel() {
       cancelled = true;
+      // While spawn is pending there is no isolate handle yet and no listener
+      // on the result completer; let the awaited spawn path kill and throw.
+      if (!spawnResolved) return;
       isolate?.kill(priority: Isolate.immediate);
       timer?.cancel();
       if (!completer.isCompleted) {
@@ -121,22 +135,24 @@ class ImageWorker {
 
     cancellation?.addListener(onCancel);
     try {
-      final spawned = await Isolate.spawn<List<Object>>(
-        _processImageInIsolate,
-        [
-          receivePort.sendPort,
-          TransferableTypedData.fromList([bytes]),
-          detail.index,
-          mimeType,
-        ],
-        errorsAreFatal: true,
-      );
+      final message = <Object>[
+        receivePort.sendPort,
+        TransferableTypedData.fromList([bytes]),
+        detail.index,
+        mimeType,
+      ];
+      final spawn = _spawn;
+      final spawned = await (spawn != null
+          ? spawn(_processImageInIsolate, message)
+          : Isolate.spawn<List<Object>>(
+              _processImageInIsolate,
+              message,
+              errorsAreFatal: true,
+            ));
       isolate = spawned;
+      spawnResolved = true;
       if (cancelled || cancellation?.isCancelled == true) {
-        isolate.kill(priority: Isolate.immediate);
-        if (!completer.isCompleted) {
-          completer.completeError(const ImageProcessingCancelled());
-        }
+        throw const ImageProcessingCancelled();
       } else {
         timer = Timer(_timeout, () {
           isolate?.kill(priority: Isolate.immediate);
