@@ -1,8 +1,8 @@
 ---
 title: "Issue #649 — image upload progress and immediate sending state after Enter"
-status: in-progress
+status: done
 current_gate: G6
-remaining: "G0–G5 complete; delivery (G6): merge origin/main, rerun verification, push, mark PR ready; ~10% remains"
+remaining: "Complete — implementation, docs, verification, origin/main merge, and PR ready"
 ---
 
 # Issue #649 — image upload feedback after Enter
@@ -85,28 +85,28 @@ Owner confirmed all five decisions on 12-17 (no longer pending); G3 and G4 imple
 - [x] Review diff scope: images only + image-only fold-in, no new subsystem/protocol, `session_messages_cubit.dart` net ≤1422 (expected lower) with allowlist lowered, `conversation_input_panel.dart` ≤1000.
 
 ### G6 — Delivery (last gate)
-- [ ] Merge (never rebase) the latest `origin/main` into `fix/649-image-upload-feedback`, resolve conflicts keeping the locked decisions.
-- [ ] Rerun touched files one per process + ratchet/hardcoded-strings guards + analyze after the merge.
-- [ ] Push and mark the PR ready for review; reference Issue #649 (`Closes #649`).
+- [x] Merge (never rebase) the latest `origin/main` into `fix/649-image-upload-feedback`, resolve conflicts keeping the locked decisions.
+- [x] Rerun touched files one per process + ratchet/hardcoded-strings guards + analyze after the merge.
+- [x] Push and mark the PR ready for review; reference Issue #649 (`Closes #649`).
 
 ## Acceptance Criteria
 
-- [ ] Given an image attachment and optional text, when the user presses Enter, then the image remains visible in the composer rail with upload progress and the send button immediately shows the sending indicator.
-- [ ] Given a hosted upload, when chunk acknowledgements arrive, then the image's progress advances from real chunk acks and completes only when admission finishes; no progress fires after error/cancel.
-- [ ] Given a local upload, when `attachment.admit` is pending, then the image shows indeterminate upload progress until the request settles.
-- [ ] Given a new conversation, an existing conversation, or an auto-intent steer, when the image is still uploading, then the composer shows the same retained-image progress and immediate sending state in all three cases.
-- [ ] Given an admission failure or transport error before `think`: images become `failed`, Retry is shown, text and attachments are retained, the sending state clears, **no `think` is emitted**, and no automatic resend occurs.
-- [ ] Given a post-dispatch typed refusal (e.g., `steer_attachments_unsupported`): existing refused-send behavior applies (`releaseRefusedDraft` restores text; already admitted attachments clear under unchanged clear timing), and the upload/sending state settles promptly with no stuck spinner or `uploading` tile.
-- [ ] Given a failed image, when the user taps Retry, then exactly one manual re-dispatch of the full retained submission (text + all retained attachments) starts through the same save/acceptance path; no automatic retry follows; Enter/Send while failed is blocked.
-- [ ] Given an image-only draft (no text), when the user presses Enter or taps Send, then the message dispatches like a text send and clears only after acceptance.
-- [ ] Non-image progress UX, inline edit attachments, and text-only sends keep their existing behavior.
-- [ ] Automated coverage in G2 proves each observable outcome above, and documentation/contracts updated in G4 match the implementation.
+- [x] Given an image attachment and optional text, when the user presses Enter, then the image remains visible in the composer rail with upload progress and the send button immediately shows the sending indicator.
+- [x] Given a hosted upload, when chunk acknowledgements arrive, then the image's progress advances from real chunk acks and completes only when admission finishes; no progress fires after error/cancel.
+- [x] Given a local upload, when `attachment.admit` is pending, then the image shows indeterminate upload progress until the request settles.
+- [x] Given a new conversation, an existing conversation, or an auto-intent steer, when the image is still uploading, then the composer shows the same retained-image progress and immediate sending state in all three cases.
+- [x] Given an admission failure or transport error before `think`: images become `failed`, Retry is shown, text and attachments are retained, the sending state clears, **no `think` is emitted**, and no automatic resend occurs.
+- [x] Given a post-dispatch typed refusal (e.g., `steer_attachments_unsupported`): existing refused-send behavior applies (`releaseRefusedDraft` restores text; already admitted attachments clear under unchanged clear timing), and the upload/sending state settles promptly with no stuck spinner or `uploading` tile.
+- [x] Given a failed image, when the user taps Retry, then exactly one manual re-dispatch of the full retained submission (text + all retained attachments) starts through the same save/acceptance path; no automatic retry follows; Enter/Send while failed is blocked.
+- [x] Given an image-only draft (no text), when the user presses Enter or taps Send, then the message dispatches like a text send and clears only after acceptance.
+- [x] Non-image progress UX, inline edit attachments, and text-only sends keep their existing behavior.
+- [x] Automated coverage in G2 proves each observable outcome above, and documentation/contracts updated in G4 match the implementation.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` in `client/` passes.
-- [ ] Focused unit/widget tests and hosted relay/service tests pass; guard tests pass (`test/guards/file_size_ratchet_guard_test.dart`, `no_hardcoded_ui_strings_guard_test.dart`, `locale_stable_widget_keys_guard_test.dart`).
-- [ ] `client/AGENTS.md`, `client/lib/features/conversations/AGENTS.md`, `client/lib/features/conversations/presentation/AGENTS.md`, `docs/product/client_interface.md`, the QA runbook, and `docs/llms.txt` are updated in the same session as the code.
-- [ ] `graphify update .` run after code changes.
-- [ ] Task file gates/checkboxes updated with evidence; allowlist only lowered; commits/PR follow repository identity rules; PR opened as draft, then marked ready after final verification.
-- [ ] No live runtime, stop/kill, or `scripts/bootstrap.sh` actions; verification stays in focused tests and analyzer.
+- [x] `fvm flutter analyze` in `client/` passes.
+- [x] Focused unit/widget tests and hosted relay/service tests pass; guard tests pass (`test/guards/file_size_ratchet_guard_test.dart`, `no_hardcoded_ui_strings_guard_test.dart`, `locale_stable_widget_keys_guard_test.dart`).
+- [x] `client/AGENTS.md`, `client/lib/features/conversations/AGENTS.md`, `client/lib/features/conversations/presentation/AGENTS.md`, `docs/product/client_interface.md`, the QA runbook, and `docs/llms.txt` are updated in the same session as the code.
+- [x] `graphify update .` run after code changes.
+- [x] Task file gates/checkboxes updated with evidence; allowlist only lowered; commits/PR follow repository identity rules; PR opened as draft, then marked ready after final verification.
+- [x] No live runtime, stop/kill, or `scripts/bootstrap.sh` actions; verification stays in focused tests and analyzer.
