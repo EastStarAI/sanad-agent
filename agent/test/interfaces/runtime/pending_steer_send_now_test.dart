@@ -106,6 +106,8 @@ class _GateTool extends BaseTool {
 class _ScriptedAdapter implements LLMAdapter {
   final List<String> lastUserByCall = [];
   final List<List<String>> userMessagesByCall = [];
+  final List<List<Message>> providerRequests = [];
+  void Function(int call, List<Message> history)? onGenerate;
   int calls = 0;
   final Map<String, int> _promptCalls = {};
   final Map<String, Completer<void>> responseGates = {};
@@ -131,6 +133,8 @@ class _ScriptedAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     calls++;
+    providerRequests.add(List<Message>.unmodifiable(history));
+    onGenerate?.call(calls, history);
     userMessagesByCall.add([
       for (final message in history)
         if (message.role == MessageRole.user) message.content ?? '',
@@ -161,6 +165,22 @@ class _ScriptedAdapter implements LLMAdapter {
           toolCalls: [
             ToolCall(id: 'gate-call-1', name: 'gate_tool', arguments: {}),
           ],
+        ),
+      );
+    }
+    if (lastUser == 'Initial late prompt') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Initial late answer',
+        ),
+      );
+    }
+    if (lastUser == 'Late steer request') {
+      return AgentResponse(
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Late steer answered',
         ),
       );
     }
@@ -1539,6 +1559,64 @@ void main() {
       expect(projectedAttachments.single['id'], attachment.id);
       expect(projectedAttachments.single['safeName'], 'steer.png');
       expect(projectedAttachments.single.containsKey('agentLocalReference'), isFalse);
+    },
+  );
+
+  test(
+    'late steer delivery commits assistant supersession before the next provider step',
+    () async {
+      adapter.responseGates['Initial late prompt'] = Completer<void>();
+      Map<String, dynamic>? durableAssistantMetadata;
+      Object? inMemorySuperseded;
+      adapter.onGenerate = (call, history) {
+        if (call != 2) return;
+        final durableRows = persistedMessages();
+        final durableAssistant = durableRows.firstWhere(
+          (message) =>
+              message.role == MessageRole.assistant &&
+              message.content == 'Initial late answer',
+        );
+        durableAssistantMetadata = durableAssistant.metadata;
+        final inMemoryAssistant = history.firstWhere(
+          (message) =>
+              message.role == MessageRole.assistant &&
+              message.content == 'Initial late answer',
+        );
+        inMemorySuperseded =
+            inMemoryAssistant.metadata?['superseded_by_steer'];
+      };
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-late-root', message: 'Initial late prompt'),
+      );
+      await waitFor(
+        () =>
+            adapter.responseGateEntered['Initial late prompt']?.isCompleted ==
+            true,
+        reason: 'initial late prompt gated at provider',
+      );
+      await orchestrator.handleEvent(
+        think('req-late-steer', message: 'Late steer request'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-late-steer') != null,
+        reason: 'late steer pending persisted',
+      );
+      adapter.responseGates['Initial late prompt']!.complete();
+      await rootTurn.timeout(const Duration(seconds: 5));
+      await waitFor(
+        () =>
+            adapter.lastUserByCall.contains('Late steer request') &&
+            !orchestrator.isSessionBusy(sessionId),
+        reason: 'late steer answered',
+      );
+
+      expect(durableAssistantMetadata?['superseded_by_steer'], isTrue);
+      expect(inMemorySuperseded, isTrue);
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-late-steer')!.state,
+        PendingSteerState.delivered,
+      );
     },
   );
 

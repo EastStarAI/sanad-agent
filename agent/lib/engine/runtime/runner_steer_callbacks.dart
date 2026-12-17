@@ -75,6 +75,24 @@ class RunnerSteerCallbacks extends steer_lib.SteerCallbacks {
   }
 
   @override
+  void restoreMessageMetadata(int index, Map<String, dynamic>? metadata) {
+    final message = _runner.history[index];
+    _runner.history[index] = Message(
+      role: message.role,
+      content: message.content,
+      attachments: message.attachments,
+      toolCalls: message.toolCalls,
+      toolCallId: message.toolCallId,
+      toolResult: message.toolResult,
+      thought: message.thought,
+      reasoning: message.reasoning,
+      providerState: message.providerState,
+      finishReason: message.finishReason,
+      metadata: metadata,
+    );
+  }
+
+  @override
   void addUserMessage(Message message) {
     _runner.history.add(message);
   }

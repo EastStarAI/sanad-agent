@@ -80,7 +80,9 @@ Owner decisions (12-15/16) and the studied recommendation:
 
 ### G5 — Review fixes (review-624)
 
-- [ ] Finding 1: stage late-steer assistant supersession in the same history transaction as delivery and restore the prior in-memory message on rollback; add a red-first test reading durable history immediately after the delivery commit.
+- [x] Finding 1: stage late-steer assistant supersession in the same history transaction as delivery and restore the prior in-memory message on rollback; add a red-first test reading durable history immediately after the delivery commit.
+  - Red-before: `steer_coordinator_test.dart:196` late steer stages assistant supersession (`Expected: true / Actual: <false>`); `pending_steer_send_now_test.dart:1614` durable assistant metadata before next provider step (`Expected: true / Actual: <null>`) (both exit 1).
+  - Green: `fvm dart analyze` clean; `steer_coordinator_test.dart` 9 passed; `pending_steer_send_now_test.dart` 25 passed; `file_size_ratchet_guard_test.dart` 3 passed; `agent_runner.dart` ratchet bound lowered `1875 -> 1874`.
 - [ ] Finding 2: isolate ordinary steer delivery failures per steer so a bad attachment steer cannot block valid text or attachment steers behind it; keep each steer transaction atomic and keep Send-now batch all-or-nothing; add red-first coverage for bad attachment steer followed by valid text and valid attachment steers.
 - [ ] Finding 3: buffer the durable pending record's attachment ids, reject conflicting same-request retries instead of reinterpreting them, and validate the persisted root against the reserved durable list inside the delivery transaction; add red-first reordered-list and short-list retry tests.
 - [ ] Finding 4: add captured-provider-request tests for a queued file promoted through the text-only Steer action and for a Send-now two-root batch with distinct files including an attachment-only root; assert each file appears once in order on its own user row, with one batch call/answer and no earlier disclosure.

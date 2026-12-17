@@ -1330,7 +1330,6 @@ class AgentRunner
         callbacks,
       );
       if (delivered > 0) {
-        _steerCoordinator.markLastAssistantSupersededBySteer(callbacks);
         return await _getNextResponse(
           runtimeSystemPrompt: runtimeSystemPrompt,
           continuation: continuation,

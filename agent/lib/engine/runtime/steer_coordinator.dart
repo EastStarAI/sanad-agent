@@ -165,11 +165,16 @@ class SteerCoordinator {
   /// Appends all pending steers as user messages and clears the queue.
   ///
   /// Late steers (after a final response) are ordinary user rows, not legacy
-  /// `steer: true` rows. Returns how many rows were delivered.
+  /// `steer: true` rows, and stage the prior assistant's supersession in the
+  /// same delivery commit so durable history never hydrates that assistant as
+  /// a terminal answer. Returns how many rows were delivered.
   int appendPendingSteersAsUserMessages(SteerCallbacks callbacks) =>
-      _appendPendingSteersAsUserRows(callbacks);
+      _appendPendingSteersAsUserRows(callbacks, supersedeLastAssistant: true);
 
-  int _appendPendingSteersAsUserRows(SteerCallbacks callbacks) {
+  int _appendPendingSteersAsUserRows(
+    SteerCallbacks callbacks, {
+    bool supersedeLastAssistant = false,
+  }) {
     if (_pendingSteers.isEmpty) return 0;
     final candidates = List<PendingSteer>.unmodifiable(_pendingSteers);
     if (candidates.any((steer) => steer.hasAttachments) &&
@@ -184,6 +189,12 @@ class SteerCoordinator {
         .where(callbacks.reservePendingSteer)
         .toList(growable: false);
     if (pending.isEmpty) return 0;
+    final assistantIndex = supersedeLastAssistant
+        ? callbacks.lastAssistantIndex()
+        : -1;
+    final previousAssistantMetadata = assistantIndex == -1
+        ? null
+        : callbacks.messageMetadataAt(assistantIndex);
     final added = <PendingSteer>[];
     final placements = <PendingSteerPlacement>[];
     try {
@@ -212,9 +223,24 @@ class SteerCoordinator {
           ),
         );
       }
+      if (assistantIndex != -1) {
+        callbacks.updateMessage(
+          assistantIndex,
+          metadata: {
+            ...?previousAssistantMetadata,
+            'superseded_by_steer': true,
+          },
+        );
+      }
       callbacks.commitPendingSteerDelivery(placements);
     } catch (error) {
       callbacks.rollbackAddedUserMessages(added.length);
+      if (assistantIndex != -1) {
+        callbacks.restoreMessageMetadata(
+          assistantIndex,
+          previousAssistantMetadata,
+        );
+      }
       for (final steer in pending) {
         callbacks.releasePendingSteerAfterDeliveryFailure(steer);
       }
@@ -234,17 +260,6 @@ class SteerCoordinator {
     }
     _pendingSteers.removeWhere(pending.contains);
     return pending.length;
-  }
-
-  /// Marks the last assistant message as superseded by a steer.
-  void markLastAssistantSupersededBySteer(SteerCallbacks callbacks) {
-    final idx = callbacks.lastAssistantIndex();
-    if (idx == -1) return;
-    final existing = callbacks.messageMetadataAt(idx) ?? const {};
-    callbacks.updateMessage(
-      idx,
-      metadata: {...existing, 'superseded_by_steer': true},
-    );
   }
 }
 
@@ -274,6 +289,10 @@ abstract class SteerCallbacks {
     String? content,
     Map<String, dynamic>? metadata,
   });
+
+  /// Restores the message at [index] to the exact [metadata] snapshot taken
+  /// before a failed delivery commit, including clearing it when null.
+  void restoreMessageMetadata(int index, Map<String, dynamic>? metadata);
 
   void addUserMessage(Message message);
   void rollbackAddedUserMessages(int count);

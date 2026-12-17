@@ -174,6 +174,63 @@ void main() {
       expect(coordinator.snapshot().single.requestId, 'request-attach-mismatch');
     },
   );
+
+  test('late steer stages assistant supersession in the same commit', () {
+    final coordinator = SteerCoordinator(sessionId: 'session-late-stage');
+    coordinator.steerEvent(
+      'late correction',
+      requestId: 'request-late-stage',
+      receivedAt: DateTime.utc(2026, 12, 17),
+    );
+    final callbacks = _CapturingCallbacks(
+      initialHistory: [
+        Message(
+          role: MessageRole.assistant,
+          content: 'terminal answer',
+          metadata: const {'existing': true},
+        ),
+      ],
+    );
+
+    expect(coordinator.appendPendingSteersAsUserMessages(callbacks), 1);
+    expect(callbacks.assistantSupersededAtCommit, isTrue);
+    expect(callbacks.history.first.metadata, const {
+      'existing': true,
+      'superseded_by_steer': true,
+    });
+    expect(
+      callbacks.history.last.metadata?['request_id'],
+      'request-late-stage',
+    );
+  });
+
+  test('late steer commit failure restores prior assistant metadata', () {
+    final coordinator = SteerCoordinator(sessionId: 'session-late-restore');
+    coordinator.steerEvent(
+      'keep pending late',
+      requestId: 'request-late-restore',
+      receivedAt: DateTime.utc(2026, 12, 17),
+    );
+    final callbacks = _CapturingCallbacks(
+      initialHistory: [
+        Message(
+          role: MessageRole.assistant,
+          content: 'prior answer',
+          metadata: const {'existing': true},
+        ),
+      ],
+      commitError: StateError('persistence failed'),
+    );
+
+    expect(
+      () => coordinator.appendPendingSteersAsUserMessages(callbacks),
+      throwsStateError,
+    );
+    expect(callbacks.history, hasLength(1));
+    expect(callbacks.history.single.metadata, const {'existing': true});
+    expect(callbacks.released, ['request-late-restore']);
+    expect(coordinator.snapshot().single.requestId, 'request-late-restore');
+  });
 }
 
 UserAttachment _attachment(String id) => UserAttachment(
@@ -192,16 +249,20 @@ class _CapturingCallbacks extends SteerCallbacks {
   final List<PendingSteer> reserved = [];
   final List<String> released = [];
   final List<List<PendingSteerPlacement>> commits = [];
+  bool assistantSupersededAtCommit = false;
   @override
   final bool supportsAttachmentSteerDelivery;
   final List<UserAttachment> Function(PendingSteer steer)? loader;
   final Object? commitError;
 
   _CapturingCallbacks({
+    List<Message> initialHistory = const [],
     this.supportsAttachmentSteerDelivery = false,
     this.loader,
     this.commitError,
-  });
+  }) {
+    history.addAll(initialHistory);
+  }
 
   @override
   int get currentTurnStartIndex => 0;
@@ -250,6 +311,11 @@ class _CapturingCallbacks extends SteerCallbacks {
   void commitPendingSteerDelivery(List<PendingSteerPlacement> placements) {
     final error = commitError;
     if (error != null) throw error;
+    assistantSupersededAtCommit = history.any(
+      (message) =>
+          message.role == MessageRole.assistant &&
+          message.metadata?['superseded_by_steer'] == true,
+    );
     commits.add(placements);
   }
 
@@ -264,6 +330,11 @@ class _CapturingCallbacks extends SteerCallbacks {
       content: content ?? current.content,
       metadata: metadata ?? current.metadata,
     );
+  }
+
+  @override
+  void restoreMessageMetadata(int index, Map<String, dynamic>? metadata) {
+    history[index] = _messageWithMetadata(history[index], metadata);
   }
 }
 
@@ -325,4 +396,25 @@ class _FailingCallbacks extends SteerCallbacks {
       metadata: metadata ?? current.metadata,
     );
   }
+
+  @override
+  void restoreMessageMetadata(int index, Map<String, dynamic>? metadata) {
+    history[index] = _messageWithMetadata(history[index], metadata);
+  }
+}
+
+Message _messageWithMetadata(Message message, Map<String, dynamic>? metadata) {
+  return Message(
+    role: message.role,
+    content: message.content,
+    attachments: message.attachments,
+    toolCalls: message.toolCalls,
+    toolCallId: message.toolCallId,
+    toolResult: message.toolResult,
+    thought: message.thought,
+    reasoning: message.reasoning,
+    providerState: message.providerState,
+    finishReason: message.finishReason,
+    metadata: metadata,
+  );
 }

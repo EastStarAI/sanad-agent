@@ -759,9 +759,6 @@ class RunnerStreamCoordinator {
           final delivered = host.steerCoordinator
               .appendPendingSteersAsUserMessages(host.steerCallbacks);
           if (delivered > 0) {
-            host.steerCoordinator.markLastAssistantSupersededBySteer(
-              host.steerCallbacks,
-            );
             onSteerContinuation?.call();
             yield* streamNextResponse(
               runtimeSystemPrompt: runtimeSystemPrompt,
@@ -818,9 +815,6 @@ class RunnerStreamCoordinator {
         final delivered = host.steerCoordinator
             .appendPendingSteersAsUserMessages(host.steerCallbacks);
         if (delivered > 0) {
-          host.steerCoordinator.markLastAssistantSupersededBySteer(
-            host.steerCallbacks,
-          );
           onSteerContinuation?.call();
           yield* streamNextResponse(
             runtimeSystemPrompt: runtimeSystemPrompt,
