@@ -577,23 +577,21 @@ List<ConversationTimelineItem>? _applyAppend({
           lineage: Object(),
         );
   var items = baseItems;
+  final openRun = _openTrailingToolRun(previousEvents);
   var trailingTools = <CanonicalEvent>[];
-  if (items.isNotEmpty) {
+  if (openRun.isNotEmpty) {
+    if (items.isEmpty) return null;
     final last = items.last;
-    if (last.isToolGroup &&
-        last.events.isNotEmpty &&
-        last.events.last.kind == EventKind.toolCall &&
-        last.events.last.toolName != 'system_ask_user') {
-      trailingTools = List<CanonicalEvent>.of(last.events);
-    } else if (!last.isToolGroup &&
-        last.events.length == 1 &&
-        last.events.first.kind == EventKind.toolCall &&
-        last.events.first.toolName != 'system_ask_user') {
-      trailingTools = <CanonicalEvent>[last.events.first];
+    final expectedGroup = openRun.length > 1;
+    if (last.isToolGroup != expectedGroup ||
+        last.events.length != openRun.length) {
+      return null;
     }
-  }
-  if (trailingTools.isNotEmpty) {
-    // Continue the trailing tool item instead of appending a second item.
+    for (var index = 0; index < openRun.length; index++) {
+      if (!identical(last.events[index], openRun[index])) return null;
+    }
+    trailingTools = List<CanonicalEvent>.of(openRun);
+    // Continue the trailing open run instead of appending a second item.
     items = TimelineSnapshot<ConversationTimelineItem>.fromList(
       items.sublist(0, items.length - 1),
       lineage: items.lineage,
@@ -637,6 +635,28 @@ List<ConversationTimelineItem>? _applyAppend({
   flushTools();
   if (appendedItems.isEmpty) return items;
   return items.appendAll(appendedItems);
+}
+
+
+/// Canonical open tool run at the tail of [events]: the contiguous ordinary
+/// tool calls after the last boundary, skipping reasoning (the only kind the
+/// full projector ignores). Any ask-user row closes an earlier run; rows after
+/// it start a new open run.
+List<CanonicalEvent> _openTrailingToolRun(
+  TimelineSnapshot<CanonicalEvent> events,
+) {
+  final run = <CanonicalEvent>[];
+  for (var index = events.length - 1; index >= 0; index--) {
+    final event = events[index];
+    if (event.kind == EventKind.reasoning) continue;
+    if (event.kind == EventKind.toolCall) {
+      if (event.toolName == 'system_ask_user') break;
+      run.add(event);
+      continue;
+    }
+    break;
+  }
+  return run.reversed.toList(growable: false);
 }
 
 bool _itemPreservedAnchor(

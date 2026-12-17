@@ -420,6 +420,32 @@ void main() {
     expect(clamped.openAnchorIndex, 0);
   });
 
+  test('append after a hidden running ask-user keeps the canonical tool boundary', () {
+    final ordinaryA = _tool('tool-a', name: 'read_file');
+    final runningAsk = _tool(
+      'ask-q',
+      name: 'system_ask_user',
+      status: EventStatus.running,
+    );
+    final ordinaryB = _tool('tool-b', name: 'read_file');
+    final previous = [ordinaryA, runningAsk];
+    final next = [ordinaryA, runningAsk, ordinaryB];
+    final previousItems = projectConversationTimeline(
+      previous,
+      includeActivityItem: false,
+    );
+    final plan = _plan(
+      previousEvents: previous,
+      nextEvents: next,
+      previousItems: previousItems,
+      openAnchorIndex: 0,
+    );
+    _expectParityMatchesFullProjection(plan, next);
+    expect(plan.items.map((item) => item.id).toList(), ['tool-a', 'tool-b']);
+    expect(plan.items.where((item) => item.isToolGroup), isEmpty);
+    expect(plan.openAnchorIndex, 0);
+  });
+
   test('running count and replayable root invalidation match event state', () {
     final events = [
       _user('root-old', turnId: 't1', requestId: 'r1', messageId: 'm1', replayable: true),
