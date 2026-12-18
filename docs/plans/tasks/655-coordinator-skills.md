@@ -37,13 +37,13 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 - [x] "In another project, use that project's developer skill instead" next to every `sanad-agentic-developer` mention
 
 ### G2 — `delegate-task-supervisor` and `sanad-delegate` additions
-- [ ] Supervisor: outage recovery pinned to the same session with a one-word continue brief, `turn_in_flight` follow, one daemon session per task, watcher discipline, incident-regression rule
-- [ ] Delegate: `session retry --provider --model` only while blocked or waiting, healthy running turn cannot switch silently, context-share measurement, `session compact`, route-flag semantics
+- [x] Supervisor: outage recovery pinned to the same session with a one-word continue brief, `turn_in_flight` follow, one daemon session per task, watcher discipline, incident-regression rule
+- [x] Delegate: `session retry --provider --model` only while blocked or waiting, healthy running turn cannot switch silently, context-share measurement, `session compact`, route-flag semantics
 
 ### G3 — Delivery `done/` move and migrated project-skill rules
-- [ ] `sanad-agentic-developer` §2 template gains the last delivery item (`git mv` to `done/` + `docs/llms.txt`)
-- [ ] Merge precondition in `sanad-pull-request-lifecycle` and `sanad-repository-maintainer`
-- [ ] Migrated project rules placed in their owning project skill without duplication (merge order, protected labels, releases, performance-first, live-tester, environment/verification, no migration for unshipped features)
+- [x] `sanad-agentic-developer` §2 template gains the last delivery item (`git mv` to `done/` + `docs/llms.txt`)
+- [x] Merge precondition in `sanad-pull-request-lifecycle` and `sanad-repository-maintainer`
+- [x] Migrated project rules placed in their owning project skill without duplication (merge order, protected labels, releases, performance-first, live-tester, environment/verification, no migration for unshipped features)
 
 ### G4 — Move the 12 merged task files to `done/`
 - [ ] Confirm each PR is merged, then `git mv` 416, 442, 613, 614, 615, 616, 622, 633, 635, 636, 644, 649 to `docs/plans/tasks/done/`
