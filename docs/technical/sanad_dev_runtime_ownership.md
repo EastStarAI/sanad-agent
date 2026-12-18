@@ -749,6 +749,7 @@ sanad-dev inventory            # compact table, one line per item
 sanad-dev inventory --all      # expands every row with its detail
 sanad-dev inventory --json     # stable machine-readable document (schema 2)
 sanad-dev inventory --pr       # also ask gh for each worktree pull request
+sanad-dev inventory --no-size --no-pr --no-remote  # cheap read-only summary for a watcher
 ```
 
 `inventory` is strictly read-only: it never starts, stops, restarts, repairs,

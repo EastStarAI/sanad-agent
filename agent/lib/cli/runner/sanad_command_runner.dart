@@ -239,7 +239,7 @@ class SanadCommandRunner extends CommandRunner<int> {
   @override
   Future<int?> runCommand(ArgResults topLevelResults) async {
     if (topLevelResults['version'] == true) {
-      printVersion(output: stdoutSink);
+      await printVersion(output: stdoutSink);
       return 0;
     }
 

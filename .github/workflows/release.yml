@@ -526,6 +526,7 @@ jobs:
           mkdir -p ../dist
           ${{ env.DART }} compile exe \
             -DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }} \
+            -DSANAD_AGENT_COMMIT=${{ github.sha }} \
             bin/sanad_agent.dart \
             -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-${{ matrix.platform }}-${{ matrix.architecture }}${{ matrix.extension }}"
       - name: Validate Windows release surface
@@ -553,7 +554,7 @@ jobs:
           New-Item -ItemType Directory -Path ../dist -Force | Out-Null
           cmake -S windows/launcher -B build/windows-launcher -A x64
           cmake --build build/windows-launcher --config Release
-          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
+          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" "-DSANAD_AGENT_COMMIT=${{ github.sha }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
           fvm dart run tool/package_windows_launcher.dart --agent "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe" --launcher "build/windows-launcher/out/sanad-launcher.exe"
       # `--verify` disassembles the staged libraries and fails on any
       # instruction above the declared baseline. Installing the disassembler
@@ -630,6 +631,12 @@ jobs:
             "skills/skill-creator/references/schemas.md",
             "skills/find-skills/LICENSE.txt",
             "skills/agent-browser/LICENSE.txt",
+            "skills/sanad-orchestrator/SKILL.md",
+            "skills/sanad-orchestrator/LICENSE",
+            "skills/sanad-delegate/SKILL.md",
+            "skills/sanad-delegate/LICENSE",
+            "skills/delegate-task-supervisor/SKILL.md",
+            "skills/delegate-task-supervisor/LICENSE",
             "skills/sanad-setup/SKILL.md",
             "skills/sanad-setup/references/playbooks/firecrawl.md",
             "skills/sanad-setup/LICENSE.txt"
@@ -891,6 +898,12 @@ jobs:
           test -f "$home/skills/skill-creator/references/schemas.md"
           test -f "$home/skills/find-skills/LICENSE.txt"
           test -f "$home/skills/agent-browser/LICENSE.txt"
+          test -f "$home/skills/sanad-orchestrator/SKILL.md"
+          test -f "$home/skills/sanad-orchestrator/LICENSE"
+          test -f "$home/skills/sanad-delegate/SKILL.md"
+          test -f "$home/skills/sanad-delegate/LICENSE"
+          test -f "$home/skills/delegate-task-supervisor/SKILL.md"
+          test -f "$home/skills/delegate-task-supervisor/LICENSE"
           test -f "$home/skills/sanad-setup/SKILL.md"
           test -f "$home/skills/sanad-setup/references/playbooks/firecrawl.md"
           test -f "$home/skills/sanad-setup/LICENSE.txt"

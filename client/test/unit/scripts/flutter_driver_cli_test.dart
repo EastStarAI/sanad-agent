@@ -16,6 +16,287 @@ void main() {
       expect(await CliRunner(const ['--help']).run(), 0);
     });
 
+    test('attach rejects a missing --path before connecting', () async {
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--vm-url',
+          'http://127.0.0.1:1/',
+        ]).run(),
+        1,
+      );
+    });
+
+    test('attach rejects a dangling --path before connecting', () async {
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--path',
+          '/tmp/a.png',
+          '--path',
+          '--vm-url',
+          'http://127.0.0.1:1/',
+        ]).run(),
+        1,
+      );
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--path',
+        ]).run(),
+        1,
+      );
+    });
+
+    test('attach consumes flag-shaped path values and preserves whitespace', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 2,
+          'admitted': 2,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['--help', ' spaced name.png'],
+        },
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '--help',
+            '--path',
+            ' spaced name.png ',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 0);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect((payload['data'] as Map<String, dynamic>)['admitted'], 2);
+        final paths =
+            json.decode(fakeService.extensionCalls.single['paths'] as String)
+                as List<dynamic>;
+        expect(paths, hasLength(2));
+        expect(paths[0], endsWith('${Platform.pathSeparator}--help'));
+        expect(paths[1], endsWith('${Platform.pathSeparator} spaced name.png '));
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach verification fails before dispatch when the baseline is unavailable', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        advertiseExtension: false,
+        extensionResult: const {'status': 'ok', 'admitted': 1},
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        expect(fakeService.extensionCalls, isEmpty);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect((payload['data'] as Map<String, dynamic>)['dispatched'], isFalse);
+        expect(payload['message'], contains('not dispatched'));
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach reports dispatch as unknown when the sent RPC times out', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        hangExtension: true,
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--timeout',
+            '1',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        expect(fakeService.extensionCalls, hasLength(1));
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('was sent'));
+        expect(payload['message'], contains('do not retry blindly'));
+        final data = payload['data'] as Map<String, dynamic>;
+        expect(data['dispatched'], 'unknown');
+        expect(data['rpc_sent'], isTrue);
+        expect(data['phase'], 'rpc');
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach keeps the structured extension error payload in data', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionError: 'too_large',
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('too_large'));
+        final data = payload['data'] as Map<String, dynamic>;
+        expect(data['error'], 'too_large');
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach reports a dispatched no-change failure when observation stalls', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 1,
+          'admitted': 1,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['a.png'],
+        },
+        extraExtensions: const {
+          'ext.sanad_client.inspect_ui': {'elements': []},
+        },
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--verify-timeout',
+            '120',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        expect(fakeService.extensionCalls, hasLength(1));
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('was dispatched'));
+        expect(payload['verification'], 'none');
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach forwards every --path as a JSON list to the extension', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 2,
+          'admitted': 2,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['a.png', 'b.png'],
+        },
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--path',
+            '/tmp/b.png',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 0);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isTrue);
+        expect(payload['action'], 'attach');
+        expect((payload['data'] as Map<String, dynamic>)['admitted'], 2);
+        expect(payload['verification'], 'none');
+        expect(fakeService.extensionCalls, hasLength(1));
+        expect(
+          json.decode(fakeService.extensionCalls.single['paths'] as String),
+          ['/tmp/a.png', '/tmp/b.png'],
+        );
+        expect(
+          fakeService.extensionCalls.single['isolateId'],
+          'isolates/main',
+        );
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach discovers the extension and exposes no OS input path', () {
+      final controllerSource = File(
+        '../scripts/flutter_driver_cli/flutter_vm_controller.dart',
+      ).readAsStringSync();
+      expect(
+        controllerSource,
+        contains("_discoverIsolateId('ext.sanad_client.attach')"),
+      );
+    });
+
     test('enter-text rejects a selector value as implicit input text', () async {
       expect(
         await CliRunner(const ['enter-text', '--key', 'chat_input']).run(),
@@ -2279,7 +2560,7 @@ void main() {
       expect(inspectSource, isNot(contains('types.length >')));
     });
 
-    test('driver_main registers all seven service extensions in documented order', () {
+    test('driver_main registers all eight service extensions in documented order', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
       const expectedRegistrationCalls = <String>[
         'registerAuthUrlExtension',
@@ -2289,6 +2570,7 @@ void main() {
         'registerTapExtension',
         'registerRevealExtension',
         'registerHoverExtension',
+        'registerAttachExtension',
       ];
       var lastCallIndex = -1;
       for (final call in expectedRegistrationCalls) {
@@ -2314,6 +2596,7 @@ void main() {
         'ext.sanad_client.tap',
         'ext.sanad_client.reveal',
         'ext.sanad_client.hover',
+        'ext.sanad_client.attach',
       ];
       var lastExtensionIndex = -1;
       for (final extensionName in expectedExtensions) {
@@ -2710,6 +2993,8 @@ class _FakeVmService {
     required this.extensionError,
     required this.advertiseExtension,
     required this.extensionName,
+    required this.extraExtensions,
+    required this.hangExtension,
   });
 
   final HttpServer _server;
@@ -2717,8 +3002,14 @@ class _FakeVmService {
   final String? extensionError;
   final bool advertiseExtension;
 
+  /// Accept the extension request but never answer it, to exercise timeouts.
+  final bool hangExtension;
+
   /// Extension this fake advertises and answers.
   final String extensionName;
+
+  /// Additional extension methods (for example `inspect_ui`) with fixed results.
+  final Map<String, Map<String, dynamic>> extraExtensions;
   final List<WebSocket> _sockets = [];
   final List<String> authUrlIsolateIds = [];
 
@@ -2732,6 +3023,8 @@ class _FakeVmService {
     String? extensionError,
     bool advertiseExtension = true,
     String extensionName = 'ext.sanad_client.auth_url',
+    Map<String, Map<String, dynamic>> extraExtensions = const {},
+    bool hangExtension = false,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final service = _FakeVmService._(
@@ -2740,6 +3033,8 @@ class _FakeVmService {
       extensionError: extensionError,
       advertiseExtension: advertiseExtension,
       extensionName: extensionName,
+      extraExtensions: extraExtensions,
+      hangExtension: hangExtension,
     );
     server.listen(service._handleRequest);
     return service;
@@ -2770,13 +3065,16 @@ class _FakeVmService {
         case 'getIsolate':
           response['result'] = {
             'extensionRPCs': advertiseExtension && params['isolateId'] == 'isolates/main'
-                ? [extensionName]
+                ? [extensionName, ...extraExtensions.keys]
                 : ['ext.unrelated'],
           };
         default:
-          if (method == extensionName) {
+          if (extraExtensions.containsKey(method)) {
+            response['result'] = extraExtensions[method];
+          } else if (method == extensionName) {
             extensionCalls.add(params);
             authUrlIsolateIds.add(params['isolateId'] as String);
+            if (hangExtension) return;
             if (extensionError != null) {
               response['error'] = {
                 'code': -32000,
@@ -2795,13 +3093,24 @@ class _FakeVmService {
             };
           }
       }
-      socket.add(json.encode(response));
-    });
+      // The client can finish or time out a probe and close the socket while
+      // a response is still in flight; that close is not a test failure.
+      if (socket.readyState != WebSocket.open) return;
+      try {
+        socket.add(json.encode(response));
+      } on StateError {
+        // Closed between the readyState check and add.
+      }
+    }, onError: (_) {});
   }
 
   Future<void> close() async {
     for (final socket in _sockets) {
-      await socket.close();
+      try {
+        await socket.close();
+      } on StateError {
+        // Already closed by the client.
+      }
     }
     await _server.close(force: true);
   }

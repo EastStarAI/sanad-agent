@@ -156,7 +156,8 @@ class CompiledCliCache {
     bool force = false,
     void Function(String message)? log,
   }) async {
-    final cacheKey = await resolveCacheKey();
+    final sourceCommit = await _resolveSourceCommit();
+    final cacheKey = _cacheKeyForCommit(sourceCommit);
     final directory = p.join(cacheRoot, cacheKey);
     await Directory(directory).create(recursive: true);
     final lockFile = File(_lockPath(component, directory));
@@ -189,7 +190,7 @@ class CompiledCliCache {
         '(${force ? 'forced' : 'source changed'})...',
       );
       final stopwatch = Stopwatch()..start();
-      await _build(component, directory);
+      await _build(component, directory, sourceCommit: sourceCommit);
       stopwatch.stop();
       if (!File(_executablePath(component, directory)).existsSync()) {
         throw StateError(
@@ -280,15 +281,25 @@ class CompiledCliCache {
     return removed;
   }
 
-  /// Cache directory name: the runtime source commit, or `nogit` outside Git.
-  Future<String> resolveCacheKey() async {
+  /// The full runtime source SHA, or `null` when Git is unavailable or the
+  /// checkout is not a repository. Callers resolve it once so the cache key and
+  /// the `SANAD_AGENT_COMMIT` define can never disagree.
+  Future<String?> _resolveSourceCommit() async {
     try {
       final commit = (await _sourceCommit()).trim();
-      if (commit.isEmpty) return 'nogit';
-      return commit.length > 12 ? commit.substring(0, 12) : commit;
+      return commit.isEmpty ? null : commit;
     } on Object {
-      return 'nogit';
+      return null;
     }
+  }
+
+  /// Cache directory name: the runtime source commit, or `nogit` outside Git.
+  Future<String> resolveCacheKey() async =>
+      _cacheKeyForCommit(await _resolveSourceCommit());
+
+  String _cacheKeyForCommit(String? commit) {
+    if (commit == null || commit.isEmpty) return 'nogit';
+    return commit.length > 12 ? commit.substring(0, 12) : commit;
   }
 
   /// SHA-256 over every relevant source file of [component].
@@ -396,6 +407,13 @@ class CompiledCliCache {
     return dependencies;
   }
 
+  /// `-DSANAD_AGENT_COMMIT=<source commit>` so the cached binary can report it.
+  String? _agentCommitDefine(String? commit) {
+    final trimmed = commit?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    return '-DSANAD_AGENT_COMMIT=$trimmed';
+  }
+
   /// `-DSANAD_AGENT_VERSION=<agent/pubspec.yaml version>` when readable.
   String? _agentVersionDefine() {
     final pubspec = File(p.join(repositoryRoot, 'agent', 'pubspec.yaml'));
@@ -430,13 +448,18 @@ class CompiledCliCache {
   String _lockPath(CompiledCliComponent component, String directory) =>
       p.join(directory, compiledCliLockFileName(component));
 
-  Future<void> _build(CompiledCliComponent component, String directory) async {
+  Future<void> _build(
+    CompiledCliComponent component,
+    String directory, {
+    String? sourceCommit,
+  }) async {
     final workingDirectory = p.join(repositoryRoot, component.packageDirectory);
     final target = _executablePath(component, directory);
     switch (component) {
       case CompiledCliComponent.agent:
         final staging = '$target.building';
         _deletePathSync(staging);
+        final commitDefine = _agentCommitDefine(sourceCommit);
         final exitCode = await _builder(
           workingDirectory: workingDirectory,
           arguments: [
@@ -446,6 +469,7 @@ class CompiledCliCache {
             // Keep `sanad --version` identical to the `fvm dart run` path; a
             // compiled binary cannot read the package pubspec.
             if (_agentVersionDefine() case final define?) define,
+            if (commitDefine != null) commitDefine,
             'bin/sanad_agent.dart',
             '-o',
             staging,

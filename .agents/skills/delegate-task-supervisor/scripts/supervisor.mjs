@@ -101,7 +101,7 @@ Usage:
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json]
+  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
@@ -126,6 +126,14 @@ re-invoked when the watcher exits. Add --linger-sec <n> to keep consuming for n
 seconds after that first batch instead: every alert that arrives in the window is
 printed without waiting for a re-invocation, and --timeout-sec re-arms per batch
 so it still means "no new actionable event for n seconds".
+Each task event line carries the session route when known, and a route revision
+increase is its own actionable route_changed event. One short summary line
+follows each text event (and is attached as summary in --json) with seats
+active/max and queued, the condensed output of the optional read-only
+--summary-command (run once per event batch), commits behind origin/main for
+the delegation CLI, the running daemon source checkout, and the supervisor
+code, disk free from one statfs call, and each repeatable
+--size-cap <path>:<bytes> entry.
 
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
@@ -194,7 +202,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 function parseOptions(argv) {
-  const options = { _: [], runs: [] };
+  const options = { _: [], runs: [], sizeCaps: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith('--')) {
@@ -214,6 +222,10 @@ function parseOptions(argv) {
       // passes more than one.
       options.runs.push(value);
       if (options.run == null) options.run = value;
+    } else if (key === 'size-cap') {
+      // `--size-cap` repeats for `watch`: each entry is one configured file cap.
+      options.sizeCaps.push(value);
+      options[key] = value;
     } else {
       options[key] = value;
     }

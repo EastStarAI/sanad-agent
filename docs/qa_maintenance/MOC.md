@@ -16,6 +16,7 @@ This directory owns the specifications of test cases, manual validation flows, t
 ## Active Specifications
 
 - [Test Suite Performance and Ownership QA](test_suite_performance_qa.md): Package boundaries, deterministic timer/event testing, hotspot thresholds, and subprocess/port integration classification for Agent, Client, and `sanad-dev` suites.
+- [Local Test Queue QA](local_test_queue_qa.md): Local merge-gate verification for FIFO state, lock reclaim, lane selection, candidate merge conflicts, CAS advance, flakes, and capacity-based concurrency.
 - [Agent Turn Startup Performance QA](agent_turn_startup_performance_qa.md): Metadata-only admission, atomic root-message append, revision-validated history reuse, and Windows long-session latency coverage.
 - [Flutter VM Driver CLI QA](flutter_vm_driver_cli_qa.md): Static, managed-runtime, live interaction, and platform compatibility coverage for agent-driven Flutter control.
 - [Jev Sanad UI Automation](jev_sanad_ui_automation.md): Safety boundary and verification matrix for the Client Tester-owned conversation runner with narrow Jev verification.

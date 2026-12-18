@@ -22,6 +22,10 @@ Use this skill for evidence-first review. In the delegated Plan97 three-role wor
 8. Confirm the pull request also carries its mandatory non-protected labels: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the change is platform-specific and a `size/*` entry when the size is material. Apply or request the missing labels, and report an unlabeled or misclassified pull request as a finding instead of reviewing around it. A green `All required checks pass` never proves these labels exist, because the protected-label job checks protected labels only.
 9. Review dependency and lockfile diffs explicitly.
 
+## Changed Tests Axis
+
+For every added or changed test, confirm that it protects a named defect or contract, fails for the right reason when that behavior breaks, survives refactoring of the implementation, and reads clearly without opening the implementation. Flag tautological tests (still green with the production logic deleted), mocks that assert the value they returned, test-only production exports, hooks, or flags, snapshot-as-oracle tests, tests of deprecated paths, and new files where an existing test's table case would do.
+
 ## Findings Format
 
 Order findings by severity:

@@ -29,6 +29,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES, isActionableEvent } from './supervisor-events.mjs';
+import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 
 const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
@@ -327,6 +328,13 @@ export function reconcileRun(runDir) {
  * time, and — for a terminal outcome — the result status, artifact path, and
  * any branch/SHA/PR the task published. No second call is needed to triage.
  */
+function validTaskRoute(task) {
+  const route = task?.route ?? null;
+  if (!route || typeof route !== 'object') return null;
+  if (!task?.sessionId || route.sessionId !== task.sessionId) return null;
+  return route;
+}
+
 function enrichWatchEvent(runDir, event) {
   const actionable = isActionableEvent(event);
   const manifest = readManifestQuiet(runDir);
@@ -348,6 +356,18 @@ function enrichWatchEvent(runDir, event) {
     enriched.line = `${at ?? '[unknown time]'}  RUN ${event.to}${detail}`;
     return enriched;
   }
+  if (event.kind === 'route_changed') {
+    // Sanad moved the session to another route on its own: name both ends so
+    // the coordinator can see the failover without a second `session show`.
+    const fromLine = formatRoute(event.fromRoute);
+    const toLine = formatRoute(event.toRoute);
+    enriched.fromRoute = event.fromRoute ?? null;
+    enriched.toRoute = event.toRoute ?? null;
+    enriched.route = event.toRoute ?? task?.route ?? null;
+    enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  route_changed`
+      + `  ${fromLine ?? '?'} -> ${toLine ?? '?'}`;
+    return enriched;
+  }
   const terminal = TERMINAL_STATUSES.has(event.to);
   const startedAt = task?.startedAt ?? null;
   const finishedAt = task?.finishedAt ?? at;
@@ -367,6 +387,12 @@ function enrichWatchEvent(runDir, event) {
   ];
   if (enriched.elapsed) parts.push(`elapsed ${enriched.elapsed}`);
   if (enriched.attempt > 1) parts.push(`attempt ${enriched.attempt}`);
+  const route = validTaskRoute(task);
+  if (route) {
+    enriched.route = route;
+    const routeLine = formatRoute(route);
+    if (routeLine) parts.push(`route ${routeLine}`);
+  }
   if (result) {
     if (result.status) parts.push(`result ${result.status}`);
     if (result.prUrl) parts.push(`pr ${result.prUrl}`);
@@ -404,6 +430,12 @@ export async function watchCommand(options) {
   // existing invocation behaves byte-for-byte as before.
   const lingerMs = secondsOption(options, 'linger-sec', 0, '--linger-sec');
   let lingerDeadline = null;
+  try {
+    parseSizeCaps(options.sizeCaps ?? []);
+  } catch (error) {
+    fail(error.message);
+  }
+  const summaryCache = {};
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -440,7 +472,7 @@ export async function watchCommand(options) {
   const emit = (entry) => {
     const line = options.json
       ? `${JSON.stringify(entry)}\n`
-      : `${entry.line}\n`;
+      : `${entry.line}\n${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
     inFlight += 1;
     // The cursor advances only after this line is flushed, so a watcher that
     // dies mid-print replays the event instead of losing it.
@@ -480,6 +512,19 @@ export async function watchCommand(options) {
   const cycle = async () => {
     for (const runDir of runDirs) reconcileRun(runDir);
     const batch = scan();
+    if (batch.length > 0) {
+      const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
+      const summaries = buildWatchSummaries({
+        runDirs,
+        manifests,
+        options,
+        cache: summaryCache,
+        entries: batch,
+      });
+      batch.forEach((entry, index) => {
+        entry.summary = summaries[index];
+      });
+    }
     for (const entry of batch) emit(entry);
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);

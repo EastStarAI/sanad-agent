@@ -31,6 +31,8 @@ class SanadDevCliInvocation {
     this.showAll = false,
     this.jsonOutput = false,
     this.pullRequestLookup = false,
+    this.skipSizeScan = false,
+    this.skipRemoteLookup = false,
     this.confirm = false,
   });
 
@@ -71,6 +73,12 @@ class SanadDevCliInvocation {
 
   /// Query `gh` for each worktree's pull request (opt-in, cached).
   final bool pullRequestLookup;
+
+  /// Skip the per-worktree disk scan in `inventory`.
+  final bool skipSizeScan;
+
+  /// Skip remote lookups (pull requests) in `inventory`.
+  final bool skipRemoteLookup;
 
   /// Actually delete the planned orphan targets instead of a dry run.
   final bool confirm;
@@ -121,6 +129,8 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
   bool jsonOutput = false;
   bool pullRequestLookup = false;
   bool skipPullRequestLookup = false;
+  bool skipSizeScan = false;
+  bool skipRemoteLookup = false;
   bool confirm = false;
 
   for (int i = 0; i < args.length; i++) {
@@ -197,6 +207,10 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
       pullRequestLookup = true;
     } else if (arg == '--no-pr') {
       skipPullRequestLookup = true;
+    } else if (arg == '--no-size') {
+      skipSizeScan = true;
+    } else if (arg == '--no-remote') {
+      skipRemoteLookup = true;
     } else if (arg == '--confirm') {
       confirm = true;
     } else if (arg == '--at' && i + 1 < args.length) {
@@ -205,6 +219,13 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
       refreshAt = arg.substring(5);
     } else if (arg == '--runtime' && i + 1 < args.length) {
       runtimeSelector = args[i + 1].toLowerCase();
+    } else if (arg == '--branch' && i + 1 < args.length) {
+      // Parsed by the test-queue command handler; accepted here so the generic
+      // parser never mistakes its value for a target.
+      i++;
+    } else if ((arg == '--lanes' || arg == '--backup-remote') &&
+        i + 1 < args.length) {
+      i++;
     } else if (arg.startsWith('--runtime=')) {
       runtimeSelector = arg.substring(10).toLowerCase();
     }
@@ -240,7 +261,11 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
     showAll: showAll,
     jsonOutput: jsonOutput,
     // `--no-pr` is the default and only exists to override an earlier `--pr`.
-    pullRequestLookup: pullRequestLookup && !skipPullRequestLookup,
+    // `--no-remote` also disables the optional remote lookup.
+    pullRequestLookup:
+        pullRequestLookup && !skipPullRequestLookup && !skipRemoteLookup,
+    skipSizeScan: skipSizeScan,
+    skipRemoteLookup: skipRemoteLookup,
     confirm: confirm,
   );
 }

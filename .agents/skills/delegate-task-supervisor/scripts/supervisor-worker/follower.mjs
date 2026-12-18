@@ -491,6 +491,41 @@ export function createFollower(ctx) {
       current.follow.lastErrorCode = null;
       current.follow.polls = (current.follow.polls ?? 0) + 1;
       const snapshot = interpretSessionSnapshot(parsed.payload);
+      // The projection already carries the route: keep it on the task and
+      // journal a route revision increase as its own actionable event, because
+      // that is Sanad failing the session over on its own (2026-12-18). The
+      // route and its revision baseline belong to one session id: a new session
+      // starts a new baseline, never a failover from the previous session's route.
+      const previousRoute = current.route ?? null;
+      const snapshotSessionId = snapshot.route?.sessionId
+        ?? firstText(parsed.payload?.session_id, parsed.payload?.id)
+        ?? current.sessionId
+        ?? null;
+      const nextRoute = snapshot.route
+        ? { ...snapshot.route, sessionId: snapshot.route.sessionId ?? snapshotSessionId }
+        : null;
+      if (nextRoute) {
+        current.route = nextRoute;
+        const sameSession = previousRoute != null
+          && previousRoute.sessionId != null
+          && previousRoute.sessionId === nextRoute.sessionId;
+        const previousRevision = previousRoute?.revision;
+        if (sameSession && Number.isInteger(previousRevision)
+          && Number.isInteger(nextRoute.revision)
+          && nextRoute.revision > previousRevision) {
+          ctx.notice(task, 'route_changed', {
+            sessionId: nextRoute.sessionId,
+            fromRoute: previousRoute,
+            toRoute: nextRoute,
+            route: nextRoute,
+          });
+        } else {
+          ctx.persist();
+        }
+      } else if (previousRoute && previousRoute.sessionId !== snapshotSessionId) {
+        current.route = null;
+        ctx.persist();
+      }
       current.follow.lastSnapshot = {
         kind: snapshot.kind,
         state: snapshot.state,

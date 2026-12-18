@@ -35,6 +35,31 @@
       "license_file": "LICENSE.txt"
     },
     {
+      "id": "sanad-orchestrator",
+      "source": ".agents/skills/sanad-orchestrator",
+      "upstream": "https://github.com/EastStarAI/sanad-agent",
+      "upstream_revision": "main",
+      "license": "MIT",
+      "license_file": "LICENSE"
+    },
+    {
+      "id": "sanad-delegate",
+      "source": ".agents/skills/sanad-delegate",
+      "upstream": "https://github.com/EastStarAI/sanad-agent",
+      "upstream_revision": "main",
+      "license": "MIT",
+      "license_file": "LICENSE"
+    },
+    {
+      "id": "delegate-task-supervisor",
+      "source": ".agents/skills/delegate-task-supervisor",
+      "upstream": "https://github.com/EastStarAI/sanad-agent",
+      "upstream_revision": "main",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "exclude": ["test", "evals"]
+    },
+    {
       "id": "sanad-setup",
       "source": ".agents/skills/sanad-setup",
       "upstream": "https://github.com/EastStarAI/sanad-agent",
