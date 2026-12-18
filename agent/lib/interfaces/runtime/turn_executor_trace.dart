@@ -111,7 +111,7 @@ void recordDurableMessageLookupTrace(
   TurnStageTrace? trace,
   TurnStageWatch? watch,
   String stage,
-  List<Message> messages,
+  int rows,
   bool found,
 ) {
   if (trace == null || watch == null) return;
@@ -122,6 +122,6 @@ void recordDurableMessageLookupTrace(
   trace.stage(
     stage,
     watch: watch,
-    fields: {'rows': messages.length, 'found': found},
+    fields: {'rows': rows, 'found': found},
   );
 }

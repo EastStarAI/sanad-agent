@@ -110,10 +110,12 @@ per stage or per save, not per stream delta or tool event. The trace is a Dart
 `Zone` value opened at send entry, so nested owners record without signature
 changes and an absent trace is a no-op. `reload_history` measures the
 `SessionManager.getSession` metadata/cache read path and ends before the runner's
-`messages.toList()` copy; `save_history` and durable-message lookup markers
-report row counts without a second content scan. History heal reporting is
-construction-local only while a trace is active and is not retained on the
-runner.
+`messages.toList()` copy; `save_history` reports row counts without a second
+content scan, and the durable-message lookup markers (`find_durable_message`,
+`post_commit_lookup`) report the bounded single-row lookup result (`0` or `1`)
+from `SessionMessageRepository` narrow queries rather than a full-history read.
+History heal reporting is construction-local only while a trace is active and
+is not retained on the runner.
 
 Use `ctor` cache hit/miss plus `heal_*` fields to separate cold and warm runner
 construction, `mcp_server` `connection=connect|reuse` for per-server discovery,
@@ -152,6 +154,14 @@ Regression and overhead proof:
   only. Console/WebSocket output and operator configuration reload cost are
   outside this synthetic check.
 
+## 639b admission and history-envelope measurement evidence
+
+Baseline and after-fix measurements on the fixed 486-message fixture (`agent/test/interfaces/runtime/daemon_admission_baseline_probe_test.dart`) with an external isolate issuing loopback `/health` probes before and during admission:
+
+- Turn admission durable lookups use bounded single-row queries (`SessionMessageRepository.latestActiveDurableMessage`, `latestActiveTurnId`): cold `find_durable_message` dropped 5.10 ms → 0.92 ms (warm 2.65 ms → 0.48 ms) and `post_commit_lookup` 2.54 ms → 0.07 ms (warm 2.30 ms → 0.06 ms), with trace `rows=1`. Parity coverage: `agent/test/interfaces/runtime/session_turn_durable_lookup_test.dart`.
+- Admission `/health` tail remains bounded by the synchronous history save and cold runner decode path (`save_history` ~25–41 ms, `ctor` cache-miss ~3.4–8.8 ms); cold max during admission 64.81 ms vs 64.77 ms baseline (within run-to-run noise), burst p95 0.48 ms vs 19.28 ms. No cache/worker architecture was added because the measured remaining tail is not lookup-scan bound. G5 stays open: the recorded target (no full synchronous persistence-pass stall) is not yet demonstrated met by the tail comparison. Admission-ownership/lock independence is covered by `agent/test/interfaces/runtime/daemon_admission_health_barrier_test.dart`: an authenticated loopback `/health` succeeds while a turn is paused on a barrier after owning durable admission (unauthenticated `/health` is rejected; any HTTP/transport failure fails the test). Because that barrier is an async pause, the test is not synchronous-starvation regression coverage and does not prove the unmet `/health` tail target. `LIMIT 1` bounds returned rows, not SQLite scan work for a fresh request-id miss.
+- The isolated `session_history` envelope path derives metadata/fork identity from `getSessionRecord` plus the bounded page read (`agent/test/interfaces/platforms/sanad_gateway/history_envelope_metadata_only_test.dart`); cold envelope latency 17.02 ms → 11.54 ms (warm 1.99 ms → 1.53 ms) and `getSession` is never called on that path.
+
 ## Windows runtime evidence matrix
 
 Use an isolated worktree runtime and a long session representative of the recorded 486-message baseline. Do not switch or restart another active runtime.
@@ -177,7 +187,7 @@ The isolated run used Agent port `58117`, Client VM Service port `51250`, and lo
 
 ## Failure triage
 
-- If metadata lookup fails on malformed message JSON, inspect for a hidden call to full session hydration.
+- If metadata lookup fails on malformed message JSON, inspect for a hidden call to full session hydration. Turn admission durable lookups (`latestActiveDurableMessage`, `latestActiveTurnId`) and the `session_history` envelope (`getSessionRecord` + page read) must stay narrow and never call `getSession`; `agent/test/interfaces/runtime/session_turn_durable_lookup_test.dart` and `agent/test/interfaces/platforms/sanad_gateway/history_envelope_metadata_only_test.dart` assert this boundary.
 - If a retry changes revision or identity, inspect append transaction ownership and raw `request_id` matching.
 - If an external mutation is not observed, compare the persisted revision with the cached revision before inspecting LRU behavior.
 - If latency remains near baseline after history regressions pass, continue in `docs/plans/tasks/97f-agent-responsiveness.md`; do not add workspace instruction, skill, or MCP caches without new measurements.
