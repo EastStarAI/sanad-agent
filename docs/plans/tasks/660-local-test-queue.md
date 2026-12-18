@@ -29,11 +29,11 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Write this task plan in `docs/plans/tasks/660-local-test-queue.md` and commit it first.
 
 ### G1 — Queue state, lock, and lane selection
-- [ ] State directory under the Git common dir with per-job files, logs, and atomic FIFO id allocation.
-- [ ] Machine-wide run lock with atomic exclusive create, PID + start time, and stale reclaim for dead holders.
-- [ ] Lane classification from `scripts/ci/lane_inputs.txt` and the CI path classifier, plus shard/command planning.
-- [ ] Capacity-based concurrency decision (idle full concurrency, loaded concurrency 1 + `nice 10`).
-- [ ] Focused tests for lane selection in a temp Git repo, lock/stale reclaim, and concurrency choice.
+- [x] State directory under the Git common dir with per-job files, logs, and atomic FIFO id allocation.
+- [x] Machine-wide run lock with atomic exclusive create, PID + start time, and stale reclaim for dead holders.
+- [x] Lane classification from `scripts/ci/lane_inputs.txt` and the CI path classifier, plus shard/command planning.
+- [x] Capacity-based concurrency decision (idle full concurrency, loaded concurrency 1 + `nice 10`).
+- [x] Focused tests for lane selection in a temp Git repo, lock/stale reclaim, and concurrency choice.
 
 ### G2 — Candidate building and worker execution
 - [ ] Candidate merge worktree `.agent/worktrees/test-queue` with conflict rejection (`reason: conflict`).
@@ -74,5 +74,5 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 ## Current Status
 
-- Current gate: G1 — Queue state, lock, and lane selection
-- Remaining: G1, G2, G3, G4
+- Current gate: G2 — Candidate building and worker execution
+- Remaining: G2, G3, G4

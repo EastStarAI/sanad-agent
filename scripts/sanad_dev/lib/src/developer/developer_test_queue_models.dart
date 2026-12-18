@@ -1,0 +1,409 @@
+part of '../../sanad_dev_cli.dart';
+
+/// Canonical local test-queue lane names in execution order.
+const testQueueLaneOrder = <String>[
+  'agent',
+  'client',
+  'supervisor',
+  'sanad-dev',
+  'native-stt',
+  'docs',
+];
+
+/// Thrown for user-facing queue failures that should exit cleanly.
+class TestQueueException implements Exception {
+  const TestQueueException(this.message, {this.exitStatus = 1});
+
+  final String message;
+  final int exitStatus;
+
+  @override
+  String toString() => message;
+}
+
+class TestQueueLaneInputs {
+  const TestQueueLaneInputs({required this.globs, required this.entries});
+
+  final Map<String, List<String>> globs;
+  final Map<String, List<String>> entries;
+}
+
+/// Parses `scripts/ci/lane_inputs.txt` into per-lane glob and entry lists.
+TestQueueLaneInputs parseTestQueueLaneInputs(String text) {
+  final globs = <String, List<String>>{};
+  final entries = <String, List<String>>{};
+  for (final rawLine in text.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final parts = line.split(RegExp(r'\s+'));
+    if (parts.length < 3) {
+      throw const TestQueueException('Invalid lane_inputs.txt line.');
+    }
+    final kind = parts[0];
+    final lane = parts[1];
+    final value = parts.sublist(2).join(' ');
+    if (kind == 'glob') {
+      (globs[lane] ??= <String>[]).add(value);
+    } else if (kind == 'entry') {
+      (entries[lane] ??= <String>[]).add(value);
+    } else {
+      throw TestQueueException(
+        'Invalid lane_inputs.txt kind "$kind" for lane "$lane".',
+      );
+    }
+  }
+  return TestQueueLaneInputs(globs: globs, entries: entries);
+}
+
+/// Bash `case`-style glob match where `*` also matches `/`.
+bool testQueueGlobMatches(String pattern, String path) {
+  final buffer = StringBuffer('^');
+  for (var i = 0; i < pattern.length; i++) {
+    final char = pattern[i];
+    if (char == '*') {
+      buffer.write('.*');
+    } else if (char == '?') {
+      buffer.write('.');
+    } else {
+      buffer.write(RegExp.escape(char));
+    }
+  }
+  buffer.write(r'$');
+  return RegExp(buffer.toString()).hasMatch(path);
+}
+
+bool _testQueueMatchesAny(String path, List<String> patterns) {
+  for (final pattern in patterns) {
+    if (testQueueGlobMatches(pattern, path)) return true;
+  }
+  return false;
+}
+
+class TestQueueLaneSelection {
+  const TestQueueLaneSelection({required this.lanes, required this.everyLane});
+
+  final List<String> lanes;
+  final bool everyLane;
+}
+
+/// Applies the CI classifier to [changedPaths] using [laneInputs] text.
+///
+/// Mirrors the `classify` job of `ci.yml`: component path patterns, declared
+/// lane input sets, the `all` trigger, and the unmatched-path fallback.
+TestQueueLaneSelection classifyTestQueueLanes({
+  required List<String> changedPaths,
+  required String laneInputs,
+}) {
+  TestQueueLaneInputs parsed;
+  try {
+    parsed = parseTestQueueLaneInputs(laneInputs);
+  } on TestQueueException {
+    return const TestQueueLaneSelection(
+      lanes: testQueueLaneOrder,
+      everyLane: true,
+    );
+  }
+  final allPatterns = parsed.globs['all'] ?? const <String>[];
+  final nativePatterns = parsed.globs['native-stt'] ?? const <String>[];
+  final sanadDevPatterns = parsed.globs['sanad-dev'] ?? const <String>[];
+
+  var agent = false;
+  var client = false;
+  var docs = false;
+  var release = false;
+  var security = false;
+  var nativeInputs = false;
+  var sanadDevInputs = false;
+  var everyLane = false;
+
+  for (final path in changedPaths) {
+    if (_testQueueMatchesAny(path, const [
+      'agent/*',
+      '.agents/skills/*',
+      'shared/auth_lock/*',
+      'release/contract/*',
+      'release/release-contract.json',
+    ])) {
+      agent = true;
+    }
+    if (_testQueueMatchesAny(path, const [
+      'client/*',
+      'shared/auth_lock/*',
+      'release/contract/*',
+      'release/release-contract.json',
+      'agent/test/fixtures/cli_relay_grammar.json',
+    ])) {
+      client = true;
+    }
+    if (_testQueueMatchesAny(path, const [
+      '*.md',
+      'docs/*',
+      '.vscode/*',
+      '.agents/*',
+      '.github/ISSUE_TEMPLATE/*',
+      '.github/DISCUSSION_TEMPLATE/*',
+      '.github/labels.yml',
+      '.github/CODEOWNERS',
+      '.github/PULL_REQUEST_TEMPLATE.md',
+      'scripts/community/*',
+    ])) {
+      docs = true;
+    }
+    if (_testQueueMatchesAny(path, const [
+      '.github/workflows/*',
+      'release/*',
+      'client/release/*',
+      'agent/tool/release_*.dart',
+      'scripts/release/*',
+      'scripts/install.sh',
+      'scripts/install.ps1',
+    ])) {
+      release = true;
+    }
+    if (_testQueueMatchesAny(path, const [
+      'SECURITY.md',
+      'docs/operations/code_signing_policy.md',
+      'shared/auth_lock/*',
+      'agent/lib/core/auth/*',
+      'agent/lib/capabilities/permissions/*',
+    ])) {
+      security = true;
+    }
+    if (_testQueueMatchesAny(path, allPatterns)) everyLane = true;
+    if (_testQueueMatchesAny(path, nativePatterns)) nativeInputs = true;
+    if (_testQueueMatchesAny(path, sanadDevPatterns)) sanadDevInputs = true;
+  }
+
+  if (!(agent ||
+      client ||
+      docs ||
+      release ||
+      security ||
+      nativeInputs ||
+      sanadDevInputs)) {
+    everyLane = true;
+  }
+  if (everyLane) {
+    agent = true;
+    client = true;
+    docs = true;
+    nativeInputs = true;
+    sanadDevInputs = true;
+  }
+
+  final lanes = <String>[];
+  if (agent) lanes.add('agent');
+  if (client) lanes.add('client');
+  if (agent) lanes.add('supervisor');
+  if (sanadDevInputs) lanes.add('sanad-dev');
+  if (nativeInputs) lanes.add('native-stt');
+  if (docs) lanes.add('docs');
+  return TestQueueLaneSelection(lanes: lanes, everyLane: everyLane);
+}
+
+/// Parses `--lanes` into either `auto` or an explicit validated lane list.
+List<String>? parseTestQueueRequestedLanes(String? raw) {
+  if (raw == null || raw.trim().isEmpty || raw.trim() == 'auto') return null;
+  final names = raw
+      .split(',')
+      .map((name) => name.trim())
+      .where((name) => name.isNotEmpty)
+      .toList();
+  if (names.isEmpty) {
+    throw const TestQueueException('--lanes requires auto or lane names.');
+  }
+  if (names.contains('all')) {
+    return [...testQueueLaneOrder];
+  }
+  for (final name in names) {
+    if (!testQueueLaneOrder.contains(name)) {
+      throw TestQueueException(
+        'Unknown lane "$name". Supported lanes: ${testQueueLaneOrder.join(', ')}.',
+      );
+    }
+  }
+  final ordered = testQueueLaneOrder.where(names.contains).toList();
+  return ordered;
+}
+
+class TestQueueShardExecution {
+  const TestQueueShardExecution({
+    required this.concurrency,
+    required this.nice,
+  });
+
+  final int concurrency;
+  final int nice;
+
+  bool get useNice => nice > 0;
+}
+
+/// Chooses shard concurrency from current machine capacity.
+///
+/// An idle machine runs at full concurrency; a loaded or memory-constrained
+/// machine runs one test worker under `nice 10`.
+TestQueueShardExecution chooseTestQueueShardExecution({
+  required int cpuCores,
+  required double loadAverage,
+  required int freeMemoryBytes,
+  required int totalMemoryBytes,
+}) {
+  final cores = cpuCores < 1 ? 1 : cpuCores;
+  final idleLoadThreshold = (cores * 0.5) < 1.0 ? 1.0 : cores * 0.5;
+  final memoryConstrained =
+      totalMemoryBytes > 0 &&
+      (freeMemoryBytes / totalMemoryBytes) < 0.15;
+  final busy = loadAverage >= idleLoadThreshold || memoryConstrained;
+  if (busy) {
+    return const TestQueueShardExecution(concurrency: 1, nice: 10);
+  }
+  return TestQueueShardExecution(concurrency: cores, nice: 0);
+}
+
+class TestQueueFlake {
+  const TestQueueFlake({required this.lane, required this.file});
+
+  final String lane;
+  final String file;
+
+  Map<String, dynamic> toJson() => {'lane': lane, 'file': file};
+
+  static TestQueueFlake fromJson(Map<String, dynamic> json) => TestQueueFlake(
+    lane: json['lane']?.toString() ?? '',
+    file: json['file']?.toString() ?? '',
+  );
+}
+
+class TestQueueJob {
+  TestQueueJob({
+    required this.id,
+    required this.branch,
+    required this.requestedLanes,
+    required this.status,
+    required this.enqueuedAt,
+    this.verdict,
+    this.reason,
+    this.lanes = const [],
+    this.startedAt,
+    this.finishedAt,
+    this.durationMs,
+    this.base,
+    this.candidate,
+    this.flakes = const [],
+    this.failingFiles = const [],
+    this.advanced,
+    this.requeuedId,
+  });
+
+  final int id;
+  final String branch;
+
+  /// `null` means `auto`.
+  final List<String>? requestedLanes;
+
+  /// `queued`, `running`, or `done`.
+  String status;
+
+  /// `green`, `failed`, `rejected`, or `requeued` once [status] is `done`.
+  String? verdict;
+  String? reason;
+  List<String> lanes;
+  String enqueuedAt;
+  String? startedAt;
+  String? finishedAt;
+  int? durationMs;
+  String? base;
+  String? candidate;
+  List<TestQueueFlake> flakes;
+  List<String> failingFiles;
+  bool? advanced;
+  int? requeuedId;
+
+  String get requestedLanesText =>
+      requestedLanes == null ? 'auto' : requestedLanes!.join(',');
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'branch': branch,
+    'requested_lanes': requestedLanes,
+    'status': status,
+    'verdict': verdict,
+    'reason': reason,
+    'lanes': lanes,
+    'enqueued_at': enqueuedAt,
+    'started_at': startedAt,
+    'finished_at': finishedAt,
+    'duration_ms': durationMs,
+    'base': base,
+    'candidate': candidate,
+    'flakes': flakes.map((flake) => flake.toJson()).toList(),
+    'failing_files': failingFiles,
+    'advanced': advanced,
+    'requeued_id': requeuedId,
+  };
+
+  static TestQueueJob fromJson(Map<String, dynamic> json) {
+    final rawRequested = json['requested_lanes'];
+    return TestQueueJob(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      branch: json['branch']?.toString() ?? '',
+      requestedLanes: rawRequested == null
+          ? null
+          : (rawRequested as List).map((lane) => lane.toString()).toList(),
+      status: json['status']?.toString() ?? 'queued',
+      verdict: json['verdict']?.toString(),
+      reason: json['reason']?.toString(),
+      lanes: ((json['lanes'] as List?) ?? const [])
+          .map((lane) => lane.toString())
+          .toList(),
+      enqueuedAt: json['enqueued_at']?.toString() ?? '',
+      startedAt: json['started_at']?.toString(),
+      finishedAt: json['finished_at']?.toString(),
+      durationMs: (json['duration_ms'] as num?)?.toInt(),
+      base: json['base']?.toString(),
+      candidate: json['candidate']?.toString(),
+      flakes: ((json['flakes'] as List?) ?? const [])
+          .whereType<Map>()
+          .map(
+            (flake) => TestQueueFlake.fromJson(
+              Map<String, dynamic>.from(flake),
+            ),
+          )
+          .toList(),
+      failingFiles: ((json['failing_files'] as List?) ?? const [])
+          .map((file) => file.toString())
+          .toList(),
+      advanced: json['advanced'] as bool?,
+      requeuedId: (json['requeued_id'] as num?)?.toInt(),
+    );
+  }
+}
+
+String formatTestQueueDuration(int? durationMs) {
+  if (durationMs == null) return '-';
+  final seconds = durationMs / 1000;
+  if (seconds < 60) return '${seconds.toStringAsFixed(0)}s';
+  final minutes = seconds ~/ 60;
+  final remaining = (seconds % 60).toStringAsFixed(0).padLeft(2, '0');
+  return '${minutes}m${remaining}s';
+}
+
+/// One short result line per job for humans and `status`.
+String formatTestQueueResultLine(TestQueueJob job, {required String logPath}) {
+  final lanes = job.lanes.isNotEmpty
+      ? job.lanes.join(',')
+      : job.requestedLanesText;
+  final verdict = job.verdict ?? job.status;
+  final flakes = job.flakes.isEmpty
+      ? '0'
+      : job.flakes
+            .map((flake) => '${flake.lane}:${flake.file}')
+            .join(',');
+  final reason = job.reason == null ? '' : ' reason=${job.reason}';
+  final failing = job.failingFiles.isEmpty
+      ? ''
+      : ' failing=${job.failingFiles.join(',')}';
+  return '${job.id} ${job.branch} lanes=$lanes verdict=$verdict$reason '
+      'duration=${formatTestQueueDuration(job.durationMs)} '
+      'flakes=$flakes$failing log=$logPath';
+}

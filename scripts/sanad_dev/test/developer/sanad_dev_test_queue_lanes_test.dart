@@ -1,0 +1,301 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:sanad_dev/sanad_dev_cli.dart';
+import 'package:test/test.dart';
+
+const _laneInputs = '''
+glob all .github/workflows/*
+glob all scripts/ci/*
+glob native-stt agent/lib/infrastructure/stt/*
+entry native-stt agent/test/stt/smoke_test.dart
+entry sanad-dev scripts/sanad_dev/test/cli/bootstrap_test.dart
+entry sanad-dev scripts/sanad_dev/test/infrastructure/terminal_test.dart
+glob sanad-dev scripts/sanad_dev/*
+glob sanad-dev scripts/sanad-dev
+''';
+
+Future<ProcessResult> _git(String cwd, List<String> args) => Process.run(
+  'git',
+  ['-C', cwd, ...args],
+);
+
+Future<void> _initRepo(String dir) async {
+  await _git(dir, ['init']);
+  await _git(dir, ['config', 'user.name', 'Test']);
+  await _git(dir, ['config', 'user.email', 'test@example.com']);
+  await _git(dir, ['config', 'commit.gpgsign', 'false']);
+}
+
+void main() {
+  group('lane classification', () {
+    test('agent change enables agent and supervisor lanes', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['agent/lib/core/a.dart'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.everyLane, isFalse);
+      expect(selection.lanes, ['agent', 'supervisor']);
+    });
+
+    test('client change enables only the client lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['client/lib/features/a.dart'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.lanes, ['client']);
+    });
+
+    test('docs change enables only the docs lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['docs/product/a.md'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.lanes, ['docs']);
+    });
+
+    test('sanad-dev glob enables the sanad-dev lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['scripts/sanad_dev/lib/src/cli/cli.dart'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.lanes, ['sanad-dev']);
+    });
+
+    test('all trigger enables every lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['.github/workflows/ci.yml'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.everyLane, isTrue);
+      expect(selection.lanes, testQueueLaneOrder);
+    });
+
+    test('native-stt change also enables agent lanes', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['agent/lib/infrastructure/stt/x.dart'],
+        laneInputs: _laneInputs,
+      );
+      expect(
+        selection.lanes,
+        containsAll(['agent', 'supervisor', 'native-stt']),
+      );
+    });
+
+    test('unmatched path falls back to every lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['Makefile'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.everyLane, isTrue);
+      expect(selection.lanes, testQueueLaneOrder);
+    });
+
+    test('release-only change selects no test lanes', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['scripts/install.sh'],
+        laneInputs: _laneInputs,
+      );
+      expect(selection.lanes, isEmpty);
+      expect(selection.everyLane, isFalse);
+    });
+
+    test('glob star matches nested path segments', () {
+      expect(testQueueGlobMatches('scripts/sanad_dev/*', 'scripts/sanad_dev/a/b.dart'), isTrue);
+      expect(testQueueGlobMatches('agent/*', 'client/x.dart'), isFalse);
+    });
+
+    test('parses entry declarations per lane', () {
+      final parsed = parseTestQueueLaneInputs(_laneInputs);
+      expect(parsed.entries['sanad-dev'], [
+        'scripts/sanad_dev/test/cli/bootstrap_test.dart',
+        'scripts/sanad_dev/test/infrastructure/terminal_test.dart',
+      ]);
+      expect(parsed.entries['native-stt'], [
+        'agent/test/stt/smoke_test.dart',
+      ]);
+    });
+
+    test('explicit lanes parse, stay ordered, and reject unknown names', () {
+      expect(parseTestQueueRequestedLanes('auto'), isNull);
+      expect(parseTestQueueRequestedLanes(null), isNull);
+      expect(
+        parseTestQueueRequestedLanes('docs,client'),
+        ['client', 'docs'],
+      );
+      expect(parseTestQueueRequestedLanes('all'), testQueueLaneOrder);
+      expect(
+        () => parseTestQueueRequestedLanes('unknown'),
+        throwsA(isA<TestQueueException>()),
+      );
+    });
+  });
+
+  group('lane selection from a temp git repository', () {
+    late Directory repo;
+
+    setUp(() async {
+      repo = await Directory.systemTemp.createTemp('sanad-queue-lanes-');
+      await _initRepo(repo.path);
+      await Directory('${repo.path}/scripts/ci').create(recursive: true);
+      await File('${repo.path}/scripts/ci/lane_inputs.txt')
+          .writeAsString(_laneInputs);
+      await _git(repo.path, ['add', '.']);
+      await _git(repo.path, ['commit', '-m', 'base']);
+      await _git(repo.path, ['branch', '-M', 'local/integration']);
+      await _git(repo.path, ['checkout', '-b', 'feat']);
+      await Directory('${repo.path}/client/lib').create(recursive: true);
+      await File('${repo.path}/client/lib/a.dart').writeAsString('// a\n');
+      await _git(repo.path, ['add', '.']);
+      await _git(repo.path, ['commit', '-m', 'client change']);
+    });
+
+    tearDown(() async {
+      await repo.delete(recursive: true);
+    });
+
+    test('changed files from git diff select the client lane', () async {
+      final diff = await _git(repo.path, [
+        'diff',
+        '--name-only',
+        'local/integration',
+        'feat',
+      ]);
+      final changed = (diff.stdout as String)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .toList();
+      final selection = classifyTestQueueLanes(
+        changedPaths: changed,
+        laneInputs: await File(
+          '${repo.path}/scripts/ci/lane_inputs.txt',
+        ).readAsString(),
+      );
+      expect(selection.lanes, ['client']);
+    });
+  });
+
+  group('concurrency choice', () {
+    test('idle machine runs full concurrency without nice', () {
+      final execution = chooseTestQueueShardExecution(
+        cpuCores: 8,
+        loadAverage: 0.2,
+        freeMemoryBytes: 8 * 1024 * 1024 * 1024,
+        totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+      );
+      expect(execution.concurrency, 8);
+      expect(execution.useNice, isFalse);
+    });
+
+    test('high load runs concurrency 1 with nice 10', () {
+      final execution = chooseTestQueueShardExecution(
+        cpuCores: 8,
+        loadAverage: 7.5,
+        freeMemoryBytes: 8 * 1024 * 1024 * 1024,
+        totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+      );
+      expect(execution.concurrency, 1);
+      expect(execution.nice, 10);
+      expect(execution.useNice, isTrue);
+    });
+
+    test('low free memory runs concurrency 1 with nice 10', () {
+      final execution = chooseTestQueueShardExecution(
+        cpuCores: 8,
+        loadAverage: 0.1,
+        freeMemoryBytes: 512 * 1024 * 1024,
+        totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+      );
+      expect(execution.concurrency, 1);
+      expect(execution.useNice, isTrue);
+    });
+
+    test('single core idle keeps concurrency 1 without nice', () {
+      final execution = chooseTestQueueShardExecution(
+        cpuCores: 1,
+        loadAverage: 0.2,
+        freeMemoryBytes: 0,
+        totalMemoryBytes: 0,
+      );
+      expect(execution.concurrency, 1);
+      expect(execution.useNice, isFalse);
+    });
+  });
+
+  group('shard reporting and retry', () {
+    test('json reporter failures map tests to suite files', () async {
+      final dir = await Directory.systemTemp.createTemp('sanad-queue-json-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/report.jsonl');
+      final events = [
+        {'type': 'suite', 'suite': {'id': 1, 'path': 'test/a_test.dart'}},
+        {'type': 'suite', 'suite': {'id': 2, 'path': 'test/b_test.dart'}},
+        {
+          'type': 'testStart',
+          'test': {'id': 10, 'suiteID': 1},
+        },
+        {
+          'type': 'testStart',
+          'test': {'id': 11, 'suiteID': 2},
+        },
+        {'type': 'testDone', 'testID': 10, 'result': 'failure'},
+        {'type': 'testDone', 'testID': 11, 'result': 'success'},
+      ];
+      await file.writeAsString(
+        events.map((event) => jsonEncode(event)).join('\n'),
+      );
+      expect(await readTestQueueJsonReporterFailures(file.path), [
+        'test/a_test.dart',
+      ]);
+    });
+
+    test('failed file passes on retry and is recorded as flake', () async {
+      final logs = <String>[];
+      var retryJson = 0;
+      final outcome = await runTestQueueShardWithRetry(
+        files: ['test/a_test.dart', 'test/b_test.dart'],
+        run: (files, jsonPath) async =>
+            files.length > 1 ? 1 : (files.single == 'test/a_test.dart' ? 0 : 1),
+        nextJsonPath: () => 'json-${++retryJson}',
+        readFailures: (jsonPath) async => ['test/a_test.dart'],
+        log: logs.add,
+        displayFile: (file) => 'agent/$file',
+      );
+      expect(outcome.passed, isTrue);
+      expect(outcome.flakes, ['agent/test/a_test.dart']);
+      expect(outcome.failingFiles, isEmpty);
+    });
+
+    test('persistent failure is reported with failing file', () async {
+      var retryJson = 0;
+      final outcome = await runTestQueueShardWithRetry(
+        files: ['test/a_test.dart'],
+        run: (files, jsonPath) async => 1,
+        nextJsonPath: () => 'json-${++retryJson}',
+        readFailures: (jsonPath) async => ['test/a_test.dart'],
+        log: (_) {},
+      );
+      expect(outcome.passed, isFalse);
+      expect(outcome.failingFiles, ['test/a_test.dart']);
+      expect(outcome.flakes, isEmpty);
+    });
+
+    test('unknown failures can retry every file', () async {
+      var retryJson = 0;
+      final outcome = await runTestQueueShardWithRetry(
+        files: ['test/a.mjs', 'test/b.mjs'],
+        run: (files, jsonPath) async {
+          if (files.length > 1) return 1;
+          return files.single == 'test/a.mjs' ? 0 : 1;
+        },
+        nextJsonPath: () => 'json-${++retryJson}',
+        readFailures: (jsonPath) async => const [],
+        retryAllOnUnknownFailure: true,
+        log: (_) {},
+      );
+      expect(outcome.passed, isFalse);
+      expect(outcome.flakes, ['test/a.mjs']);
+      expect(outcome.failingFiles, ['test/b.mjs']);
+    });
+  });
+}
