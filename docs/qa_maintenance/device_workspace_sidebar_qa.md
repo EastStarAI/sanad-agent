@@ -90,6 +90,18 @@ description: "Focused QA coverage for the Plan 32c device-scoped sidebar, includ
 5. Repeat while the section's first-page refresh is still in flight.
 6. **Expected:** The canonical bump remains applied after the older response completes.
 
+### 7.1 Off-page resumed session visibility
+1. On a Test Home fixture whose workspace holds more than one first page (for example at least 20 sessions), open the signed-in Client with that workspace expanded and its first page loaded; pick an older session below the loaded page.
+2. Start a turn for that older session from another writer (the local daemon/CLI) while the Client stays on the sidebar, and emit its live `user_message` plus execution state.
+3. **Expected:** The resumed row appears at the top of its section with running attention, without a device switch, manual refresh, or timeline reload, and no row is synthesized before the authoritative reply.
+4. **Expected request count:** one bounded first-page `get_sessions` request per loaded, expanded section (`limit 6`, no cursor; `unscoped_only` for the unscoped section), and zero for collapsed, never-loaded, first-load `loading`, or hidden-device sections.
+5. Repeat with a burst of unknown-session events while the first request is held.
+6. **Expected:** No parallel requests; after the in-flight slot releases, exactly one trailing first-page request per section, and no further request. A second event after completion but inside the production 500 ms debounce window still schedules its bounded request/trailing read; there is no serial chain or polling.
+7. Repeat with an explicit Load more in flight.
+8. **Expected:** The trigger waits for that slot and then issues one trailing first-page request with no new cursor fetch.
+9. Repeat with one local send and one delete, and verify reconnect without pending work and disconnect→ready with pending work.
+10. **Expected:** Local send/delete issue zero session-list requests; reconnect without pending intent keeps existing resume counts; disconnect→ready with pending intent satisfies it once.
+
 ### 8. Processing and pending-state indicators
 1. Put one session in processing state.
 2. Put another session in pending permission or pending clarifying-question state.

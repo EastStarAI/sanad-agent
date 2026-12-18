@@ -1,8 +1,8 @@
 ---
 title: "Resumed session visibility in the open Client session list"
 status: active
-current_gate: G3
-remaining: "G3-G5"
+current_gate: G4
+remaining: "G4-G5 (coordinator)"
 ---
 
 # Resumed session visibility in the open Client session list
@@ -67,11 +67,11 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 - [x] `fvm flutter analyze` is clean in `client/`.
 
 ### G3 — Contract and documentation
-- [ ] `client/lib/features/conversations/AGENTS.md` states the distinction between local mutations (zero session-list fetch) and an external live `user_message` for a session absent from the local projection (bounded revalidation of loaded, expanded sections; per-section one in-flight plus one trailing, pending bit cleared at admission; collapsed/unloaded sections untouched; no row synthesized without an authoritative reply; reconnect satisfies existing intent only).
-- [ ] `client/lib/features/conversations/data/AGENTS.md` states the repository-level revalidation trigger, its eligibility/local-acceptance zero-fetch boundary, device/section scoping, and that it reuses the section refresh admission, generation guard, and failure surface without adding stale-resource recovery side effects.
-- [ ] Update `docs/technical/client_conversation_navigation.md` refresh-trigger inventory to include the unknown-session live-activity trigger (bounded, loaded+expanded sections only).
-- [ ] Update `docs/qa_maintenance/device_workspace_sidebar_qa.md` with the off-page resumed row scenario: row at top, running state, no reload, and request counts including bursts/trailing reads.
-- [ ] State which responsibility moved where if any `lib/` file is split; no file exceeds the size ratchet.
+- [x] `client/lib/features/conversations/AGENTS.md` states the distinction between local mutations (zero session-list fetch) and an external live `user_message` for a session absent from the local projection (bounded revalidation of loaded, expanded sections; per-section one in-flight plus one trailing, pending bit cleared at admission; collapsed/unloaded sections untouched; no row synthesized without an authoritative reply; reconnect satisfies existing intent only).
+- [x] `client/lib/features/conversations/data/AGENTS.md` states the repository-level revalidation trigger, its eligibility/local-acceptance zero-fetch boundary, device/section scoping, and that it reuses the section refresh admission, generation guard, and failure surface without adding stale-resource recovery side effects.
+- [x] Update `docs/technical/client_conversation_navigation.md` refresh-trigger inventory to include the unknown-session live-activity trigger (bounded, loaded+expanded sections only).
+- [x] Update `docs/qa_maintenance/device_workspace_sidebar_qa.md` with the off-page resumed row scenario: row at top, running state, no reload, and request counts including bursts/trailing reads.
+- [x] State which responsibility moved where if any `lib/` file is split; no file exceeds the size ratchet. No `lib/` file was split; `conversation_cache_repository.dart` remains 963 lines.
 
 ### G4 — Live acceptance
 - [ ] Coordinator-run only: on a Test Home with a fixture whose workspace holds more than one first page (for example at least 20 sessions in one workspace), open the signed-in macOS Client with that workspace expanded and loaded.
@@ -117,4 +117,4 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 
 ## Current status
 
-Current gate: **G0** — plan intake locked (C1–C5 plus critique changes 1–4); ready to commit plan and start G1. Discovered from the 2026-12-19 resumed-session visibility defect; see the supplied `STUDY.md` for root cause, minimal fix, red-first tests, risks, and the coordinator/owner decision split.
+Current gate: **G4** — G3 documentation and contracts closed by the writer. G0 plan, G1 red-first tests, G2 implementation, and G3 contracts/docs are committed and backed up to GitLab; G4 live acceptance and G5 review/closure remain coordinator-owned. No `lib/` file was split (largest touched file `conversation_cache_repository.dart` is 963 lines, under the 1000-line ratchet).
