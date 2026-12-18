@@ -39,7 +39,7 @@ void main() {
     await queueTestGit(repo.path, ['remote', 'add', 'backup', bare.path]);
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await setTestQueueBackupRemote(context, 'backup');
     await enqueueTestQueueJob(
@@ -82,7 +82,7 @@ void main() {
     addTearDown(() => repo.delete(recursive: true));
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await setTestQueueBackupRemote(context, 'missing');
     await enqueueTestQueueJob(
@@ -156,7 +156,7 @@ void main() {
     });
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,

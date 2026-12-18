@@ -345,6 +345,7 @@ Future<int> runTestQueueProcess({
   required String workingDirectory,
   int nice = 0,
   Map<String, String>? environment,
+  void Function(String message)? onOutput,
   required void Function(String message) log,
 }) async {
   if (command.isEmpty) return 1;
@@ -352,6 +353,11 @@ Future<int> runTestQueueProcess({
       ? ['nice', '-n', '$nice', ...command]
       : command;
   log('\$ ${base.join(' ')}');
+  void forward(String message) {
+    log(message);
+    onOutput?.call(message);
+  }
+
   Process process;
   try {
     process = await Process.start(
@@ -366,11 +372,11 @@ Future<int> runTestQueueProcess({
   }
   final stdoutDone = process.stdout
       .transform(const SystemEncoding().decoder)
-      .listen(log)
+      .listen(forward)
       .asFuture<void>();
   final stderrDone = process.stderr
       .transform(const SystemEncoding().decoder)
-      .listen(log)
+      .listen(forward)
       .asFuture<void>();
   final exitCode = await process.exitCode;
   await Future.wait([stdoutDone, stderrDone]);

@@ -299,12 +299,156 @@ class TestQueueShardExecution {
   const TestQueueShardExecution({
     required this.concurrency,
     required this.nice,
+    this.runLanesSequentially = false,
   });
 
   final int concurrency;
   final int nice;
+  final bool runLanesSequentially;
 
   bool get useNice => nice > 0;
+}
+
+/// Samples machine capacity once for a job so a queue's own shards cannot make
+/// later admission decisions look loaded.
+class TestQueueExecutionAdmission {
+  TestQueueExecutionAdmission({
+    required TestQueueSystemCapacity Function() readCapacity,
+  }) : _readCapacity = readCapacity;
+
+  final TestQueueSystemCapacity Function() _readCapacity;
+  TestQueueShardExecution? _decision;
+  int _reads = 0;
+
+  int get reads => _reads;
+
+  TestQueueShardExecution resolve() {
+    final existing = _decision;
+    if (existing != null) return existing;
+    _reads++;
+    final capacity = _readCapacity();
+    final decision = chooseTestQueueShardExecution(
+      cpuCores: capacity.cpuCores,
+      loadAverage: capacity.loadAverage,
+      freeMemoryBytes: capacity.freeMemoryBytes,
+      totalMemoryBytes: capacity.totalMemoryBytes,
+    );
+    _decision = decision;
+    return decision;
+  }
+}
+
+/// Idle admission runs independent lanes together; a loaded or constrained
+/// machine keeps lanes sequential.
+bool testQueueLanesRunConcurrently(TestQueueShardExecution execution) =>
+    !execution.useNice && !execution.runLanesSequentially;
+
+/// Groups lanes that can run in parallel when admission is idle.
+///
+/// Agent and native-stt share the agent package and its dependency resolution,
+/// so they stay sequential inside one group; every other lane is independent.
+List<List<String>> testQueueLaneConcurrencyGroups(List<String> lanes) {
+  final groups = <List<String>>[];
+  var agentGroupIndex = -1;
+  for (final lane in lanes) {
+    if (lane == 'agent' || lane == 'native-stt') {
+      if (agentGroupIndex >= 0) {
+        groups[agentGroupIndex].add(lane);
+      } else {
+        agentGroupIndex = groups.length;
+        groups.add([lane]);
+      }
+    } else {
+      groups.add([lane]);
+    }
+  }
+  return groups;
+}
+
+/// Splits the admitted worker budget across concurrent lane groups.
+///
+/// The first group (normally the heavy agent/client lane) keeps every worker
+/// left after each secondary group gets one, so total active test processes
+/// never exceed the admission budget.
+List<TestQueueShardExecution> testQueueLaneGroupExecutions(
+  List<List<String>> groups,
+  TestQueueShardExecution execution,
+) {
+  if (groups.length <= 1) {
+    return [for (final _ in groups) execution];
+  }
+  final total = execution.concurrency < 1 ? 1 : execution.concurrency;
+  final secondary = groups.length - 1;
+  final primary = total > secondary ? total - secondary : 1;
+  return [
+    TestQueueShardExecution(concurrency: primary, nice: execution.nice),
+    for (var index = 1; index < groups.length; index++)
+      TestQueueShardExecution(concurrency: 1, nice: execution.nice),
+  ];
+}
+
+/// Merges shard listings into one coverage-preserving file list.
+List<String> mergeTestQueueShardFiles(
+  Iterable<List<String>> shards, {
+  Set<String> excludeFiles = const {},
+}) {
+  final files = <String>[];
+  final seen = <String>{};
+  for (final shard in shards) {
+    for (final file in shard) {
+      if (excludeFiles.contains(file)) continue;
+      if (seen.add(file)) files.add(file);
+    }
+  }
+  return files;
+}
+
+/// Command that runs the whole supervisor suite in one Node test process.
+List<String> testQueueSupervisorCommand(
+  List<String> files, {
+  required int concurrency,
+}) => [
+  'node',
+  '--test',
+  '--test-concurrency=${concurrency < 1 ? 1 : concurrency}',
+  ...files,
+];
+
+/// Extracts failed planned files from Node's spec or TAP output.
+List<String> parseTestQueueNodeTestFailures(
+  Iterable<String> lines, {
+  required List<String> files,
+}) {
+  final planned = files.map(p.normalize).toSet();
+  final failed = <String>{};
+  final patterns = [
+    RegExp(r'^\s*test at (.+?):\d+:\d+\s*$'),
+    RegExp(r"^\s*location:\s*'(.+?):\d+:\d+'\s*$"),
+  ];
+  for (final chunk in lines) {
+    for (final line in chunk.split('\n')) {
+      for (final pattern in patterns) {
+        final match = pattern.firstMatch(line);
+        if (match == null) continue;
+        var raw = match.group(1)!.trim();
+        if (raw.startsWith('file://')) {
+          try {
+            raw = Uri.parse(raw).toFilePath();
+          } on FormatException {
+            continue;
+          }
+        }
+        final normalized = p.normalize(raw);
+        for (final file in planned) {
+          if (normalized == file || normalized.endsWith('/$file')) {
+            failed.add(file);
+          }
+        }
+        break;
+      }
+    }
+  }
+  return failed.toList()..sort();
 }
 
 /// Chooses shard concurrency from current machine capacity.
@@ -325,6 +469,13 @@ TestQueueShardExecution chooseTestQueueShardExecution({
   final busy = loadAverage >= idleLoadThreshold || memoryConstrained;
   if (busy) {
     return const TestQueueShardExecution(concurrency: 1, nice: 10);
+  }
+  if (loadAverage >= 1.0) {
+    return TestQueueShardExecution(
+      concurrency: cores,
+      nice: 0,
+      runLanesSequentially: true,
+    );
   }
   return TestQueueShardExecution(concurrency: cores, nice: 0);
 }

@@ -1,91 +1,5 @@
 part of '../../sanad_dev_cli.dart';
 
-class _LaneRecorder {
-  final List<TestQueueFlake> flakes = [];
-  final List<String> failingFiles = [];
-  final List<String> unverified = [];
-  String? summary;
-}
-
-class _ShardContext {
-  _ShardContext({
-    required this.context,
-    required this.job,
-    required this.lane,
-    required this.log,
-  });
-
-  final TestQueueContext context;
-  final TestQueueJob job;
-  final String lane;
-  final void Function(String) log;
-  int _jsonCounter = 0;
-
-  String nextJsonPath() {
-    _jsonCounter++;
-    return p.join(
-      context.tempDir,
-      '${job.id}-$lane-${DateTime.now().microsecondsSinceEpoch}-'
-      '$_jsonCounter.json',
-    );
-  }
-
-  Future<int> runProcess({
-    required List<String> command,
-    required String workingDirectory,
-    int nice = 0,
-    Map<String, String>? environment,
-  }) {
-    return runTestQueueProcess(
-      command: command,
-      workingDirectory: workingDirectory,
-      nice: nice,
-      log: log,
-      environment: environment,
-    );
-  }
-
-  Future<TestQueueShardRetryOutcome> runFiles({
-    required String label,
-    required List<String> files,
-    required String workingDirectory,
-    required List<String> commandPrefix,
-    required int concurrency,
-    int nice = 0,
-    Map<String, String>? environment,
-    String Function(String file)? displayFile,
-  }) async {
-    await Directory(context.tempDir).create(recursive: true);
-    return runTestQueueShardWithRetry(
-      files: files,
-      label: label,
-      displayFile: displayFile,
-      nextJsonPath: nextJsonPath,
-      readReport: (jsonPath, planned) => readTestQueueJsonReporterReport(
-        jsonPath,
-        plannedFiles: planned,
-        workingDirectory: workingDirectory,
-      ),
-      log: log,
-      run: (subset, jsonPath) {
-        final command = <String>[
-          ...commandPrefix,
-          ...subset,
-          if (concurrency > 0) ...['--concurrency', '$concurrency'],
-          '--file-reporter',
-          'json:$jsonPath',
-        ];
-        return runProcess(
-          command: command,
-          workingDirectory: workingDirectory,
-          nice: nice,
-          environment: environment,
-        );
-      },
-    );
-  }
-}
-
 Future<bool> _ensureTestQueueDeps({
   required _ShardContext shard,
   required String workingDirectory,
@@ -96,16 +10,6 @@ Future<bool> _ensureTestQueueDeps({
     workingDirectory: workingDirectory,
   );
   return code == 0;
-}
-
-TestQueueShardExecution _currentTestQueueShardExecution() {
-  final capacity = readTestQueueSystemCapacity();
-  return chooseTestQueueShardExecution(
-    cpuCores: capacity.cpuCores,
-    loadAverage: capacity.loadAverage,
-    freeMemoryBytes: capacity.freeMemoryBytes,
-    totalMemoryBytes: capacity.totalMemoryBytes,
-  );
 }
 
 Future<bool> _runShardedPackageLane({
@@ -142,6 +46,7 @@ Future<bool> _runShardedPackageLane({
     }
   }
   final testCommand = [...baseCommand, 'test'];
+  final shardListings = <List<String>>[];
   for (var index = 0; index < totalShards; index++) {
     final listed = await _listTestQueueShardFiles(
       candidateRoot: candidateRoot,
@@ -154,16 +59,21 @@ Future<bool> _runShardedPackageLane({
       recorder.summary = 'shard-listing-failed';
       return false;
     }
-    final files = listed.where((f) => !excludeFiles.contains(f)).toList();
-    if (files.isEmpty) continue;
-    final execution = _currentTestQueueShardExecution();
+    shardListings.add(listed);
+  }
+  final files = mergeTestQueueShardFiles(
+    shardListings,
+    excludeFiles: excludeFiles,
+  );
+  if (files.isNotEmpty) {
+    final execution = shard.execution;
     shard.log(
-      '== $packageRelativePath shard ${index + 1}/$totalShards: '
-      '${files.length} file(s), concurrency ${execution.concurrency}'
+      '== $packageRelativePath: ${files.length} file(s), '
+      'concurrency ${execution.concurrency}'
       '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
     );
     final outcome = await shard.runFiles(
-      label: '$packageRelativePath shard ${index + 1}/$totalShards',
+      label: packageRelativePath,
       files: files,
       workingDirectory: packageDir,
       commandPrefix: testCommand,
@@ -247,18 +157,37 @@ Future<bool> _runSupervisorLane(
     }
   }
   files.sort();
-  for (final file in files) {
-    shard.log('== supervisor: $file ==');
-    var exitCode = await shard.runProcess(
+  if (files.isEmpty) return true;
+  final execution = shard.execution;
+  shard.log(
+    '== supervisor: ${files.length} file(s), '
+    'concurrency ${execution.concurrency} ==',
+  );
+  final output = <String>[];
+  final exitCode = await shard.runProcess(
+    command: testQueueSupervisorCommand(
+      files,
+      concurrency: execution.concurrency,
+    ),
+    workingDirectory: skillDir,
+    nice: execution.nice,
+    onOutput: output.add,
+  );
+  if (exitCode == 0) return true;
+  final failedFiles = parseTestQueueNodeTestFailures(output, files: files);
+  if (failedFiles.isEmpty) {
+    shard.log('Supervisor tests failed without a reportable file.');
+    recorder.failingFiles.add('supervisor/test');
+    recorder.summary = 'tests-failed';
+    return false;
+  }
+  for (final file in failedFiles) {
+    final retryCode = await shard.runProcess(
       command: ['node', '--test', file],
       workingDirectory: skillDir,
+      nice: execution.nice,
     );
-    if (exitCode == 0) continue;
-    exitCode = await shard.runProcess(
-      command: ['node', '--test', file],
-      workingDirectory: skillDir,
-    );
-    if (exitCode == 0) {
+    if (retryCode == 0) {
       recorder.flakes.add(
         TestQueueFlake(lane: shard.lane, file: 'supervisor/$file'),
       );
@@ -267,9 +196,8 @@ Future<bool> _runSupervisorLane(
     }
     recorder.failingFiles.add('supervisor/$file');
     recorder.summary = 'tests-failed';
-    return false;
   }
-  return true;
+  return recorder.failingFiles.isEmpty;
 }
 
 Future<bool> _runSanadDevLane(
@@ -311,7 +239,7 @@ Future<bool> _runSanadDevLane(
   );
   if (entries.isEmpty) return true;
   shard.log('== scripts/sanad_dev: ${entries.length} file(s) ==');
-  final execution = _currentTestQueueShardExecution();
+  final execution = shard.execution;
   final outcome = await shard.runFiles(
     label: 'scripts/sanad_dev',
     files: entries,
@@ -370,7 +298,7 @@ Future<bool> _runNativeSttLane(
     return false;
   }
   shard.log('== native-stt: ${entries.length} file(s) ==');
-  final execution = _currentTestQueueShardExecution();
+  final execution = shard.execution;
   final outcome = await shard.runFiles(
     label: 'native-stt',
     files: entries,
@@ -507,6 +435,103 @@ Future<String?> _candidateLaneInputsText(TestQueueContext context) async {
   return file.readAsString();
 }
 
+class _LaneRunResult {
+  _LaneRunResult({
+    required this.lane,
+    required this.passed,
+    required this.recorder,
+  });
+
+  final String lane;
+  final bool passed;
+  final _LaneRecorder recorder;
+}
+
+Future<_LaneRunResult> _runTestQueueLane({
+  required TestQueueContext context,
+  required TestQueueJob job,
+  required String lane,
+  required TestQueueShardExecution execution,
+  required Set<String> excludeFromAgent,
+  required void Function(String message) log,
+}) async {
+  final recorder = _LaneRecorder();
+  log('==== lane $lane ====');
+  final tmpRoot = await readTestQueueTmpRoot(context);
+  final laneShard = _ShardContext(
+    context: context,
+    job: job,
+    lane: lane,
+    execution: execution,
+    tmpRoot: tmpRoot,
+    log: log,
+  );
+  var passed = true;
+  switch (lane) {
+    case 'agent':
+      passed = await _runShardedPackageLane(
+        shard: laneShard,
+        packageRelativePath: 'agent',
+        baseCommand: const ['fvm', 'dart'],
+        genL10nFirst: false,
+        recorder: recorder,
+        excludeFiles: excludeFromAgent,
+      );
+    case 'client':
+      passed = await _runShardedPackageLane(
+        shard: laneShard,
+        packageRelativePath: 'client',
+        baseCommand: const ['fvm', 'flutter'],
+        genL10nFirst: true,
+        recorder: recorder,
+      );
+      if (passed) {
+        passed = await _runClientChromeCheck(laneShard, recorder);
+      }
+    case 'supervisor':
+      passed = await _runSupervisorLane(laneShard, recorder);
+    case 'sanad-dev':
+      passed = await _runSanadDevLane(laneShard, recorder);
+    case 'native-stt':
+      passed = await _runNativeSttLane(laneShard, recorder);
+    case 'docs':
+      passed = await _runDocsLane(laneShard, recorder);
+    default:
+      recorder.failingFiles.add('lane:$lane');
+      recorder.summary = 'unknown-lane';
+      passed = false;
+  }
+  return _LaneRunResult(
+    lane: lane,
+    passed: passed,
+    recorder: recorder,
+  );
+}
+
+Future<List<_LaneRunResult>> _runTestQueueLaneGroup({
+  required List<String> group,
+  required TestQueueContext context,
+  required TestQueueJob job,
+  required TestQueueShardExecution execution,
+  required Set<String> excludeFromAgent,
+  required void Function(String message) log,
+}) async {
+  final results = <_LaneRunResult>[];
+  for (final lane in group) {
+    final result = await _runTestQueueLane(
+      context: context,
+      job: job,
+      lane: lane,
+      execution: execution,
+      excludeFromAgent: excludeFromAgent,
+      log: log,
+    );
+    results.add(result);
+    if (!result.passed) break;
+  }
+  return results;
+}
+
 Future<TestQueueLaneOutcome> executeTestQueueLanes({
   required TestQueueContext context,
   required TestQueueJob job,
@@ -515,62 +540,65 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
   required String candidateSha,
   required List<String> lanes,
   required void Function(String message) log,
+  TestQueueSystemCapacity Function()? capacityReader,
 }) async {
-  final recorder = _LaneRecorder();
   final laneInputsText = await _candidateLaneInputsText(context);
   final nativeTestFiles = testQueueNativeTestEntries(laneInputsText).toSet();
   final excludeFromAgent =
       lanes.contains('native-stt') ? nativeTestFiles : const <String>{};
-  for (final lane in lanes) {
-    log('==== lane $lane ====');
-    final laneShard = _ShardContext(
-      context: context,
-      job: job,
-      lane: lane,
-      log: log,
-    );
-    var passed = true;
-    switch (lane) {
-      case 'agent':
-        passed = await _runShardedPackageLane(
-          shard: laneShard,
-          packageRelativePath: 'agent',
-          baseCommand: const ['fvm', 'dart'],
-          genL10nFirst: false,
-          recorder: recorder,
-          excludeFiles: excludeFromAgent,
-        );
-      case 'client':
-        passed = await _runShardedPackageLane(
-          shard: laneShard,
-          packageRelativePath: 'client',
-          baseCommand: const ['fvm', 'flutter'],
-          genL10nFirst: true,
-          recorder: recorder,
-        );
-        if (passed) {
-          passed = await _runClientChromeCheck(laneShard, recorder);
-        }
-      case 'supervisor':
-        passed = await _runSupervisorLane(laneShard, recorder);
-      case 'sanad-dev':
-        passed = await _runSanadDevLane(laneShard, recorder);
-      case 'native-stt':
-        passed = await _runNativeSttLane(laneShard, recorder);
-      case 'docs':
-        passed = await _runDocsLane(laneShard, recorder);
-      default:
-        recorder.failingFiles.add('lane:$lane');
-        recorder.summary = 'unknown-lane';
-        passed = false;
+  final admission = TestQueueExecutionAdmission(
+    readCapacity: capacityReader ?? readTestQueueSystemCapacity,
+  );
+  final execution = admission.resolve();
+  final results = <String, _LaneRunResult>{};
+  if (testQueueLanesRunConcurrently(execution)) {
+    final groups = testQueueLaneConcurrencyGroups(lanes);
+    final budgets = testQueueLaneGroupExecutions(groups, execution);
+    final groupResults = await Future.wait([
+      for (var index = 0; index < groups.length; index++)
+        _runTestQueueLaneGroup(
+          group: groups[index],
+          context: context,
+          job: job,
+          execution: budgets[index],
+          excludeFromAgent: excludeFromAgent,
+          log: log,
+        ),
+    ]);
+    for (final group in groupResults) {
+      for (final result in group) {
+        results[result.lane] = result;
+      }
     }
-    if (!passed) {
+  } else {
+    for (final lane in lanes) {
+      final result = await _runTestQueueLane(
+        context: context,
+        job: job,
+        lane: lane,
+        execution: execution,
+        excludeFromAgent: excludeFromAgent,
+        log: log,
+      );
+      results[lane] = result;
+      if (!result.passed) break;
+    }
+  }
+  final recorder = _LaneRecorder();
+  for (final lane in lanes) {
+    final result = results[lane];
+    if (result == null) continue;
+    recorder.flakes.addAll(result.recorder.flakes);
+    recorder.unverified.addAll(result.recorder.unverified);
+    if (!result.passed) {
+      recorder.failingFiles.addAll(result.recorder.failingFiles);
+      recorder.summary = result.recorder.summary ?? 'tests-failed';
       return TestQueueLaneOutcome(
         passed: false,
         flakes: recorder.flakes,
         failingFiles: recorder.failingFiles,
         unverified: recorder.unverified,
-        summary: recorder.summary ?? 'tests-failed',
+        summary: recorder.summary,
       );
     }
   }
