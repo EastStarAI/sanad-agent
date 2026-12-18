@@ -26,7 +26,7 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 - [x] Add `.agents/skills/sanad-agentic-developer/references/test-pruning.md` and link it from `SKILL.md` in one line.
 
 ### G2 — Review skill axis
-- [ ] Add the "changed tests" review axis to `.agents/skills/sanad-pull-request-review/SKILL.md`.
+- [x] Add the "changed tests" review axis to `.agents/skills/sanad-pull-request-review/SKILL.md`.
 
 ### G3 — Repository contract
 - [ ] Add the one-line test-value-over-volume law to `AGENTS.md` under the global project rules.
@@ -53,5 +53,5 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 
 ## Current Status
 
-- Current gate: G1 — Developer skill rules complete
-- Remaining: G2–G4
+- Current gate: G2 — Review skill axis complete
+- Remaining: G3–G4
