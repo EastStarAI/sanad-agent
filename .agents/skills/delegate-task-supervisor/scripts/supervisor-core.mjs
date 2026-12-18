@@ -154,6 +154,70 @@ export function stripSessionArguments(args) {
   return stripped;
 }
 
+// The route flags a Sanad task declares. An existing session keeps the route the
+// daemon currently holds, so `continue` reads, strips, and re-applies these in
+// one owner instead of guessing at the argument list.
+const ROUTE_FLAGS = [
+  { flag: '--provider', key: 'provider' },
+  { flag: '--model', key: 'model' },
+  { flag: '--thinking-mode', key: 'thinkingMode' },
+];
+
+function emptyRoute() {
+  return { provider: null, model: null, thinkingMode: null };
+}
+
+export function routeArguments(args) {
+  const route = emptyRoute();
+  if (!Array.isArray(args)) return route;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    for (const { flag, key } of ROUTE_FLAGS) {
+      if (arg === flag) {
+        const value = args[index + 1];
+        if (typeof value === 'string' && value.trim() && !value.startsWith('-')) {
+          route[key] = value.trim();
+        }
+        index += 1;
+        break;
+      }
+      if (arg.startsWith(`${flag}=`)) {
+        const value = arg.slice(flag.length + 1).trim();
+        route[key] = value || null;
+        break;
+      }
+    }
+  }
+  return route;
+}
+
+export function stripRouteArguments(args) {
+  const stripped = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (ROUTE_FLAGS.some(({ flag }) => arg === flag)) {
+      index += 1;
+      continue;
+    }
+    if (ROUTE_FLAGS.some(({ flag }) => arg.startsWith(`${flag}=`))) continue;
+    stripped.push(arg);
+  }
+  return stripped;
+}
+
+// Explicit route values replace every stored occurrence (space or `=` form), so
+// an attempt never carries two values for the same flag.
+export function withRouteArguments(args, route) {
+  const explicit = ROUTE_FLAGS.filter(({ key }) => {
+    const value = route?.[key];
+    return typeof value === 'string' && value.length > 0;
+  });
+  if (!explicit.length) return [...args];
+  const stripped = stripRouteArguments(args);
+  for (const { flag, key } of explicit) stripped.push(flag, route[key]);
+  return stripped;
+}
+
 // The arguments a task is actually spawned with: its declared ones plus the
 // `--home` pin a managed custom Home injects.
 export function effectiveTaskArgs(args, home) {

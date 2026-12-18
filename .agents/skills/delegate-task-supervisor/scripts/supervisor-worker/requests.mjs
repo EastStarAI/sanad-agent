@@ -28,8 +28,12 @@ import {
   parseIsoMillis,
   processIsAlive,
   publicTask,
+  routeArguments,
   sha256,
+  sessionPin,
+  stripRouteArguments,
   stripSessionArguments,
+  withRouteArguments,
   withRunPaths,
   writeJsonAtomic,
 } from '../supervisor-core.mjs';
@@ -281,17 +285,54 @@ function replaceBriefArgument(args, briefPath) {
         error: `task ${id} has no --brief-file argument to replace; enqueue a new task instead of continuing`,
       };
     }
-    let nextArgs = replaced.args;
+    // A route option on `continue` replaces the stored value for that attempt;
+    // a raw request is validated here as well as in the CLI command.
+    const explicitRoute = {
+      provider: normalizeRetryRoute(req.provider),
+      model: normalizeRetryRoute(req.model),
+      thinkingMode: normalizeRetryRoute(req.thinkingMode),
+    };
+    if (req.provider != null && !explicitRoute.provider) {
+      return { ok: false, error: '--provider must not be empty' };
+    }
+    if (req.model != null && !explicitRoute.model) {
+      return { ok: false, error: '--model must not be empty' };
+    }
+    if (req.thinkingMode != null && !explicitRoute.thinkingMode) {
+      return { ok: false, error: '--thinking-mode must not be empty' };
+    }
+    const hasExplicitRoute = Object.values(explicitRoute).some((value) => value != null);
+    let nextArgs = hasExplicitRoute ? withRouteArguments(replaced.args, explicitRoute) : replaced.args;
     // `--new-session` strips the pin; the session the new attempt opens is pinned
     // back by the worker's session owner as soon as the run reports it, so a later
     // plain `continue` resumes that conversation.
     if (req.newSession) nextArgs = stripSessionArguments(nextArgs);
 
+    // A pinned continuation resumes an existing conversation whose route the
+    // daemon already holds, so the stored route flags are not resent. An explicit
+    // route switch on `continue` is the one exception and applies to that attempt;
+    // `--new-session` keeps the stored route because a fresh conversation needs it.
+    const routeOwnedBySession = !req.newSession && sessionPin(nextArgs).pinned;
+    let launchArgs = nextArgs;
+    let routeKept = false;
+    if (routeOwnedBySession) {
+      if (hasExplicitRoute) {
+        launchArgs = [
+          ...stripRouteArguments(replaced.args),
+          ...withRouteArguments([], explicitRoute),
+        ];
+      } else {
+        launchArgs = stripRouteArguments(nextArgs);
+        routeKept = true;
+      }
+    }
+    const routeFlags = routeArguments(launchArgs);
+
     const previousAttempt = state.attempt ?? 1;
     const attemptNumber = previousAttempt + 1;
     const archive = archiveAttemptArtifacts(state, previousAttempt);
     task.args = nextArgs;
-    task.effectiveArgs = effectiveTaskArgs(nextArgs, task.home);
+    task.effectiveArgs = effectiveTaskArgs(launchArgs, task.home);
     ctx.persistTasks();
 
     const previousStatus = state.status;
@@ -305,6 +346,8 @@ function replaceBriefArgument(args, briefPath) {
       briefLength: briefContent.length,
       newSession: req.newSession === true,
       archived: archive.files,
+      routeFlags,
+      routeKept,
     });
     clearLaunchRetry(id);
     ctx.settled.delete(id);
@@ -330,6 +373,8 @@ function replaceBriefArgument(args, briefPath) {
       briefFile: briefPath,
       previousStatus,
       continuedAt: new Date().toISOString(),
+      routeFlags,
+      routeKept,
     });
     ctx.launchAvailable();
     return {
@@ -343,6 +388,8 @@ function replaceBriefArgument(args, briefPath) {
       newSession: req.newSession === true,
       archived: archive.files,
       archiveDir: archive.dir,
+      routeFlags,
+      routeKept,
       active: ctx.active,
       maxConcurrency: ctx.maxConcurrency,
     };
