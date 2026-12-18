@@ -1,0 +1,129 @@
+---
+title: "Local Test Queue QA"
+description: "Verification matrix for the local sanad-dev test queue: FIFO state, lock reclaim, lane selection, candidate merge conflicts, CAS advance, flakes, and capacity-based concurrency."
+---
+
+# Local Test Queue QA
+
+The local test queue is the local stand-in for GitHub's merge gate. It runs
+full component suites one at a time before a branch advances
+`local/integration`. `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws;
+this page owns the verification evidence.
+
+## Surfaces
+
+- `./scripts/sanad-dev test-queue enqueue --branch <ref> [--lanes auto|<lane,...>]`
+  queues a branch and starts a detached worker when none is alive.
+- `./scripts/sanad-dev test-queue status [--json]` prints one result line per
+  job (id, branch, lanes, verdict, duration, flakes, log path) or a stable JSON
+  document (`schema: 1`, `state_dir`, `worker_pid`, `jobs[]` including
+  `log_path`).
+- `./scripts/sanad-dev test-queue run` drains the FIFO as a worker and exits
+  when the queue is empty.
+- `./scripts/sanad-dev test-queue log <id>` prints the job log.
+- State and logs live under `<git-common-dir>/sanad-test-queue/`, shared across
+  linked worktrees and never inside `~/.sanad`.
+
+## Verification Matrix
+
+| Scenario | Evidence |
+| --- | --- |
+| Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Idle machine uses full concurrency; high load or low memory uses concurrency 1 with `nice 10` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
+| OS advisory lock: one of two simultaneous processes acquires, process death releases it, release allows reacquire | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lock_probe.dart` |
+| `enqueue` starts the worker atomically under the queue lock; stale worker PID record never blocks start; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
+| Worker liveness follows the run lock, not PID existence; worker records its process-group id before spawning suites; POSIX guard refuses Windows with a clear message | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
+| Backup remote persists in queue state; CLI parses `--backup-remote` and `status --brief`; brief line reports running lanes, queued count, and last verdict | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Green advance pushes `local/integration` to a configured backup remote; push failure is a result warning and never fails the job; hung push is killed at timeout; push environment is non-interactive; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Worker with a running job and missing/corrupt/pre-pgid previous worker record returns non-zero, never terminates its own group, and leaves the job running | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
+| Conflicting branch rejects with reason `conflict` and runs no tests | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Green result advances `local/integration` to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Moved `local/integration` re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Failed result records failing files and keeps `local/integration` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Auto lanes are classified from candidate changed files through the runner | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Explicit lanes cover every affected lane may promote; missing affected lanes record `diagnostic`/`partial-lanes` and never advance | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| CAS failure with unchanged integration records `failed`/`update-error` without re-queueing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Attached candidate worktree is rejected without reset; candidate cleanup removes untracked files at job exit | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Missing lane manifest falls closed to every lane; changed-file failure records `diff-failed`; native fallback entries plan tests or mark unverified | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Native prerequisite discovery requires whisper and sherpa payload; docs governance includes CI release-integrity promotion/provenance checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Unverified Chrome withholds promotion for any client input and not for non-client changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Every lane step environment carries a UTF-8 locale (`LANG`/`LC_ALL` default `en_US.UTF-8`, inherited UTF-8 kept) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| `test-queue enqueue`, `status`, and `log` need no prepared runtime or setup and run source-current; `test-queue run` still fails closed without a prepared runtime | `scripts/sanad_dev/test/cli/sanad_dev_queue_state_bootstrap_test.dart` |
+| Candidate merge commit subject names the branch and job; integration checked out in a worktree warns on enqueue and advance refuses with `update-error: integration branch checked out in <path>` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
+| Capacity is admitted once per job, idle independent lanes run concurrently, shard listings union into one invocation, supervisor runs one Node test process, and failed supervisor files retry as flakes | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
+| Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
+
+## Operator Expectations
+
+- A writer whose job is rejected with `conflict` merges `local/integration`
+  into its own branch, resolves it, and re-enqueues; the queue never advances a
+  conflicted candidate.
+- Lanes are tests only: the agent lane runs dart test shards, the client lane
+  runs `fvm flutter gen-l10n` before its flutter test shards, the supervisor
+  lane runs `node --test` in `.agents/skills/delegate-task-supervisor`, the
+  `sanad-dev` lane runs the declared entry test files, the docs lane runs the
+  cheap governance scripts CI runs, and the native-stt lane runs its declared
+  test entries.
+- Flakes are visible in the result line and JSON. A retry pass flips only that
+  file to a flake; it never hides the failure. An incomplete reporter run marks
+  the shard `infra-failed` instead of guessing which files failed.
+- Explicit `--lanes` promote only when they cover every affected lane; an
+  uncovered job is `diagnostic` with reason `partial-lanes`.
+- Missing prerequisites are honest, not silent: no native STT whisper shim or
+  sherpa payload marks `native-stt-runtime` unverified (withheld when native
+  inputs changed; the native lane exports `SANAD_STT_REQUIRE_NATIVE=1` and
+  `SANAD_SHERPA_REQUIRE_NATIVE=1`), and missing Chrome or the web guard marks
+  `client-web-chrome` unverified (withheld for any client input). With a
+  missing `lane_inputs.txt`, the native lane still plans its fallback native
+  test entries and either runs them or records unverified. Unverified tokens
+  appear on the result line and in JSON.
+- The queue is POSIX-only (macOS/Linux) and refuses Windows. Worker liveness is
+  the OS run lock; the worker records its process-group id before spawning
+  suites and every suite runs in that group. Recovery terminates and proves the
+  recorded group gone before marking a job interrupted.
+- `--backup-remote <name>` persists in queue state on `run`/`enqueue`; after a
+  green advance the queue pushes `local/integration` best-effort with a bounded
+  timeout and non-interactive Git environment (`GIT_TERMINAL_PROMPT=0`,
+  non-interactive askpass, no interactive credential manager). Failure or
+  timeout is a `backup=failed:<remote>` warning in the result and never fails
+  the job. `status --brief` prints one watcher line with running job/lanes,
+  queued count, and last verdict.
+- Recovery snapshots the previous worker record before the replacement worker
+  writes its own and uses only that snapshot. A missing, corrupt, pre-pgid, or
+  surviving previous record returns non-zero and leaves the running job blocked;
+  recovery never falls back to the replacement worker's own pgid.
+- A candidate worktree must be registered, detached, and rooted at its expected
+  path; an attached worktree is rejected without reset. Candidate cleanup runs
+  before promotion and at job exit. A CAS failure with an unchanged
+  `local/integration` is `failed`/`update-error`; only a moved ref re-queues.
+- `enqueue`, `status`, and `log` only touch queue state and run from package
+  source without requiring `sanad-dev setup`; `run` still requires the prepared
+  runtime. Candidates merge with subject
+  `Merge <branch> into local/integration (test-queue job N)`. If
+  `local/integration` is checked out in any worktree, enqueue warns and advance
+  refuses with `update-error: integration branch checked out in <path>`.
+- Capacity is sampled once before the job starts. Idle admission runs
+  independent lanes concurrently, moderate load runs lanes sequentially at full
+  per-lane concurrency to avoid cross-lane timing flakes, and high load or low
+  memory falls back to concurrency 1 under nice 10. Concurrent lanes split the
+  admitted budget so the first lane keeps the remainder after each secondary
+  lane takes one worker. Each package lane runs its non-isolated files in one
+  invocation at the admitted concurrency (with isolated files separately), and
+  the supervisor lane uses one `node --test --test-concurrency=<n>` process.
+- Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
+  repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
+  to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside
+  the repository is refused. The job temp directory is removed in `finally`,
+  stale `job-*` directories are swept at worker start, and missing space below
+  the disk floor (default 10 GiB, configurable via config
+  `min_free_disk_bytes` or `SANAD_DEV_TEST_QUEUE_MIN_FREE_DISK_BYTES`) blocks
+  the job with verdict `blocked` and reason `low-disk` before candidate setup.
+- Interrupted `running` jobs are recovered with verdict `interrupted` only after
+  their process group is terminated or proven gone; otherwise the worker
+  refuses to start rather than doubling a running suite. The queue owns no pub
+  cache.

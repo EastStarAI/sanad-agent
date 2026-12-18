@@ -274,6 +274,41 @@ void main() {
         contains('detail: no live Agent or Client'),
       );
     });
+
+    test('parses --no-size and --no-remote for the cheap coordinator summary', () {
+      final parsed = sanad_dev.parseSanadDevInvocation([
+        'inventory',
+        '--no-size',
+        '--no-remote',
+        '--pr',
+      ]);
+      expect(parsed, isNotNull);
+      expect(parsed!.skipSizeScan, isTrue);
+      expect(parsed.skipRemoteLookup, isTrue);
+      expect(parsed.pullRequestLookup, isFalse);
+    });
+
+    test('skips the per-worktree disk scan when measureDisk is false', () async {
+      final inventory = await sanad_dev.collectSanadDevInventory(
+        callerDirectory: fixture.primaryPath,
+        environment: fixture.environment,
+        git: FakeInventoryGit(
+          entries: [
+            FakeWorktreeEntry(fixture.primaryPath, 'main', 'a' * 40),
+          ],
+          dirty: {fixture.primaryPath: 0},
+          tracking: const {},
+        ).call,
+        processRunning: (pid) async => false,
+        probeAgents: (runtime, ports) async => const [],
+        discoverClients: (runtime) async => const [],
+        measureDisk: false,
+      );
+      expect(
+        inventory.worktrees.single.diskScan,
+        sanad_dev.InventoryDiskScan.skipped,
+      );
+    });
   });
 }
 

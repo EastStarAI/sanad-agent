@@ -262,6 +262,7 @@ testers instead of rebuilding worktree, port, and orphan state by hand.
 | Runtime record for a live worktree whose lease launcher is dead | Reported as `dead launcher pid <pid>` with the record path and a `sanad-dev doctor --fix` note; no process is signaled. |
 | Stale `.local_gateway_endpoint.json` naming a dead PID | Reported as an `endpoint_record` orphan with `rm -f <home>/.local_gateway_endpoint.json`; a live one is never reported and its credential is never printed. |
 | Worktree whose Home is an absolute `~/.sanad-test` / `~/.sanad-test-2` / `~/.sanad-test-3` path | A Test Home slot with the recorded Agent port and `running`/`stopped` state; a deleted worktree's Test Home record appears once as an orphan and never as a slot. |
+| `inventory --no-size --no-remote` | Worktree disk columns read `skipped`, no pull-request lookup runs, and every worktree, Test Home, orphan, and removal verdict is still reported. |
 | `inventory --json` twice on unchanged state | The document keys, `class`/`state`/`kind` values, and `summary` counters match the documented schema; only `generated_at` and live values change. |
 | `inventory --json` output inspected for secrets | No token, credential header, `.env` value, or process argument vector appears; Client VM tokens are never part of the document. |
 | `inventory` with no live runtime, no Clients, and no orphans | Only the worktree and runtime sections print; empty sections are hidden. |

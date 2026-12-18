@@ -95,13 +95,13 @@ Usage:
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
-  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--verify-sec <n>] [--json]
+  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--provider <instance-id>] [--model <model-id>] [--thinking-mode <mode>] [--verify-sec <n>] [--json]
   supervisor.mjs steer --run <dir> --task <id> (--message <text> | --message-file <path>) [--json]
   supervisor.mjs retry --run <dir> --task <id> [--provider <instance-id>] [--model <model-id>] [--json]
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json]
+  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
@@ -126,11 +126,22 @@ re-invoked when the watcher exits. Add --linger-sec <n> to keep consuming for n
 seconds after that first batch instead: every alert that arrives in the window is
 printed without waiting for a re-invocation, and --timeout-sec re-arms per batch
 so it still means "no new actionable event for n seconds".
+Each task event line carries the session route when known, and a route revision
+increase is its own actionable route_changed event. One short summary line
+follows each text event (and is attached as summary in --json) with seats
+active/max and queued, the condensed output of the optional read-only
+--summary-command (run once per event batch), commits behind origin/main for
+the delegation CLI, the running daemon source checkout, and the supervisor
+code, disk free from one statfs call, and each repeatable
+--size-cap <path>:<bytes> entry.
 
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
 with a delta brief. Both are journaled, and steering never records the message
-body.
+body. A plain \`continue\` on a task that pins an existing session does not resend
+\`--provider\`, \`--model\`, or \`--thinking-mode\`, so the daemon keeps the route the
+session already holds; pass those flags explicitly to switch the route for that
+attempt, or \`--new-session\` to start a fresh conversation with the task's route.
 
 \`retry\` resumes a task the daemon left \`blocked\` or \`waiting\` by sending\n\`sanad session retry <session-id>\`, so a headless worker recovers the same way
 the Client's Retry action does. With --auto-retry (or a per-task \"autoRetry\"
@@ -191,7 +202,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 function parseOptions(argv) {
-  const options = { _: [], runs: [] };
+  const options = { _: [], runs: [], sizeCaps: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith('--')) {
@@ -211,6 +222,10 @@ function parseOptions(argv) {
       // passes more than one.
       options.runs.push(value);
       if (options.run == null) options.run = value;
+    } else if (key === 'size-cap') {
+      // `--size-cap` repeats for `watch`: each entry is one configured file cap.
+      options.sizeCaps.push(value);
+      options[key] = value;
     } else {
       options[key] = value;
     }
