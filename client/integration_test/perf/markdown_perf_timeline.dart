@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -74,6 +75,9 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
   int? _pendingArrivalUs;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
+  bool _followResidualScheduled = false;
+  int _followPassGeneration = 0;
+  Duration? _lastFollowFrameStamp;
 
   @override
   void dispose() {
@@ -197,10 +201,48 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     );
   }
 
+  Duration? get _frameTimestamp =>
+      SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle
+          ? null
+          : SchedulerBinding.instance.currentFrameTimeStamp;
+
+  /// Whether the host drives the real paced reveal path.
+  bool get streamRevealEnabled => widget.streamReveal;
+
   /// Advances the shared bounded pixel follower by at most one frame step.
   bool followTailPixelStep() {
     if (widget.scrollMode != MarkdownPerfScrollMode.followTail) return false;
-    return _tailFollow.followTailStep().moved;
+    return _tailFollow.followTailStep(timestamp: _frameTimestamp).moved;
+  }
+
+  void _scheduleResidualFollowIfNeeded() {
+    if (!widget.streamReveal ||
+        widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+        !_tailFollow.isFollowingTail ||
+        _followResidualScheduled ||
+        _tailFollow.tailDistance() <= ConversationTailFollow.revealTolerance) {
+      return;
+    }
+    _followResidualScheduled = true;
+    final generation = _followPassGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followResidualScheduled = false;
+      if (!mounted ||
+          generation != _followPassGeneration ||
+          widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+          !_tailFollow.isFollowingTail) {
+        return;
+      }
+      final stamp = SchedulerBinding.instance.currentFrameTimeStamp;
+      if (_lastFollowFrameStamp == stamp) {
+        _scheduleResidualFollowIfNeeded();
+        return;
+      }
+      _lastFollowFrameStamp = stamp;
+      final result = _tailFollow.followTailStep(timestamp: stamp);
+      if (result.hasResidual) _scheduleResidualFollowIfNeeded();
+    });
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   void _handleStreamedRevealLayout() {
@@ -223,12 +265,18 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     final eventOrigin = eventBox.localToGlobal(Offset.zero);
     final eventTop = eventOrigin.dy;
     final eventBottom = eventTop + eventBox.size.height;
-    _tailFollow.followLayoutGrowth(
-      eventTop: eventTop,
-      eventBottom: eventBottom,
-      visibleTop: visibleTop,
-      visibleBottom: visibleBottom,
-    );
+    final stamp = SchedulerBinding.instance.currentFrameTimeStamp;
+    if (_lastFollowFrameStamp != stamp) {
+      _lastFollowFrameStamp = stamp;
+      _tailFollow.followLayoutGrowth(
+        eventTop: eventTop,
+        eventBottom: eventBottom,
+        visibleTop: visibleTop,
+        visibleBottom: visibleBottom,
+        timestamp: stamp,
+      );
+    }
+    _scheduleResidualFollowIfNeeded();
   }
 
   /// Resets scroll offset and follow state between cold/warm passes.
@@ -236,12 +284,16 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
+    _followPassGeneration += 1;
+    _followResidualScheduled = false;
+    _lastFollowFrameStamp = null;
     _tailFollow.resetForPass();
   }
 
   /// Applies the app's streamed-growth follow rule after a laid-out update.
-  /// Returns true when a direct reveal jump was performed, so the caller can
-  /// pump the scrolled frame.
+  /// In reveal mode the paced row advances through the same bounded continuous
+  /// follower as production; the locked/direct path keeps the minimal reveal
+  /// jump. Returns true when the caller should pump the scrolled frame.
   bool followTailAfterFrame() {
     if (widget.scrollMode != MarkdownPerfScrollMode.followTail || _event == null) {
       return false;
@@ -262,6 +314,23 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     final eventOrigin = eventBox.localToGlobal(Offset.zero);
     final eventTop = eventOrigin.dy;
     final eventBottom = eventTop + eventBox.size.height;
+    if (widget.streamReveal) {
+      final stamp = _frameTimestamp;
+      if (stamp != null && _lastFollowFrameStamp == stamp) {
+        _scheduleResidualFollowIfNeeded();
+        return false;
+      }
+      if (stamp != null) _lastFollowFrameStamp = stamp;
+      final moved = _tailFollow.followLayoutGrowth(
+        eventTop: eventTop,
+        eventBottom: eventBottom,
+        visibleTop: visibleTop,
+        visibleBottom: visibleBottom,
+        timestamp: stamp,
+      );
+      _scheduleResidualFollowIfNeeded();
+      return moved;
+    }
     return _tailFollow.followStreamedUpdate(
       eventTop: eventTop,
       eventBottom: eventBottom,

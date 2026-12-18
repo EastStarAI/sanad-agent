@@ -453,6 +453,17 @@ to the v4 run summary; the BEFORE/locked arm uses the same sampler with paced
 reveal disabled. No performance values may be quoted before the matched series
 is run.
 
+D6 follow update: `ConversationTailFollow` advances with a time-based smoothed
+tail-growth velocity (250 ms time constant) plus a bounded proportional
+residual correction, capped at `12` logical px per frame, and the new-agent
+follow animation scales its duration with distance (`1000` px/s, `120–900 ms`).
+In reveal mode the benchmark host drives that same bounded follower with
+residual frame scheduling instead of a direct reveal jump, and a sampler's
+first frame (`passStart`) is excluded from aggregated step metrics so a
+pass-reset scroll transition is not reported as a discontinuity. Synthetic
+overflow harness measurements (not the matched profile series) compare the
+pre-D6 follower and the D6 follower in the same cold/warm harness passes.
+
 Focused verification matrix (one process per file, from `client/`):
 `fvm flutter test test/unit/models/stream_text_accumulator_test.dart`,
 `test/unit/utils/stream_reveal_buffer_test.dart`,

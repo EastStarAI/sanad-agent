@@ -314,6 +314,11 @@ Future<_PassRecord> _runPass({
       await _pumpAndCapture(tester, host, terminal: true),
     );
   }
+  for (var extra = 0; extra < 120 && host.tailResidualPx > 1.0; extra += 1) {
+    terminalFrameNumbers.add(
+      await _pumpAndCapture(tester, host, terminal: true),
+    );
+  }
   final afterPass = MarkdownProbeSnapshot.fromProbe(probe);
   final rowCounts = host.measureRowCounts();
 

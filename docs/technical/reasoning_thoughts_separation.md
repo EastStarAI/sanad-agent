@@ -279,18 +279,24 @@ pacing/scrolling, and direct-pins only while following, while toggle-off never
 hides visible text. The existing 220 ms `AgentEventEntrance` stays independent.
 
 When streamed content grows while the conversation is following the bottom,
-`ConversationTailFollow` owns a bounded continuous pixel follower: each
-rendered frame applies at most one correction of `12` logical px toward the
-post-layout tail extent, with no overshoot and no restarted `animateTo`, and
-continues while a residual remains even after text stops. Only the manual-return
-check uses a `24` logical-px tolerance; opening, keyboard resize, explicit
-latest, and mobile exact-bottom rules are unchanged. Real upward intent
-releases follow immediately, a near-tail manual release rearms, and programmatic
-`jumpTo`/nested callbacks neither rearm nor persist an anchor. A structurally
-new non-pacing agent row keeps the 280 ms normal-motion animation; a paced row
-takes over and invalidates pending structural animation completion so only one
-scroll path writes a frame. If the user has scrolled away from the bottom, the
-ordinary conversation policy is respected for every event kind.
+`ConversationTailFollow` owns a bounded continuous pixel follower. Each
+rendered frame applies at most one `12` logical-px correction toward the
+post-layout tail extent, combining a time-based smoothed tail-growth velocity
+(250 ms time constant, 50 ms max frame delta) with a bounded proportional
+residual correction (8/s), with no overshoot and no restarted `animateTo`; it
+keeps converging while a residual remains even after text stops. A single new
+line is therefore spread over the next-growth interval instead of being
+consumed in two frames, while large structural releases still keep a
+comfortable bounded pace. Only the manual-return check uses a `24` logical-px
+tolerance; opening, keyboard resize, explicit latest, and mobile exact-bottom
+rules are unchanged. Real upward intent releases follow immediately, a
+near-tail manual release rearms, and programmatic `jumpTo`/nested callbacks
+neither rearm nor persist an anchor. A structurally new non-pacing agent row
+keeps the normal-motion ease-out follow animation, with its duration scaled by
+distance (`1000` logical px/s, bounded `120–900 ms`) rather than fixed; a paced
+row takes over and invalidates pending structural animation completion so only
+one scroll path writes a frame. If the user has scrolled away from the bottom,
+the ordinary conversation policy is respected for every event kind.
 
 ## Source-grounded decisions
 

@@ -601,6 +601,51 @@ void main() {
       expect(follow['final_residual_px'], 0.0);
     });
 
+    test('aggregated passes ignore pass-reset scroll transitions', () {
+      final secondPass = <MarkdownSmoothnessFrame>[
+        for (final frame in validFrames())
+          MarkdownSmoothnessFrame(
+            elapsedUs: frame.elapsedUs,
+            offsetPx: frame.offsetPx,
+            tailResidualPx: frame.tailResidualPx,
+            renderedPrefixCommits: frame.renderedPrefixCommits,
+            backlogUnits: frame.backlogUnits,
+            structuralReleases: frame.structuralReleases,
+            terminal: frame.terminal,
+            visibleTextUnits: frame.visibleTextUnits,
+            canonicalTextUnits: frame.canonicalTextUnits,
+            firstTerminalParity: frame.firstTerminalParity,
+            arrivalToVisibleUs: frame.arrivalToVisibleUs,
+            passStart: frame.elapsedUs == 0,
+          ),
+      ];
+      final summary = buildMarkdownSmoothnessSummary(
+        frames: <MarkdownSmoothnessFrame>[
+          ...validFrames(),
+          MarkdownSmoothnessFrame(
+            elapsedUs: 0,
+            offsetPx: 0,
+            tailResidualPx: secondPass.first.tailResidualPx,
+            renderedPrefixCommits: 0,
+            backlogUnits: 0,
+            structuralReleases: 0,
+            terminal: false,
+            visibleTextUnits: 0,
+            canonicalTextUnits: 0,
+            firstTerminalParity: false,
+            passStart: true,
+          ),
+          ...secondPass.skip(1),
+        ],
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        followEnabled: true,
+        cadenceEligible: true,
+      );
+      final offsets = summary['successive_offsets'] as Map<String, Object>;
+      expect(offsets['max_step_px'], 20.0);
+      expect(offsets['steady_max_step_px'], 12.0);
+    });
+
     test('rejects absent samples, disabled follow, delayed reveal, missed cadence and multiple commits', () {
       expect(
         () => buildMarkdownSmoothnessSummary(

@@ -210,7 +210,7 @@ class StreamRevealTimelineController {
       final pixels = scrollController.position.pixels;
       scrollController.position.jumpTo(pixels);
     }
-    final result = tailFollow.followTailStep();
+    final result = tailFollow.followTailStep(timestamp: stamp);
     if (result.hasResidual && !_followFrameScheduled) {
       _followFrameScheduled = true;
       final generation = tailFollow.generation;

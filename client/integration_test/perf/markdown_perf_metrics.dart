@@ -455,6 +455,7 @@ class MarkdownSmoothnessFrame {
     required this.canonicalTextUnits,
     required this.firstTerminalParity,
     this.arrivalToVisibleUs,
+    this.passStart = false,
   });
 
   final int elapsedUs;
@@ -468,6 +469,10 @@ class MarkdownSmoothnessFrame {
   final int canonicalTextUnits;
   final bool firstTerminalParity;
   final int? arrivalToVisibleUs;
+
+  /// First rendered frame of a sampler pass; a pass reset is not a rendered
+  /// scroll transition and must not contribute a step to aggregated metrics.
+  final bool passStart;
 }
 
 /// Measurement-only smoothness sampler driven on every rendered streaming
@@ -523,6 +528,7 @@ class MarkdownSmoothnessSampler {
         canonicalTextUnits: canonicalTextUnits,
         firstTerminalParity: firstTerminalParity,
         arrivalToVisibleUs: arrivalToVisibleUs,
+        passStart: _frames.isEmpty,
       ),
     );
   }
@@ -578,13 +584,12 @@ Map<String, Object> buildMarkdownSmoothnessSummary({
   final totalCommits = streamingCommits + terminalCommits;
 
   final steps = <double>[];
-  for (var i = 1; i < frames.length; i += 1) {
-    steps.add((frames[i].offsetPx - frames[i - 1].offsetPx).abs());
-  }
   final streamingSteps = <double>[];
   for (var i = 1; i < frames.length; i += 1) {
-    if (frames[i].terminal) continue;
-    streamingSteps.add(steps[i - 1]);
+    if (frames[i].passStart) continue;
+    final step = (frames[i].offsetPx - frames[i - 1].offsetPx).abs();
+    steps.add(step);
+    if (!frames[i].terminal) streamingSteps.add(step);
   }
   final steadySteps = streamingFrames.length > 1
       ? List<double>.from(streamingSteps)

@@ -115,6 +115,22 @@ void main() {
       reason: 'not at tail yet; residual is zero after jump',
     );
     expect(follow.isFollowingTail, isTrue);
+    expect(
+      follow.newAgentFollowScrollDurationFor(280),
+      const Duration(milliseconds: 280),
+    );
+    expect(
+      follow.newAgentFollowScrollDurationFor(560),
+      const Duration(milliseconds: 560),
+    );
+    expect(
+      follow.newAgentFollowScrollDurationFor(10),
+      ConversationTailFollow.minNewAgentFollowScrollDuration,
+    );
+    expect(
+      follow.newAgentFollowScrollDurationFor(5000),
+      ConversationTailFollow.maxNewAgentFollowScrollDuration,
+    );
 
     final startMax = controller.position.maxScrollExtent;
     controller.jumpTo((startMax - 40).clamp(0, startMax));
@@ -123,16 +139,88 @@ void main() {
     expect(beforeStep, greaterThan(0));
     final first = follow.followTailStep();
     expect(first.moved, isTrue);
-    expect(follow.tailDistance(), closeTo(beforeStep - 12, 0.01));
+    final firstStep = beforeStep - follow.tailDistance();
+    expect(firstStep, greaterThan(0));
+    expect(firstStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx));
     final second = follow.followTailStep();
     expect(second.moved, isTrue);
     expect(follow.followFrameCount, 2);
 
-    for (var i = 0; i < 8; i += 1) {
+    for (var i = 0; i < 60; i += 1) {
       follow.followTailStep();
     }
-    expect(follow.tailDistance(), closeTo(0, 0.01));
+    expect(
+      follow.tailDistance(),
+      lessThanOrEqualTo(ConversationTailFollow.revealTolerance),
+    );
     expect(follow.jumpCount, greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('one-line growth at steady streaming is not consumed in two frames', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    var itemCount = 30;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          height: 200,
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return ListView.builder(
+                controller: controller,
+                itemExtent: 24,
+                itemCount: itemCount,
+                itemBuilder: (_, __) => const SizedBox(height: 24, child: Text('row')),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    final follow = ConversationTailFollow(controller)..resetForPass();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    expect(
+      follow.followLayoutGrowth(
+        eventTop: 0,
+        eventBottom: 300,
+        visibleTop: 0,
+        visibleBottom: 200,
+      ),
+      isFalse,
+    );
+    expect(follow.isFollowingTail, isTrue);
+
+    var previousOffset = controller.offset;
+    var maxStep = 0.0;
+    for (var cycle = 0; cycle < 12; cycle += 1) {
+      itemCount += 1;
+      rebuild(() {});
+      await tester.pump();
+      final tailAfterGrowth = controller.position.maxScrollExtent;
+      for (var frame = 0; frame < 4; frame += 1) {
+        follow.followTailStep();
+        final step = (controller.offset - previousOffset).abs();
+        if (step > maxStep) maxStep = step;
+        previousOffset = controller.offset;
+        if (cycle == 11 && frame == 1) {
+          expect(
+            controller.offset,
+            lessThan(tailAfterGrowth - ConversationTailFollow.revealTolerance),
+            reason: 'one new line must spread over the next-growth interval, not two frames',
+          );
+        }
+      }
+    }
+    expect(
+      follow.smoothedTailGrowthPxPerSecond,
+      greaterThan(0),
+      reason: 'follow velocity tracks the measured tail growth rate',
+    );
+    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
   });
 
   testWidgets('continuous follow caps each rendered step below line height and 24 px', (
