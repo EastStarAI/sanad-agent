@@ -27,10 +27,12 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -45,6 +47,7 @@ import 'package:test/test.dart';
 
 class _RecordingAdapter implements LLMAdapter {
   int calls = 0;
+  Object? failure;
 
   @override
   Future<AgentResponse> generateResponse(
@@ -54,6 +57,8 @@ class _RecordingAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     calls++;
+    final currentFailure = failure;
+    if (currentFailure != null) throw currentFailure;
     return AgentResponse(
       message: Message(role: MessageRole.assistant, content: 'ok'),
     );
@@ -85,6 +90,55 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
       const [];
 }
 
+class _ContextFailingAgentRunner extends AgentRunner {
+  bool _threw = false;
+
+  _ContextFailingAgentRunner(
+    super.adapter,
+    super.registry,
+    super.sessionManager, {
+    super.existingSessionId,
+  });
+
+  @override
+  Future<Map<String, dynamic>?> getContextUsageSnapshot() async {
+    if (!_threw) {
+      _threw = true;
+      throw StateError('context snapshot failed once');
+    }
+    return null;
+  }
+}
+
+class _ThinkingStreamFailingAgentRunner extends AgentRunner {
+  _ThinkingStreamFailingAgentRunner(
+    super.adapter,
+    super.registry,
+    super.sessionManager, {
+    super.existingSessionId,
+  });
+
+  @override
+  Stream<String> streamMessage(
+    String? userContent, {
+    String? requestId,
+    String? runtimeSystemPrompt,
+    String? providerId,
+    String? model,
+    String? thinkingMode,
+    DateTime? receivedAt,
+    ToolEventCallback? onToolEvent,
+    void Function()? onSteerContinuation,
+    FutureOr<void> Function(String thought)? onThoughtDelta,
+    FutureOr<void> Function(String reasoning)? onReasoningDelta,
+  }) => Stream<String>.error(
+    const ThinkingSelectionException(
+      code: ThinkingSelectionErrorCode.capabilityUnsupported,
+      message: 'Thinking controls are unsupported for the active model route.',
+    ),
+  );
+}
+
 void main() {
   const providerId = 'inst-g2';
   const modelId = 'g2-model';
@@ -96,6 +150,8 @@ void main() {
   late SessionManager sessions;
   late RuntimeRecoveryService recovery;
   late _RecordingAdapter adapter;
+  late bool failContextSnapshotOnce;
+  late bool throwThinkingInStream;
   late SessionRunOrchestrator orchestrator;
   late List<GatewayResponse> responses;
   late StreamSubscription<GatewayResponse> responseSub;
@@ -152,13 +208,29 @@ void main() {
     );
 
     adapter = _RecordingAdapter();
+    failContextSnapshotOnce = false;
+    throwThinkingInStream = false;
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
-      (sessionId, _) => AgentRunner(
-        adapter,
-        ToolsRegistry(),
-        sessions,
-        existingSessionId: sessionId,
-      ),
+      (sessionId, _) => throwThinkingInStream
+          ? _ThinkingStreamFailingAgentRunner(
+              adapter,
+              ToolsRegistry(),
+              sessions,
+              existingSessionId: sessionId,
+            )
+          : failContextSnapshotOnce
+          ? _ContextFailingAgentRunner(
+              adapter,
+              ToolsRegistry(),
+              sessions,
+              existingSessionId: sessionId,
+            )
+          : AgentRunner(
+              adapter,
+              ToolsRegistry(),
+              sessions,
+              existingSessionId: sessionId,
+            ),
     );
     orchestrator = SessionRunOrchestrator();
     getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
@@ -295,6 +367,184 @@ void main() {
       expect(adapter.calls, 1);
       expect(
         runtime.workItems.findByRequestId(sessionId, 'req-next')?.state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
+  test(
+    'failure-answer persistence failure emits a recoverable error and the next '
+    'message drains',
+    () async {
+      const sessionId = 's-g2-fail-persist';
+      await createSession(sessionId);
+      state.db.execute('''
+        CREATE TRIGGER block_failure_answer_insert
+        BEFORE INSERT ON messages
+        WHEN json_extract(NEW.data, '\$.metadata.failure_answer') = 1
+        BEGIN
+          SELECT RAISE(ABORT, 'forced failure answer rollback');
+        END;
+      ''');
+      adapter.failure = StateError('provider exploded');
+      getIt.unregister<RuntimeRecoveryService>();
+
+      await orchestrator.handleEvent(think(sessionId, 'req-fail-save'));
+      final failed = await terminalFor('req-fail-save');
+
+      expect(
+        failed.message.content,
+        'Error: The final response could not be saved safely. The request remains recoverable.',
+      );
+      expect(failed.message.metadata?['error_code'], 'turn_failed');
+      expect(adapter.calls, 1);
+      final roots = sessions
+          .getSession(sessionId)!
+          .messages
+          .where(
+            (m) =>
+                m.role == MessageRole.user &&
+                m.metadata?['request_id'] == 'req-fail-save',
+          );
+      expect(roots, hasLength(1));
+      expect(
+        roots.single.metadata?['root_acceptance'],
+        isNotNull,
+      );
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .where((m) => m.metadata?['failure_answer'] == true),
+        isEmpty,
+      );
+      final failedWork = runtime.workItems.findByRequestId(
+        sessionId,
+        'req-fail-save',
+      );
+      expect(
+        failedWork?.state,
+        SessionWorkState.running,
+        reason: 'accepted work stays non-terminal for startup classification',
+      );
+      expect(
+        failedWork?.continuationMetadata['failure_persistence_recovery_pending'],
+        isTrue,
+      );
+      expect(sessions.getInFlightSnapshot(sessionId), isNull);
+
+      state.db.execute('DROP TRIGGER block_failure_answer_insert');
+      adapter.failure = null;
+      await orchestrator.handleEvent(think(sessionId, 'req-after-fail'));
+      final next = await terminalFor('req-after-fail');
+      expect(next.message.content, contains('ok'));
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-after-fail')?.state,
+        SessionWorkState.completed,
+      );
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-fail-save')?.state,
+        SessionWorkState.cancelled,
+        reason: 'a live follow-up releases the superseded failed work item',
+      );
+    },
+  );
+
+  test(
+    'failure-answer persistence failure after provider output still drains the '
+    'next message with recovery registered',
+    () async {
+      const sessionId = 's-g2-fail-persist-recovery';
+      await createSession(sessionId);
+      state.db.execute('''
+        CREATE TRIGGER block_failure_answer_insert
+        BEFORE INSERT ON messages
+        WHEN json_extract(NEW.data, '\$.metadata.failure_answer') = 1
+        BEGIN
+          SELECT RAISE(ABORT, 'forced failure answer rollback');
+        END;
+      ''');
+      failContextSnapshotOnce = true;
+
+      await orchestrator.handleEvent(think(sessionId, 'req-fail-recover'));
+      final failed = await terminalFor('req-fail-recover');
+      expect(
+        failed.message.content,
+        'Error: The final response could not be saved safely. The request remains recoverable.',
+      );
+      expect(failed.message.metadata?['error_code'], 'turn_failed');
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-fail-recover')?.state,
+        SessionWorkState.running,
+      );
+      expect(recovery.activeNotice(sessionId), isNull);
+      expect(adapter.calls, 1);
+      expect(
+        runtime.workItems
+            .findByRequestId(sessionId, 'req-fail-recover')
+            ?.continuationMetadata['failure_persistence_recovery_pending'],
+        isTrue,
+      );
+
+      state.db.execute('DROP TRIGGER block_failure_answer_insert');
+      failContextSnapshotOnce = false;
+      await orchestrator.handleEvent(think(sessionId, 'req-after-recover'));
+      final next = await terminalFor('req-after-recover');
+      expect(next.message.content, contains('ok'));
+      expect(adapter.calls, 2);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-after-recover')?.state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
+  test(
+    'thinking-selection rejection persistence failure emits a recoverable '
+    'error and the next message drains',
+    () async {
+      const sessionId = 's-g2-fail-persist-thinking';
+      await createSession(sessionId);
+      state.db.execute('''
+        CREATE TRIGGER block_failure_answer_insert
+        BEFORE INSERT ON messages
+        WHEN json_extract(NEW.data, '\$.metadata.failure_answer') = 1
+        BEGIN
+          SELECT RAISE(ABORT, 'forced failure answer rollback');
+        END;
+      ''');
+      throwThinkingInStream = true;
+
+      await orchestrator.handleEvent(think(sessionId, 'req-fail-thinking'));
+      final failed = await terminalFor('req-fail-thinking');
+      expect(
+        failed.message.content,
+        'Error: The final response could not be saved safely. The request remains recoverable.',
+      );
+      expect(
+        failed.message.metadata?['error_code'],
+        ThinkingSelectionErrorCode.capabilityUnsupported,
+      );
+      expect(failed.message.metadata?['thinking_selection_error'], isTrue);
+      expect(adapter.calls, 0);
+      final failedWork = runtime.workItems.findByRequestId(
+        sessionId,
+        'req-fail-thinking',
+      );
+      expect(failedWork?.state, SessionWorkState.running);
+      expect(
+        failedWork?.continuationMetadata['failure_persistence_recovery_pending'],
+        isTrue,
+      );
+
+      state.db.execute('DROP TRIGGER block_failure_answer_insert');
+      throwThinkingInStream = false;
+      await orchestrator.handleEvent(think(sessionId, 'req-after-thinking'));
+      final next = await terminalFor('req-after-thinking');
+      expect(next.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-after-thinking')?.state,
         SessionWorkState.completed,
       );
     },

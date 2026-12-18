@@ -3,6 +3,7 @@ import 'package:get_it/get_it.dart';
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/db/session_history_write_result.dart';
 import 'package:sanad_agent/infrastructure/voice/voice_transport_channel.dart';
 import 'package:sanad_agent/infrastructure/voice/realtime_voice_provider.dart';
 import 'package:sanad_agent/infrastructure/voice/voice_engine.dart';
@@ -79,8 +80,12 @@ class FakeSessionManager implements SessionManager {
   }
 
   @override
-  void saveSessionHistory(String sessionId, List<Message> messages) {
+  SessionHistoryWriteResult? saveSessionHistory(
+    String sessionId,
+    List<Message> messages,
+  ) {
     dbMessages[sessionId] = List<Message>.from(messages);
+    return null;
   }
 
   @override

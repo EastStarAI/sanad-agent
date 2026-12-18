@@ -191,6 +191,24 @@ class MockTool extends BaseTool with _TypedTextTestTool {
   }) async => 'tool result';
 }
 
+class _SaveInspectingTool extends BaseTool with _TypedTextTestTool {
+  final void Function() onExecute;
+  _SaveInspectingTool(this.onExecute);
+
+  @override
+  ToolSchema get schema =>
+      ToolSchema(name: 'save_inspecting_tool', description: 'desc', parameters: {});
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
+    onExecute();
+    return 'inspected';
+  }
+}
+
 class StructuredErrorTool extends BaseTool {
   @override
   ToolSchema get schema => ToolSchema(
@@ -2454,6 +2472,106 @@ void main() {
     });
 
     test(
+      'mandatory saves persist tool-call assistant before tool execution and tool result after',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final observedAtToolExecution = <Message>[];
+        registry.registerTool(
+          _SaveInspectingTool(() {
+            observedAtToolExecution.addAll(
+              sessionManager.getMessages(session.sessionId),
+            );
+          }),
+        );
+        final adapter = MockAdapter([
+          AgentResponse(
+            isToolCall: true,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'calling tool',
+              toolCalls: [
+                ToolCall(id: 'save-call-1', name: 'save_inspecting_tool', arguments: {}),
+              ],
+            ),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'final after tool',
+            ),
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: session.sessionId,
+        );
+
+        await runner.streamMessage('Use save tool').toList();
+
+        expect(
+          observedAtToolExecution.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'calling tool' &&
+                message.toolCalls?.single.id == 'save-call-1',
+          ),
+          isTrue,
+        );
+        final durable = sessionManager.getMessages(session.sessionId);
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.tool &&
+                message.toolCallId == 'save-call-1' &&
+                message.content == 'inspected',
+          ),
+          isTrue,
+        );
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.content == 'final after tool',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'mandatory saves persist an empty terminal response with known finish reason',
+      () async {
+        final session = sessionManager.createSession('mock');
+        final adapter = MockAdapter([
+          AgentResponse(
+            message: Message(role: MessageRole.assistant, content: ''),
+            finishReason: LLMFinishReason.stop,
+          ),
+        ]);
+        final runner = AgentRunner(
+          adapter,
+          registry,
+          sessionManager,
+          existingSessionId: session.sessionId,
+        );
+
+        await runner.streamMessage('Empty response').toList();
+
+        final durable = sessionManager.getMessages(session.sessionId);
+        expect(
+          durable.any(
+            (message) =>
+                message.role == MessageRole.assistant &&
+                message.finishReason == LLMFinishReason.stop,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
       'propagates structured tool errors to events and message metadata',
       () async {
         registry.registerTool(StructuredErrorTool());
@@ -2844,7 +2962,7 @@ void main() {
     );
 
     test(
-      'should heal history with unanswered tool calls on construction',
+      'computes unanswered tool healing on construction without persisting until guarded repair',
       () async {
         final adapter = MockAdapter([]);
         final session = sessionManager.createSession('mock/gpt-3.5-turbo');
@@ -2869,24 +2987,17 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        // Verify history is healed
-        expect(runner.history.length, 3);
+        // Construction computes a read-only heal plan; neither memory nor
+        // durable history mutates until owner+revision guarded repair.
+        expect(runner.history.length, 2);
         expect(runner.history[0].role, MessageRole.user);
         expect(runner.history[1].role, MessageRole.assistant);
         expect(runner.history[1].toolCalls!.first.id, 'call_healing_1');
-
-        expect(runner.history[2].role, MessageRole.tool);
-        expect(runner.history[2].toolCallId, 'call_healing_1');
-        expect(runner.history[2].content, contains('interrupted'));
-        expect(runner.history[2].content, isNot(contains('cancelled by user')));
-
-        // Verify the healed history was saved to database
         final savedHistory = sessionManager
             .getSession(session.sessionId)!
             .messages;
-        expect(savedHistory.length, 3);
-        expect(savedHistory[2].role, MessageRole.tool);
-        expect(savedHistory[2].toolCallId, 'call_healing_1');
+        expect(savedHistory.length, 2);
+        expect(savedHistory[1].role, MessageRole.assistant);
       },
     );
 
@@ -3414,14 +3525,14 @@ void main() {
           );
           expect(recovery.activeNotice(session.sessionId), isNull);
 
-          final terminal = runtimeStore.commitTerminal(
+          final terminal = runtimeStore.commitTerminalResult(
             sessionId: session.sessionId,
             workItemId: 'work-owned-retry',
             runId: 'run-owned-retry',
             generation: 3,
             assistantResult: response,
           );
-          expect(terminal, TerminalCommitOutcome.committed);
+          expect(terminal.outcome, TerminalCommitOutcome.committed);
           expect(
             runtimeStore.executionSnapshots
                 .getSnapshot(session.sessionId)
@@ -4059,14 +4170,14 @@ void main() {
           expect(adapter.modelOverrides, equals(['gpt-4o', 'gpt-4o-mini']));
           expect(executionStates, contains(SessionExecutionState.resuming));
 
-          final terminal = persisted.commitTerminal(
+          final terminal = persisted.commitTerminalResult(
             sessionId: session.sessionId,
             workItemId: workItemId,
             runId: runId,
             generation: generation,
             assistantResult: message,
           );
-          expect(terminal, TerminalCommitOutcome.committed);
+          expect(terminal.outcome, TerminalCommitOutcome.committed);
           expect(
             persisted.executionSnapshots.getSnapshot(session.sessionId).state,
             SessionExecutionState.idle,

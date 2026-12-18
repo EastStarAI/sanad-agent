@@ -396,6 +396,74 @@ void main() {
     expect(boundaries.findById('cmp-stale')?.status, CompactionStatus.started);
   });
 
+  test('completeStarted CAS mutates once and later calls are true no-ops', () {
+    final startedAt = DateTime.utc(2026, 8, 29, 1);
+    final completedAt = DateTime.utc(2026, 8, 29, 2);
+    final claim = boundaries.tryClaim(
+      compactionId: 'cmp-cas',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.auto,
+      sourceRange: _sourceRange(),
+      retainedTailRange: _tailRange(),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+    final candidate = _candidate(
+      compactionId: 'cmp-cas',
+      sessionId: 'session-1',
+      revision: claim.record!.sourceHistoryRevision,
+    );
+
+    final first = boundaries.completeStarted(
+      candidate: candidate,
+      startedAt: startedAt,
+      completedAt: completedAt,
+    );
+    expect(first.outcome, CompactionTerminalOutcome.completed);
+    final completedRow = boundaries.findById('cmp-cas');
+    expect(completedRow?.status, CompactionStatus.completed);
+    expect(completedRow?.completedAt, completedAt);
+    final completedCount = state.db
+        .select(
+          "SELECT COUNT(*) AS c FROM session_compaction_operations WHERE session_id = ? AND status = 'completed'",
+          ['session-1'],
+        )
+        .first['c'];
+
+    final replay = boundaries.completeStarted(
+      candidate: candidate,
+      startedAt: startedAt,
+      completedAt: completedAt.add(const Duration(hours: 1)),
+    );
+    expect(replay.outcome, CompactionTerminalOutcome.staleOperation);
+    expect(replay.record, isNull);
+    final afterReplay = boundaries.findById('cmp-cas');
+    expect(afterReplay?.status, CompactionStatus.completed);
+    expect(afterReplay?.completedAt, completedAt);
+    expect(
+      afterReplay?.internalSummary?.currentGoal,
+      completedRow?.internalSummary?.currentGoal,
+    );
+    expect(
+      state.db
+          .select(
+            "SELECT COUNT(*) AS c FROM session_compaction_operations WHERE session_id = ? AND status = 'completed'",
+            ['session-1'],
+          )
+          .first['c'],
+      completedCount,
+    );
+    expect(
+      state.db
+          .select(
+            "SELECT COUNT(*) AS c FROM session_compaction_operations WHERE session_id = ?",
+            ['session-1'],
+          )
+          .first['c'],
+      1,
+    );
+  });
+
   test('summary persistence redacts secret-shaped content', () {
     final startedAt = DateTime.utc(2026, 8, 29, 1);
     boundaries.tryClaim(

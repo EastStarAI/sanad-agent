@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 
 import 'compaction_tail_selector.dart';
 import 'compaction_token_estimator.dart';
@@ -100,6 +101,12 @@ FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
     int maxPromptTokens = defaultMaxPromptTokens,
     int maxPasses = 4,
   }) {
+    // Presentation-only failure answers never enter compaction summaries.
+    sourceMessages = sourceMessages
+        .where(
+          (entry) => !TerminalAssistantClassifier.isFailureAnswer(entry.message),
+        )
+        .toList(growable: false);
     if (sourceMessages.isEmpty) {
       return [
         build(sourceMessages: sourceMessages, previousSummary: previousSummary),
@@ -139,6 +146,11 @@ FINAL REQUIREMENT: Do not use any tool calls; return only the final JSON object.
     required List<IndexedConversationMessage> sourceMessages,
     CompactionInternalSummary? previousSummary,
   }) {
+    sourceMessages = sourceMessages
+        .where(
+          (entry) => !TerminalAssistantClassifier.isFailureAnswer(entry.message),
+        )
+        .toList(growable: false);
     final buffer = StringBuffer()
       ..writeln(buildJsonInstruction())
       ..writeln();

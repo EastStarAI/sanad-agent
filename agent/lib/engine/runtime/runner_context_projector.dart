@@ -9,6 +9,7 @@ import '../../core/models/message.dart';
 import '../../core/models/user_attachment.dart';
 import '../../evolution/attachments/attachment_store.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
+import '../../evolution/db/terminal_assistant_classifier.dart';
 import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
@@ -233,7 +234,7 @@ class RunnerContextProjector {
         );
         activeProjectionBoundary = projection.activeBoundary;
         return HistoryImagePruner.projectForModel(
-          _withoutPendingPrecommittedRoots(projection.conversationMessages),
+          _withoutNonProviderRows(projection.conversationMessages),
         );
       } catch (error) {
         _logger.warning(
@@ -243,21 +244,24 @@ class RunnerContextProjector {
     }
     activeProjectionBoundary = null;
     return HistoryImagePruner.projectForModel(
-      _withoutPendingPrecommittedRoots(host.history),
+      _withoutNonProviderRows(host.history),
     );
   }
 
-  List<Message> _withoutPendingPrecommittedRoots(List<Message> messages) {
-    if (!messages.any(
+  List<Message> _withoutNonProviderRows(List<Message> messages) {
+    final hasPendingPrecommitted = messages.any(
       (message) =>
           message.role == MessageRole.user &&
           message.metadata?['root_precommitted'] == true,
-    )) {
+    );
+    if (!hasPendingPrecommitted &&
+        !messages.any(TerminalAssistantClassifier.isFailureAnswer)) {
       return messages;
     }
     return messages
         .where(
           (message) =>
+              !TerminalAssistantClassifier.isFailureAnswer(message) &&
               !(message.role == MessageRole.user &&
                   message.metadata?['root_precommitted'] == true),
         )

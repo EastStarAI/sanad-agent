@@ -12,6 +12,7 @@ import 'scheduled_task_repository.dart';
 import 'scheduled_task_run_repository.dart';
 import 'session_fork_commit_repository.dart';
 import 'session_message_repository.dart';
+import 'session_history_write_result.dart';
 import 'session_repository.dart';
 import 'suspended_checkpoint_repository.dart';
 
@@ -266,6 +267,11 @@ class SessionDB {
 
   void replaceMessages(String sessionId, List<Message> messages) =>
       _messageRepository.replaceMessages(sessionId, messages);
+
+  SessionHistoryWriteResult writeMessages(
+    String sessionId,
+    List<Message> messages,
+  ) => _messageRepository.writeMessages(sessionId, messages);
 
   List<Message> replaceMessagesInTransaction(
     String sessionId,

@@ -16,6 +16,7 @@ import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/db/root_acceptance_evidence.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -138,6 +139,32 @@ class SessionRecoveryRestorer {
           .where((item) => item.state == SessionWorkState.running)
           .toList();
       for (final running in runningItems) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: running.workItemId,
+          requestId: running.requestId,
+          attempt: running.attempt,
+          payload: running.payload,
+        );
+        if (!acceptedRoot) {
+          _logger.warning(
+            'Claimed running work item ${running.workItemId} has no verified '
+            'accepted root; blocking recovery.',
+          );
+          store.transitionWorkItemState(
+            workItemId: running.workItemId,
+            fromState: SessionWorkState.running,
+            toState: SessionWorkState.blocked,
+          );
+          _persistBlockedNoticeIfMissing(
+            store,
+            sessionId: sessionId,
+            requestId: running.requestId,
+            providerInstanceId: running.providerInstanceId,
+          );
+          continue;
+        }
         final meta = running.continuationMetadata;
         final executingTools = List<String>.from(
           meta['currently_executing_tools'] as List? ?? const [],
@@ -258,13 +285,16 @@ class SessionRecoveryRestorer {
                     .automaticUnknownToolRecoveryKey] =
                 true;
           }
-          if (hasRecognizedCheckpoint) {
+          if (canRequeueWithoutToolRecovery || hasRecognizedCheckpoint) {
             resumableWorkItemIds.add(running.workItemId);
           }
+          recoveredMetadata.remove('owner_run_id');
+          recoveredMetadata.remove('owner_generation');
+          recoveredMetadata.remove('resume_owner_token');
           _logger.info(
             canResumeInterruptedTools
                 ? 'Restoring interrupted tools for work item ${running.workItemId} as unknown outcomes.'
-                : 'Queueing crashed work item ${running.workItemId} for recovery.',
+                : 'Queueing accepted crashed work item ${running.workItemId} for checked resume.',
           );
           store.transitionWorkItemState(
             workItemId: running.workItemId,
@@ -307,6 +337,15 @@ class SessionRecoveryRestorer {
       for (final item in updatedItems.where(
         (candidate) => candidate.state == SessionWorkState.blocked,
       )) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: item.workItemId,
+          requestId: item.requestId,
+          attempt: item.attempt,
+          payload: item.payload,
+        );
+        if (!acceptedRoot) continue;
         final executingTools = List<String>.from(
           item.continuationMetadata['currently_executing_tools'] as List? ??
               const [],
@@ -339,6 +378,32 @@ class SessionRecoveryRestorer {
       for (final item in updatedItems.where(
         (candidate) => candidate.state == SessionWorkState.resuming,
       )) {
+        final acceptedRoot = RootAcceptanceStore.verifyForWorkItemPayload(
+          db: store.state.db,
+          sessionId: sessionId,
+          workItemId: item.workItemId,
+          requestId: item.requestId,
+          attempt: item.attempt,
+          payload: item.payload,
+        );
+        if (!acceptedRoot) {
+          _logger.warning(
+            'Claimed resuming work item ${item.workItemId} has no verified '
+            'accepted root; blocking recovery.',
+          );
+          store.transitionWorkItemState(
+            workItemId: item.workItemId,
+            fromState: SessionWorkState.resuming,
+            toState: SessionWorkState.blocked,
+          );
+          _persistBlockedNoticeIfMissing(
+            store,
+            sessionId: sessionId,
+            requestId: item.requestId,
+            providerInstanceId: item.providerInstanceId,
+          );
+          continue;
+        }
         final executingTools = List<String>.from(
           item.continuationMetadata['currently_executing_tools'] as List? ??
               const [],
@@ -382,47 +447,34 @@ class SessionRecoveryRestorer {
           );
           continue;
         }
-        final recoveredMetadata = _metadataForAutomaticInterruptedResume(item);
-        if (recoveredMetadata != null) {
-          _logger.info(
-            'Reclassifying owned interrupted resuming work item '
-            '${item.workItemId} to waiting for an automatic resume claim.',
-          );
-          store.transitionWorkItemState(
-            workItemId: item.workItemId,
-            fromState: SessionWorkState.resuming,
-            toState: SessionWorkState.waiting,
-            continuationMetadata: recoveredMetadata,
-          );
-          autoResumeWorkItemIds.add(item.workItemId);
-          if (getIt.isRegistered<RuntimeRecoveryService>()) {
-            final recovery = getIt<RuntimeRecoveryService>();
-            final staleNotice = recovery.activeNotice(sessionId);
-            if (staleNotice?.status == RuntimeNoticeStatus.resuming) {
-              recovery.clear(
-                sessionId,
-                runId: staleNotice?.runId,
-                reasonOverride: 'daemon_restart_reclaim',
-              );
+        final recoveredMetadata = _metadataForAutomaticInterruptedResume(item) ??
+            <String, dynamic>{
+              ...item.continuationMetadata,
             }
+              ..remove('owner_run_id')
+              ..remove('owner_generation')
+              ..remove('resume_owner_token');
+        _logger.info(
+          'Reclassifying owned interrupted resuming work item '
+          '${item.workItemId} to waiting for an automatic resume claim.',
+        );
+        store.transitionWorkItemState(
+          workItemId: item.workItemId,
+          fromState: SessionWorkState.resuming,
+          toState: SessionWorkState.waiting,
+          continuationMetadata: recoveredMetadata,
+        );
+        autoResumeWorkItemIds.add(item.workItemId);
+        if (getIt.isRegistered<RuntimeRecoveryService>()) {
+          final recovery = getIt<RuntimeRecoveryService>();
+          final staleNotice = recovery.activeNotice(sessionId);
+          if (staleNotice?.status == RuntimeNoticeStatus.resuming) {
+            recovery.clear(
+              sessionId,
+              runId: staleNotice?.runId,
+              reasonOverride: 'daemon_restart_reclaim',
+            );
           }
-        } else {
-          _logger.warning(
-            '⚠️ [Orchestrator] Interrupted resuming work item '
-            '${item.workItemId} has no safe replay checkpoint. Marking it '
-            'blocked to prevent duplicate side effects.',
-          );
-          store.transitionWorkItemState(
-            workItemId: item.workItemId,
-            fromState: SessionWorkState.resuming,
-            toState: SessionWorkState.blocked,
-          );
-          _persistBlockedNoticeIfMissing(
-            store,
-            sessionId: sessionId,
-            requestId: item.requestId,
-            providerInstanceId: item.providerInstanceId,
-          );
         }
       }
 

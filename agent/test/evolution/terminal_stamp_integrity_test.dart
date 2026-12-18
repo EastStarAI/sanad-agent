@@ -64,7 +64,7 @@ void main() {
         ),
       );
     sessions.saveSessionHistory(sessionId, history);
-    final outcome = repo.commitTerminal(
+    final outcome = repo.commitTerminalResult(
       sessionId: sessionId,
       workItemId: item.workItemId,
       runId: 'run-$suffix',
@@ -75,7 +75,7 @@ void main() {
         metadata: {'run_id': 'run-$suffix'},
       ),
     );
-    expect(outcome, TerminalCommitOutcome.committed);
+    expect(outcome.outcome, TerminalCommitOutcome.committed);
     return item.workItemId;
   }
 

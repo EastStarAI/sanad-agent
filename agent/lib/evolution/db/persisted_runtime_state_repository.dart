@@ -15,6 +15,7 @@ import 'runtime/runtime_notice_repository.dart';
 import 'runtime/runtime_state_cleanup.dart';
 import 'runtime/session_execution_snapshot_repository.dart';
 import 'runtime/session_execution_state_coordinator.dart';
+import 'runtime/terminal_commit_result.dart';
 import 'runtime/session_work_item_repository.dart';
 import 'suspended_checkpoint_repository.dart';
 
@@ -531,13 +532,13 @@ class PersistedRuntimeStateRepository {
     ];
   }
 
-  TerminalCommitOutcome commitTerminal({
+  TerminalCommitResult commitTerminalResult({
     required String sessionId,
     required String workItemId,
     required String runId,
     required int generation,
     required Message assistantResult,
-  }) => _executionState.commitTerminal(
+  }) => _executionState.commitTerminalResult(
     sessionId: sessionId,
     workItemId: workItemId,
     runId: runId,

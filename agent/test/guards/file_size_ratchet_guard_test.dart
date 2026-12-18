@@ -21,16 +21,16 @@ const Map<String, int> allowlistedFiles = <String, int>{
   'lib/cli/client/local_gateway_cli_client.dart': 1187,
   'lib/cli/oneshot/oneshot_runner.dart': 1486,
   'lib/engine/adapters/base_anthropic_adapter.dart': 1260,
-  'lib/engine/adapters/base_openai_adapter.dart': 1509,
-  'lib/engine/agent_runner.dart': 1872,
+  'lib/engine/adapters/base_openai_adapter.dart': 1506,
+  'lib/engine/agent_runner.dart': 1830,
   'lib/engine/context/context_compaction_engine.dart': 2026,
   'lib/engine/runtime/tool_execution_coordinator.dart': 1053,
   'lib/evolution/db/compaction_boundary_repository.dart': 1136,
-  'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1031,
+  'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1015,
   'lib/evolution/scheduling/schedule_model.dart': 1143,
   'lib/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart':
       1010,
-  'lib/interfaces/runtime/session_run_orchestrator.dart': 1452,
+  'lib/interfaces/runtime/session_run_orchestrator.dart': 1448,
 };
 
 void main() {

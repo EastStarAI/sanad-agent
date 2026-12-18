@@ -75,6 +75,7 @@ abstract class RunnerStreamHost {
     String? requestId,
     DateTime? receivedAt,
   });
+  bool get rootEchoAlreadyDeliveredForTurn;
   FutureOr<void> Function(Message)? get onRootMessageCommitted;
   void beginModelStep();
   String? get currentModelStepId;
@@ -252,13 +253,14 @@ class RunnerStreamCoordinator {
     );
     await host.admitTurnCapabilityProfile();
     host.turnRoute.applyTurnSwitchIfNeeded();
+    final echoAlreadyDelivered = host.rootEchoAlreadyDeliveredForTurn;
     final durableRoot = await host.commitUserMessage(
       userContent,
       requestId: effectiveRequestId,
       receivedAt: receivedAt,
     );
     final onRootMessageCommitted = host.onRootMessageCommitted;
-    if (onRootMessageCommitted != null) {
+    if (!echoAlreadyDelivered && onRootMessageCommitted != null) {
       await onRootMessageCommitted(durableRoot);
     }
     host.beginModelStep();
@@ -757,7 +759,9 @@ class RunnerStreamCoordinator {
         await host.pluginManager.notifyMessage(assistantMessage);
         await host.pluginManager.runPostExecution(assistantMessage);
         host.saveHistory();
-        host.pruneProcessedHistoryImages();
+        if (!host.admissionGate.stopRequested) {
+          host.pruneProcessedHistoryImages();
+        }
       }
       if (isToolCall && assistantMessage.toolCalls != null) {
         if (host.admissionGate.stopRequested) return;

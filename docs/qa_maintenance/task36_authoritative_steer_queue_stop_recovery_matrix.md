@@ -201,3 +201,5 @@ metadata.
   `session_messages_cubit_stop_recovery_test.dart`, `session_cubit_test.dart`).
 - Daemon-backed integration coverage owns long-tool cancel/delivery, restart,
   reconnect, and the complete A-through-E Stop recovery scenario.
+
+- T6 acceptance coverage adds: durable `root_acceptance` evidence on ordinary, attachment and promoted-batch roots; duplicate/conflict/expired bounded typed-refusal dispositions with pinned-client waiter release and no timeline error row; startup recovery classification before generic no-tool requeue (verified accepted-uncheckpointed checked resume, unaccepted/ambiguous blocked with notice, untouched queued fresh, promoted batch ordering/index/length); pure construction heal and guarded owner+revision repair; durable typed failure answers excluded from provider/compaction context.

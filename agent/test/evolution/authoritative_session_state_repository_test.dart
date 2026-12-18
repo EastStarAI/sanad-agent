@@ -578,7 +578,7 @@ void main() {
             SessionExecutionState.resuming,
           );
 
-          final terminal = executionState.commitTerminal(
+          final terminal = executionState.commitTerminalResult(
             sessionId: sessionId,
             workItemId: workItemId,
             runId: 'run-auto-retry',
@@ -589,7 +589,7 @@ void main() {
             ),
           );
 
-          expect(terminal, TerminalCommitOutcome.committed);
+          expect(terminal.outcome, TerminalCommitOutcome.committed);
           expect(
             workItems.findWorkItem(workItemId)?.state,
             SessionWorkState.completed,

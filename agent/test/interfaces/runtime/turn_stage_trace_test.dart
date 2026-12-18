@@ -530,8 +530,8 @@ void main() {
         expect(first['cache'], equals('miss'));
         expect(int.parse(first['rows']!), equals(1));
         expect(int.parse(first['chars']!), equals(_priorSentinel.length));
-        expect(int.parse(first['heal_queries']!), equals(3));
-        expect(int.parse(first['heal_work_queries']!), equals(2));
+        expect(int.parse(first['heal_queries']!), equals(2));
+        expect(int.parse(first['heal_work_queries']!), equals(1));
         expect(int.parse(first['heal_rows']!), equals(1));
         expect(int.parse(first['heal_inserted']!), equals(1));
         expect(first['heal_rewrote'], equals('true'));
@@ -540,10 +540,10 @@ void main() {
         final second = parsed[1].$2;
         expect(parsed[1].$1, equals('ctor'));
         expect(second['cache'], equals('hit'));
-        expect(int.parse(second['rows']!), equals(2));
-        expect(int.parse(second['heal_rows']!), equals(2));
-        expect(int.parse(second['heal_inserted']!), equals(0));
-        expect(second['heal_rewrote'], equals('false'));
+        expect(int.parse(second['rows']!), equals(1));
+        expect(int.parse(second['heal_rows']!), equals(1));
+        expect(int.parse(second['heal_inserted']!), equals(1));
+        expect(second['heal_rewrote'], equals('true'));
         expect(capture.lines.join('\n'), isNot(contains(_priorSentinel)));
       } finally {
         await capture.dispose();
@@ -730,6 +730,11 @@ Use the review skill.''');
           'find_durable_message',
           'ownership',
           'metadata',
+          'capability',
+          'reload_history',
+          'append_root',
+          'echo',
+          'notify_message',
           'discovery_workspace',
           'discovery_attachments',
           'discovery_host',
@@ -740,11 +745,6 @@ Use the review skill.''');
           'context_instructions',
           'context_skills',
           'build_runtime_context',
-          'capability',
-          'reload_history',
-          'append_root',
-          'notify_message',
-          'echo',
           'save_history',
           'capture_context_usage',
           'terminal_commit',
@@ -766,7 +766,7 @@ Use the review skill.''');
         expect(firstCtor['cache'], anyOf(equals('hit'), equals('miss')));
         expect(int.parse(firstCtor['rows']!), greaterThan(0));
         expect(int.parse(firstCtor['chars']!), greaterThan(0));
-        expect(firstCtor['heal_queries'], equals('3'));
+        expect(firstCtor['heal_queries'], equals('2'));
         expect(firstCtor['heal_rows'], isNotNull);
         expect(firstCtor['heal_inserted'], equals('0'));
         expect(firstCtor['heal_rewrote'], equals('false'));
@@ -817,7 +817,7 @@ Use the review skill.''');
         final saves = parsed
             .where((entry) => entry.$1 == 'save_history')
             .toList();
-        expect(saves.length, greaterThanOrEqualTo(2));
+        expect(saves.length, greaterThanOrEqualTo(1));
         for (final save in saves) {
           expect(int.parse(save.$2['rows']!), greaterThan(0));
           expect(save.$2['chars'], isNull);

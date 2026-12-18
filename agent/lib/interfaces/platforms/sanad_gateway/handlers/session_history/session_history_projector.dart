@@ -407,6 +407,11 @@ class SessionHistoryProjector {
         ...MessageHistoryIdentity.wireFields(message),
         if (meta != null) ...{
           if (meta['run_id'] != null) 'run_id': meta['run_id'],
+          if (meta['request_id'] != null) 'request_id': meta['request_id'],
+          if (meta['error_code'] != null) 'error_code': meta['error_code'],
+          if (meta['failure_answer'] == true) 'failure_answer': true,
+          if (meta['origin_message_id'] != null)
+            'origin_message_id': meta['origin_message_id'],
           if (meta['model_step_id'] != null)
             'model_step_id': meta['model_step_id'],
           if (meta['model'] != null) 'model': meta['model'],

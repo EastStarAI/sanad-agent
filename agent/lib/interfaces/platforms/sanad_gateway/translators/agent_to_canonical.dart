@@ -160,6 +160,13 @@ class AgentToCanonical {
         // a consumer never reads the rejection text as a completed turn.
         if (response.message.metadata?['error_code'] is String)
           'error_code': response.message.metadata!['error_code'],
+        if (response.message.metadata?['failure_answer'] == true)
+          'failure_answer': true,
+        if (response.message.metadata?['origin_message_id'] != null)
+          'origin_message_id': response.message.metadata!['origin_message_id'],
+        if (response.message.metadata?['request_id'] is String &&
+            response.requestId == null)
+          'request_id': response.message.metadata!['request_id'],
         ...MessageHistoryIdentity.wireFields(response.message),
       };
     } else {

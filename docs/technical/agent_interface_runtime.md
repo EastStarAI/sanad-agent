@@ -25,7 +25,7 @@ has immutable ownership composed from session, work item, run id, and generation
 In-memory busy, queue, and cancellation maps are projections; durable work state
 owns admission and restart recovery.
 
-`SessionQueueCoordinator` manages FIFO and route rewrites.
+`SessionQueueCoordinator` manages queue projection, FIFO claim, route rewrites and event retention; `SessionQueueDrainCoordinator` applies drain gating, failure-persistence recovery release, FIFO turn dispatch and microtask execution.
 `SessionTurnExecutor` binds stream callbacks to an active run and delegates model
 execution to `AgentRunner`; its `TurnEventPublisher` publishes that run's live
 tool, thought, reasoning, in-flight-snapshot, and pre-steer segment events behind

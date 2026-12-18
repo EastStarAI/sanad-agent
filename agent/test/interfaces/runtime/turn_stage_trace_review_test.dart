@@ -587,11 +587,14 @@ void main() {
             'admission',
             'ctor',
             'enqueue',
+            // T6 early root acceptance validates/prepares attachments, commits
+            // the durable root and emits the producer echo before notify and
+            // discovery (mcp_server) run.
             'attachments_admission',
-            'mcp_server',
             'append_root',
-            'notify_message',
             'echo',
+            'notify_message',
+            'mcp_server',
             'terminal_commit',
             'terminal_emit',
           ];

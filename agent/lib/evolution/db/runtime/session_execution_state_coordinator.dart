@@ -16,7 +16,10 @@ import 'queue_steer_promotion.dart';
 import 'session_execution_snapshot_repository.dart';
 import 'session_work_item_repository.dart';
 import 'stop_draft_recovery_capture.dart';
+import 'terminal_assistant_persistence.dart';
+import 'terminal_commit_result.dart';
 import 'tool_terminal_commit_coordinator.dart';
+import 'turn_failure_answer_committer.dart';
 
 export 'queue_steer_promotion.dart'
     show QueueMutationOutcome, QueueMutationResult;
@@ -34,6 +37,7 @@ class SessionExecutionStateCoordinator {
   final PendingInputRepository? _pendingInputs;
   final ToolTerminalCommitCoordinator _toolTerminals;
   late final StopDraftRecoveryCapture _stopDraftRecovery;
+  late final TurnFailureAnswerCommitter _turnFailureAnswers;
   final StreamController<SessionExecutionSnapshot> _changes =
       StreamController<SessionExecutionSnapshot>.broadcast(sync: true);
 
@@ -58,8 +62,12 @@ class SessionExecutionStateCoordinator {
       pendingInputs: pendingInputs,
       recomputeExecution: _recomputeInTransaction,
     );
+    _turnFailureAnswers = TurnFailureAnswerCommitter(
+      state: state,
+      workItems: workItems,
+      recomputeInTransaction: _recomputeInTransaction,
+    );
   }
-
   /// Exposes the extracted checked cancelled-tool-terminal owner.
   ToolTerminalCommitCoordinator get toolTerminals => _toolTerminals;
 
@@ -116,7 +124,6 @@ class SessionExecutionStateCoordinator {
     if (execution != null) _publish(execution);
     return result;
   }
-
   /// Exposes the extracted atomic Stop/pending-delete recovery capture owner.
   StopDraftRecoveryCapture get stopDraftRecovery => _stopDraftRecovery;
 
@@ -177,7 +184,6 @@ class SessionExecutionStateCoordinator {
     _publish(mutation.execution);
     return mutation;
   }
-
   /// Atomically decides whether newly accepted work starts immediately or is
   /// queued behind the session's durable active owner.
   ///
@@ -436,8 +442,8 @@ class SessionExecutionStateCoordinator {
 
   /// Persists the final assistant result and closes the exact owning work item
   /// in one transaction. Transport delivery deliberately happens only after a
-  /// [TerminalCommitOutcome.committed] result is returned.
-  TerminalCommitOutcome commitTerminal({
+  /// committed [TerminalCommitResult].
+  TerminalCommitResult commitTerminalResult({
     required String sessionId,
     required String workItemId,
     required String runId,
@@ -445,27 +451,35 @@ class SessionExecutionStateCoordinator {
     required Message assistantResult,
   }) {
     SessionExecutionSnapshotChange? publishedChange;
-    late final TerminalCommitOutcome outcome;
+    late final TerminalCommitResult result;
     try {
-      outcome = _state.transaction((tx) {
+      result = _state.transaction((tx) {
         final active = _workItems.findActiveWorkItem(sessionId);
         if (active == null || active.workItemId != workItemId) {
-          return TerminalCommitOutcome.staleOwner;
+          return TerminalCommitResult.nonCommitted(
+            TerminalCommitOutcome.staleOwner,
+          );
         }
         if (active.state == SessionWorkState.waiting ||
             active.state == SessionWorkState.blocked) {
-          return TerminalCommitOutcome.recoveryOwnsState;
+          return TerminalCommitResult.nonCommitted(
+            TerminalCommitOutcome.recoveryOwnsState,
+          );
         }
         if (active.state != SessionWorkState.running &&
             active.state != SessionWorkState.resuming) {
-          return TerminalCommitOutcome.staleOwner;
+          return TerminalCommitResult.nonCommitted(
+            TerminalCommitOutcome.staleOwner,
+          );
         }
         if (active.continuationMetadata['owner_run_id'] != runId ||
             active.continuationMetadata['owner_generation'] != generation) {
-          return TerminalCommitOutcome.staleOwner;
+          return TerminalCommitResult.nonCommitted(
+            TerminalCommitOutcome.staleOwner,
+          );
         }
 
-        _persistAssistantResult(
+        final write = persistTerminalAssistantResult(
           tx,
           sessionId: sessionId,
           workItemId: workItemId,
@@ -480,22 +494,32 @@ class SessionExecutionStateCoordinator {
           transaction: tx,
         );
         publishedChange = _recomputeInTransaction(sessionId, tx);
-        return TerminalCommitOutcome.committed;
+        return TerminalCommitResult(
+          outcome: TerminalCommitOutcome.committed,
+          mode: write.inserted
+              ? TerminalCommitMode.inserted
+              : TerminalCommitMode.stamped,
+          baseRevision: write.baseRevision,
+          committedRevision: write.committedRevision,
+          committedAssistant: write.message,
+          targetMessageId: write.targetMessageId,
+        );
       });
     } catch (_) {
-      return TerminalCommitOutcome.persistenceFailed;
+      return TerminalCommitResult.nonCommitted(
+        TerminalCommitOutcome.persistenceFailed,
+      );
     }
     final change = publishedChange;
     if (change != null) {
       try {
         _publish(change);
       } catch (_) {
-        // The durable commit already succeeded. Projection delivery failure
-        // must not be misreported as persistence failure or trigger a second
-        // terminal outcome.
+        // Durable commit already succeeded; publication failure never
+        // reports persistence failure or triggers a second terminal outcome.
       }
     }
-    return outcome;
+    return result;
   }
 
   /// Atomically appends one owner-bound rich tool result to canonical history
@@ -670,64 +694,24 @@ class SessionExecutionStateCoordinator {
     historyMessages: historyMessages,
   );
 
-  void _persistAssistantResult(
-    AgentStateTransaction transaction, {
+  /// Persists one durable typed failure answer in the same owner-CAS
+  /// transaction as cancellation of the exact owned work item and execution
+  /// snapshot recomputation. Returns the committed execution change without
+  /// publishing it; the delivery owner invalidates history cache and clears
+  /// the in-flight snapshot before calling [publishCommittedChange].
+  TurnFailureCommitResult commitTurnFailureAnswer({
     required String sessionId,
     required String workItemId,
     required String runId,
     required int generation,
-    required Message assistantResult,
-  }) {
-    final rows = transaction.db.select(
-      '''
-      SELECT id, data, message_id, turn_id, history_status, input_kind,
-             request_id, run_id, superseded_by_turn_id
-      FROM messages
-      WHERE session_id = ?
-        AND (history_status = 'active' OR history_status IS NULL)
-      ORDER BY id DESC
-      ''',
-      [sessionId],
-    );
-    int? matchingMessageId;
-    Message? matchingMessage;
-    for (final row in rows) {
-      final message = MessageHistoryIdentity.fromRow(row);
-      if (message.role != MessageRole.assistant) continue;
-      final metadata = message.metadata;
-      if (metadata?['terminal_work_item_id'] == workItemId ||
-          metadata?['run_id'] == runId) {
-        matchingMessageId = row['id'] as int;
-        matchingMessage = message;
-        break;
-      }
-    }
-
-    final durableResult = (matchingMessage ?? assistantResult).copyWith(
-      content: assistantResult.content,
-      metadata: {
-        ...?matchingMessage?.metadata,
-        ...?assistantResult.metadata,
-        'run_id': runId,
-        'terminal_work_item_id': workItemId,
-        'terminal_generation': generation,
-      },
-    );
-    if (matchingMessageId == null) {
-      MessageHistoryIdentity.persist(transaction.db, sessionId, durableResult);
-      SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-    } else {
-      MessageHistoryIdentity.persist(
-        transaction.db,
-        sessionId,
-        durableResult,
-        sqliteId: matchingMessageId,
-      );
-      // The in-place stamp changes durable history: revision-keyed history
-      // caches must not keep serving the unstamped copy.
-      SessionHistoryRevisionRepository.bumpDatabase(transaction.db, sessionId);
-    }
-  }
+    required TurnFailureAnswer answer,
+  }) => _turnFailureAnswers.commit(
+    sessionId: sessionId,
+    workItemId: workItemId,
+    runId: runId,
+    generation: generation,
+    answer: answer,
+  );
 
   SessionExecutionMutation<SessionWorkItem?> claimNext(
     String sessionId, {

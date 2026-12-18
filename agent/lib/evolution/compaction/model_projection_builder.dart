@@ -5,6 +5,7 @@ import 'package:sanad_agent/engine/compaction/compaction.dart';
 
 import '../db/compaction_boundary_repository.dart';
 import '../db/session_db.dart';
+import '../db/terminal_assistant_classifier.dart';
 import '../models/compaction_operation_record.dart';
 import 'compaction_summary_projection.dart';
 import 'model_context_projection.dart';
@@ -48,9 +49,9 @@ class ModelProjectionBuilder {
     if (boundary == null) {
       return ModelContextProjection(
         sessionId: sessionId,
-        conversationMessages: timeline.messages
-            .map((entry) => entry.message)
-            .toList(growable: false),
+        conversationMessages: _withoutFailureAnswers(
+          timeline.messages.map((entry) => entry.message).toList(growable: false),
+        ),
       );
     }
 
@@ -89,8 +90,19 @@ class ModelProjectionBuilder {
     return ModelContextProjection(
       sessionId: sessionId,
       activeBoundary: boundary,
-      conversationMessages: projected,
+      conversationMessages: _withoutFailureAnswers(projected),
     );
+  }
+
+  /// Failure answers are presentation-only durable rows; provider history
+  /// never carries their text, even when they sit inside a retained tail.
+  static List<Message> _withoutFailureAnswers(List<Message> messages) {
+    if (!messages.any(TerminalAssistantClassifier.isFailureAnswer)) {
+      return messages;
+    }
+    return messages
+        .where((message) => !TerminalAssistantClassifier.isFailureAnswer(message))
+        .toList(growable: false);
   }
 
   CompactionOperationRecord? _findLatestEligibleBoundary(

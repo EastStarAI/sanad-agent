@@ -17,16 +17,20 @@ import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/runtime/session_acceptance_guard.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_acceptance_stage.dart';
+import 'package:sanad_agent/interfaces/runtime/terminal_turn_publication_stage.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_failure_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/durable_message_lookup.dart';
 
 class ActiveRun {
   final String sessionId;
@@ -208,7 +212,7 @@ class SessionTurnExecutor {
       workItemId: workItemId,
       completer: Completer<void>(),
       agentRunner: agentRunner,
-      turnId: _findLatestDurableTurnId(sessionId),
+      turnId: findLatestDurableTurnId(sessionId),
     );
     final currentGeneration = _sessionGenerations[sessionId] ?? 0;
     if (generation > currentGeneration) {
@@ -252,6 +256,7 @@ class SessionTurnExecutor {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
     final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    final replayDispatch = SessionAcceptanceGuard.isReplayDispatch(turnRequest);
     final content = turnRequest.message;
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
@@ -264,15 +269,16 @@ class SessionTurnExecutor {
     final runId =
         event.runId ??
         'run_${DateTime.now().microsecondsSinceEpoch}_$generation';
-    final existingRoot = _findDurableMessage(
+    final existingRoot = findDurableMessage(
       sessionId: event.sessionId,
       role: MessageRole.user,
       requestId: turnRequest.requestId,
     );
     final existingTurnId = existingRoot == null
-        ? (isResume ? _findLatestDurableTurnId(event.sessionId) : null)
+        ? (isResume ? findLatestDurableTurnId(event.sessionId) : null)
         : MessageHistoryIdentity.read(existingRoot).turnId;
     ActiveRun? activeRun;
+    Message? committedRoot;
 
     try {
       activeRun = ActiveRun(
@@ -285,7 +291,6 @@ class SessionTurnExecutor {
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
       );
       final owner = activeRun;
-      Message? committedRoot;
       var titleStarted = false;
       // Starts the title once, on the turn's first stream signal: the turn's
       // own provider request is already in flight (so it queues first) and the
@@ -381,6 +386,24 @@ class SessionTurnExecutor {
         });
       }
 
+      if (!isResume && !rootPrecommitted && !replayDispatch) {
+        final proceed = await const TurnAcceptanceStage().admit(
+          event: event,
+          turnRequest: turnRequest,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          runtimeOrchestrator: runtimeOrchestrator,
+          persistedState: persistedState,
+          runId: runId,
+          generation: generation,
+          workItemId: activeRun.workItemId,
+          isResume: isResume,
+          rootPrecommitted: rootPrecommitted,
+          isOwnerCurrent: () => ownsRun(owner),
+          emitResponse: emitResponse,
+        );
+        if (!proceed) return;
+      }
       Future<void> onToolEvent({
         required String toolName,
         String? input,
@@ -547,8 +570,6 @@ class SessionTurnExecutor {
         'context_usage': ?contextUsage,
       };
 
-      agentRunner.attachMetadataToLastAssistantMessage(turnMetadata);
-
       final terminalMessage = Message(
         role: MessageRole.assistant,
         content: fullContent.toString(),
@@ -560,78 +581,23 @@ class SessionTurnExecutor {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
-      final terminalWatch = trace?.begin();
-      final repo = getPersistedState();
-      final terminalOutcome = repo != null && activeRun.workItemId != null
-          ? repo.commitTerminal(
-              sessionId: event.sessionId,
-              workItemId: activeRun.workItemId!,
-              runId: activeRun.runId,
-              generation: activeRun.generation,
-              assistantResult: terminalMessage,
-            )
-          : TerminalCommitOutcome.committed;
-      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome);
-      if (terminalOutcome == TerminalCommitOutcome.persistenceFailed) {
-        emitResponse(
-          GatewayResponse(
+      final published = await const TerminalTurnPublicationStage()
+          .commitAndPublish(
             sessionId: event.sessionId,
             platformId: event.platformId,
-            message: Message(
-              role: MessageRole.assistant,
-              content:
-                  'Error: The final response could not be saved safely. The request remains recoverable.',
-            ),
-            isComplete: true,
             runId: activeRun.runId,
+            generation: activeRun.generation,
+            workItemId: activeRun.workItemId,
             turnId: activeRun.turnId,
-          ),
-        );
-        return;
-      }
-      if (terminalOutcome != TerminalCommitOutcome.committed) {
-        _logger.warning(
-          'Terminal commit rejected for session ${event.sessionId}, '
-          'work item ${activeRun.workItemId}, run ${activeRun.runId}: '
-          '$terminalOutcome',
-        );
-        return;
-      }
-
-      agentRunner.markProviderResponseTerminalCommitted();
-      sessionManager.clearInFlightSnapshot(event.sessionId);
-      final durableTerminal = _findDurableMessage(
-        sessionId: event.sessionId,
-        role: MessageRole.assistant,
-        runId: activeRun.runId,
-        stage: 'post_commit_lookup',
-      );
-      final terminalEmitWatch = trace?.begin();
-      emitResponse(
-        GatewayResponse(
-          sessionId: event.sessionId,
-          platformId: event.platformId,
-          message: durableTerminal ?? terminalMessage,
-          isComplete: true,
-          runId: activeRun.runId,
-          turnId: activeRun.turnId,
-          modelStepId: agentRunner.currentModelStepId,
-          usage: agentRunner.lastUsage,
-          contextUsage: contextUsage,
-          runtimeMs: agentRunner.runtimeMs,
-          model: agentRunner.activeModel,
-          modelDisplay: agentRunner.activeModelDisplay,
-          provider: agentRunner.activeProvider,
-          contextTokens: contextTokens,
-        ),
-      );
-      recordTerminalEmitTrace(
-        trace,
-        terminalEmitWatch,
-        durable: durableTerminal != null,
-        emitted: durableTerminal ?? terminalMessage,
-      );
-
+            terminalMessage: terminalMessage,
+            contextUsage: contextUsage,
+            contextTokens: contextTokens,
+            repo: getPersistedState(),
+            sessionManager: sessionManager,
+            agentRunner: agentRunner,
+            emitResponse: emitResponse,
+          );
+      if (!published) return;
       if (!ownsRun(activeRun)) return;
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
         getIt<RuntimeRecoveryService>().clearResumingOnProgress(
@@ -659,6 +625,10 @@ class SessionTurnExecutor {
         }
       }
     } on ThinkingSelectionException catch (e) {
+      _logger.info(
+        'Thinking selection rejected before dispatch for session '
+        '${event.sessionId}: ${e.code}',
+      );
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
       }
@@ -672,6 +642,62 @@ class SessionTurnExecutor {
       // keeps its in-memory rejection.
       final repo = getPersistedState();
       final rejectedWorkItemId = activeRun.workItemId;
+      final failureMetadata = <String, dynamic>{
+        'thinking_selection_error': true,
+        if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
+        if (agentRunner.activeModelDisplay != null)
+          'model_display': agentRunner.activeModelDisplay,
+        if (agentRunner.activeProvider != null)
+          'provider': agentRunner.activeProvider,
+      };
+      final delivery = deliverTurnFailureAnswer(
+        repo: repo,
+        sessionManager: sessionManager,
+        sessionId: event.sessionId,
+        runId: activeRun.runId,
+        generation: activeRun.generation,
+        workItemId: rejectedWorkItemId,
+        committedRoot: committedRoot,
+        errorCode: e.code,
+        content: e.message,
+        requestId: turnRequest.requestId,
+        metadata: failureMetadata,
+      );
+      if (delivery.outcome == TurnFailureDeliveryOutcome.committed) {
+        emitResponse(
+          GatewayResponse(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            message: delivery.committedMessage!,
+            isComplete: true,
+            runId: activeRun.runId,
+            turnId: activeRun.turnId,
+            requestId: turnRequest.requestId,
+            modelStepId: agentRunner.currentModelStepId,
+            model: agentRunner.activeModel,
+            modelDisplay: agentRunner.activeModelDisplay,
+            provider: agentRunner.activeProvider,
+          ),
+        );
+        return;
+      }
+      if (delivery.outcome == TurnFailureDeliveryOutcome.staleOwner) {
+        activeRun.invalidated = true;
+        return;
+      }
+      if (delivery.outcome == TurnFailureDeliveryOutcome.persistenceFailed) {
+        _handleFailurePersistenceFailure(
+          event: event,
+          turnRequest: turnRequest,
+          activeRun: activeRun,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          repo: repo,
+          errorCode: e.code,
+          thinkingSelection: true,
+        );
+        return;
+      }
       if (repo != null && rejectedWorkItemId != null) {
         final terminalized = repo.transitionOwnedWorkItem(
           sessionId: event.sessionId,
@@ -684,10 +710,6 @@ class SessionTurnExecutor {
             '${event.sessionId}, work item $rejectedWorkItemId, run '
             '${activeRun.runId}: durable ownership has moved on.',
           );
-          // Align the in-memory projection with durable ownership so run
-          // finalization treats this run as no longer owning the session. The
-          // completion callback releases busy ownership and drains queued work,
-          // so it must not fire for a run whose durable ownership is gone.
           activeRun.invalidated = true;
           return;
         }
@@ -754,30 +776,11 @@ class SessionTurnExecutor {
         );
         return;
       }
-      // A fresh turn that fails outside the engine's typed recovery (before
-      // dispatch: workspace, execution root, attachment or catalog admission)
-      // has no continuation checkpoint to resume, so a Retry would fail the
-      // same way while holding FIFO. Terminalize exactly the owned durable
-      // item as `cancelled` and answer once with a typed outcome; the
-      // completion callback then releases the queue (Task 125). A stale loser
-      // whose ownership already moved stays silent.
-      if (repo != null && activeRun.workItemId != null) {
-        final terminalized = repo.transitionOwnedWorkItem(
-          sessionId: event.sessionId,
-          workItemId: activeRun.workItemId!,
-          toState: SessionWorkState.cancelled,
-        );
-        if (!terminalized) {
-          activeRun.invalidated = true;
-          return;
-        }
-      }
-      if (getIt.isRegistered<RuntimeRecoveryService>()) {
-        final recovery = getIt<RuntimeRecoveryService>();
-        if (recovery.activeNotice(event.sessionId)?.runId == activeRun.runId) {
-          recovery.clear(event.sessionId, runId: activeRun.runId);
-        }
-      }
+      // A fresh turn that fails outside the engine's typed recovery has no
+      // continuation checkpoint to resume. When a root was already accepted,
+      // commit one durable typed failure answer in the same owner-CAS
+      // transaction as work-item cancellation; only a pre-accept refusal
+      // (no committed root) keeps the ephemeral typed response.
       final contextUsageOnError = await _captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: agentRunner,
@@ -795,7 +798,90 @@ class SessionTurnExecutor {
         'usage': agentRunner.lastUsage,
         'context_usage': ?contextUsageOnError,
       };
-      agentRunner.attachMetadataToLastAssistantMessage(errorMetadata);
+      final failureDelivery = deliverTurnFailureAnswer(
+        repo: repo,
+        sessionManager: sessionManager,
+        sessionId: event.sessionId,
+        runId: activeRun.runId,
+        generation: activeRun.generation,
+        workItemId: activeRun.workItemId,
+        committedRoot: committedRoot,
+        errorCode: turnFailedErrorCode,
+        content: 'Error: $redactedError',
+        requestId: turnRequest.requestId,
+        metadata: errorMetadata,
+      );
+      if (failureDelivery.outcome == TurnFailureDeliveryOutcome.committed) {
+        if (getIt.isRegistered<RuntimeRecoveryService>()) {
+          final recovery = getIt<RuntimeRecoveryService>();
+          if (recovery.activeNotice(event.sessionId)?.runId ==
+              activeRun.runId) {
+            recovery.clear(event.sessionId, runId: activeRun.runId);
+          }
+        }
+        emitResponse(
+          GatewayResponse(
+            sessionId: event.sessionId,
+            platformId: event.platformId,
+            message: failureDelivery.committedMessage!,
+            isComplete: true,
+            runId: activeRun.runId,
+            turnId: activeRun.turnId,
+            requestId: turnRequest.requestId,
+            modelStepId: agentRunner.currentModelStepId,
+            usage: agentRunner.lastUsage,
+            contextUsage: contextUsageOnError,
+            runtimeMs: agentRunner.runtimeMs,
+            model: agentRunner.activeModel,
+            modelDisplay: agentRunner.activeModelDisplay,
+            provider: agentRunner.activeProvider,
+            contextTokens: contextTokensOnError,
+          ),
+        );
+        return;
+      }
+      if (failureDelivery.outcome == TurnFailureDeliveryOutcome.staleOwner) {
+        // Stop won; stay silent.
+        activeRun.invalidated = true;
+        return;
+      }
+      if (failureDelivery.outcome ==
+          TurnFailureDeliveryOutcome.persistenceFailed) {
+        // The transaction rolled back leaving accepted work evidence
+        // recoverable for startup classification. Report the recoverable
+        // persistence failure without invalidating this owner, so finally can
+        // release the orchestrator busy mark and drain the queue.
+        _handleFailurePersistenceFailure(
+          event: event,
+          turnRequest: turnRequest,
+          activeRun: activeRun,
+          agentRunner: agentRunner,
+          sessionManager: sessionManager,
+          repo: repo,
+          errorCode: turnFailedErrorCode,
+          contextUsage: contextUsageOnError,
+          contextTokens: contextTokensOnError,
+          runtimeMs: agentRunner.runtimeMs,
+        );
+        return;
+      }
+      if (repo != null && activeRun.workItemId != null) {
+        final terminalized = repo.transitionOwnedWorkItem(
+          sessionId: event.sessionId,
+          workItemId: activeRun.workItemId!,
+          toState: SessionWorkState.cancelled,
+        );
+        if (!terminalized) {
+          activeRun.invalidated = true;
+          return;
+        }
+      }
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        if (recovery.activeNotice(event.sessionId)?.runId == activeRun.runId) {
+          recovery.clear(event.sessionId, runId: activeRun.runId);
+        }
+      }
       sessionManager.clearInFlightSnapshot(event.sessionId);
       emitResponse(
         GatewayResponse(
@@ -826,11 +912,14 @@ class SessionTurnExecutor {
         if (wasOwner) {
           await onTurnComplete();
         }
+        agentRunner.detachCancellationScope(activeRun.cancellationScope);
+        agentRunner.endAuthoritativeRun(activeRun.runId);
         if (identical(activeRuns[event.sessionId], activeRun)) {
           activeRuns.remove(event.sessionId);
         }
-        agentRunner.detachCancellationScope(activeRun.cancellationScope);
-        agentRunner.endAuthoritativeRun(activeRun.runId);
+        if (!activeRuns.containsKey(event.sessionId)) {
+          agentRunner.clearClosedTurnMarkers();
+        }
         if (getIt.isRegistered<RuntimeRecoveryService>()) {
           getIt<RuntimeRecoveryService>().endRun(
             event.sessionId,
@@ -839,6 +928,37 @@ class SessionTurnExecutor {
         }
       }
     }
+  }
+
+  void _handleFailurePersistenceFailure({
+    required GatewayEvent event,
+    required AgentTurnRequest turnRequest,
+    required ActiveRun activeRun,
+    required AgentRunner agentRunner,
+    required SessionManager sessionManager,
+    required PersistedRuntimeStateRepository? repo,
+    required String errorCode,
+    bool thinkingSelection = false,
+    Map<String, dynamic>? contextUsage,
+    int? contextTokens,
+    int? runtimeMs,
+  }) {
+    emitFailurePersistenceFailure(
+      emitResponse: emitResponse,
+      event: event,
+      turnRequest: turnRequest,
+      agentRunner: agentRunner,
+      runId: activeRun.runId,
+      turnId: activeRun.turnId,
+      workItemId: activeRun.workItemId,
+      sessionManager: sessionManager,
+      repo: repo,
+      errorCode: errorCode,
+      thinkingSelection: thinkingSelection,
+      contextUsage: contextUsage,
+      contextTokens: contextTokens,
+      runtimeMs: runtimeMs,
+    );
   }
 
   Future<Map<String, dynamic>?> _captureContextUsage({
@@ -851,19 +971,6 @@ class SessionTurnExecutor {
     sessionManager.saveSessionMetadata(sessionId, {
       ...?sessionManager.getSessionMetadata(sessionId),
       'context_usage': snapshot,
-    });
-    agentRunner.attachMetadataToLastAssistantMessage({
-      'usage': agentRunner.lastUsage,
-      'context_usage': snapshot,
-      if (agentRunner.activeModel != null) 'model': agentRunner.activeModel,
-      if (agentRunner.activeModelDisplay != null)
-        'model_display': agentRunner.activeModelDisplay,
-      if (agentRunner.activeProvider != null)
-        'provider': agentRunner.activeProvider,
-      if (agentRunner.activeProviderInstanceId != null)
-        'provider_instance_id': agentRunner.activeProviderInstanceId,
-      if (snapshot['context_window_tokens'] != null)
-        'context_tokens': snapshot['context_window_tokens'],
     });
     return snapshot;
   }
@@ -886,47 +993,5 @@ class SessionTurnExecutor {
           ? getIt<AttachmentStore>()
           : null,
     );
-  }
-
-  String? _findLatestDurableTurnId(String sessionId) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      final turnId = MessageHistoryIdentity.read(message).turnId;
-      if (turnId.isNotEmpty) return turnId;
-    }
-    return null;
-  }
-
-  Message? _findDurableMessage({
-    required String sessionId,
-    required MessageRole role,
-    String? requestId,
-    String? runId,
-    String stage = 'find_durable_message',
-  }) {
-    final trace = TurnStageTrace.current;
-    final watch = trace?.begin();
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    Message? found;
-    for (final message in messages.reversed) {
-      if (message.role != role) continue;
-      final metadata = message.metadata;
-      if (requestId != null && metadata?['request_id'] == requestId) {
-        found = message;
-        break;
-      }
-      if (runId != null && metadata?['run_id'] == runId) {
-        found = message;
-        break;
-      }
-    }
-    recordDurableMessageLookupTrace(
-      trace,
-      watch,
-      stage,
-      messages,
-      found != null,
-    );
-    return found;
   }
 }

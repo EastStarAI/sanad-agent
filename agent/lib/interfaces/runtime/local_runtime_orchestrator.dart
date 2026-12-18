@@ -141,17 +141,11 @@ class LocalRuntimeOrchestrator {
     return metadata;
   }
 
-  Stream<String> streamTurn({
-    required AgentRunner agentRunner,
-    required AgentTurnRequest request,
-    ToolEventCallback? onToolEvent,
-    void Function()? onSteerContinuation,
-    FutureOr<void> Function(String thought)? onThoughtDelta,
-    FutureOr<void> Function(String reasoning)? onReasoningDelta,
-  }) {
+  List<UserAttachment> prepareTurnAttachments(
+    AgentRunner agentRunner,
+    AgentTurnRequest request,
+  ) {
     final trace = TurnStageTrace.current;
-    agentRunner.setTurnRequestId(request.requestId);
-    final receivedAt = _readReceivedAt(request);
     final rawAttachmentIds = request.metadata['attachment_ids'];
     final attachmentIds = rawAttachmentIds is List
         ? rawAttachmentIds.whereType<String>().toList(growable: false)
@@ -169,6 +163,7 @@ class LocalRuntimeOrchestrator {
             attachmentIds: attachmentIds,
           );
     agentRunner.configureUserAttachments(attachments);
+    agentRunner.markAttachmentsPreparedForTurn();
     if (attachmentIds.isNotEmpty) {
       trace?.stage(
         'attachments_admission',
@@ -179,6 +174,23 @@ class LocalRuntimeOrchestrator {
         },
       );
     }
+    return attachments;
+  }
+
+  Stream<String> streamTurn({
+    required AgentRunner agentRunner,
+    required AgentTurnRequest request,
+    ToolEventCallback? onToolEvent,
+    void Function()? onSteerContinuation,
+    FutureOr<void> Function(String thought)? onThoughtDelta,
+    FutureOr<void> Function(String reasoning)? onReasoningDelta,
+  }) {
+    final trace = TurnStageTrace.current;
+    agentRunner.setTurnRequestId(request.requestId);
+    final receivedAt = _readReceivedAt(request);
+    final attachments = agentRunner.attachmentsPreparedForTurn
+        ? agentRunner.preparedUserAttachments
+        : prepareTurnAttachments(agentRunner, request);
     return Stream.fromFuture(
       _runtimeCatalog.buildTools(
         registry: agentRunner.registry,

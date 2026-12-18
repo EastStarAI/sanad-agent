@@ -277,3 +277,7 @@ content. Legacy embedded steer markers in tool results and `steer_messages`
 metadata remain readable in history, keep `input_kind: steer`, and are excluded
 from replay; new writes never inject steer text into tool results and never
 stamp `steer: true` on new steered/send-now rows.
+
+## Acceptance evidence on replay/fork
+
+Root user rows carry immutable `root_acceptance` evidence describing the local acceptance transaction. Replay and fork copies strip `root_acceptance` from copied history so copied rows never prove local acceptance; authorized replay, soft rewind or fork replacement writes fresh evidence in its own acceptance transaction with new message/turn/acceptance identity. Duplicate, conflict and expired dispositions are request-correlated typed `final_answer` refusals (`error_code`: `duplicate_request`, `request_id_conflict`, `acceptance_evidence_expired`) carrying target message/turn identity and producing no timeline error row or duplicate root/work item/provider call.

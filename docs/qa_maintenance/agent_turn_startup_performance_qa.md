@@ -182,3 +182,19 @@ The isolated run used Agent port `58117`, Client VM Service port `51250`, and lo
 - If an external mutation is not observed, compare the persisted revision with the cached revision before inspecting LRU behavior.
 - If latency remains near baseline after history regressions pass, continue in `docs/plans/tasks/97f-agent-responsiveness.md`; do not add workspace instruction, skill, or MCP caches without new measurements.
 - If a trace contains `trace_truncated` or repeated lines for stream chunks/tool events, inspect the emitting path: markers are bounded per stage or per save, never per event or per delta.
+
+## T6 early-acceptance instrumentation (G1)
+
+`TurnAcceptanceStage`/`TurnAcceptanceCoordinator` run capability/workspace/attachment validation and synchronous owner-checked root acceptance before discovery; the root commit and one producer echo precede tool/context discovery and provider work. `HistoryHealer` construction/reload paths compute plans read-only (report row/query/inserted/rewrite counts remain trace-local); only guarded `HistoryHealRepairCoordinator` repairs mutate history under owner+revision CAS. Duplicate/conflict/expired sends return before enqueue/root/provider work, so their latency contains no full history write or discovery. G3 measurement remains coordinator-run on isolated read-only copies; no measurement was executed by implementation.
+
+## T6 G3 coordinator-run budget probe scaffold
+
+`scripts/qa/g3_budget_probe.dart` is a pure, coordinator-run budget evaluator added with T6/G2/G3 scaffolding and **not executed** during implementation. It reads a bounded secret-free sample summary JSON (median/min/max raw samples per cell, invariant flags, optional pre-idle full-history replace cycles) and applies the single declared formula:
+
+- `tolerance_ms = max(0.05 × BEFORE_ms, 25 ms)` per cell.
+- `send_tap_to_first_painted_user_row`: `AFTER ≤ 0.90 × BEFORE` when the BEFORE median is at least 50 ms, otherwise `AFTER ≤ BEFORE + tolerance_ms`.
+- Every other required cell: `AFTER ≤ BEFORE + tolerance_ms`.
+- Ordinary completion pre-idle full-history replace cycles must be `≤ 1`.
+- Every required cell must carry passing functional/DB/isolation invariants; omitted required cells block merge.
+
+Collection of the BEFORE/AFTER samples remains coordinator-run on proven read-only isolated copies with matched pins and immutable seed; the probe never opens a Sanad Home, database, socket, provider or network connection. See the G3 gate in `docs/plans/tasks/526-early-root-commit.md` for required cells and evidence storage outside tracked files.

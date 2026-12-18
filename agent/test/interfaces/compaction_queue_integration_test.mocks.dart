@@ -3,26 +3,27 @@
 // Do not manually edit this file.
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
-import 'dart:async' as _i26;
+import 'dart:async' as _i27;
 
 import 'package:mockito/mockito.dart' as _i1;
-import 'package:mockito/src/dummies.dart' as _i25;
-import 'package:sanad_agent/capabilities/models/tool_schema.dart' as _i33;
+import 'package:mockito/src/dummies.dart' as _i26;
+import 'package:sanad_agent/capabilities/models/tool_schema.dart' as _i35;
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart' as _i3;
-import 'package:sanad_agent/core/models/agent_response.dart' as _i34;
+import 'package:sanad_agent/core/models/agent_response.dart' as _i36;
 import 'package:sanad_agent/core/models/message.dart' as _i16;
-import 'package:sanad_agent/core/models/tool_call.dart' as _i31;
-import 'package:sanad_agent/core/models/tool_execution_result.dart' as _i32;
-import 'package:sanad_agent/core/models/user_attachment.dart' as _i30;
+import 'package:sanad_agent/core/models/tool_call.dart' as _i33;
+import 'package:sanad_agent/core/models/tool_execution_result.dart' as _i34;
+import 'package:sanad_agent/core/models/user_attachment.dart' as _i28;
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart' as _i2;
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart' as _i17;
 import 'package:sanad_agent/engine/agent_context_assembler.dart' as _i7;
-import 'package:sanad_agent/engine/agent_runner.dart' as _i24;
-import 'package:sanad_agent/engine/context/context.dart' as _i28;
+import 'package:sanad_agent/engine/agent_runner.dart' as _i25;
+import 'package:sanad_agent/engine/context/context.dart' as _i30;
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart'
     as _i9;
-import 'package:sanad_agent/engine/runtime/llm_route_snapshot.dart' as _i35;
-import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart' as _i27;
+import 'package:sanad_agent/engine/runtime/llm_route_snapshot.dart' as _i37;
+import 'package:sanad_agent/engine/runtime/prepared_root_handoff.dart' as _i32;
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart' as _i29;
 import 'package:sanad_agent/engine/runtime/runner_admission_gate.dart' as _i11;
 import 'package:sanad_agent/engine/runtime/runner_compaction_orchestrator.dart'
     as _i14;
@@ -35,19 +36,24 @@ import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart'
     as _i10;
 import 'package:sanad_agent/engine/runtime/turn_route_state.dart' as _i8;
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart'
-    as _i37;
-import 'package:sanad_agent/evolution/db/agent_state_database.dart' as _i36;
+    as _i40;
+import 'package:sanad_agent/evolution/db/agent_state_database.dart' as _i39;
 import 'package:sanad_agent/evolution/db/session_db.dart' as _i18;
+import 'package:sanad_agent/evolution/db/session_history_summary.dart' as _i22;
+import 'package:sanad_agent/evolution/db/session_history_write_result.dart'
+    as _i38;
 import 'package:sanad_agent/evolution/memory/file_memory_store.dart' as _i6;
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart' as _i29;
-import 'package:sanad_agent/evolution/models/session_history_page.dart' as _i22;
+import 'package:sanad_agent/evolution/models/compaction_operation_record.dart'
+    as _i41;
+import 'package:sanad_agent/evolution/models/pending_steer_record.dart' as _i31;
+import 'package:sanad_agent/evolution/models/session_history_page.dart' as _i23;
 import 'package:sanad_agent/evolution/models/session_query.dart' as _i20;
 import 'package:sanad_agent/evolution/models/session_search.dart' as _i21;
 import 'package:sanad_agent/evolution/models/session_state.dart' as _i19;
-import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart' as _i38;
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart' as _i42;
 import 'package:sanad_agent/evolution/session_manager.dart' as _i4;
-import 'package:sanad_agent/evolution/title_attempt_gate.dart' as _i23;
-import 'package:sanad_agent/evolution/title_service.dart' as _i39;
+import 'package:sanad_agent/evolution/title_attempt_gate.dart' as _i24;
+import 'package:sanad_agent/evolution/title_service.dart' as _i43;
 import 'package:sanad_agent/plugins/plugin_manager.dart' as _i5;
 
 // ignore_for_file: type=lint
@@ -218,22 +224,36 @@ class _FakeSessionForkCommit_25 extends _i1.SmartFake
     : super(parent, parentInvocation);
 }
 
-class _FakeSessionHistoryPage_26 extends _i1.SmartFake
-    implements _i22.SessionHistoryPage {
-  _FakeSessionHistoryPage_26(Object parent, Invocation parentInvocation)
+class _FakeSessionHistorySummary_26 extends _i1.SmartFake
+    implements _i22.SessionHistorySummary {
+  _FakeSessionHistorySummary_26(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeTitleAttemptGate_27 extends _i1.SmartFake
-    implements _i23.TitleAttemptGate {
-  _FakeTitleAttemptGate_27(Object parent, Invocation parentInvocation)
+class _FakeSessionHistoryStatusProjection_27 extends _i1.SmartFake
+    implements _i22.SessionHistoryStatusProjection {
+  _FakeSessionHistoryStatusProjection_27(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(parent, parentInvocation);
+}
+
+class _FakeSessionHistoryPage_28 extends _i1.SmartFake
+    implements _i23.SessionHistoryPage {
+  _FakeSessionHistoryPage_28(Object parent, Invocation parentInvocation)
+    : super(parent, parentInvocation);
+}
+
+class _FakeTitleAttemptGate_29 extends _i1.SmartFake
+    implements _i24.TitleAttemptGate {
+  _FakeTitleAttemptGate_29(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
 /// A class which mocks [AgentRunner].
 ///
 /// See the documentation for Mockito's code generation for more information.
-class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
+class MockAgentRunner extends _i1.Mock implements _i25.AgentRunner {
   MockAgentRunner() {
     _i1.throwOnMissingStub(this);
   }
@@ -294,7 +314,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   String get sessionId =>
       (super.noSuchMethod(
             Invocation.getter(#sessionId),
-            returnValue: _i25.dummyValue<String>(
+            returnValue: _i26.dummyValue<String>(
               this,
               Invocation.getter(#sessionId),
             ),
@@ -342,12 +362,12 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
           as _i7.AgentContextAssembler);
 
   @override
-  _i26.Future<void> get debugDetachedTurnStreamUnwind =>
+  _i27.Future<void> get debugDetachedTurnStreamUnwind =>
       (super.noSuchMethod(
             Invocation.getter(#debugDetachedTurnStreamUnwind),
-            returnValue: _i26.Future<void>.value(),
+            returnValue: _i27.Future<void>.value(),
           )
-          as _i26.Future<void>);
+          as _i27.Future<void>);
 
   @override
   Map<String, int> get accumulatedUsage =>
@@ -369,6 +389,38 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   bool get supportsImageInput =>
       (super.noSuchMethod(
             Invocation.getter(#supportsImageInput),
+            returnValue: false,
+          )
+          as bool);
+
+  @override
+  bool get rootEchoAlreadyDeliveredForTurn =>
+      (super.noSuchMethod(
+            Invocation.getter(#rootEchoAlreadyDeliveredForTurn),
+            returnValue: false,
+          )
+          as bool);
+
+  @override
+  bool get attachmentsPreparedForTurn =>
+      (super.noSuchMethod(
+            Invocation.getter(#attachmentsPreparedForTurn),
+            returnValue: false,
+          )
+          as bool);
+
+  @override
+  List<_i28.UserAttachment> get preparedUserAttachments =>
+      (super.noSuchMethod(
+            Invocation.getter(#preparedUserAttachments),
+            returnValue: <_i28.UserAttachment>[],
+          )
+          as List<_i28.UserAttachment>);
+
+  @override
+  bool get supportsAttachmentSteerDeliveryForCallback =>
+      (super.noSuchMethod(
+            Invocation.getter(#supportsAttachmentSteerDeliveryForCallback),
             returnValue: false,
           )
           as bool);
@@ -598,31 +650,46 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  void attachCancellationScope(_i27.RunCancellationScope? scope) =>
+  void attachCancellationScope(_i29.RunCancellationScope? scope) =>
       super.noSuchMethod(
         Invocation.method(#attachCancellationScope, [scope]),
         returnValueForMissingStub: null,
       );
 
   @override
-  void detachCancellationScope(_i27.RunCancellationScope? scope) =>
+  void detachCancellationScope(_i29.RunCancellationScope? scope) =>
       super.noSuchMethod(
         Invocation.method(#detachCancellationScope, [scope]),
         returnValueForMissingStub: null,
       );
 
   @override
-  _i26.Future<void> admitTurnCapabilityProfile() =>
+  _i27.Future<void> admitTurnCapabilityProfile() =>
       (super.noSuchMethod(
             Invocation.method(#admitTurnCapabilityProfile, []),
-            returnValue: _i26.Future<void>.value(),
-            returnValueForMissingStub: _i26.Future<void>.value(),
+            returnValue: _i27.Future<void>.value(),
+            returnValueForMissingStub: _i27.Future<void>.value(),
           )
-          as _i26.Future<void>);
+          as _i27.Future<void>);
+
+  @override
+  _i27.Future<void> admitCapabilityBeforeAcceptance() =>
+      (super.noSuchMethod(
+            Invocation.method(#admitCapabilityBeforeAcceptance, []),
+            returnValue: _i27.Future<void>.value(),
+            returnValueForMissingStub: _i27.Future<void>.value(),
+          )
+          as _i27.Future<void>);
+
+  @override
+  void applyTurnSwitchBeforeAcceptance() => super.noSuchMethod(
+    Invocation.method(#applyTurnSwitchBeforeAcceptance, []),
+    returnValueForMissingStub: null,
+  );
 
   @override
   void debugSetConfirmedInputUsageBaseline(
-    _i28.ConfirmedInputUsageBaseline? baseline,
+    _i30.ConfirmedInputUsageBaseline? baseline,
   ) => super.noSuchMethod(
     Invocation.method(#debugSetConfirmedInputUsageBaseline, [baseline]),
     returnValueForMissingStub: null,
@@ -644,7 +711,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
 
   @override
   void configureRootMessageCommitted(
-    _i26.FutureOr<void> Function(_i16.Message)? onCommitted,
+    _i27.FutureOr<void> Function(_i16.Message)? onCommitted,
   ) => super.noSuchMethod(
     Invocation.method(#configureRootMessageCommitted, [onCommitted]),
     returnValueForMissingStub: null,
@@ -654,8 +721,8 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   void configurePendingSteerLifecycle({
     required String? runId,
     required int? generation,
-    void Function(_i29.PendingSteerRecord)? onChanged,
-    _i24.PendingSteerDeliveryCommit Function(
+    void Function(_i31.PendingSteerRecord)? onChanged,
+    _i25.PendingSteerDeliveryCommit Function(
       List<_i16.Message>,
       List<_i15.PendingSteerPlacement>,
     )?
@@ -677,20 +744,20 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  _i26.Future<int?> getContextTokens() =>
+  _i27.Future<int?> getContextTokens() =>
       (super.noSuchMethod(
             Invocation.method(#getContextTokens, []),
-            returnValue: _i26.Future<int?>.value(),
+            returnValue: _i27.Future<int?>.value(),
           )
-          as _i26.Future<int?>);
+          as _i27.Future<int?>);
 
   @override
-  _i26.Future<Map<String, dynamic>?> getContextUsageSnapshot() =>
+  _i27.Future<Map<String, dynamic>?> getContextUsageSnapshot() =>
       (super.noSuchMethod(
             Invocation.method(#getContextUsageSnapshot, []),
-            returnValue: _i26.Future<Map<String, dynamic>?>.value(),
+            returnValue: _i27.Future<Map<String, dynamic>?>.value(),
           )
-          as _i26.Future<Map<String, dynamic>?>);
+          as _i27.Future<Map<String, dynamic>?>);
 
   @override
   void pruneProcessedHistoryImages() => super.noSuchMethod(
@@ -699,14 +766,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  void configureUserAttachments(List<_i30.UserAttachment>? attachments) =>
-      super.noSuchMethod(
-        Invocation.method(#configureUserAttachments, [attachments]),
-        returnValueForMissingStub: null,
-      );
-
-  @override
-  _i26.Future<_i16.Message> commitUserMessage(
+  _i27.Future<_i16.Message> commitUserMessage(
     String? userContent, {
     String? requestId,
     DateTime? receivedAt,
@@ -717,7 +777,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               [userContent],
               {#requestId: requestId, #receivedAt: receivedAt},
             ),
-            returnValue: _i26.Future<_i16.Message>.value(
+            returnValue: _i27.Future<_i16.Message>.value(
               _FakeMessage_16(
                 this,
                 Invocation.method(
@@ -728,11 +788,85 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               ),
             ),
           )
-          as _i26.Future<_i16.Message>);
+          as _i27.Future<_i16.Message>);
 
   @override
-  _i26.Future<void> executeToolCalls(
-    List<_i31.ToolCall>? toolCalls, {
+  _i16.Message commitRootForAcceptance({
+    String? userContent,
+    String? requestId,
+    DateTime? receivedAt,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(#commitRootForAcceptance, [], {
+              #userContent: userContent,
+              #requestId: requestId,
+              #receivedAt: receivedAt,
+            }),
+            returnValue: _FakeMessage_16(
+              this,
+              Invocation.method(#commitRootForAcceptance, [], {
+                #userContent: userContent,
+                #requestId: requestId,
+                #receivedAt: receivedAt,
+              }),
+            ),
+          )
+          as _i16.Message);
+
+  @override
+  void stagePreparedRoot(_i32.PreparedRootHandoff? handoff) =>
+      super.noSuchMethod(
+        Invocation.method(#stagePreparedRoot, [handoff]),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  _i27.FutureOr<void>? emitRootCommittedForAcceptedRoot(
+    _i16.Message? message,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#emitRootCommittedForAcceptedRoot, [message]),
+          )
+          as _i27.FutureOr<void>?);
+
+  @override
+  _i27.Future<void> notifyAcceptedRootIfNeeded() =>
+      (super.noSuchMethod(
+            Invocation.method(#notifyAcceptedRootIfNeeded, []),
+            returnValue: _i27.Future<void>.value(),
+            returnValueForMissingStub: _i27.Future<void>.value(),
+          )
+          as _i27.Future<void>);
+
+  @override
+  void preparePrecommittedRootForAcceptance(String? requestId) =>
+      super.noSuchMethod(
+        Invocation.method(#preparePrecommittedRootForAcceptance, [requestId]),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  void configureUserAttachments(List<_i28.UserAttachment>? attachments) =>
+      super.noSuchMethod(
+        Invocation.method(#configureUserAttachments, [attachments]),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  void markAttachmentsPreparedForTurn() => super.noSuchMethod(
+    Invocation.method(#markAttachmentsPreparedForTurn, []),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  void clearClosedTurnMarkers() => super.noSuchMethod(
+    Invocation.method(#clearClosedTurnMarkers, []),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  _i27.Future<void> executeToolCalls(
+    List<_i33.ToolCall>? toolCalls, {
     required bool? parallel,
     _i10.ToolEventCallback? onToolEvent,
   }) =>
@@ -742,10 +876,10 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               [toolCalls],
               {#parallel: parallel, #onToolEvent: onToolEvent},
             ),
-            returnValue: _i26.Future<void>.value(),
-            returnValueForMissingStub: _i26.Future<void>.value(),
+            returnValue: _i27.Future<void>.value(),
+            returnValueForMissingStub: _i27.Future<void>.value(),
           )
-          as _i26.Future<void>);
+          as _i27.Future<void>);
 
   @override
   void addSystemMessage(String? content) => super.noSuchMethod(
@@ -754,7 +888,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  _i26.Future<_i16.Message> sendMessage(
+  _i27.Future<_i16.Message> sendMessage(
     String? userContent, {
     String? requestId,
     String? runtimeSystemPrompt,
@@ -776,7 +910,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
                 #receivedAt: receivedAt,
               },
             ),
-            returnValue: _i26.Future<_i16.Message>.value(
+            returnValue: _i27.Future<_i16.Message>.value(
               _FakeMessage_16(
                 this,
                 Invocation.method(
@@ -794,10 +928,10 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               ),
             ),
           )
-          as _i26.Future<_i16.Message>);
+          as _i27.Future<_i16.Message>);
 
   @override
-  bool shouldParallelizeToolBatch(List<_i31.ToolCall>? toolCalls) =>
+  bool shouldParallelizeToolBatch(List<_i33.ToolCall>? toolCalls) =>
       (super.noSuchMethod(
             Invocation.method(#shouldParallelizeToolBatch, [toolCalls]),
             returnValue: false,
@@ -807,6 +941,22 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   @override
   void setTurnRequestId(String? requestId) => super.noSuchMethod(
     Invocation.method(#setTurnRequestId, [requestId]),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  void configureTurnRouteForAcceptance({
+    String? providerId,
+    String? model,
+    String? thinkingMode,
+    String? requestId,
+  }) => super.noSuchMethod(
+    Invocation.method(#configureTurnRouteForAcceptance, [], {
+      #providerId: providerId,
+      #model: model,
+      #thinkingMode: thinkingMode,
+      #requestId: requestId,
+    }),
     returnValueForMissingStub: null,
   );
 
@@ -833,7 +983,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
     DateTime? receivedAt,
     String? messageId,
     String? turnId,
-    List<String>? attachmentIds,
+    List<String>? attachmentIds = const [],
   }) => super.noSuchMethod(
     Invocation.method(
       #steerEvent,
@@ -865,7 +1015,43 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
       );
 
   @override
-  _i26.Stream<String> streamMessage(
+  bool reservePendingSteerForCallback(_i15.PendingSteer? steer) =>
+      (super.noSuchMethod(
+            Invocation.method(#reservePendingSteerForCallback, [steer]),
+            returnValue: false,
+          )
+          as bool);
+
+  @override
+  void commitPendingSteerDeliveryForCallback(
+    List<_i15.PendingSteerPlacement>? placements,
+  ) => super.noSuchMethod(
+    Invocation.method(#commitPendingSteerDeliveryForCallback, [placements]),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  void releasePendingSteerAfterDeliveryFailureForCallback(
+    _i15.PendingSteer? steer,
+  ) => super.noSuchMethod(
+    Invocation.method(#releasePendingSteerAfterDeliveryFailureForCallback, [
+      steer,
+    ]),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  List<_i28.UserAttachment> loadPendingSteerAttachmentsForCallback(
+    _i15.PendingSteer? steer,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#loadPendingSteerAttachmentsForCallback, [steer]),
+            returnValue: <_i28.UserAttachment>[],
+          )
+          as List<_i28.UserAttachment>);
+
+  @override
+  _i27.Stream<String> streamMessage(
     String? userContent, {
     String? requestId,
     String? runtimeSystemPrompt,
@@ -875,8 +1061,8 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
     DateTime? receivedAt,
     _i10.ToolEventCallback? onToolEvent,
     void Function()? onSteerContinuation,
-    _i26.FutureOr<void> Function(String)? onThoughtDelta,
-    _i26.FutureOr<void> Function(String)? onReasoningDelta,
+    _i27.FutureOr<void> Function(String)? onThoughtDelta,
+    _i27.FutureOr<void> Function(String)? onReasoningDelta,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
@@ -895,12 +1081,12 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
                 #onReasoningDelta: onReasoningDelta,
               },
             ),
-            returnValue: _i26.Stream<String>.empty(),
+            returnValue: _i27.Stream<String>.empty(),
           )
-          as _i26.Stream<String>);
+          as _i27.Stream<String>);
 
   @override
-  _i26.Stream<String> resumeStream({
+  _i27.Stream<String> resumeStream({
     String? requestId,
     String? runtimeSystemPrompt,
     String? providerId,
@@ -908,8 +1094,8 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
     String? thinkingMode,
     _i10.ToolEventCallback? onToolEvent,
     void Function()? onSteerContinuation,
-    _i26.FutureOr<void> Function(String)? onThoughtDelta,
-    _i26.FutureOr<void> Function(String)? onReasoningDelta,
+    _i27.FutureOr<void> Function(String)? onThoughtDelta,
+    _i27.FutureOr<void> Function(String)? onReasoningDelta,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#resumeStream, [], {
@@ -923,9 +1109,9 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               #onThoughtDelta: onThoughtDelta,
               #onReasoningDelta: onReasoningDelta,
             }),
-            returnValue: _i26.Stream<String>.empty(),
+            returnValue: _i27.Stream<String>.empty(),
           )
-          as _i26.Stream<String>);
+          as _i27.Stream<String>);
 
   @override
   void attachMetadataToLastAssistantMessage(Map<String, dynamic>? metadata) =>
@@ -935,17 +1121,17 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
       );
 
   @override
-  _i26.Stream<String> resumeAfterToolCall({
+  _i27.Stream<String> resumeAfterToolCall({
     required String? toolCallId,
     required String? toolName,
     required Map<String, dynamic>? arguments,
     String? runtimeSystemPrompt,
     String? forcedOutput,
     bool? forcedIsError = false,
-    _i32.ToolResultErrorCode? forcedErrorCode,
+    _i34.ToolResultErrorCode? forcedErrorCode,
     _i10.ToolEventCallback? onToolEvent,
-    _i26.FutureOr<void> Function(String)? onThoughtDelta,
-    _i26.FutureOr<void> Function(String)? onReasoningDelta,
+    _i27.FutureOr<void> Function(String)? onThoughtDelta,
+    _i27.FutureOr<void> Function(String)? onReasoningDelta,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#resumeAfterToolCall, [], {
@@ -960,23 +1146,23 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               #onThoughtDelta: onThoughtDelta,
               #onReasoningDelta: onReasoningDelta,
             }),
-            returnValue: _i26.Stream<String>.empty(),
+            returnValue: _i27.Stream<String>.empty(),
           )
-          as _i26.Stream<String>);
+          as _i27.Stream<String>);
 
   @override
-  _i26.Future<List<_i16.Message>> debugPrepareProviderHistory({
+  _i27.Future<List<_i16.Message>> debugPrepareProviderHistory({
     String? runtimeSystemPrompt,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#debugPrepareProviderHistory, [], {
               #runtimeSystemPrompt: runtimeSystemPrompt,
             }),
-            returnValue: _i26.Future<List<_i16.Message>>.value(
+            returnValue: _i27.Future<List<_i16.Message>>.value(
               <_i16.Message>[],
             ),
           )
-          as _i26.Future<List<_i16.Message>>);
+          as _i27.Future<List<_i16.Message>>);
 
   @override
   _i17.LLMRequestOptions debugRequestOptionsForTurn([
@@ -999,14 +1185,14 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
           as _i17.LLMRequestOptions);
 
   @override
-  _i26.Future<_i14.CompactionProviderSeed> prepareCompactionProviderSeed({
+  _i27.Future<_i14.CompactionProviderSeed> prepareCompactionProviderSeed({
     String? runtimeSystemPrompt,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#prepareCompactionProviderSeed, [], {
               #runtimeSystemPrompt: runtimeSystemPrompt,
             }),
-            returnValue: _i26.Future<_i14.CompactionProviderSeed>.value(
+            returnValue: _i27.Future<_i14.CompactionProviderSeed>.value(
               _FakeCompactionProviderSeed_18(
                 this,
                 Invocation.method(#prepareCompactionProviderSeed, [], {
@@ -1015,7 +1201,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               ),
             ),
           )
-          as _i26.Future<_i14.CompactionProviderSeed>);
+          as _i27.Future<_i14.CompactionProviderSeed>);
 
   @override
   void debugSaveCheckpointForTesting({
@@ -1047,14 +1233,14 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  _i26.Future<bool> debugTryOverflowCompactionRecovery({
+  _i27.Future<bool> debugTryOverflowCompactionRecovery({
     required Object? error,
     required String? providerInstanceId,
     required String? modelId,
     bool? streamStarted = false,
     int? attempt = 0,
     List<_i16.Message>? failedProviderProjection,
-    List<_i33.ToolSchema>? failedProviderTools,
+    List<_i35.ToolSchema>? failedProviderTools,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#debugTryOverflowCompactionRecovery, [], {
@@ -1066,9 +1252,9 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               #failedProviderProjection: failedProviderProjection,
               #failedProviderTools: failedProviderTools,
             }),
-            returnValue: _i26.Future<bool>.value(false),
+            returnValue: _i27.Future<bool>.value(false),
           )
-          as _i26.Future<bool>);
+          as _i27.Future<bool>);
 
   @override
   void saveHistory() => super.noSuchMethod(
@@ -1080,7 +1266,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   String assembleSystemPrompt() =>
       (super.noSuchMethod(
             Invocation.method(#assembleSystemPrompt, []),
-            returnValue: _i25.dummyValue<String>(
+            returnValue: _i26.dummyValue<String>(
               this,
               Invocation.method(#assembleSystemPrompt, []),
             ),
@@ -1088,12 +1274,12 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
           as String);
 
   @override
-  List<_i28.IndexedConversationMessage> compactionTimelineForSession() =>
+  List<_i30.IndexedConversationMessage> compactionTimelineForSession() =>
       (super.noSuchMethod(
             Invocation.method(#compactionTimelineForSession, []),
-            returnValue: <_i28.IndexedConversationMessage>[],
+            returnValue: <_i30.IndexedConversationMessage>[],
           )
-          as List<_i28.IndexedConversationMessage>);
+          as List<_i30.IndexedConversationMessage>);
 
   @override
   int currentProjectionRevision() =>
@@ -1253,7 +1439,7 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  void updateMetrics(_i34.AgentResponse? response) => super.noSuchMethod(
+  void updateMetrics(_i36.AgentResponse? response) => super.noSuchMethod(
     Invocation.method(#updateMetrics, [response]),
     returnValueForMissingStub: null,
   );
@@ -1271,28 +1457,28 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
   );
 
   @override
-  void setLastSuccessfulLlmRoute(_i35.LLMRouteSnapshot? snapshot) =>
+  void setLastSuccessfulLlmRoute(_i37.LLMRouteSnapshot? snapshot) =>
       super.noSuchMethod(
         Invocation.method(#setLastSuccessfulLlmRoute, [snapshot]),
         returnValueForMissingStub: null,
       );
 
   @override
-  _i26.Future<List<_i16.Message>> prepareProviderHistory({
+  _i27.Future<List<_i16.Message>> prepareProviderHistory({
     String? runtimeSystemPrompt,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#prepareProviderHistory, [], {
               #runtimeSystemPrompt: runtimeSystemPrompt,
             }),
-            returnValue: _i26.Future<List<_i16.Message>>.value(
+            returnValue: _i27.Future<List<_i16.Message>>.value(
               <_i16.Message>[],
             ),
           )
-          as _i26.Future<List<_i16.Message>>);
+          as _i27.Future<List<_i16.Message>>);
 
   @override
-  _i26.Future<bool> maybeRunPreflightCompaction({
+  _i27.Future<bool> maybeRunPreflightCompaction({
     String? runtimeSystemPrompt,
     required List<_i16.Message>? prospectiveHistory,
   }) =>
@@ -1301,9 +1487,9 @@ class MockAgentRunner extends _i1.Mock implements _i24.AgentRunner {
               #runtimeSystemPrompt: runtimeSystemPrompt,
               #prospectiveHistory: prospectiveHistory,
             }),
-            returnValue: _i26.Future<bool>.value(false),
+            returnValue: _i27.Future<bool>.value(false),
           )
-          as _i26.Future<bool>);
+          as _i27.Future<bool>);
 }
 
 /// A class which mocks [SessionManager].
@@ -1572,11 +1758,40 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
   );
 
   @override
-  void saveSessionHistory(String? sessionId, List<_i16.Message>? messages) =>
-      super.noSuchMethod(
-        Invocation.method(#saveSessionHistory, [sessionId, messages]),
-        returnValueForMissingStub: null,
-      );
+  void invalidateHistorySnapshot(String? sessionId) => super.noSuchMethod(
+    Invocation.method(#invalidateHistorySnapshot, [sessionId]),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  _i38.SessionHistoryWriteResult? saveSessionHistory(
+    String? sessionId,
+    List<_i16.Message>? messages,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#saveSessionHistory, [sessionId, messages]),
+          )
+          as _i38.SessionHistoryWriteResult?);
+
+  @override
+  bool applyCommittedHistoryDelta({
+    required String? sessionId,
+    required int? expectedBaseRevision,
+    required int? committedRevision,
+    required _i16.Message? committedAssistant,
+    String? stampTargetMessageId,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(#applyCommittedHistoryDelta, [], {
+              #sessionId: sessionId,
+              #expectedBaseRevision: expectedBaseRevision,
+              #committedRevision: committedRevision,
+              #committedAssistant: committedAssistant,
+              #stampTargetMessageId: stampTargetMessageId,
+            }),
+            returnValue: false,
+          )
+          as bool);
 
   @override
   _i18.RootUserMessageCommit appendRootUserMessage(
@@ -1596,7 +1811,7 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
   List<_i16.Message> saveSessionHistoryInTransaction(
     String? sessionId,
     List<_i16.Message>? messages,
-    _i36.AgentStateTransaction? transaction,
+    _i39.AgentStateTransaction? transaction,
   ) =>
       (super.noSuchMethod(
             Invocation.method(#saveSessionHistoryInTransaction, [
@@ -1683,15 +1898,46 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
           as List<_i16.Message>);
 
   @override
-  List<_i37.PersistedMessage> getPersistedMessages(String? sessionId) =>
+  List<_i40.PersistedMessage> getPersistedMessages(String? sessionId) =>
       (super.noSuchMethod(
             Invocation.method(#getPersistedMessages, [sessionId]),
-            returnValue: <_i37.PersistedMessage>[],
+            returnValue: <_i40.PersistedMessage>[],
           )
-          as List<_i37.PersistedMessage>);
+          as List<_i40.PersistedMessage>);
 
   @override
-  _i22.SessionHistoryPage getPersistedMessagePage(
+  _i22.SessionHistorySummary summarizeHistory(String? sessionId) =>
+      (super.noSuchMethod(
+            Invocation.method(#summarizeHistory, [sessionId]),
+            returnValue: _FakeSessionHistorySummary_26(
+              this,
+              Invocation.method(#summarizeHistory, [sessionId]),
+            ),
+          )
+          as _i22.SessionHistorySummary);
+
+  @override
+  _i22.SessionHistoryStatusProjection projectStatusHistory(
+    String? sessionId,
+    Iterable<_i41.CompactionOperationRecord>? compactionOperations,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#projectStatusHistory, [
+              sessionId,
+              compactionOperations,
+            ]),
+            returnValue: _FakeSessionHistoryStatusProjection_27(
+              this,
+              Invocation.method(#projectStatusHistory, [
+                sessionId,
+                compactionOperations,
+              ]),
+            ),
+          )
+          as _i22.SessionHistoryStatusProjection);
+
+  @override
+  _i23.SessionHistoryPage getPersistedMessagePage(
     String? sessionId, {
     int? limit = 100,
     String? cursor,
@@ -1703,7 +1949,7 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
               [sessionId],
               {#limit: limit, #cursor: cursor, #anchorRowId: anchorRowId},
             ),
-            returnValue: _FakeSessionHistoryPage_26(
+            returnValue: _FakeSessionHistoryPage_28(
               this,
               Invocation.method(
                 #getPersistedMessagePage,
@@ -1712,7 +1958,7 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
               ),
             ),
           )
-          as _i22.SessionHistoryPage);
+          as _i23.SessionHistoryPage);
 
   @override
   String? latestActiveMessageId(String? sessionId) =>
@@ -1763,28 +2009,28 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
           as Map<String, dynamic>?);
 
   @override
-  void saveSuspendedCheckpoint(_i38.SuspendedCheckpoint? checkpoint) =>
+  void saveSuspendedCheckpoint(_i42.SuspendedCheckpoint? checkpoint) =>
       super.noSuchMethod(
         Invocation.method(#saveSuspendedCheckpoint, [checkpoint]),
         returnValueForMissingStub: null,
       );
 
   @override
-  _i38.SuspendedCheckpoint? getSuspendedCheckpointByRequestId(
+  _i42.SuspendedCheckpoint? getSuspendedCheckpointByRequestId(
     String? requestId,
   ) =>
       (super.noSuchMethod(
             Invocation.method(#getSuspendedCheckpointByRequestId, [requestId]),
           )
-          as _i38.SuspendedCheckpoint?);
+          as _i42.SuspendedCheckpoint?);
 
   @override
-  List<_i38.SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) =>
+  List<_i42.SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) =>
       (super.noSuchMethod(
             Invocation.method(#listSuspendedCheckpoints, [], {#status: status}),
-            returnValue: <_i38.SuspendedCheckpoint>[],
+            returnValue: <_i42.SuspendedCheckpoint>[],
           )
-          as List<_i38.SuspendedCheckpoint>);
+          as List<_i42.SuspendedCheckpoint>);
 
   @override
   void updateSuspendedCheckpointStatus({
@@ -1830,26 +2076,26 @@ class MockSessionManager extends _i1.Mock implements _i4.SessionManager {
 /// A class which mocks [TitleService].
 ///
 /// See the documentation for Mockito's code generation for more information.
-class MockTitleService extends _i1.Mock implements _i39.TitleService {
+class MockTitleService extends _i1.Mock implements _i43.TitleService {
   MockTitleService() {
     _i1.throwOnMissingStub(this);
   }
 
   @override
-  _i23.TitleAttemptGate get titleAttempts =>
+  _i24.TitleAttemptGate get titleAttempts =>
       (super.noSuchMethod(
             Invocation.getter(#titleAttempts),
-            returnValue: _FakeTitleAttemptGate_27(
+            returnValue: _FakeTitleAttemptGate_29(
               this,
               Invocation.getter(#titleAttempts),
             ),
           )
-          as _i23.TitleAttemptGate);
+          as _i24.TitleAttemptGate);
 
   @override
-  _i26.Future<
+  _i27.Future<
     ({
-      _i39.TitleAttemptOutcome outcome,
+      _i43.TitleAttemptOutcome outcome,
       String? providerInstanceId,
       String? title,
     })
@@ -1864,33 +2110,33 @@ class MockTitleService extends _i1.Mock implements _i39.TitleService {
               #openingMessage: openingMessage,
             }),
             returnValue:
-                _i26.Future<
+                _i27.Future<
                   ({
-                    _i39.TitleAttemptOutcome outcome,
+                    _i43.TitleAttemptOutcome outcome,
                     String? providerInstanceId,
                     String? title,
                   })
                 >.value((
-                  outcome: _i39.TitleAttemptOutcome.generated,
+                  outcome: _i43.TitleAttemptOutcome.generated,
                   providerInstanceId: null,
                   title: null,
                 )),
           )
-          as _i26.Future<
+          as _i27.Future<
             ({
-              _i39.TitleAttemptOutcome outcome,
+              _i43.TitleAttemptOutcome outcome,
               String? providerInstanceId,
               String? title,
             })
           >);
 
   @override
-  _i26.Future<int> recoverPendingTitles() =>
+  _i27.Future<int> recoverPendingTitles() =>
       (super.noSuchMethod(
             Invocation.method(#recoverPendingTitles, []),
-            returnValue: _i26.Future<int>.value(0),
+            returnValue: _i27.Future<int>.value(0),
           )
-          as _i26.Future<int>);
+          as _i27.Future<int>);
 
   @override
   String? titleProviderInstanceId(String? sessionId) =>

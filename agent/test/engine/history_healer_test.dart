@@ -171,6 +171,60 @@ void main() {
     expect(protected, {'switch-tool'});
   });
 
+  test('healHistory is pure and never persists implicitly (Plan 526 R2)', () {
+    final session = sessionManager.createSession('test-model');
+    final sessionId = session.sessionId;
+    sessionManager.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(id: 'orphan-pure', name: 'shell_execute', arguments: const {}),
+        ],
+      ),
+    ]);
+    final before = sessionManager.db.getPersistedMessages(sessionId);
+    final history = sessionManager.db.getMessages(sessionId).toList();
+
+    HistoryHealer.healHistory(
+      history: history,
+      sessionManager: sessionManager,
+      sessionId: sessionId,
+    );
+
+    expect(history, hasLength(2));
+    expect(history.last.toolCallId, 'orphan-pure');
+    final after = sessionManager.db.getPersistedMessages(sessionId);
+    expect(after.map((entry) => entry.rowId), before.map((entry) => entry.rowId));
+    expect(after.single.message.content, isNull);
+  });
+
+  test('healForSession reports a pending plan without writing history', () {
+    final session = sessionManager.createSession('test-model');
+    final sessionId = session.sessionId;
+    sessionManager.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(id: 'orphan-plan', name: 'shell_execute', arguments: const {}),
+        ],
+      ),
+    ]);
+    final before = sessionManager.db.getPersistedMessages(sessionId);
+    final history = sessionManager.db.getMessages(sessionId).toList();
+
+    final report = HistoryHealer.healForSession(
+      history: history,
+      sessionManager: sessionManager,
+      sessionId: sessionId,
+    );
+
+    expect(report, isNull, reason: 'no trace active means no report');
+    expect(history, hasLength(1));
+    final after = sessionManager.db.getPersistedMessages(sessionId);
+    expect(after.map((entry) => entry.rowId), before.map((entry) => entry.rowId));
+    expect(after.single.message.toolCalls, hasLength(1));
+  });
+
   test('mid-history heal is persisted once and keeps every other row '
       '(Task 117 D2)', () {
     final session = sessionManager.createSession('test-model');
@@ -202,6 +256,8 @@ void main() {
       sessionManager: sessionManager,
       sessionId: sessionId,
     );
+    // Direct callers own persistence; the healer itself never writes.
+    sessionManager.saveSessionHistory(sessionId, loaded);
 
     final healed = sessionManager.db.getPersistedMessages(sessionId);
     expect(healed, hasLength(5));

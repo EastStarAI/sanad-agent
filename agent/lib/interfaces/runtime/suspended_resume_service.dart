@@ -383,7 +383,6 @@ class SuspendedResumeService {
           'context_usage': contextUsage,
         });
       }
-      agentRunner.attachMetadataToLastAssistantMessage(turnMetadata);
       final terminalMessage = Message(
         role: MessageRole.assistant,
         content: fullContent,
@@ -395,26 +394,29 @@ class SuspendedResumeService {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
+      var committedTerminal = terminalMessage;
       if (resumeOwner != null) {
-        final outcome = _persistedState!.commitTerminal(
+        final terminalResult = _persistedState!.commitTerminalResult(
           sessionId: checkpoint.sessionId,
           workItemId: resumeOwner.workItemId,
           runId: resumeOwner.runId,
           generation: resumeOwner.generation,
           assistantResult: terminalMessage,
         );
-        if (outcome != TerminalCommitOutcome.committed) {
+        if (!terminalResult.isCommitted) {
           throw StateError(
-            'Persisted suspended resume terminal commit failed: $outcome',
+            'Persisted suspended resume terminal commit failed: '
+            '${terminalResult.outcome}',
           );
         }
+        committedTerminal = terminalResult.committedAssistant ?? terminalMessage;
         terminalCommitted = true;
       }
       if (!canPublish()) return true;
       await emitResponse(
         GatewayResponse(
           sessionId: checkpoint.sessionId,
-          message: terminalMessage,
+          message: committedTerminal,
           isComplete: true,
           runId: resumeOwner?.runId ?? ownerRunId,
           turnId: activeRun?.turnId,

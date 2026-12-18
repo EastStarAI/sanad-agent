@@ -11,6 +11,7 @@ import 'agent_state_database.dart';
 import 'compaction_boundary_repository.dart';
 import 'compaction_rewind_supersession_repository.dart';
 import 'message_history_identity.dart';
+import 'root_acceptance_evidence.dart';
 import 'session_fork_copy.dart';
 import 'session_history_revision_repository.dart';
 import 'session_message_repository.dart';
@@ -151,7 +152,14 @@ class SessionForkCommitRepository {
         }
       }
 
-      final committed = MessageHistoryIdentity.persist(db, sessionId, message);
+      final identified = MessageHistoryIdentity.assignIdentities([message]).single;
+      final accepted = RootAcceptanceEvidence.ensureAttached(
+        db,
+        sessionId,
+        identified,
+        source: RootAcceptanceSource.ordinary,
+      );
+      final committed = MessageHistoryIdentity.persist(db, sessionId, accepted);
       final receivedAt = _normalizeTimestampString(
         committed.metadata?['received_at']?.toString(),
       );
@@ -217,9 +225,15 @@ class SessionForkCommitRepository {
         SqliteTransaction.abort(null);
       }
       final targetRowId = persisted[targetIndex].rowId;
-      final assignedReplacement = MessageHistoryIdentity.assignIdentities([
+      var assignedReplacement = MessageHistoryIdentity.assignIdentities([
         replacement,
       ]).single;
+      assignedReplacement = RootAcceptanceEvidence.ensureAttached(
+        _db,
+        sessionId,
+        assignedReplacement,
+        source: RootAcceptanceSource.ordinary,
+      );
       final replacementIdentity = MessageHistoryIdentity.read(
         assignedReplacement,
       );
