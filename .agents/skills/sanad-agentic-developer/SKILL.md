@@ -228,6 +228,35 @@ Use this procedure when a disconnect, reconnect, restart, race, or device switch
 9. Convert the sequence into focused automated regression coverage.
 10. Remove temporary logs and rerun analysis and tests.
 
+## 4.1 Local Test Queue (Local Mode)
+
+In local mode, agents run only the focused tests for their task; full component
+suites run one at a time through the queue before a branch advances
+`local/integration`.
+
+- Enqueue a branch: `./scripts/sanad-dev test-queue enqueue --branch <ref>`
+  (optional `--lanes auto|<lane,...>` and optional persistent
+  `--backup-remote <name>`). `enqueue` starts a detached worker only when no
+  worker holds the run lock. The queue is POSIX-only (macOS/Linux).
+- Inspect results: `./scripts/sanad-dev test-queue status` (one result line per
+  job), `--brief` for one compact watcher line, or `--json` for tools; read a
+  job log with `./scripts/sanad-dev test-queue log <id>`.
+- An explicit `--lanes` set promotes only when it covers every affected lane;
+  uncovered results are `diagnostic`. Missing native runtime prerequisites,
+  missing Chrome for any client change, or incomplete reporter runs are
+  honest non-promoting outcomes, never silent passes.
+- After a green advance, a configured `--backup-remote` is pushed best-effort;
+  push failure is a warning in the result and never fails the job.
+- The queue merges `local/integration` and the branch in
+  `.agent/worktrees/test-queue`. A conflict rejects the job with reason
+  `conflict`: merge `local/integration` into your branch, resolve it, and
+  re-enqueue.
+- A green job advances `local/integration` with a compare-and-swap; when the
+  ref moved meanwhile the branch is re-queued automatically.
+- State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
+  worktrees. Do not run full component suites directly from an agent turn when
+  the queue can run them.
+
 ## 5. Pull Request Delivery
 
 For review-bound work:

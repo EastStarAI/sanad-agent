@@ -9,9 +9,12 @@ import 'models.dart';
 import 'tree_state.dart';
 
 class _DriverException implements Exception {
-  const _DriverException(this.message);
+  const _DriverException(this.message, {this.payload});
 
   final String message;
+
+  /// Structured payload carried by a VM service extension error, when present.
+  final Map<String, dynamic>? payload;
 
   @override
   String toString() => message;
@@ -19,21 +22,29 @@ class _DriverException implements Exception {
 
 String _conciseError(Object error) => error.toString().split('\n').first.trim();
 
+Map<String, dynamic>? _rpcErrorPayload(Object? error) {
+  if (error is! Map) return null;
+  final data = error['data'];
+  if (data is! Map) return null;
+  final details = data['details'];
+  if (details is String) {
+    try {
+      final decoded = json.decode(details);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      // Fall through to the VM service message.
+    }
+  } else if (details is Map) {
+    return Map<String, dynamic>.from(details);
+  }
+  return null;
+}
+
 String _rpcErrorMessage(Object? error) {
   if (error is Map) {
-    final data = error['data'];
-    if (data is Map) {
-      final details = data['details'];
-      if (details is String) {
-        try {
-          final decoded = json.decode(details);
-          if (decoded is Map && decoded['error'] != null) {
-            return decoded['error'].toString();
-          }
-        } on FormatException {
-          // Fall through to the VM service message.
-        }
-      }
+    final payload = _rpcErrorPayload(error);
+    if (payload != null && payload['error'] != null) {
+      return payload['error'].toString();
     }
     if (error['message'] != null) return error['message'].toString();
   }
@@ -221,7 +232,10 @@ class FlutterVmController {
             final completer = _pendingRpc.remove(id)!;
             if (response['error'] != null) {
               completer.completeError(
-                _DriverException(_rpcErrorMessage(response['error'])),
+                _DriverException(
+                  _rpcErrorMessage(response['error']),
+                  payload: _rpcErrorPayload(response['error']),
+                ),
               );
             } else {
               completer.complete(response['result']);
@@ -248,7 +262,13 @@ class FlutterVmController {
   Future<dynamic> _callRpc(
     String method, [
     Map<String, dynamic>? params,
-  ]) async {
+  ]) => _callRpcTracked(method, params, onSent: null);
+
+  Future<dynamic> _callRpcTracked(
+    String method,
+    Map<String, dynamic>? params, {
+    void Function()? onSent,
+  }) async {
     final socket = await _ensureSocket();
     final reqId = ++_requestId;
     final completer = Completer<dynamic>();
@@ -262,6 +282,7 @@ class FlutterVmController {
         'id': reqId,
       }),
     );
+    onSent?.call();
 
     try {
       return await completer.future.timeout(rpcTimeout);
@@ -1098,6 +1119,235 @@ class FlutterVmController {
       message: message,
       duration: stopwatch.elapsed,
       targetKey: key,
+      verification: verifiedBy,
+      generation: _nextGeneration(),
+    );
+  }
+
+  /// Attaches local files to the mounted composer through the driver-only hook.
+  ///
+  /// The Client validates every absolute path and routes it through the same
+  /// composer picker entry the UI uses. Verification observes an observable
+  /// tree change (the attachment rail tile), unless `--no-verify` is passed.
+  Future<DriverActionResult> attach(
+    List<String> paths, {
+    Duration timeout = const Duration(seconds: 30),
+    Duration postDelay = const Duration(milliseconds: 300),
+    bool verify = true,
+    Duration verifyTimeout = defaultVerifyTimeout,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (paths.isEmpty) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message: 'attach requires at least one local file path',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+      );
+    }
+    Duration remaining() {
+      final left = timeout - stopwatch.elapsed;
+      return left.isNegative ? Duration.zero : left;
+    }
+
+    UiTreeCapture? before;
+    var baselineFailed = false;
+    Object? baselineError;
+    if (verify) {
+      if (remaining() <= Duration.zero) {
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'attach was not dispatched: the ${timeout.inMilliseconds}ms '
+              'deadline expired before the baseline snapshot.',
+          data: const {'dispatched': false, 'phase': 'baseline'},
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+      try {
+        before = await captureTree().timeout(remaining());
+      } catch (error) {
+        baselineFailed = true;
+        baselineError = error;
+      }
+      if (baselineFailed) {
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'attach was not dispatched: the verification baseline snapshot '
+              'is unavailable (${_conciseError(baselineError!)}). Re-snapshot '
+              'the Client or pass --no-verify for a draft-only attach.',
+          data: const {'dispatched': false, 'phase': 'baseline'},
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+    }
+
+    if (remaining() <= Duration.zero) {
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message:
+            'attach was not dispatched: the ${timeout.inMilliseconds}ms '
+            'deadline expired before dispatch.',
+        data: const {'dispatched': false, 'phase': 'dispatch'},
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    Object? extensionError;
+    Map<String, dynamic>? res;
+    var attachRpcSent = false;
+    try {
+      final isolateId = await _discoverIsolateId('ext.sanad_client.attach').timeout(remaining());
+      final response = await _callRpcTracked(
+        'ext.sanad_client.attach',
+        {
+          'isolateId': isolateId,
+          'paths': json.encode(paths),
+        },
+        onSent: () => attachRpcSent = true,
+      ).timeout(remaining());
+      if (response is Map) res = Map<String, dynamic>.from(response);
+    } catch (error) {
+      extensionError = error;
+      if (error is _DriverException && error.payload != null) {
+        res = error.payload;
+      }
+    }
+
+    if (res == null || res['status'] != 'ok') {
+      stopwatch.stop();
+      // The request can time out after it was already sent; claiming it was
+      // not dispatched would invite a blind retry of a non-idempotent action.
+      if (res == null && attachRpcSent) {
+        final detail = extensionError == null
+            ? 'extension returned no result'
+            : _conciseError(extensionError!);
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'Failed to attach ${paths.length} file(s): the attach request '
+              'was sent but no response arrived ($detail); whether the files '
+              'were attached is unknown, so do not retry blindly.',
+          data: const {
+            'dispatched': 'unknown',
+            'rpc_sent': true,
+            'phase': 'rpc',
+          },
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+      final failureCode = res?['error'];
+      final detail = failureCode != null
+          ? failureCode.toString()
+          : (extensionError == null
+                ? 'extension returned no result'
+                : _conciseError(extensionError!));
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message: res == null
+            ? 'attach was not dispatched: $detail'
+            : 'Failed to attach ${paths.length} file(s): $detail',
+        data:
+            res ??
+            const {
+              'dispatched': false,
+              'rpc_sent': false,
+              'phase': 'dispatch',
+            },
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    final admitted = res['admitted'];
+    final message = 'Attached ${admitted ?? 0} of ${paths.length} file(s)';
+    if (!verify) {
+      if (postDelay > Duration.zero) {
+        final delay = postDelay < remaining() ? postDelay : remaining();
+        if (delay > Duration.zero) await Future<void>.delayed(delay);
+      }
+      stopwatch.stop();
+      return DriverActionResult(
+        success: true,
+        action: 'attach',
+        message: message,
+        data: res,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    if (postDelay > Duration.zero) {
+      final delay = postDelay < remaining() ? postDelay : remaining();
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+    }
+
+    final observeBudget = verifyTimeout < remaining()
+        ? verifyTimeout
+        : remaining();
+    final observeDeadline = Stopwatch()..start();
+    UiVerification? verifiedBy;
+    while (true) {
+      final left = observeBudget - observeDeadline.elapsed;
+      if (left <= Duration.zero) break;
+      try {
+        final latest = await captureTree().timeout(left);
+        if (latest.signature != before!.signature) {
+          verifiedBy = UiVerification.tree;
+          break;
+        }
+      } catch (_) {
+        break;
+      }
+      final afterProbe = observeBudget - observeDeadline.elapsed;
+      if (afterProbe <= Duration.zero) break;
+      final sleep = afterProbe < const Duration(milliseconds: 120)
+          ? afterProbe
+          : const Duration(milliseconds: 120);
+      await Future<void>.delayed(sleep);
+    }
+
+    stopwatch.stop();
+    if (verifiedBy == null) {
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message:
+            'attach was dispatched but no observable effect appeared on the '
+            'composer within ${observeBudget.inMilliseconds}ms: the widget '
+            'tree did not change; pass --no-verify for a silent attachment '
+            'state check.',
+        data: res,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    return DriverActionResult(
+      success: true,
+      action: 'attach',
+      message: message,
+      data: res,
+      duration: stopwatch.elapsed,
       verification: verifiedBy,
       generation: _nextGeneration(),
     );
