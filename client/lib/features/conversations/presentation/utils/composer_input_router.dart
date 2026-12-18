@@ -169,9 +169,13 @@ class ComposerRouteResult {
     if (error != null) return ComposerRouteOutcome.rejected;
     switch (decision) {
       case ComposerRoutingDecision.attachment:
-        return admission?.kind == DraftAttachmentAdmissionKind.duplicate
-            ? ComposerRouteOutcome.duplicate
-            : ComposerRouteOutcome.admitted;
+        if (admission?.kind == DraftAttachmentAdmissionKind.duplicate) {
+          return ComposerRouteOutcome.duplicate;
+        }
+        if (admission?.kind == DraftAttachmentAdmissionKind.rejected) {
+          return ComposerRouteOutcome.rejected;
+        }
+        return ComposerRouteOutcome.admitted;
       case ComposerRoutingDecision.filePathToken:
         return ComposerRouteOutcome.pathToken;
       case ComposerRoutingDecision.rejectTooLarge:
@@ -324,6 +328,7 @@ class ComposerInputRouter {
         return ComposerRouteResult(
           decision: decision,
           admission: admission,
+          error: admission.error,
           name: item.name ?? 'attachment',
         );
 

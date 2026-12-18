@@ -359,6 +359,46 @@ void main() {
       expect(rejected.outcome, ComposerRouteOutcome.rejected);
       expect(rejected.errorCode, 'too_large');
     });
+
+    test('a cubit rejection at routing time reports rejected with its typed error', () async {
+      const capability = Capability(
+        supportsAttachments: true,
+        attachmentMaxFilesPerMessage: 1,
+      );
+      final hangingBytes = Completer<Uint8List>();
+      final pending = ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          name: 'second.png',
+          sizeBytes: 3,
+          readBytes: () => hangingBytes.future,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      await Future<void>.delayed(Duration.zero);
+      // Another admission lands while the item's bytes are still loading, so
+      // the cubit itself rejects this one after the router already decided to
+      // attach it.
+      final first = await inputCubit.addDraftAttachment(
+        name: 'first.png',
+        bytes: Uint8List.fromList([9, 9, 9]),
+        source: DraftAttachmentSource.picker,
+        capability: capability,
+      );
+      expect(first.kind, DraftAttachmentAdmissionKind.added);
+      hangingBytes.complete(Uint8List.fromList([1, 2, 3]));
+
+      final result = await pending;
+
+      expect(result.outcome, ComposerRouteOutcome.rejected);
+      expect(result.errorCode, 'too_many');
+      expect(result.error?.limit, 1);
+      expect(result.admission?.kind, DraftAttachmentAdmissionKind.rejected);
+      expect(inputCubit.state.draftAttachments.map((item) => item.name), ['first.png']);
+    });
   });
 
   group('ComposerInputRouter.routeItems execution', () {
