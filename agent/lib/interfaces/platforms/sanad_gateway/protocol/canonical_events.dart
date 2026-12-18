@@ -171,6 +171,9 @@ class CanonicalEventTypes {
   static const String toolCall = 'tool_call';
   static const String finalAnswer = 'final_answer';
 
+  /// Additive display-only terminal failure row/event (Plan 460a).
+  static const String failedTurn = 'failed_turn';
+
   static const String getSessionHistory = 'get_session_history';
   static const String sessionHistory = 'session_history';
 

@@ -65,6 +65,7 @@ class SessionTurnReplayCommandHandler {
     final action = event.payload['action']?.toString() ?? 'retry';
     final confirmed = event.payload['confirmed_replay_unsafe'] == true;
     final confirmedDropSteers = event.payload['confirmed_drop_steers'] == true;
+    final requireLatestRoot = event.payload['require_latest_root'] == true;
     final expectedHistoryRevision = _parseRevision(
       event.payload['expected_history_revision'],
     );
@@ -130,6 +131,7 @@ class SessionTurnReplayCommandHandler {
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
         expectedHistoryRevision: expectedHistoryRevision,
+        requireLatestRoot: requireLatestRoot,
       );
       if (!inspection.canReplay) {
         await _emitResult(
@@ -231,6 +233,7 @@ class SessionTurnReplayCommandHandler {
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
         expectedHistoryRevision: expectedHistoryRevision,
+        requireLatestRoot: requireLatestRoot,
       );
       if (!postIdle.canReplay) {
         await _emitResult(
@@ -301,6 +304,7 @@ class SessionTurnReplayCommandHandler {
           targetMessageId: targetMessageId,
           targetTurnId: targetTurnId,
           expectedHistoryRevision: expectedHistoryRevision,
+          requireLatestRoot: requireLatestRoot,
         );
         await _emitResult(
           emitEnvelope,
@@ -600,6 +604,7 @@ class SessionTurnReplayCommandHandler {
         TurnReplayInspectionFailure.identityIncomplete => 'identity_incomplete',
         TurnReplayInspectionFailure.historyRevisionMismatch =>
           'history_revision_mismatch',
+        TurnReplayInspectionFailure.notLatestRoot => 'not_latest_turn',
       };
 
   static String _postIdleFailureName(TurnReplayInspectionFailure failure) =>

@@ -1408,6 +1408,83 @@ void main() {
       },
     );
 
+    test(
+      'exits 1 at once on a failed_turn with one bounded provider-primary '
+      'reason line',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          '--timeout',
+          '300',
+          'Fail the provider turn',
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final sessionId = sentEnvelope['payload']['session_id'] as String;
+        const providerMessage =
+            'Invalid request: the request envelope was rejected.\n\n'
+            'Provider details unavailable.';
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'failed_turn',
+              'session_id': sessionId,
+              'payload': {
+                'id': 'failed-1',
+                'title': 'Provider request failed',
+                'message': 'Provider request failed.',
+                'provider_message': providerMessage,
+                'reason': 'invalid_request',
+                'retryable': true,
+                'actions': ['retry', 'change_provider'],
+                'request_id': 'req-1',
+                'replies_to_message_id': 'root-1',
+                'provider_instance_id': 'inst-1',
+                'provider_display_name': 'Provider One',
+                'model': 'model-1',
+                'message_id': 'failed-1',
+                'turn_id': 'turn-1',
+                'history_status': 'active',
+                'replay_eligible': false,
+                'created_at': '2026-12-17T10:00:00.000Z',
+              },
+            },
+          }),
+        );
+
+        // The closed turn is terminal now: never wait for the 300 s timeout.
+        final exitCode = await runFuture.timeout(const Duration(seconds: 5));
+        expect(exitCode, 1);
+        final errorLines = const LineSplitter()
+            .convert(stderrBuffer.toString())
+            .where((line) => line.startsWith('Error:'))
+            .toList();
+        expect(errorLines, hasLength(1));
+        expect(
+          errorLines.single,
+          'Error: Invalid request: the request envelope was rejected. '
+          'Provider details unavailable.',
+        );
+        expect(stderrBuffer.toString(), isNot(contains('blocked')));
+        expect(
+          mockSocket.sentMessages.where((m) => m.contains('"stop"')),
+          isEmpty,
+          reason: 'a closed failed turn already owns no active work',
+        );
+      },
+    );
+
     test('returns exit code 1 for a terminal fatal runtime notice', () async {
       final runner = SanadCommandRunner(
         stdoutSink: stdoutBuffer,

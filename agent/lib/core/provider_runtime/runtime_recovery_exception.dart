@@ -1,4 +1,18 @@
 import 'runtime_failure_reason.dart';
+import 'terminal_failure_record.dart';
+
+/// Signals that a turn reached a terminal failure and must close instead of
+/// parking the session behind a recovery notice.
+class RuntimeTurnFailed implements Exception {
+  final String sessionId;
+  final TerminalFailureRecord record;
+
+  const RuntimeTurnFailed(this.sessionId, this.record);
+
+  @override
+  String toString() =>
+      'RuntimeTurnFailed(session=$sessionId, reason=${record.reason.name})';
+}
 
 /// Signals that execution intentionally paused in a recoverable runtime state.
 ///

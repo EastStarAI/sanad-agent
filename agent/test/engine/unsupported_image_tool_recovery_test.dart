@@ -21,9 +21,9 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_wire_vocabulary.dart';
@@ -389,7 +389,7 @@ model_capabilities:
   );
 
   test(
-    'guard: legacy pixel-bearing history triggers preflight LocalImageCapabilityException and fails closed with clean local notice',
+    'guard: legacy pixel-bearing history triggers preflight LocalImageCapabilityException and closes with clean local failed turn',
     () async {
       final session = sessionManager.createSession(
         'text-only-model',
@@ -454,40 +454,39 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      // Running the turn should throw RuntimeRecoveryRequired
-      await expectLater(
-        runner.streamMessage(
-          'Next question',
-          requestId: 'req-legacy-pixel-turn',
-          providerId: 'custom-text-provider-uuid',
-          model: 'text-only-model',
-        ).toList(),
-        throwsA(
-          isA<RuntimeRecoveryRequired>().having(
-            (e) => e.reason,
-            'reason',
-            RuntimeFailureReason.invalidRequest,
-          ),
-        ),
-      );
+      // Running the turn should throw RuntimeTurnFailed
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
+            .streamMessage(
+              'Next question',
+              requestId: 'req-legacy-pixel-turn',
+              providerId: 'custom-text-provider-uuid',
+              model: 'text-only-model',
+            )
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
       // Zero HTTP requests made to provider
       expect(httpCalls, 0);
 
-      // Recovery notice is active and truthfully describes the capability error
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.invalidRequest);
-      expect(notice.title, 'Image input not supported');
+      // Failed-turn record truthfully describes the capability error
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Image input not supported');
       expect(
-        notice.message,
+        record.message,
         'The selected model "text-only-model" does not support image input.',
       );
       // Must NOT contain provider UUID, "Provider response", or contact-failure wording
-      expect(notice.message, isNot(contains('custom-text-provider-uuid')));
-      expect(notice.message, isNot(contains('Provider response')));
-      expect(notice.message, isNot(contains('contact')));
+      expect(record.message, isNot(contains('custom-text-provider-uuid')));
+      expect(record.message, isNot(contains('Provider response')));
+      expect(record.message, isNot(contains('contact')));
+      expect(record.providerMessage, isNull);
+      expect(recovery.activeNotice(session.sessionId), isNull);
 
       // Session history is preserved and not rewritten/stripped
       final savedHistory = sessionManager.getSession(session.sessionId)!.messages;
@@ -550,7 +549,7 @@ model_capabilities:
   );
 
   test(
-    'guard: unrelated HTTP error still produces standard notice and preserves error classification',
+    'guard: unrelated HTTP error still closes with the standard failed-turn record and preserves error classification',
     () async {
       final session = sessionManager.createSession(
         'text-only-model',
@@ -577,20 +576,27 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      await expectLater(
-        runner.streamMessage(
-          'Hello',
-          requestId: 'req-unrelated-error',
-          providerId: 'custom-text-provider-uuid',
-          model: 'text-only-model',
-        ).toList(),
-        throwsA(isA<RuntimeRecoveryRequired>()),
-      );
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
+            .streamMessage(
+              'Hello',
+              requestId: 'req-unrelated-error',
+              providerId: 'custom-text-provider-uuid',
+              model: 'text-only-model',
+            )
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      // Standard notice should have provider response text appended
-      expect(notice!.message, contains('Provider response:'));
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.unknown);
+      // Standard record should have provider response text appended
+      expect(record.message, contains('Provider response:'));
+      expect(record.providerMessage, 'Internal Server Error Occurred');
+      expect(recovery.activeNotice(session.sessionId), isNull);
     },
   );
 
@@ -609,35 +615,32 @@ model_capabilities:
         existingSessionId: session.sessionId,
       );
 
-      await expectLater(
-        runner
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
             .streamMessage(
               'Hello',
               requestId: 'req-thinking-wire',
               providerId: 'custom-text-provider-uuid',
               model: 'text-only-model',
             )
-            .toList(),
-        throwsA(
-          isA<RuntimeRecoveryRequired>().having(
-            (e) => e.reason,
-            'reason',
-            RuntimeFailureReason.invalidRequest,
-          ),
-        ),
-      );
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.invalidRequest);
-      expect(notice.title, 'Thinking option not supported');
-      expect(notice.message, contains('exceeds this request'));
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Thinking option not supported');
+      expect(record.message, contains('exceeds this request'));
       // A rejection decided locally must not be framed as a provider response
       // or a contact failure.
-      expect(notice.message, isNot(contains('Provider response')));
-      expect(notice.message, isNot(contains('contact')));
-      expect(notice.message, isNot(contains('custom-text-provider-uuid')));
+      expect(record.message, isNot(contains('Provider response')));
+      expect(record.message, isNot(contains('contact')));
+      expect(record.message, isNot(contains('custom-text-provider-uuid')));
+      expect(record.providerMessage, isNull);
+      expect(recovery.activeNotice(session.sessionId), isNull);
     },
   );
   test(

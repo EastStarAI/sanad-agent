@@ -167,6 +167,58 @@ void main() {
       expect(complete.usage?['total_tokens'], 150);
     });
 
+    test('parses failed_turn as a terminal CliFailedTurnEvent', () {
+      final event = CliEvent.fromJson({
+        'type': 'device_event',
+        'session_id': 'session-1',
+        'run_id': 'run-1',
+        'event': {
+          'type': 'failed_turn',
+          'session_id': 'session-1',
+          'payload': {
+            'id': 'failed-1',
+            'title': 'Provider request failed',
+            'message': 'Provider request failed.',
+            'provider_message':
+                'Invalid request: the request envelope was rejected.\n\n'
+                'Provider details unavailable.',
+            'reason': 'invalid_request',
+            'retryable': true,
+            'actions': ['retry', 'change_provider'],
+            'request_id': 'req-1',
+            'replies_to_message_id': 'root-1',
+            'provider_instance_id': 'inst-1',
+            'provider_display_name': 'Provider One',
+            'model': 'model-1',
+            'message_id': 'failed-1',
+            'turn_id': 'turn-1',
+          },
+        },
+      });
+
+      expect(event, isA<CliFailedTurnEvent>());
+      final failed = event as CliFailedTurnEvent;
+      expect(failed.sessionId, 'session-1');
+      expect(failed.runId, 'run-1');
+      expect(failed.title, 'Provider request failed');
+      expect(failed.reason, 'invalid_request');
+      expect(failed.retryable, isTrue);
+      expect(failed.actions, ['retry', 'change_provider']);
+      expect(failed.requestId, 'req-1');
+      expect(failed.repliesToMessageId, 'root-1');
+      expect(failed.providerInstanceId, 'inst-1');
+      expect(failed.providerDisplayName, 'Provider One');
+      expect(failed.model, 'model-1');
+      expect(failed.messageId, 'failed-1');
+      expect(failed.turnId, 'turn-1');
+      expect(
+        failed.reasonLine,
+        'Invalid request: the request envelope was rejected. Provider details '
+        'unavailable.',
+        reason: 'one single-line provider-primary reason',
+      );
+    });
+
     test('parses stopped canonical event as CliTurnCancelledEvent', () {
       final event = CliEvent.fromJson({
         'type': 'device_event',

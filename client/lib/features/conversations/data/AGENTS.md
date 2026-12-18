@@ -74,4 +74,4 @@ This contract applies to `client/lib/features/conversations/data/`.
 - Queue lifecycle events consume their typed field: `state` belongs to `session.queued_message_changed`, while command acknowledgements such as `session.queued_message_delete_result` use `outcome`. A successful delete removes the matching raw request projection.
 - Reply to suspension requests through `tool_permission_response` with explicit device/session ids, raw request id, optional denial comment, and text answer when required. A secret request reply carries `secret_values` exactly as typed (never trimmed, never as `answer`) and nothing else; the transport logs field counts only.
 - Retain a pending suspension until authoritative resolution or terminal lifecycle delivery clears it.
-- Latest-turn edit/retry transport uses daemon-authoritative replay intent keyed by the raw user request id.
+- Latest-turn edit/retry transport uses daemon-authoritative replay intent keyed by the raw user request id. Failed-card Retry includes additive `require_latest_root: true` while ordinary earlier-message replay omits it.

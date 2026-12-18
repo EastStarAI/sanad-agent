@@ -245,16 +245,21 @@ final class _PendingAssistant {
   });
 }
 
-/// Whole-session summary plus the latest visible compaction operation.
+/// Whole-session summary plus the latest visible compaction operation and
+/// latest display-only failed-turn descriptor.
 class SessionHistoryStatusProjection {
   final SessionHistorySummary summary;
   final CompactionOperationRecord? latestCompaction;
   final int visibleCompactionCount;
+  final int failedTurnCount;
+  final Message? latestFailedTurn;
 
   const SessionHistoryStatusProjection({
     required this.summary,
     required this.latestCompaction,
     this.visibleCompactionCount = 0,
+    this.failedTurnCount = 0,
+    this.latestFailedTurn,
   });
 
   factory SessionHistoryStatusProjection.empty() =>

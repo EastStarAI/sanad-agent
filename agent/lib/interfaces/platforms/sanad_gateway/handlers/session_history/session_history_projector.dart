@@ -9,6 +9,7 @@ import 'package:sanad_agent/evolution/db/session_message_repository.dart';
 import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/failed_turn_event_projection.dart';
 import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Resolves the originating tool call of a durable tool message when the
@@ -112,6 +113,22 @@ class SessionHistoryProjector {
                     'request_id': metadata['request_id'],
                 },
         });
+        continue;
+      }
+
+      if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message)) {
+        final metadata = WireInstant.normalizeMetadata(message.metadata);
+        final createdRaw =
+            WireInstant.normalizeOrNull(metadata?['created_at']) ??
+            WireInstant.normalizeOrNull(msgTime);
+        historyMessages.add(
+          FailedTurnEventProjection.payload(
+            message: message,
+            id: msgId,
+            sessionId: sessionId,
+            createdAt: createdRaw?.toString(),
+          ),
+        );
         continue;
       }
 

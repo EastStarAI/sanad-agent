@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
 import '../db/compaction_boundary_repository.dart';
+import '../db/message_history_identity.dart';
 import '../db/session_db.dart';
 import '../models/compaction_operation_record.dart';
 import 'compaction_summary_projection.dart';
@@ -36,9 +37,16 @@ class ModelProjectionBuilder {
   }
 
   CanonicalConversationTimeline loadCanonicalTimeline(String sessionId) {
+    final messages = _sessions
+        .getPersistedMessages(sessionId)
+        .where(
+          (entry) =>
+              !MessageHistoryIdentity.isDisplayOnlyFailedTurn(entry.message),
+        )
+        .toList(growable: false);
     return CanonicalConversationTimeline(
       sessionId: sessionId,
-      messages: _sessions.getPersistedMessages(sessionId),
+      messages: messages,
     );
   }
 

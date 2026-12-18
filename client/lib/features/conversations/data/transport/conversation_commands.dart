@@ -411,6 +411,7 @@ class ConversationCommands {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     if (!_gateway.isConnected) {
       return const TurnReplayResult(
@@ -432,6 +433,7 @@ class ConversationCommands {
         'action': action.name,
         'confirmed_replay_unsafe': confirmedReplayUnsafe,
         'confirmed_drop_steers': confirmedDropSteers,
+        if (requireLatestRoot) 'require_latest_root': true,
         if (message != null) 'message': message,
         if (attachmentEdits != null) 'attachment_edits': attachmentEdits,
         if (providerInstanceId != null && providerInstanceId.trim().isNotEmpty)

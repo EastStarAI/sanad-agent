@@ -6,6 +6,7 @@ import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/message_history_identity.dart';
 import '../../core/models/user_attachment.dart';
 import '../../evolution/attachments/attachment_store.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
@@ -233,7 +234,7 @@ class RunnerContextProjector {
         );
         activeProjectionBoundary = projection.activeBoundary;
         return HistoryImagePruner.projectForModel(
-          _withoutPendingPrecommittedRoots(projection.conversationMessages),
+          _requestConversation(projection.conversationMessages),
         );
       } catch (error) {
         _logger.warning(
@@ -243,8 +244,20 @@ class RunnerContextProjector {
     }
     activeProjectionBoundary = null;
     return HistoryImagePruner.projectForModel(
-      _withoutPendingPrecommittedRoots(host.history),
+      _requestConversation(host.history),
     );
+  }
+
+  List<Message> _requestConversation(List<Message> messages) {
+    final withoutPending = _withoutPendingPrecommittedRoots(messages);
+    if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
+      return withoutPending;
+    }
+    return withoutPending
+        .where(
+          (message) => !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message),
+        )
+        .toList(growable: false);
   }
 
   List<Message> _withoutPendingPrecommittedRoots(List<Message> messages) {

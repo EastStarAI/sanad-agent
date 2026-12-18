@@ -338,6 +338,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _clientFor(agent).replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -351,6 +352,7 @@ class SocketConversationRepository
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -369,6 +371,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentReplayClient) {
@@ -394,6 +397,7 @@ class SocketConversationRepository
       thinkingMode: thinkingMode,
       confirmedReplayUnsafe: confirmedReplayUnsafe,
       confirmedDropSteers: confirmedDropSteers,
+      requireLatestRoot: requireLatestRoot,
     );
   }
 
