@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/core/e2e_agent_runtime_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_runtime/session_queue_provider_override.dart';
@@ -362,7 +363,17 @@ void setupDI() {
   // Registered before LLMAdapter/AgentRunner so they can depend on it.
   // Plan 30: rate limiter + recovery service must be registered first so the
   // runtime can wire them into every turn-scoped adapter.
-  getIt.registerLazySingleton<ProviderRateLimiter>(() => ProviderRateLimiter());
+  // Issue 442: a provider usage-window hold is durable provider state beside
+  // the provider tables, so every session and every rebuilt runtime admits
+  // against the same deadline.
+  getIt.registerLazySingleton<ProviderDispatchHoldRepository>(
+    () => ProviderDispatchHoldRepository(getIt<AgentStateDatabase>().db),
+  );
+  getIt.registerLazySingleton<ProviderRateLimiter>(
+    () => ProviderRateLimiter(
+      holdRepository: getIt<ProviderDispatchHoldRepository>(),
+    ),
+  );
 
   getIt.registerLazySingleton<RuntimeRecoveryService>(
     () => RuntimeRecoveryService(

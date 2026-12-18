@@ -182,6 +182,170 @@ void main() {
       await outcome.timeout(const Duration(seconds: 2));
     });
 
+    test('reports hosted attachment progress from real chunk acknowledgements only', () async {
+      // 600 KiB transfers as three 256 KiB chunks: the progress fractions come
+      // from the existing attachment_upload_ack events, never synthetic ticks.
+      final bytes = Uint8List(600 * 1024);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-p',
+        attachments: [
+          {
+            'name': 'photo.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+      expect(progress, isEmpty, reason: 'no progress before the started ack');
+
+      var nextEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-p_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)]);
+      await nextEmission;
+
+      for (var index = 0; index < 3; index++) {
+        nextEmission = index < 2
+            ? socket.nextEmit('attachment_upload_chunk')
+            : socket.nextEmit('attachment_upload_commit');
+        await socket.receive('attachment_upload_ack', {
+          'version': 'v1',
+          'upload_id': 'request-p_0',
+          'state': 'chunk',
+          'index': index,
+          'next_index': index + 1,
+          'duplicate': false,
+        });
+        await pumpEventQueue();
+        expect(progress.last.$1, 0);
+        expect(progress.last.$2, closeTo((index + 1) / 4, 0.0001));
+        expect(progress.last.$2, lessThan(1.0), reason: 'chunk acks stay below complete until admission finishes');
+        await nextEmission;
+      }
+
+      expect(progress, hasLength(4), reason: 'started plus one update per chunk ack');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-p_0',
+        'state': 'terminal',
+        'outcome': 'accepted',
+        'attachment_id': 'opaque-attachment',
+      });
+      expect(await admission, ['opaque-attachment']);
+      expect(progress, hasLength(5), reason: 'started, one update per chunk ack, and terminal completion');
+      expect(progress.last.$2, 1.0);
+    });
+
+    test('empty bytes hosted upload stays below complete until terminal acceptance', () async {
+      final bytes = Uint8List(0);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-e',
+        attachments: [
+          {
+            'name': 'empty.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+
+      final chunkEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)]);
+      await chunkEmission;
+
+      final commitEmission = socket.nextEmit('attachment_upload_commit');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'chunk',
+        'index': 0,
+        'next_index': 1,
+        'duplicate': false,
+      });
+      await commitEmission;
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)], reason: 'empty-byte upload is not complete before terminal acceptance');
+
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'terminal',
+        'outcome': 'accepted',
+        'attachment_id': 'opaque-empty',
+      });
+      expect(await admission, ['opaque-empty']);
+      expect(progress, [(0, 0.0), (0, 1.0)]);
+    });
+
+    test('reports no further hosted progress after an upload rejection', () async {
+      final bytes = Uint8List(300 * 1024);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-r',
+        attachments: [
+          {
+            'name': 'photo.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+      final chunkEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-r_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await chunkEmission;
+      final outcome = expectLater(admission, throwsA(isA<StateError>()));
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-r_0',
+        'state': 'terminal',
+        'outcome': 'rejected',
+        'error_code': 'invalid_request',
+      });
+      await outcome;
+      await pumpEventQueue();
+      expect(progress, hasLength(1), reason: 'only the started ack was observed before rejection');
+    });
+
     test('reassembles and verifies exact remote media bytes', () async {
       final bytes = Uint8List.fromList(utf8.encode('image bytes'));
       final fetchEmission = socket.nextEmit('conversation_media_fetch');

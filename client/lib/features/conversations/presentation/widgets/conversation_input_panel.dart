@@ -95,6 +95,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   final Set<String> _runtimeActionsInFlight = <String>{};
   String? _boundDeviceId;
   String? _observedPendingRequestId;
+  MessageDeliveryIntent _lastSendIntent = MessageDeliveryIntent.auto;
   bool _isDragging = false;
 
   @override
@@ -203,7 +204,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       runtimeNotice: state.runtimeNotice,
       executionSnapshot: state.executionSnapshot,
       attentionState: state.attentionState,
-      isAwaitingMessageAcceptance: state.isAwaitingMessageAcceptance,
+      isAwaitingMessageAcceptance: state.isAwaitingMessageAcceptance || state.isSubmittingMessage,
       queuedMessages: state.queuedMessages,
       queuedMutationRequestIds: state.queuedMutationRequestIds,
     );
@@ -256,7 +257,11 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   }
 
   void _setPendingAcceptance(String? requestId) {
-    _inputCubit.setMessageAcceptancePending(requestId?.trim().isNotEmpty == true);
+    final pending = requestId?.trim().isNotEmpty == true;
+    // A draft snapshot/rebind cannot clear the sending state while the
+    // attachment admission is still in flight; the cubit owns that window.
+    if (!pending && _inputCubit.state.isSubmittingMessage) return;
+    _inputCubit.setMessageAcceptancePending(pending);
   }
 
   void _handleSendAttempt(
@@ -265,7 +270,12 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
   }) {
-    if (inputSlice.isAwaitingMessageAcceptance) return;
+    if (inputSlice.isAwaitingMessageAcceptance || _inputCubit.state.isSubmittingMessage) return;
+    if (_inputCubit.state.draftAttachments.any(
+      (attachment) => attachment.status != DraftAttachmentStatus.ready,
+    )) {
+      return;
+    }
     if (!_validateSelections(agentSlice, inputSlice)) return;
     unawaited(_sendAfterDictation(intent: intent, sendStamp: sendStamp));
   }
@@ -297,7 +307,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     final dispatchExport = _chatController.exportForDispatch();
     final text = dispatchExport.plainText.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty && _inputCubit.state.draftAttachments.isEmpty) return;
     await _dispatchComposerText(text, intent: intent, sendStamp: sendStamp);
   }
 
@@ -336,6 +346,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     _draftSaveDebouncer?.cancel();
     _saveDraftNow();
+    _lastSendIntent = intent;
     _setPendingAcceptance('dispatching');
     widget.onSendMessage(text, intent: intent, sendStamp: sendStamp);
     _slashCommandsCubit.clear();
@@ -790,6 +801,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                                 onSelectSlashSuggestion: _selectSlashSuggestion,
                                 onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) =>
                                     _handleSendAttempt(agentSlice, inputSlice, intent: intent, sendStamp: sendStamp),
+                                lastSendIntent: _lastSendIntent,
                                 onStop: widget.onStop,
                                 sessionId: widget.sessionId,
                                 onConfirmFullAccess: _confirmFullAccess,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'provider_dispatch_hold_repository.dart';
+
 /// Per-`provider_instance_id` sliding-window rate limiter (Plan 30 §6.3).
 ///
 /// Keeps a rolling list of request timestamps within the last minute for each
@@ -18,8 +20,21 @@ class ProviderRateLimiter {
   /// Per-instance rolling timestamps of accepted requests.
   final Map<String, List<DateTime>> _windows = {};
 
-  /// Per-instance provider-declared cooldowns observed from real upstream 429s.
+  /// Per-instance ordinary throttle cooldowns observed from upstream 429s.
+  ///
+  /// In memory only and per process, exactly as before: an ordinary retryable
+  /// throttle is not durable provider state, is not restored by a rebuilt
+  /// runtime, and never changes how a pending turn is woken.
   final Map<String, DateTime> _cooldowns = {};
+
+  /// In-process projection of the durable validated usage-window hold. Only a
+  /// validated provider usage reset is durable provider state.
+  final Map<String, DateTime> _usageHolds = {};
+
+  /// Durable provider-instance hold owner for a validated usage-window reset.
+  /// When present, the hold is restored before admission and survives a stop
+  /// or a daemon restart.
+  final ProviderDispatchHoldRepository? holdRepository;
 
   /// Optional override of the configured limit, keyed by instance id. Useful
   /// for tests and for forcing a synthetic ceiling.
@@ -28,9 +43,42 @@ class ProviderRateLimiter {
   final DateTime Function() _now;
   final Random _random;
 
-  ProviderRateLimiter({DateTime Function()? now, Random? random})
-    : _now = now ?? DateTime.now,
-      _random = random ?? Random();
+  ProviderRateLimiter({
+    DateTime Function()? now,
+    Random? random,
+    this.holdRepository,
+  }) : _now = now ?? DateTime.now,
+       _random = random ?? Random();
+
+  /// Remaining duration of any admission hold (ordinary cooldown or usage
+  /// window), or null when none.
+  Duration? activeHold(String providerInstanceId) {
+    final until = _activeCooldown(providerInstanceId);
+    if (until == null) return null;
+    final remaining = until.difference(_now());
+    return remaining.isNegative ? null : remaining;
+  }
+
+  /// Remaining duration of the validated usage-window hold, or null.
+  Duration? usageHold(String providerInstanceId) {
+    final until = usageHoldUntil(providerInstanceId);
+    if (until == null) return null;
+    final remaining = until.difference(_now());
+    return remaining.isNegative ? null : remaining;
+  }
+
+  /// Absolute UTC instant of the validated usage-window hold, or null.
+  DateTime? usageHoldUntil(String providerInstanceId) {
+    final inMemory = _usageHolds[providerInstanceId];
+    if (inMemory != null && !inMemory.isAfter(_now())) {
+      _usageHolds.remove(providerInstanceId);
+    }
+    final memory = _usageHolds[providerInstanceId];
+    final persisted = holdRepository?.activeHoldUntil(providerInstanceId);
+    if (persisted == null) return memory;
+    if (memory == null || persisted.isAfter(memory)) return persisted;
+    return memory;
+  }
 
   /// Whether the instance is currently locally rate-limited (rpm > 0).
   bool isLimited(String providerInstanceId, int requestsPerMinute) {
@@ -112,6 +160,9 @@ class ProviderRateLimiter {
   /// whose cancellation completed synchronously (a closed publication scope)
   /// cannot slip through the first or a later slot check.
   ///
+  /// A provider-instance hold is enforced even when the configured RPM limit is
+  /// zero: unlimited local throughput never means an unlimited account window.
+  ///
   /// A small jitter (0–500 ms) is added to the wait to desynchronize multiple
   /// sessions hitting the same provider at the same instant (Plan 30 §7.2).
   Future<Permit> waitForSlot(
@@ -120,10 +171,6 @@ class ProviderRateLimiter {
     Future<void>? cancelToken,
     bool Function()? isCancelled,
   }) async {
-    final limit = effectiveLimit(providerInstanceId, requestsPerMinute);
-    if (limit <= 0) {
-      return Permit.granted(providerInstanceId);
-    }
     while (true) {
       if (isCancelled?.call() ?? false) {
         return Permit.cancelled(providerInstanceId);
@@ -131,8 +178,11 @@ class ProviderRateLimiter {
       final permit = tryAcquire(providerInstanceId, requestsPerMinute);
       if (permit.granted) return permit;
 
-      // Jittered wait to avoid thundering herd on the same provider.
-      final jitterMs = _random.nextInt(500);
+      // Jitter desynchronizes an ordinary throttle herd, while a validated
+      // provider reset is waited for exactly so its deadline is not shifted.
+      final jitterMs = usageHold(providerInstanceId) != null
+          ? 0
+          : _random.nextInt(500);
       final wait = permit.retryAfter + Duration(milliseconds: jitterMs);
 
       if (cancelToken == null) {
@@ -160,8 +210,10 @@ class ProviderRateLimiter {
     }
   }
 
-  /// Records a real provider-side rate limit so every session using the same
-  /// provider instance waits locally before sending another request.
+  /// Records an ordinary provider throttle cooldown for this process only.
+  ///
+  /// Legacy semantics are unchanged: it is never durable, never restored by a
+  /// rebuilt runtime, and never treated as a usage-window hold.
   void recordProviderCooldown(String providerInstanceId, Duration retryAfter) {
     final until = _now().add(retryAfter);
     final current = _activeCooldown(providerInstanceId);
@@ -170,17 +222,38 @@ class ProviderRateLimiter {
     }
   }
 
-  DateTime? _activeCooldown(String providerInstanceId) {
-    final until = _cooldowns[providerInstanceId];
-    if (until == null) return null;
-    if (!until.isAfter(_now())) {
-      _cooldowns.remove(providerInstanceId);
-      return null;
-    }
-    return until;
+  /// Records the validated usage-window hold until one canonical UTC instant.
+  ///
+  /// The hold is durable provider state: it is never shortened by a later
+  /// shorter hint, never cleared by a session stop or route change, and is
+  /// restored before admission by a reconstructed runtime. Returns the
+  /// effective hold instant, which is the later of the stored and new instant.
+  DateTime recordUsageHoldUntil(String providerInstanceId, DateTime until) {
+    final target = until.toUtc();
+    final current = usageHoldUntil(providerInstanceId);
+    final effective = current != null && current.isAfter(target)
+        ? current
+        : target;
+    _usageHolds[providerInstanceId] = effective;
+    holdRepository?.holdUntil(providerInstanceId, effective);
+    return effective;
   }
 
-  /// Clears all recorded timestamps (used on stop, failover, or tests).
+  DateTime? _activeCooldown(String providerInstanceId) {
+    final until = _cooldowns[providerInstanceId];
+    if (until != null && !until.isAfter(_now())) {
+      _cooldowns.remove(providerInstanceId);
+    }
+    final cooldown = _cooldowns[providerInstanceId];
+    final usage = usageHoldUntil(providerInstanceId);
+    if (usage == null) return cooldown;
+    if (cooldown == null || usage.isAfter(cooldown)) return usage;
+    return cooldown;
+  }
+
+  /// Clears the local sliding window and ordinary throttle cooldowns (used on
+  /// stop, failover, or tests). A validated usage-window hold is provider
+  /// state and is never cleared here.
   void reset([String? providerInstanceId]) {
     if (providerInstanceId == null) {
       _windows.clear();

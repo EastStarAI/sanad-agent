@@ -64,6 +64,7 @@ class ComposerContainer extends StatelessWidget {
     MessageDeliveryIntent intent,
     SendLatencyStamp? sendStamp,
   }) onSendAttempt;
+  final MessageDeliveryIntent lastSendIntent;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;
@@ -88,6 +89,7 @@ class ComposerContainer extends StatelessWidget {
     required this.chipBgColor,
     required this.onSelectSlashSuggestion,
     required this.onSendAttempt,
+    this.lastSendIntent = MessageDeliveryIntent.auto,
     required this.onStop,
     required this.onConfirmFullAccess,
     required this.agentSelectorKey,
@@ -262,6 +264,14 @@ class ComposerContainer extends StatelessWidget {
         error: state.attachmentError,
         borderColor: borderColor,
         dimTextColor: dimTextColor,
+        onRetry: (id) {
+          if (cubit.state.isSubmittingMessage) return;
+          cubit.retryFailedSubmission(id);
+          onSendAttempt(
+            intent: lastSendIntent,
+            sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+          );
+        },
       ),
     );
   }

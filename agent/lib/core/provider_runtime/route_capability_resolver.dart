@@ -54,6 +54,12 @@ final class RouteCapabilityProfile {
   });
 
   bool get supportsImageInput => imageSupport == RouteImageSupport.supported;
+
+  bool matchesRoute(String? providerInstanceId, String? modelId) =>
+      providerInstanceId != null &&
+      modelId != null &&
+      this.providerInstanceId.trim() == providerInstanceId.trim() &&
+      this.modelId.trim() == modelId.trim();
 }
 
 /// Resolves exact-route capabilities following the 4-tier product precedence:

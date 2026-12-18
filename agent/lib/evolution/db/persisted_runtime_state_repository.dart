@@ -255,6 +255,7 @@ class PersistedRuntimeStateRepository {
     int? limitRpm,
     int? retryAttempt,
     int? retryBudget,
+    String? waitKind,
     List<String> actions = const [],
     DateTime? createdAt,
   }) => _notices.upsertNotice(
@@ -273,6 +274,7 @@ class PersistedRuntimeStateRepository {
     limitRpm: limitRpm,
     retryAttempt: retryAttempt,
     retryBudget: retryBudget,
+    waitKind: waitKind,
     actions: actions,
     createdAt: createdAt,
   );
@@ -790,6 +792,9 @@ class PersistedRuntimeNotice {
   /// daemon's `retrying (n/N)` intact instead of degrading to bare `retrying`.
   final int? retryBudget;
 
+  /// How the deadline is to be read; see `RuntimeNotice.waitKind`.
+  final String? waitKind;
+
   final List<String> actions;
   final String createdAt;
   final String updatedAt;
@@ -810,6 +815,7 @@ class PersistedRuntimeNotice {
     this.limitRpm,
     this.retryAttempt,
     this.retryBudget,
+    this.waitKind,
     this.actions = const [],
     required this.createdAt,
     required this.updatedAt,
@@ -832,6 +838,7 @@ class PersistedRuntimeNotice {
       limitRpm: row['limit_rpm'] as int?,
       retryAttempt: row['retry_attempt'] as int?,
       retryBudget: row['retry_budget'] as int?,
+      waitKind: row['wait_kind'] as String?,
       actions: _decodeJsonList(row['actions'] as String? ?? '[]'),
       createdAt:
           row['created_at'] as String? ??
@@ -867,6 +874,7 @@ class PersistedRuntimeNotice {
     if (limitRpm != null) 'limit': {'requests_per_minute': limitRpm},
     if (retryAttempt != null) 'retry_attempt': retryAttempt,
     if (retryBudget != null) 'retry_budget': retryBudget,
+    if (waitKind != null) 'wait_kind': waitKind,
     'actions': actions,
   };
 }

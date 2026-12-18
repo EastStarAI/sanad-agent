@@ -105,6 +105,7 @@ class _RecordingMediaRelayClient extends HostedMediaRelayClient {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) async {
     admitCalled = true;
     return ['stub-attachment-id'];
