@@ -81,8 +81,14 @@ through bounded single-row lookups owned by `SessionMessageRepository`
 (`latestActiveDurableMessage` for a matching active turn by `requestId` or
 `runId`, `latestActiveTurnId` for the newest active turn id) delegated through
 `SessionDB` and `SessionManager`, instead of decoding the session's active
-message list. The trace `find_durable_message` and `post_commit_lookup` markers
-report the bounded result row count (0 or 1).
+message list. `latestActiveTurnId` lets SQL pick the newest qualifying row but
+decodes the identity through `MessageHistoryIdentity.fromRow`, because
+`json_extract` maps JSON booleans to `1`/`0` while the legacy reader used Dart
+string form (`true`/`false`). `LIMIT 1` bounds returned rows and Dart decoding,
+not SQLite scan work: a fresh request id miss can still scan the session's
+active rows and parse their JSON to filter role and identity. The trace
+`find_durable_message` and `post_commit_lookup` markers report the bounded
+result row count (0 or 1).
 
 The `session_history` envelope derives session/fork identity, title, metadata,
 and cursor/revision propagation from the metadata-only session record

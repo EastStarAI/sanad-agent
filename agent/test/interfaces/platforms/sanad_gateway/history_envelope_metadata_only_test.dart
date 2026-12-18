@@ -1,7 +1,10 @@
 import 'package:mockito/mockito.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -24,6 +27,8 @@ void main() {
   late MockSessionManager sessions;
   late SessionQueryHandler handler;
   late SessionState session;
+  late AgentStateDatabase state;
+  late PersistedRuntimeStateRepository persisted;
 
   setUp(() async {
     await getIt.reset();
@@ -65,13 +70,59 @@ void main() {
     when(sessions.getSessionMetadata(any)).thenAnswer((invocation) {
       final id = invocation.positionalArguments.first as String;
       return id == session.sessionId
-          ? <String, dynamic>{'workspace_name': 'Workspace', 'context_tokens': 123}
+          ? <String, dynamic>{
+              'workspace_name': 'Workspace',
+              'context_tokens': 123,
+              'context_usage': const <String, dynamic>{
+                'input_tokens': 120,
+                'output_tokens': 5,
+                'total_tokens': 125,
+                'context_window_tokens': 128000,
+                'model_id': 'gpt-4o',
+              },
+            }
           : null;
     });
     when(sessions.listSuspendedCheckpoints(status: anyNamed('status')))
         .thenReturn(const []);
     when(sessions.getInFlightSnapshot(any)).thenReturn(null);
     when(sessions.lastActiveForkCopiedRowId(any)).thenReturn(null);
+    state = AgentStateDatabase.inMemory();
+    SessionDB.fromState(state).saveSession(session);
+    persisted = PersistedRuntimeStateRepository.fromState(state);
+    persisted.executionState.enqueueWorkItem(
+      workItemId: 'wi-session-1',
+      sessionId: session.sessionId,
+      requestId: 'req-turn-1',
+      modelId: 'gpt-4o',
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'currently_executing_tools': ['tool-call-1'],
+        'tool_started_at': {'tool-call-1': '2026-12-18T10:00:00.000Z'},
+      },
+    );
+    persisted.pendingInputs.insertPending(
+      sessionId: session.sessionId,
+      requestId: 'req-steer-1',
+      runId: 'run-steer-1',
+      generation: 1,
+      text: 'queued steer text',
+      receivedAt: DateTime.utc(2026, 12, 18, 10, 1),
+    );
+    persisted.upsertNotice(
+      sessionId: session.sessionId,
+      requestId: 'req-turn-1',
+      runId: 'run-turn-1',
+      status: 'waiting',
+      reason: 'upstream_rate_limit',
+      severity: 'warning',
+      title: 'Rate limit',
+      message: 'Retrying automatically in 30s (attempt 1 of 3).',
+      retryAttempt: 1,
+      retryBudget: 3,
+      resumeAt: DateTime.utc(2026, 12, 18, 10, 2).toIso8601String(),
+      actions: const ['stop'],
+    );
     when(
       sessions.getPersistedMessagePage(
         any,
@@ -125,12 +176,14 @@ void main() {
     handler = SessionQueryHandler(
       sessionManager: sessions,
       bridge: _EnvelopeBridge(),
+      persistedState: persisted,
     );
   });
 
   tearDown(() async {
     await getIt.reset();
     SessionManager.resetForTesting();
+    state.dispose();
   });
 
   Map<String, dynamic> history(
@@ -159,6 +212,27 @@ void main() {
     expect(payload['history_revision'], 7);
     expect(payload['displayed_history_generation'], 2);
     expect(payload['workspace_name'], 'Workspace');
+    final contextUsage = Map<String, dynamic>.from(
+      payload['context_usage'] as Map,
+    );
+    expect(contextUsage['input_tokens'], 120);
+    expect(contextUsage['total_tokens'], 125);
+    expect(contextUsage['context_window_tokens'], 128000);
+    final snapshot = Map<String, dynamic>.from(
+      payload['execution_snapshot'] as Map,
+    );
+    expect(snapshot['state'], 'running');
+    expect(snapshot['work_item_id'], 'wi-session-1');
+    final steers = (payload['pending_steers'] as List)
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+    expect(steers.single['request_id'], 'req-steer-1');
+    final notice = Map<String, dynamic>.from(
+      payload['runtime_notice'] as Map,
+    );
+    expect(notice['status'], 'waiting');
+    expect(notice['retry_attempt'], 1);
     final rows = (payload['messages'] as List)
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
@@ -189,6 +263,10 @@ void main() {
     expect(older['next_cursor'], isNull);
     expect(older['history_revision'], 7);
     expect(older['page_kind'], 'older');
+    expect(older['context_usage'], isNull);
+    expect(older['execution_snapshot'], isNull);
+    expect(older['pending_steers'], isNull);
+    expect(older['runtime_notice'], isNull);
     verify(
       sessions.getPersistedMessagePage(
         session.sessionId,

@@ -1,8 +1,8 @@
 ---
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
-status: done
-current_gate: "G6b (639b)"
-remaining: "none"
+status: in_progress
+current_gate: "G5 (639b) — review fixes"
+remaining: "639b review fixes (G5 health target/barrier proof, legacy turn identity decoder, task status) before done/"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -75,14 +75,21 @@ A healthy but busy daemon is never mistaken for an absent one at delegated launc
 
 ## Execution gates — 639b
 
-### G5 — Daemon measurement-led fix (639b)
+### G5 — Daemon measurement-led fix (639b) — OPEN: health tail target not met
+`/health` tail target recorded in the measurement evidence below is not met after the lookup fix (cold max 64.81 ms vs 64.77 ms baseline, burst max 29.22 ms vs 28.25 ms). Do not mark 639b done until the target is met or the gate is explicitly re-scoped.
 - [x] Compare the metadata-only history-envelope change separately from admission (`session_query_handler.dart:223-247`); verify fork/metadata, cursor/revision, and missing-session envelope parity; prove the full-history call is gone.
 - [x] Build the disposable seeded-DB measurement fixture (fixed long-session row/byte shape; cold snapshot and warm control; single and burst admission incl. queued drain if touched; external authenticated loopback `/health` driver with baseline + synchronized probes spanning admission; tail/max health and admission latency with identical before/after fixtures; opt-in stage timings, no content/path logs). Set a reference-host target from baseline and keep strict CI regression on deterministic responsiveness/ownership, not brittle wall-clock thresholds.
-- [x] Choose and implement the smallest fix that meets the health target after attribution (no redundant loads if sufficient; async file I/O if memory reads dominate; decode-only offload if SQL/transfer cheap; bounded read-only worker only if cold SQL+decode dominates, reading rows and revision in the same transaction, returning canonical data + revision, revalidating before priming the bounded cache, discarding stale results, bounded re-read or explicit safe fallback, healing/writes on the daemon runtime owner, preserving atomic admission/FIFO across any new await and rechecking run/generation/stop validity). Require race/parity tests (revision change in flight, stop/next generation, row order/identity), bounded worker concurrency/cleanup, transfer-cost accounting, and ratchet-compliant ownership.
+- [ ] Choose and implement the smallest fix that meets the health target after attribution (no redundant loads if sufficient; async file I/O if memory reads dominate; decode-only offload if SQL/transfer cheap; bounded read-only worker only if cold SQL+decode dominates, reading rows and revision in the same transaction, returning canonical data + revision, revalidating before priming the bounded cache, discarding stale results, bounded re-read or explicit safe fallback, healing/writes on the daemon runtime owner, preserving atomic admission/FIFO across any new await and rechecking run/generation/stop validity). Require race/parity tests (revision change in flight, stop/next generation, row order/identity), bounded worker concurrency/cleanup, transfer-cost accounting, and ratchet-compliant ownership.
 - [x] Run focused daemon/CLI tests individually and `fvm dart analyze`; update checkboxes; commit and push.
 
 ### G6b — Daemon docs and contracts (639b)
 - [x] Update `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, `docs/technical/agent_runtime.md` §1.5, `docs/technical/agent_daemon_memory.md` (if affected), and owning `AGENTS.md` contracts where durable laws/ownership change; regenerate `docs/llms.txt`; pass `lint_wiki`; commit and push.
+
+### G5 review fixes — PR #652 REQUEST-CHANGES (639b)
+- [x] Record an explicit baseline-derived `/health` target with comparable before/after evidence that it is met, or state that G5 stays open; add a deterministic barrier test where an authenticated `/health` succeeds while the turn still owns admission (HTTP failures fail the test), no CI millisecond threshold and no worker. Target/reopen evidence recorded; barrier test in `418d18b8`.
+- [x] Legacy turn identity: use SQL to choose the newest qualifying row but decode its identity with the canonical row decoder (`MessageHistoryIdentity.fromRow`); add a parity test with a column-less non-string legacy id (`turn_id: true`) against the old reverse scan. In `50cc1e84`.
+- [x] Restore an in-progress task status/open gate; move the file to `done/` only after both 639a and 639b acceptance/DoD are evidenced and reconciled. Status `in_progress`, G5 open; file stays in `docs/plans/tasks/`.
+- [x] Document the `LIMIT 1` scan distinction (bounds rows/decoding, not SQLite scan/JSON-parse work for a fresh request id miss) in docs/contracts; add populated `context_usage` and durable runtime state to the history-envelope parity fixture.
 
 ### 639b baseline measurement evidence
 
@@ -95,7 +102,14 @@ Fixture: `agent/test/interfaces/runtime/daemon_admission_baseline_probe_test.dar
 - Cold trace stage attribution (ms): ctor 9.15 (cache miss, rows=486), find_durable_message 5.10, enqueue 2.97, context build 27.70 (skills 21.22), append_root 1.25, save_history 28.87 + 14.24, terminal_commit 1.56, post_commit_lookup 2.54. `reload_history` was a cache hit (0.05). Warm: ctor 3.87 (cache miss after 488-row append), find_durable_message 2.65, save_history 11.89 + 11.28, post_commit_lookup 2.30.
 - Attribution: the health tail during admission comes from synchronous history/scan and save work on the daemon isolate (`save_history` ~23–43 ms, context build ~27 ms, two full-history reads in `_findDurableMessage`/`_findLatestDurableTurnId` ~5 ms); the isolated history-envelope change is a separate ~17 ms cold path and is not part of admission.
 
-Reference-host target set from this baseline: no admission or burst `/health` probe should block for a full synchronous durable persistence pass (baseline tail max 64.77 ms cold / 28.25 ms burst); after fixing the redundant full-history lookups, tail max during a single long-session admission stays bounded by the remaining synchronous write path and CI keeps deterministic ownership/parity assertions rather than wall-clock thresholds.
+Reference-host target set from this baseline: during admission, `/health` tail max and p95 on the same fixture should not exceed the baseline tail max/p95 (cold 64.77/1.57 ms, warm 29.36/0.37 ms, burst 28.25/19.28 ms), and CI keeps deterministic ownership/parity assertions rather than wall-clock thresholds. Current comparison: cold max 64.81 ms (+0.04, not met), warm max 28.75 ms (met), burst max 29.22 ms (+0.97, not met — p95 0.48 ms met). G5 remains OPEN until the target is met or explicitly re-scoped.
+
+### 639b review-fix evidence (PR #652 REQUEST-CHANGES)
+
+- Deterministic admission health barrier: `agent/test/interfaces/runtime/daemon_admission_health_barrier_test.dart` pauses a real turn on a barrier inside `buildSessionMetadata` after the durable work item owns admission (`isSessionBusy` true, active work item `running`), then proves unauthenticated `/health` returns 401 and authenticated `/health` returns 200 `{status: ok}` while that ownership is still held; every request is awaited and asserted so HTTP/transport failures fail the test. Shared route helper: `agent/test/interfaces/runtime/daemon_admission_probe_support.dart`. No millisecond threshold and no worker.
+- Legacy turn identity: `latestActiveTurnId` still selects the newest qualifying row in SQL but decodes identity through `MessageHistoryIdentity.fromRow`; `agent/test/interfaces/runtime/session_turn_durable_lookup_test.dart` adds column-less `turn_id: true/false` parity cases against the old reverse scan (asserting `true`/`false`, not `1`/`0`).
+- History envelope parity fixture now seeds populated `context_usage`, durable execution snapshot (`running`), pending steer, and durable runtime notice, and asserts all are projected on the tail page while absent on older pages (`agent/test/interfaces/platforms/sanad_gateway/history_envelope_metadata_only_test.dart`).
+- Task status restored to `status: in_progress`; the file stays in `docs/plans/tasks/` until 639a and 639b acceptance/DoD are all evidenced; G5 is open.
 
 ### 639b after-fix measurement evidence (admission lookup fix)
 
