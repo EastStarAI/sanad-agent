@@ -277,9 +277,72 @@ branch refs/heads/main
     });
     expect(job.targetBranch, 'main');
     expect(job.noAdvance, isFalse);
+    expect(job.unsupportedReason, isNull);
+    final encoded = jsonEncode(job.toJson());
+    expect(jsonDecode(encoded)['target_branch'], 'main');
+    expect(jsonDecode(encoded)['advance_mode'], 'advance');
+    expect(jsonDecode(encoded)['job_version'], testQueueJobSchemaVersion);
+  });
+
+  test('job records advance mode and unknown records refuse to run', () async {
     expect(
-      jsonDecode(jsonEncode(job.toJson()))['target_branch'],
-      'main',
+      testQueueUnsupportedJobReason({
+        'job_version': testQueueJobSchemaVersion + 1,
+        'advance_mode': 'advance',
+      }),
+      'unsupported-job: schema ${testQueueJobSchemaVersion + 1}',
     );
+    expect(
+      testQueueUnsupportedJobReason({'advance_mode': 'future-mode'}),
+      'unsupported-job: advance_mode future-mode',
+    );
+    expect(
+      testQueueUnsupportedJobReason({
+        'advance_mode': 'advance',
+        'no_advance': true,
+      }),
+      'unsupported-job: inconsistent advance_mode advance',
+    );
+
+    final repo = await createTestQueueRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs');
+    await detachTestQueueIntegration(repo);
+    final base = await mainIntegrationSha(repo);
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    final queued = await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: const ['docs'],
+      noAdvance: true,
+    );
+    final raw = jsonDecode(
+      await File(context.jobPathFor(queued.id)).readAsString(),
+    ) as Map<String, dynamic>;
+    expect(raw['job_version'], testQueueJobSchemaVersion);
+    expect(raw['advance_mode'], 'no-advance');
+    expect(raw['no_advance'], isTrue);
+    raw['advance_mode'] = 'future-mode';
+    await File(context.jobPathFor(queued.id)).writeAsString(jsonEncode(raw));
+
+    final job = await runNextTestQueueJob(
+      context,
+      laneExecutor: ({
+        required context,
+        required job,
+        required candidateWorktree,
+        required baseSha,
+        required candidateSha,
+        required lanes,
+        required log,
+      }) async => throw StateError('lane must not run'),
+    );
+
+    expect(job!.verdict, 'failed');
+    expect(job.reason, 'unsupported-job: advance_mode future-mode');
+    expect(job.advanced, isNot(true));
+    expect(job.candidate, isNull);
+    expect(await mainIntegrationSha(repo), base);
   });
 }

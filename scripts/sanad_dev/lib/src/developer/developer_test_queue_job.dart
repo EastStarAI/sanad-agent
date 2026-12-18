@@ -1,6 +1,28 @@
 part of '../../sanad_dev_cli.dart';
 
 const testQueueDefaultTargetBranch = 'main';
+const testQueueJobSchemaVersion = 2;
+const testQueueAdvanceModes = ['advance', 'no-advance'];
+
+/// Rejects a job record whose schema or advance mode this worker does not
+/// understand, so a no-advance or future-mode record can never be promoted.
+String? testQueueUnsupportedJobReason(Map<String, dynamic> json) {
+  final version = json['job_version'];
+  if (version is num && version > testQueueJobSchemaVersion) {
+    return 'unsupported-job: schema $version';
+  }
+  final mode = json['advance_mode']?.toString();
+  if (mode != null && mode.isNotEmpty && !testQueueAdvanceModes.contains(mode)) {
+    return 'unsupported-job: advance_mode $mode';
+  }
+  if (mode != null && json['no_advance'] is bool) {
+    final expected = (json['no_advance'] as bool) ? 'no-advance' : 'advance';
+    if (mode.isNotEmpty && mode != expected) {
+      return 'unsupported-job: inconsistent advance_mode $mode';
+    }
+  }
+  return null;
+}
 
 class TestQueueJob {
   TestQueueJob({
@@ -31,6 +53,7 @@ class TestQueueJob {
     this.targetFastForwardWorktree,
     this.targetFastForwarded,
     this.laneDurationsMs = const {},
+    this.unsupportedReason,
   });
 
   final int id;
@@ -85,12 +108,19 @@ class TestQueueJob {
   /// Per-lane wall time in milliseconds recorded during execution.
   Map<String, int> laneDurationsMs;
 
+  /// Non-null when a record read from disk is not understood by this worker.
+  final String? unsupportedReason;
+
+  String get advanceMode => noAdvance ? 'no-advance' : 'advance';
+
   String get requestedLanesText =>
       requestedLanes == null ? 'auto' : requestedLanes!.join(',');
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'branch': branch,
+    'job_version': testQueueJobSchemaVersion,
+    'advance_mode': advanceMode,
     'target_branch': targetBranch,
     'no_advance': noAdvance,
     'requested_lanes': requestedLanes,
@@ -121,9 +151,11 @@ class TestQueueJob {
   static TestQueueJob fromJson(Map<String, dynamic> json) {
     final rawRequested = json['requested_lanes'];
     final rawTarget = json['target_branch']?.toString().trim();
+    final unsupportedReason = testQueueUnsupportedJobReason(json);
     return TestQueueJob(
       id: (json['id'] as num?)?.toInt() ?? 0,
       branch: json['branch']?.toString() ?? '',
+      unsupportedReason: unsupportedReason,
       targetBranch: rawTarget == null || rawTarget.isEmpty
           ? testQueueDefaultTargetBranch
           : rawTarget,

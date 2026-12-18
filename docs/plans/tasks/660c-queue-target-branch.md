@@ -70,11 +70,17 @@ its faster multi-invocation split.
 ### G3 — Diagnostic mode
 - [ ] `enqueue --no-advance` persists the flag and runs the complete candidate
   and lanes.
+- [ ] Every job record writes `job_version` and `advance_mode` (`advance` or
+  `no-advance`) at enqueue time; a worker refuses any job record whose schema is
+  newer or whose recorded advance mode is unknown/inconsistent before candidate
+  preparation (fail closed), so an older worker can never advance a no-advance
+  job.
 - [ ] A green no-advance job records verdict/timing with `advanced=false`, never
   moves the target ref, never fast-forwards a worktree, and never pushes the
   backup remote.
-- [ ] Regression test proves target ref and backup remote remain unchanged for
-  a green no-advance job.
+- [ ] Regression tests prove the record carries advance mode, unknown records are
+  refused, and target ref and backup remote remain unchanged for a green
+  no-advance job.
 
 ### G4 — Agent lane speed split
 - [ ] Agent lane runs its shard listings as separate invocations at admitted

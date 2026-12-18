@@ -311,6 +311,11 @@ Future<TestQueueJob> executeTestQueueJob(
   }
 
   try {
+    final unsupported = job.unsupportedReason;
+    if (unsupported != null) {
+      fileLog('Refusing job: $unsupported.');
+      return await fail('failed', unsupported);
+    }
     fileLog(
       '== job ${job.id} branch=${job.branch} target=${job.targetBranch} '
       'lanes=${job.requestedLanesText} ==',
