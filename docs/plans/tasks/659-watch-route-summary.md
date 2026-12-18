@@ -29,15 +29,15 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 - [x] `docs/655-coordinator-skills` merged into this branch before editing the reshaped skills
 
 ### G1 — Route projection and `route_changed`
-- [ ] `interpretSessionSnapshot` exposes the route (`provider_instance_id`, `model`, `thinking_mode`, `route_revision`)
-- [ ] The follower stores the latest route on the task without an extra command and journals `route_changed` with old/new route when the revision rises
-- [ ] `watch` event lines carry the route compactly and `route_changed` is actionable and printed with old -> new route
-- [ ] Named incident-regression test: a followed session whose route revision rises emits `route_changed` with old/new route
+- [x] `interpretSessionSnapshot` exposes the route (`provider_instance_id`, `model`, `thinking_mode`, `route_revision`)
+- [x] The follower stores the latest route on the task without an extra command and journals `route_changed` with old/new route when the revision rises
+- [x] `watch` event lines carry the route compactly and `route_changed` is actionable and printed with old -> new route
+- [x] Named incident-regression test: a followed session whose route revision rises emits `route_changed` with old/new route
 
 ### G2 — Compact per-event summary
-- [ ] New summary module computes seats active/max + queued, disk free via one `statfsSync`, configured file caps, and git `origin/main` behind counts for CLI, daemon source checkout, and supervisor code
-- [ ] Optional `--summary-command` output is condensed; optional repeatable `--size-cap <path>:<bytes>` reports size vs cap
-- [ ] `watch` prints one short summary line per event (text) and attaches it to JSON entries; no summary line when no event prints
+- [x] New summary module computes seats active/max + queued, disk free via one `statfsSync`, configured file caps, and git `origin/main` behind counts for CLI, daemon source checkout, and supervisor code
+- [x] Optional `--summary-command` output is condensed; optional repeatable `--size-cap <path>:<bytes>` reports size vs cap
+- [x] `watch` prints one short summary line per event (text) and attaches it to JSON entries; no summary line when no event prints
 
 ### G3 — `sanad --version` commit and inventory flags
 - [ ] `SANAD_AGENT_COMMIT` compile define, source fallback, and `Commit:` line in `sanad --version`

@@ -20,6 +20,7 @@
 //   2026-12-15/provider-rejection-with-final-reply  a rejected turn that replied completes
 //   2026-12-15/provider-rejection-without-reply     a rejected turn with no reply still fails
 //   2026-12-18/continue-keeps-session-route        a pinned continue keeps the session route
+//   2026-12-18/route-changes-reach-the-watcher     a failover emits route_changed with both routes
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -141,6 +142,10 @@ function writeFixtureImplementer(root) {
     import {join} from 'node:path';
 
     const args = process.argv.slice(2);
+    if (args[0] === '--version') {
+      process.stdout.write('Sanad Agent\\nVersion: 1.0.0\\nCommit: 0123456789abcdef0123456789abcdef01234567\\n');
+      process.exit(0);
+    }
     const sessionFile = process.env.MOCK_SESSION_FILE;
     const log = process.env.MOCK_LOG;
     const record = (entry) => {
@@ -1324,4 +1329,98 @@ test('2026-12-15/provider-rejection-without-reply: a blocked rejection with no f
   assert.equal(settled.follow.lastNoticeReason, 'invalid_request');
   assert.equal(settled.follow.warning, undefined);
   assert.equal(settled.result.warning, undefined);
+});
+
+// ===========================================================================
+// 2026-12-18 — Sanad switched a session's route on its own
+//
+// The coordinator learned about a provider failover only by running an extra
+// `sanad session show` after every event, and the watcher printed a bare
+// transition with no route at all. The promise: the route the follower already
+// reads is carried on event lines, and a rising route revision becomes its own
+// actionable `route_changed` event naming the old and new route.
+// ===========================================================================
+test('2026-12-18/route-changes-reach-the-watcher: a followed session failing over emits route_changed with old and new route', async () => {
+  const root = incidentRoot('delegate-incident-route-change-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root);
+  const command = writeFixtureImplementer(root);
+  const withRoute = (revision) => ({
+    provider_instance_id: `provider-${revision}`,
+    model: `model-${revision}`,
+    thinking_mode: revision === 1 ? 'high' : 'max',
+    route_revision: revision,
+  });
+  const liveSession = (revision, state = 'running', cause = undefined) => ({
+    session_id: 'ses_mock_1',
+    status: state === 'blocked' ? 'blocked' : 'running',
+    updated_at: new Date().toISOString(),
+    execution_snapshot: {
+      state,
+      updated_at: new Date().toISOString(),
+      ...(cause ? { cause } : {}),
+    },
+    summary: { message_count: 3, user_messages: 1, final_answers: 0, tool_calls: 1, tool_results: 1 },
+    ...withRoute(revision),
+  });
+  writeSessionState(env.MOCK_SESSION_FILE, liveSession(1));
+  const spec = writeSpec(root, [outageTask(root, 'routed', command)]);
+  startRun(runDir, spec, env);
+  const manifestPath = join(runDir, 'manifest.json');
+  await waitForCondition(
+    () => readJsonFile(manifestPath).tasks.routed?.follow?.confirmed === true,
+    20_000,
+    'the follow to be confirmed',
+  );
+  assert.equal(readJsonFile(manifestPath).tasks.routed.route?.revision, 1);
+
+  // The daemon fails the session over on its own: the projection's revision rises.
+  writeSessionState(env.MOCK_SESSION_FILE, liveSession(2));
+  const changed = await waitForCondition(
+    () => readJournal(runDir).find((event) => event.kind === 'route_changed'),
+    20_000,
+    'the route_changed event',
+  );
+  assert.equal(changed.fromRoute.revision, 1);
+  assert.equal(changed.toRoute.revision, 2);
+  assert.equal(changed.fromRoute.model, 'model-1');
+  assert.equal(changed.toRoute.providerInstanceId, 'provider-2');
+  assert.equal(isActionableEvent(changed), true, 'a failover is a coordinator decision');
+
+  // A normal transition after the failover carries the current route compactly.
+  writeSessionState(env.MOCK_SESSION_FILE, liveSession(2, 'blocked', 'network_error'));
+  await waitForCondition(
+    () => readJournal(runDir).find((event) => event.taskId === 'routed' && event.to === 'blocked'),
+    20_000,
+    'the blocked transition',
+  );
+
+  const cursor = join(root, 'cursor.json');
+  const printed = runNode(SUPERVISOR, ['watch', '--run', runDir, '--cursor', cursor, '--once'], env);
+  assert.match(
+    printed,
+    /routed\s+route_changed\s+provider=provider-1 model=model-1 thinking=high rev=1 -> provider=provider-2 model=model-2 thinking=max rev=2/,
+  );
+  assert.match(
+    printed,
+    /routed\s+following -> blocked \(network_error\).*route provider=provider-2 model=model-2 thinking=max rev=2/,
+  );
+  assert.match(printed, /summary\s+seats \d+\/\d+ queued=\d+/);
+  assert.equal(printed.includes('undefined'), false, 'route and summary lines name no undefined value');
+
+  const jsonEvents = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor-json.json'), '--once', '--json',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const routeEvent = jsonEvents.find((entry) => entry.kind === 'route_changed');
+  assert.equal(routeEvent.route.revision, 2);
+  assert.equal(routeEvent.fromRoute.revision, 1);
+  assert.match(routeEvent.summary, /seats \d+\/\d+/);
+
+  runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'routed', '--json'], env);
+  await waitForCondition(
+    () => TERMINAL_STATUSES.has(readJsonFile(manifestPath).tasks.routed?.status),
+    20_000,
+    'the cancelled task',
+  );
+  closeRun(runDir, env);
 });
