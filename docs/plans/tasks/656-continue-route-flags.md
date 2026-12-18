@@ -1,8 +1,8 @@
 ---
 title: "Issue #656 — supervisor continue keeps the session route"
 status: in-progress
-current_gate: G3
-remaining: "G3 skill text, G4 verification and delivery"
+current_gate: G4
+remaining: "G4 verification and delivery"
 ---
 
 # Issue #656 — supervisor continue keeps the session route
@@ -34,8 +34,8 @@ remaining: "G3 skill text, G4 verification and delivery"
 - [x] Shared route-argument owner in `scripts/supervisor-core.mjs`, task state/journal fields, and the `status` route line in `scripts/supervisor-views.mjs`.
 
 ### G3 — Skill and design documentation
-- [ ] `.agents/skills/delegate-task-supervisor/SKILL.md`: one short generic paragraph documenting the continue route rule (no private paths or ids); keep it small so the parallel Issue #655 edit merges trivially.
-- [ ] Update `docs/agent_engine/sanad_delegate_relay.md` §5.7 with the route-keeping rule and `continue` flags.
+- [x] `.agents/skills/delegate-task-supervisor/SKILL.md`: one short generic paragraph documenting the continue route rule (no private paths or ids); keep it small so the parallel Issue #655 edit merges trivially.
+- [x] Update `docs/agent_engine/sanad_delegate_relay.md` §5.7 with the route-keeping rule and `continue` flags.
 
 ### G4 — Verification and delivery
 - [ ] Run each supervisor test file in its own process with `node --test <file>` and record the results.
