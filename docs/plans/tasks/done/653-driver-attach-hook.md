@@ -57,6 +57,11 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Update `client/AGENTS.md`: line 46 documented extension order list (`auth_url`, `inspect_ui`, `enter_text`, `scroll`, `tap`, `reveal`, `hover`, `attach`, then dictation group) and line 47 driver module list (`attachment_driver_extension.dart`, driver-only, never installed by `main.dart`).
 - [x] Keep `scripts/flutter_driver_cli/AGENTS.md` consistent only if a durable rule changes.
 
+### G7 — Re-check 1 rework
+- [ ] REOPENED (re-check 1): `ComposerInputRouter.routeItem` maps a rejected `DraftAttachmentAdmission` to `outcome: rejected` with `error: admission.error` (typed `errorCode`); router test makes `addDraftAttachment` reject at routing time and asserts `rejected`, `too_many`, and no second draft attachment.
+- [ ] REOPENED (re-check 1): the attach extension no longer trims a non-empty path; only empty/whitespace-only values are `invalid_path`; extension-level widget test proves a filename with surrounding whitespace keeps its exact path and a whitespace-only path fails closed.
+- [ ] REOPENED (re-check 1): the CLI tracks whether the attach RPC was actually sent; a post-send timeout reports `data.dispatched: "unknown"` with `rpc_sent: true` and a do-not-retry warning, never `dispatched: false`; post-send timeout test uses a hanging fake VM service.
+
 ### G5 — Live verification
 - [ ] (coordinator live check pending) No driver-enabled runtime was launched in this delivery turn per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a coordinator-owned follow-up on a driver runtime.
 - [ ] (coordinator live check pending) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.

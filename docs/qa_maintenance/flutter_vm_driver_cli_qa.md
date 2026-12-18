@@ -84,6 +84,8 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Attach release absence | The driver-only guard test asserts `lib/driver/attachment_driver_extension.dart` registers `ext.sanad_client.attach` and `driver_main.dart` calls `registerAttachExtension()`, while no non-driver `lib/` file or release `main.dart` imports the driver entry or modules |
 | Attach launcher fidelity | `attach --path --home` keeps `--home` as the path value, launcher `--home` is stripped, and attach never activates the Client window |
 | Attach verification | Default `attach` requires an observable tree change (`verification: tree`); `--no-verify` reports `verification: none` |
+| Attach filename whitespace | A valid filename with leading/trailing spaces is accepted with its exact path un-trimmed; only an empty or whitespace-only path returns `invalid_path` |
+| Attach post-send timeout | An attach RPC that times out after the request was sent reports `data.dispatched: "unknown"` with `rpc_sent: true` and a do-not-retry warning; `dispatched: false` appears only when no request was sent |
 | Generic extension call | `ext --name ext.sanad_client.<name> --args <json>` runs on the isolate that advertises that extension and prints one `{status, extension, result}` document with its arguments flattened to strings |
 | Extension allowlist | Any name outside `ext.sanad_client.` (`ext.flutter.reassemble`), a missing `--name`, and `--args` that is not a flat object of scalars are all refused before a connection is opened |
 | Extension failure | A Client rejection is printed as `{status: error, extension, error}` with exit status `1`, and the failed extension is named |
