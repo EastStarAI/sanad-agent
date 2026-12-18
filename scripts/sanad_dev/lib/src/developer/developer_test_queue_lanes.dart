@@ -309,6 +309,33 @@ bool _commandAvailable(String name) {
   }
 }
 
+bool testQueueLocaleIsUtf8(String? value) {
+  if (value == null) return false;
+  final normalized = value.trim().toUpperCase();
+  return normalized.contains('UTF-8') || normalized.contains('UTF8');
+}
+
+/// Builds the environment for one lane step, ensuring a UTF-8 locale.
+///
+/// An already-UTF-8 inherited `LANG` or `LC_ALL` is kept; otherwise it is set
+/// to `en_US.UTF-8`. Explicit step overrides are preserved before the locale
+/// default is applied.
+Map<String, String> testQueueStepEnvironment({
+  Map<String, String>? environment,
+  Map<String, String>? inherited,
+}) {
+  final merged = <String, String>{
+    ...(inherited ?? Platform.environment),
+    ...?environment,
+  };
+  for (final key in const ['LANG', 'LC_ALL']) {
+    if (!testQueueLocaleIsUtf8(merged[key])) {
+      merged[key] = 'en_US.UTF-8';
+    }
+  }
+  return merged;
+}
+
 /// Runs [command] inside the worker's process group.
 ///
 /// The worker is the group leader and records that group before any suite
@@ -331,9 +358,7 @@ Future<int> runTestQueueProcess({
       base.first,
       base.sublist(1),
       workingDirectory: workingDirectory,
-      environment: environment == null
-          ? null
-          : {...Platform.environment, ...environment},
+      environment: testQueueStepEnvironment(environment: environment),
     );
   } on ProcessException catch (error) {
     log('Failed to start ${base.first}: ${error.message}');

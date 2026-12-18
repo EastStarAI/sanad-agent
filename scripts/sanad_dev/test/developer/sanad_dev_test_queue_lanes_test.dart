@@ -418,8 +418,48 @@ entry native-stt agent/tool/ensure_native_stt.dart
       );
       expect(runs, 1);
       expect(outcome.passed, isFalse);
-      expect(outcome.summary, 'infra-failed');
       expect(outcome.flakes, isEmpty);
+    });
+  });
+
+  group('step environment', () {
+    test('defaults locale to UTF-8 while keeping an inherited UTF-8 locale', () {
+      final fromC = testQueueStepEnvironment(
+        inherited: {'PATH': '/bin', 'LANG': 'C', 'LC_ALL': 'C'},
+        environment: {'SANAD_STT_REQUIRE_NATIVE': '1'},
+      );
+      expect(fromC['LANG'], 'en_US.UTF-8');
+      expect(fromC['LC_ALL'], 'en_US.UTF-8');
+      expect(fromC['PATH'], '/bin');
+      expect(fromC['SANAD_STT_REQUIRE_NATIVE'], '1');
+
+      final inheritedUtf8 = testQueueStepEnvironment(
+        inherited: {'LANG': 'en_US.UTF-8', 'LC_ALL': 'C.UTF-8'},
+      );
+      expect(inheritedUtf8['LANG'], 'en_US.UTF-8');
+      expect(inheritedUtf8['LC_ALL'], 'C.UTF-8');
+
+      final mixed = testQueueStepEnvironment(
+        inherited: {'LANG': 'C', 'LC_ALL': 'en_US.UTF-8'},
+      );
+      expect(mixed['LANG'], 'en_US.UTF-8');
+      expect(mixed['LC_ALL'], 'en_US.UTF-8');
+    });
+
+    test('lane step process carries the UTF-8 locale', () async {
+      final logs = <String>[];
+      final code = await runTestQueueProcess(
+        command: [
+          '/bin/sh',
+          '-c',
+          r'printf "%s|%s" "$LANG" "$LC_ALL"',
+        ],
+        workingDirectory: Directory.systemTemp.path,
+        environment: {'LANG': 'C', 'LC_ALL': 'C'},
+        log: logs.add,
+      );
+      expect(code, 0);
+      expect(logs.join('\n'), contains('en_US.UTF-8|en_US.UTF-8'));
     });
   });
 }

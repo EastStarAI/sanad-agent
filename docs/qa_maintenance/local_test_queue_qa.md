@@ -52,6 +52,7 @@ this page owns the verification evidence.
 | Native prerequisite discovery requires whisper and sherpa payload; docs governance includes CI release-integrity promotion/provenance checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Unverified Chrome withholds promotion for any client input and not for non-client changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Every lane step environment carries a UTF-8 locale (`LANG`/`LC_ALL` default `en_US.UTF-8`, inherited UTF-8 kept) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 
 ## Operator Expectations
 

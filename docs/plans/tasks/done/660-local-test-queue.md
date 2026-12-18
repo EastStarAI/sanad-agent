@@ -80,6 +80,7 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Optional `--backup-remote <name>` on `run`/`enqueue` persists in queue state; after a green advance `git push <name> local/integration` is best-effort with failure as a result warning (`backup=failed:<remote>`) and never a job failure; no remote is a no-op. `status --brief` prints one watcher line with running job + lanes, queued count, and last verdict.
 - [x] Recovery snapshot fix (re-check 2): the replacement worker snapshots the previous worker record before writing its own; recovery uses only that snapshot and refuses (non-zero, job stays `running`, no group termination) when the previous record is missing, corrupt, pre-pgid, or its group survives. Tested through `runTestQueueWorker` with a running job and no previous record plus corrupt/pre-pgid records.
 - [x] Backup push hardening: bounded timeout kills a hung push and returns a warning; push uses a non-interactive environment (`GIT_TERMINAL_PROMPT=0`, non-interactive askpass, no interactive credential manager). Tested with a hung pre-receive hook and environment assertions.
+- [x] First queue run environment fix: every lane step environment sets `LANG`/`LC_ALL` to `en_US.UTF-8` unless an inherited UTF-8 locale is already present, fixing the detached-worker locale failure in the docs governance Ruby step; covered by step environment tests.
 - [x] Tests added/updated and run one file per process; `fvm dart analyze` clean; size guard clean; docs and task updated; local commit and `git push gitlab <branch>` backup.
 
 ## Acceptance Criteria
@@ -106,5 +107,5 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 ## Current Status
 
-- Current gate: Complete (including Review 660 re-check decisions G6)
+- Current gate: Complete (including Review 660 re-check decisions G6 and first-run locale fix)
 - Remaining: none (local commit plus backup push to `gitlab` only; no GitHub access)
