@@ -39,6 +39,7 @@ part 'src/cli/cli_parser.dart';
 part 'src/cli/cli_runtime_tooling.dart';
 part 'src/cli/runtime_selection.dart';
 part 'src/developer/developer_journal.dart';
+part 'src/developer/developer_test_queue_cli.dart';
 part 'src/developer/developer_test_queue_lane_runners.dart';
 part 'src/developer/developer_test_queue_lanes.dart';
 part 'src/developer/developer_test_queue_models.dart';

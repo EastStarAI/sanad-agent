@@ -44,9 +44,9 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Focused tests for conflict rejection, CAS advance, re-queue on moved ref, and flake retry in temp Git repos.
 
 ### G3 — CLI and documentation
-- [ ] CLI wiring for `test-queue enqueue|status|run|log` with short result lines and `status --json`.
-- [ ] `enqueue` starts a detached worker only when no live worker exists.
-- [ ] Update `scripts/sanad_dev/AGENTS.md`, add a `docs/qa_maintenance/` page, update `sanad-agentic-developer` local mode, and index in `docs/llms.txt`.
+- [x] CLI wiring for `test-queue enqueue|status|run|log` with short result lines and `status --json`.
+- [x] `enqueue` starts a detached worker only when no live worker exists.
+- [x] Update `scripts/sanad_dev/AGENTS.md`, add a `docs/qa_maintenance/` page, update `sanad-agentic-developer` local mode, and index in `docs/llms.txt`.
 
 ### G4 — Verification and close
 - [ ] Run analyzer and focused test files one per process.
@@ -74,5 +74,5 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 ## Current Status
 
-- Current gate: G3 — CLI and documentation
-- Remaining: G3, G4
+- Current gate: G4 — Verification and close
+- Remaining: G4
