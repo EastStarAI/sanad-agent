@@ -375,7 +375,7 @@ Future<TestQueueJob> executeTestQueueJob(
       fileLog(formatTestQueueLowDiskMessage(diskReading, diskFloor));
       return await fail('blocked', 'low-disk');
     }
-    await prepareTestQueueJobTempDir(tmpRoot, job.id);
+    await prepareTestQueueJobTempDir(tmpRoot, job.id, reset: true);
     final baseSha = await resolveTestQueueRef(
       context,
       'refs/heads/local/integration',

@@ -225,6 +225,18 @@ void main() {
       );
     });
 
+    test('default job temp prep never deletes files in a running job', () async {
+      final tmpRoot = await _externalTempRoot();
+      addTearDown(() => Directory(tmpRoot).delete(recursive: true));
+      await prepareTestQueueJobTempDir(tmpRoot, 12, reset: true);
+      final sentinel = File(p.join(testQueueJobTempDir(tmpRoot, 12), 'live'));
+      await sentinel.writeAsString('keep');
+      await prepareTestQueueJobTempDir(tmpRoot, 12);
+      expect(await sentinel.exists(), isTrue);
+      await prepareTestQueueJobTempDir(tmpRoot, 12, reset: true);
+      expect(await sentinel.exists(), isFalse);
+    });
+
     test('worker start removes stale job temp directories', () async {
       final repo = await createTestQueueRepo();
       addTearDown(() => repo.delete(recursive: true));

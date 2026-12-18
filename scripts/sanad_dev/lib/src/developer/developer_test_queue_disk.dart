@@ -232,9 +232,13 @@ Future<void> setTestQueueTmpRoot(
   });
 }
 
-Future<void> prepareTestQueueJobTempDir(String tmpRoot, int jobId) async {
+Future<void> prepareTestQueueJobTempDir(
+  String tmpRoot,
+  int jobId, {
+  bool reset = false,
+}) async {
   final directory = Directory(testQueueJobTempDir(tmpRoot, jobId));
-  if (await directory.exists()) {
+  if (reset && await directory.exists()) {
     await directory.delete(recursive: true);
   }
   await directory.create(recursive: true);
@@ -242,13 +246,19 @@ Future<void> prepareTestQueueJobTempDir(String tmpRoot, int jobId) async {
 
 Future<void> removeTestQueueJobTempDir(String tmpRoot, int jobId) async {
   final directory = Directory(testQueueJobTempDir(tmpRoot, jobId));
-  try {
-    if (await directory.exists()) {
-      await directory.delete(recursive: true);
+  for (var attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+      return;
+    } on FileSystemException {
+      if (attempt < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
     }
-  } on FileSystemException {
-    // Best-effort cleanup; the next worker start prunes dead job dirs.
   }
+  // Best-effort cleanup; the next worker start prunes dead job dirs.
 }
 
 /// Removes job temp directories left by workers that are no longer live.
