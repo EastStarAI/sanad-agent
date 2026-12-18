@@ -284,6 +284,123 @@ void main() {
     });
   });
 
+  group('ComposerRouteResult typed outcomes', () {
+    late SlashCommandTextController controller;
+    late ConversationInputCubit inputCubit;
+    setUp(() {
+      controller = SlashCommandTextController();
+      inputCubit = ConversationInputCubit(messagesCubit: _FakeSessionMessagesCubit());
+    });
+    tearDown(() async {
+      controller.dispose();
+      await inputCubit.close();
+    });
+
+    test('carries admission, duplicate, token, and rejection per item', () async {
+      const capability = Capability(supportsAttachments: true);
+      final first = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/photo.png',
+          name: 'photo.png',
+          bytes: Uint8List.fromList([1, 2, 3]),
+          sizeBytes: 3,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(first.outcome, ComposerRouteOutcome.admitted);
+
+      final duplicate = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/photo2.png',
+          name: 'photo2.png',
+          bytes: Uint8List.fromList([1, 2, 3]),
+          sizeBytes: 3,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(duplicate.outcome, ComposerRouteOutcome.duplicate);
+
+      final token = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/notes.txt',
+          name: 'notes.txt',
+          bytes: Uint8List.fromList([9]),
+          sizeBytes: 1,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(token.outcome, ComposerRouteOutcome.pathToken);
+
+      final rejected = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/huge.zip',
+          name: 'huge.zip',
+          bytes: Uint8List(6 * 1024 * 1024),
+          sizeBytes: 6 * 1024 * 1024,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: remoteAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(rejected.outcome, ComposerRouteOutcome.rejected);
+      expect(rejected.errorCode, 'too_large');
+    });
+
+    test('a cubit rejection at routing time reports rejected with its typed error', () async {
+      const capability = Capability(
+        supportsAttachments: true,
+        attachmentMaxFilesPerMessage: 1,
+      );
+      final hangingBytes = Completer<Uint8List>();
+      final pending = ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          name: 'second.png',
+          sizeBytes: 3,
+          readBytes: () => hangingBytes.future,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      await Future<void>.delayed(Duration.zero);
+      // Another admission lands while the item's bytes are still loading, so
+      // the cubit itself rejects this one after the router already decided to
+      // attach it.
+      final first = await inputCubit.addDraftAttachment(
+        name: 'first.png',
+        bytes: Uint8List.fromList([9, 9, 9]),
+        source: DraftAttachmentSource.picker,
+        capability: capability,
+      );
+      expect(first.kind, DraftAttachmentAdmissionKind.added);
+      hangingBytes.complete(Uint8List.fromList([1, 2, 3]));
+
+      final result = await pending;
+
+      expect(result.outcome, ComposerRouteOutcome.rejected);
+      expect(result.errorCode, 'too_many');
+      expect(result.error?.limit, 1);
+      expect(result.admission?.kind, DraftAttachmentAdmissionKind.rejected);
+      expect(inputCubit.state.draftAttachments.map((item) => item.name), ['first.png']);
+    });
+  });
+
   group('ComposerInputRouter.routeItems execution', () {
     late SlashCommandTextController controller;
     late ConversationInputCubit inputCubit;
