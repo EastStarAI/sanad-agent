@@ -215,7 +215,8 @@ String loadAgentCommit() {
     if (scriptUri.isScheme('file')) {
       var dir = Directory(p.dirname(scriptUri.toFilePath()));
       for (var i = 0; i < 6; i++) {
-        if (Directory(p.join(dir.path, '.git')).existsSync()) {
+        final gitPath = p.join(dir.path, '.git');
+        if (Directory(gitPath).existsSync() || File(gitPath).existsSync()) {
           final result = Process.runSync(
             'git',
             const ['rev-parse', 'HEAD'],

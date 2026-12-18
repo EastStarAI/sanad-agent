@@ -1,7 +1,7 @@
 ---
 title: Carry session routes and a compact situation summary in supervisor watch events
 issue: 659
-status: in_progress
+status: done
 ---
 
 # Task 659 — Watch route and compact summary
@@ -50,20 +50,20 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 - [x] `sanad-delegate` says the route arrives in watcher events and `session show` is only for a route decision
 
 ### G5 — Verification and delivery
-- [ ] Focused analyzer and tests pass with bounded output, touched test files one per process
-- [ ] Relevant docs/contracts updated
-- [ ] Task file moved to `docs/plans/tasks/done/`
+- [x] Focused analyzer and tests pass with bounded output, touched test files one per process
+- [x] Relevant docs/contracts updated
+- [x] Task file moved to `docs/plans/tasks/done/`
 
 ## Acceptance Criteria
 
-- [ ] A followed session whose route revision rises emits one `route_changed` event naming the old and new route; the regression test is named after the incident.
-- [ ] Every `watch` event line includes the session route when known; no extra command is run per event for route or disk.
-- [ ] One short summary line follows each text event (and is present in JSON), reflecting seats, configured inventory summary, known commit staleness, disk free, and configured caps.
-- [ ] `sanad --version` reports the build commit.
-- [ ] Skills are updated with generic text and no private paths or ids.
+- [x] A followed session whose route revision rises emits one `route_changed` event naming the old and new route; the regression test is named after the incident.
+- [x] Every `watch` event line includes the session route when known; no extra command is run per event for route or disk.
+- [x] One short summary line follows each text event (and is present in JSON), reflecting seats, configured inventory summary, known commit staleness, disk free, and configured caps.
+- [x] `sanad --version` reports the build commit.
+- [x] Skills are updated with generic text and no private paths or ids.
 
 ## Definition of Done
 
-- [ ] Focused analyzer and touched test files pass with bounded output.
-- [ ] Documentation in `docs/` reflects changed behavior.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
+- [x] Focused analyzer and touched test files pass with bounded output.
+- [x] Documentation in `docs/` reflects changed behavior.
+- [x] Task file moved to `docs/plans/tasks/done/`.
