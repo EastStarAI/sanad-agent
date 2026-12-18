@@ -339,7 +339,10 @@ class SessionSectionCache {
     _notify();
   }
 
-  void applyUserMessageAccepted(
+  /// Apply the canonical user-message acceptance: bump a loaded session's
+  /// `lastMessageAt`/`updatedAt`, re-sort its section, and clear matching
+  /// draft/anchor state. Returns whether any loaded section holds the session.
+  bool applyUserMessageAccepted(
     String deviceId,
     String sessionId, {
     DateTime? timestamp,
@@ -382,7 +385,7 @@ class SessionSectionCache {
       if (clearedDraft || clearedViewportAnchor) {
         _notify();
       }
-      return;
+      return false;
     }
     final bumped = found.copyWith(
       lastMessageAt: now,
@@ -397,6 +400,7 @@ class SessionSectionCache {
       page.copyWith(sessions: _sorted(sessions)),
     );
     _notify();
+    return true;
   }
 
   void recordLastDestination(ConversationDestination destination) {

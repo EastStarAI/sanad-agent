@@ -246,6 +246,12 @@ abstract interface class ConversationOpenHistoryRefreshClient {
   Future<void> retryOpenConversationHistoryRefresh(String sessionId);
 }
 
+/// Optional capability exposed by a repository that can prove a device is
+/// ready to answer a scoped section refresh right now.
+abstract interface class ConversationDeviceReadinessSource {
+  bool isDeviceReadyForRefresh(DeviceConfig agent);
+}
+
 /// Optional capability exposed by a repository that forwards the open
 /// conversation's resume refresh to the matching device client.
 abstract interface class ConversationOpenHistoryRefreshSource {

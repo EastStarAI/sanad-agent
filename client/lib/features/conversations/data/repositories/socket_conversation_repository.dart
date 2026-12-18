@@ -28,6 +28,7 @@ class SocketConversationRepository
     implements
         ConversationRepository,
         ConversationResynchronizationSource,
+        ConversationDeviceReadinessSource,
         ConversationOpenHistoryRefreshSource,
         AttachmentSendRepository,
         AttachmentReplayRepository {
@@ -42,6 +43,12 @@ class SocketConversationRepository
       return (registry as ConversationResynchronizationSource).resynchronizations;
     }
     return const Stream<DeviceConfig>.empty();
+  }
+
+  @override
+  bool isDeviceReadyForRefresh(DeviceConfig agent) {
+    final client = _clientFor(agent);
+    return client.config.isOnline && client.isConnected;
   }
 
   @override

@@ -1,8 +1,8 @@
 ---
 title: "Resumed session visibility in the open Client session list"
 status: active
-current_gate: G0
-remaining: "G0-G5 planned"
+current_gate: G3
+remaining: "G3-G5"
 ---
 
 # Resumed session visibility in the open Client session list
@@ -58,13 +58,13 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 - [x] Record defect-specific red-before evidence (failing tests against current production code) before production changes; regression controls may already be green.
 
 ### G2 — Implementation
-- [ ] `SessionSectionCache.applyUserMessageAccepted` returns whether the session was found in a loaded section; draft and anchor clearing are unchanged.
-- [ ] `ConversationCacheStore.applyUserMessageAccepted` propagates found/not-found.
-- [ ] `ConversationCacheRepository.applyUserMessageAccepted` admits only qualifying live `user_message` acceptance when not found and not a locally owned acceptance; schedules per-section trailing coalescing (one in-flight plus one pending bit) for loaded+expanded active sections through `_refreshSection`, bypassing debounce only for this trigger, clearing the bit at admission, with no new timer/polling.
-- [ ] Dispatch and drain re-check originating device readiness, active visibility, saved section (`state.hasUsableSnapshot`), expansion, and both section refresh and Load more in-flight slots; pending intent survives disconnect and is satisfied by proven-ready reconnect or drained once without arming new intent or duplicating an already-admitted read; pending callbacks retire on device clear/dispose.
-- [ ] Success of this trigger does not call the stale-resource sweep (no indirect collapsed-section fetch or workspace refresh); legacy recovery counts are unchanged; existing generation guard and `staleError` surface are reused; no new widget, flag, event, or duration.
-- [ ] All red-first tests are green; existing focused suites stay green: `conversation_cache_repository_unscoped_resume_test.dart`, `conversation_cache_repository_unscoped_resume_wiring_test.dart`, `conversation_cache_repository_volume_bounds_test.dart`, `conversation_cache_repository_pagination_efficiency_test.dart`, `conversation_cache_repository_stale_recovery_test.dart`, `session_sidebar_cubit_pagination_ordering_test.dart`, `session_sidebar_cubit_workspace_expand_revalidation_test.dart`, `session_section_cache_test.dart`, and `conversation_cache_store_decomposition_test.dart`.
-- [ ] `fvm flutter analyze` is clean in `client/`.
+- [x] `SessionSectionCache.applyUserMessageAccepted` returns whether the session was found in a loaded section; draft and anchor clearing are unchanged.
+- [x] `ConversationCacheStore.applyUserMessageAccepted` propagates found/not-found.
+- [x] `ConversationCacheRepository.applyUserMessageAccepted` admits only qualifying live `user_message` acceptance when not found and not a locally owned acceptance; schedules per-section trailing coalescing (one in-flight plus one pending bit) for loaded+expanded active sections through `_refreshSection`, bypassing debounce only for this trigger, clearing the bit at admission, with no new timer/polling.
+- [x] Dispatch and drain re-check originating device readiness, active visibility, saved section (`state.hasUsableSnapshot`), expansion, and both section refresh and Load more in-flight slots; pending intent survives disconnect and is satisfied by proven-ready reconnect or drained once without arming new intent or duplicating an already-admitted read; pending callbacks retire on device clear/dispose.
+- [x] Success of this trigger does not call the stale-resource sweep (no indirect collapsed-section fetch or workspace refresh); legacy recovery counts are unchanged; existing generation guard and `staleError` surface are reused; no new widget, flag, event, or duration.
+- [x] All red-first tests are green; existing focused suites stay green: `conversation_cache_repository_unscoped_resume_test.dart`, `conversation_cache_repository_unscoped_resume_wiring_test.dart`, `conversation_cache_repository_volume_bounds_test.dart`, `conversation_cache_repository_pagination_efficiency_test.dart`, `conversation_cache_repository_stale_recovery_test.dart`, `session_sidebar_cubit_pagination_ordering_test.dart`, `session_sidebar_cubit_workspace_expand_revalidation_test.dart`, `session_section_cache_test.dart`, and `conversation_cache_store_decomposition_test.dart`.
+- [x] `fvm flutter analyze` is clean in `client/`.
 
 ### G3 — Contract and documentation
 - [ ] `client/lib/features/conversations/AGENTS.md` states the distinction between local mutations (zero session-list fetch) and an external live `user_message` for a session absent from the local projection (bounded revalidation of loaded, expanded sections; per-section one in-flight plus one trailing, pending bit cleared at admission; collapsed/unloaded sections untouched; no row synthesized without an authoritative reply; reconnect satisfies existing intent only).
