@@ -205,7 +205,11 @@ compressed Dart data and compiled into the single Agent executable. On first
 run, or after the compiled bundle revision changes, the daemon reconciles those
 packages into `<SANAD_HOME>/skills/`. An unchanged start reads only the small
 managed-state revision and does not walk or hash skill directories. The bundle
-currently carries `skill-creator`, `find-skills`, and `agent-browser`.
+currently carries `skill-creator`, `find-skills`, `agent-browser`,
+`sanad-orchestrator`, `sanad-delegate`, and `delegate-task-supervisor`. A
+manifest skill may declare an `exclude` list (for example the supervisor's
+`test` and `evals` folders) so its own test fixtures stay out of the compiled
+bundle.
 
 The lifecycle manager records the origin hash it installed. It updates or
 removes only content that still matches that origin, preserves collisions and

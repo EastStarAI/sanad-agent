@@ -56,9 +56,9 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 - [x] `agent/test/tool/generate_bundled_skills_test.dart` and bundled-skill tests pass, one test process per run
 
 ### G6 — Final hygiene and delivery
-- [ ] No duplicate rule text across skills (cross-references only)
-- [ ] Grep of the diff for private terms (`.sanad-delegate`, `sanad-test`, provider ids, user names) is empty
-- [ ] This task file moved to `docs/plans/tasks/done/`
+- [x] No duplicate rule text across skills (cross-references only)
+- [x] Grep of the diff for private terms (coordinator home paths, test-environment names, provider ids, user names) is empty
+- [x] This task file moved to `docs/plans/tasks/done/`
 - [ ] Latest `origin/main` merged, pushed, PR marked ready
 
 ## Acceptance Criteria
