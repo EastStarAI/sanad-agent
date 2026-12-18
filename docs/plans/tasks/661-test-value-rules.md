@@ -29,7 +29,7 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 - [x] Add the "changed tests" review axis to `.agents/skills/sanad-pull-request-review/SKILL.md`.
 
 ### G3 — Repository contract
-- [ ] Add the one-line test-value-over-volume law to `AGENTS.md` under the global project rules.
+- [x] Add the one-line test-value-over-volume law to `AGENTS.md` under the global project rules.
 
 ### G4 — Verification and close
 - [ ] Confirm the edited skills are not bundled in `agent/bundled_skills.json`, or regenerate and run the bundled skill tests if they are.
@@ -53,5 +53,5 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 
 ## Current Status
 
-- Current gate: G2 — Review skill axis complete
-- Remaining: G3–G4
+- Current gate: G3 — Repository contract complete
+- Remaining: G4
