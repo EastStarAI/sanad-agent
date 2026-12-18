@@ -1,8 +1,8 @@
 ---
 title: "653 — Driver-only composer file attach hook"
 status: in-progress
-current_gate: G4
-remaining: 0.35
+current_gate: G6
+remaining: 0.15
 ---
 
 ## Goal
@@ -49,9 +49,9 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Run focused `scripts/sanad_dev` tests; confirm green (analyze in G6).
 
 ### G4 — Documentation and skill
-- [ ] Update `docs/technical/flutter_vm_driver_cli.md` (components, public primitives, validation codes, picker-entry reuse, driver-only absence, verification; name `attach` as the validated path and raw `ext` as a diagnostic with no path-resolution guarantees), `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`, `.agents/skills/sanad-client-tester/references/interactive-ui-testing.md`.
-- [ ] Update `client/AGENTS.md`: line 46 documented extension order list (`auth_url`, `inspect_ui`, `enter_text`, `scroll`, `tap`, `reveal`, `hover`, `attach`, then dictation group) and line 47 driver module list (`attachment_driver_extension.dart`, driver-only, never installed by `main.dart`).
-- [ ] Keep `scripts/flutter_driver_cli/AGENTS.md` consistent only if a durable rule changes.
+- [x] Update `docs/technical/flutter_vm_driver_cli.md` (components, public primitives, validation codes, picker-entry reuse, driver-only absence, verification; name `attach` as the validated path and raw `ext` as a diagnostic with no path-resolution guarantees), `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`, `.agents/skills/sanad-client-tester/references/interactive-ui-testing.md`.
+- [x] Update `client/AGENTS.md`: line 46 documented extension order list (`auth_url`, `inspect_ui`, `enter_text`, `scroll`, `tap`, `reveal`, `hover`, `attach`, then dictation group) and line 47 driver module list (`attachment_driver_extension.dart`, driver-only, never installed by `main.dart`).
+- [x] Keep `scripts/flutter_driver_cli/AGENTS.md` consistent only if a durable rule changes.
 
 ### G5 — Live verification
 - [ ] On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
