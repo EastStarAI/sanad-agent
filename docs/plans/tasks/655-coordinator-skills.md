@@ -46,14 +46,14 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 - [x] Migrated project rules placed in their owning project skill without duplication (merge order, protected labels, releases, performance-first, live-tester, environment/verification, no migration for unshipped features)
 
 ### G4 — Move the 12 merged task files to `done/`
-- [ ] Confirm each PR is merged, then `git mv` 416, 442, 613, 614, 615, 616, 622, 633, 635, 636, 644, 649 to `docs/plans/tasks/done/`
-- [ ] `docs/llms.txt` paths updated for moved files
+- [x] Confirm each PR is merged, then `git mv` 416, 442, 613, 614, 615, 616, 622, 633, 635, 636, 644, 649 to `docs/plans/tasks/done/`
+- [x] `docs/llms.txt` paths updated for moved files
 
 ### G5 — Bundle the three coordinator skills
-- [ ] Bundled-skill generator excludes a skill's `test/` and `evals/` folders (manifest option) with test coverage
-- [ ] `agent/bundled_skills.json` gains `sanad-delegate`, `delegate-task-supervisor`, `sanad-orchestrator` as first-party skills
-- [ ] `generated_bundled_skills.dart` regenerated
-- [ ] `agent/test/tool/generate_bundled_skills_test.dart` and bundled-skill tests pass, one test process per run
+- [x] Bundled-skill generator excludes a skill's `test/` and `evals/` folders (manifest option) with test coverage
+- [x] `agent/bundled_skills.json` gains `sanad-delegate`, `delegate-task-supervisor`, `sanad-orchestrator` as first-party skills
+- [x] `generated_bundled_skills.dart` regenerated
+- [x] `agent/test/tool/generate_bundled_skills_test.dart` and bundled-skill tests pass, one test process per run
 
 ### G6 — Final hygiene and delivery
 - [ ] No duplicate rule text across skills (cross-references only)
