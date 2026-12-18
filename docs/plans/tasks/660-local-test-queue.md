@@ -36,12 +36,12 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Focused tests for lane selection in a temp Git repo, lock/stale reclaim, and concurrency choice.
 
 ### G2 — Candidate building and worker execution
-- [ ] Candidate merge worktree `.agent/worktrees/test-queue` with conflict rejection (`reason: conflict`).
-- [ ] Worker drain loop: one job at a time under the run lock, exiting when empty.
-- [ ] Lane execution for agent, client (`gen-l10n` first), supervisor, sanad-dev, docs governance, and native-stt tests; shards via `scripts/ci/list_test_shard.sh`.
-- [ ] Failed test file retried once and recorded as `flake` on retry pass; failed result lists failing files and log path.
-- [ ] Green result advances `local/integration` with CAS; a moved ref re-queues the branch.
-- [ ] Focused tests for conflict rejection, CAS advance, re-queue on moved ref, and flake retry in temp Git repos.
+- [x] Candidate merge worktree `.agent/worktrees/test-queue` with conflict rejection (`reason: conflict`).
+- [x] Worker drain loop: one job at a time under the run lock, exiting when empty.
+- [x] Lane execution for agent, client (`gen-l10n` first), supervisor, sanad-dev, docs governance, and native-stt tests; shards via `scripts/ci/list_test_shard.sh`.
+- [x] Failed test file retried once and recorded as `flake` on retry pass; failed result lists failing files and log path.
+- [x] Green result advances `local/integration` with CAS; a moved ref re-queues the branch.
+- [x] Focused tests for conflict rejection, CAS advance, re-queue on moved ref, and flake retry in temp Git repos.
 
 ### G3 — CLI and documentation
 - [ ] CLI wiring for `test-queue enqueue|status|run|log` with short result lines and `status --json`.
@@ -74,5 +74,5 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 ## Current Status
 
-- Current gate: G2 — Candidate building and worker execution
-- Remaining: G2, G3, G4
+- Current gate: G3 — CLI and documentation
+- Remaining: G3, G4
