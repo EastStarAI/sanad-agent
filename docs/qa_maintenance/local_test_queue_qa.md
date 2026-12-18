@@ -108,12 +108,13 @@ this page owns the verification evidence.
   `local/integration` is checked out in any worktree, enqueue warns and advance
   refuses with `update-error: integration branch checked out in <path>`.
 - Capacity is sampled once before the job starts. Idle admission runs
-  independent lanes concurrently while loaded admission keeps them sequential;
-  concurrent lanes split the admitted budget so the first lane keeps the
-  remainder after each secondary lane takes one worker. Each package lane runs
-  its non-isolated files in one invocation at the admitted concurrency (with
-  isolated files separately), and the supervisor lane uses one
-  `node --test --test-concurrency=<n>` process.
+  independent lanes concurrently, moderate load runs lanes sequentially at full
+  per-lane concurrency to avoid cross-lane timing flakes, and high load or low
+  memory falls back to concurrency 1 under nice 10. Concurrent lanes split the
+  admitted budget so the first lane keeps the remainder after each secondary
+  lane takes one worker. Each package lane runs its non-isolated files in one
+  invocation at the admitted concurrency (with isolated files separately), and
+  the supervisor lane uses one `node --test --test-concurrency=<n>` process.
 - Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
   repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
   to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside

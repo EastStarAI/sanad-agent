@@ -110,6 +110,15 @@ void main() {
     final wide = const TestQueueShardExecution(concurrency: 8, nice: 0);
     final wideBudgets = testQueueLaneGroupExecutions(groups, wide);
     expect(wideBudgets.map((budget) => budget.concurrency), [5, 1, 1, 1]);
+    final moderate = chooseTestQueueShardExecution(
+      cpuCores: 10,
+      loadAverage: 2.8,
+      freeMemoryBytes: 16 * 1024 * 1024 * 1024,
+      totalMemoryBytes: 32 * 1024 * 1024 * 1024,
+    );
+    expect(moderate.concurrency, 10);
+    expect(moderate.useNice, isFalse);
+    expect(testQueueLanesRunConcurrently(moderate), isFalse);
   });
 
   test('shard listings merge into one union without duplicates', () {

@@ -299,10 +299,12 @@ class TestQueueShardExecution {
   const TestQueueShardExecution({
     required this.concurrency,
     required this.nice,
+    this.runLanesSequentially = false,
   });
 
   final int concurrency;
   final int nice;
+  final bool runLanesSequentially;
 
   bool get useNice => nice > 0;
 }
@@ -339,7 +341,7 @@ class TestQueueExecutionAdmission {
 /// Idle admission runs independent lanes together; a loaded or constrained
 /// machine keeps lanes sequential.
 bool testQueueLanesRunConcurrently(TestQueueShardExecution execution) =>
-    !execution.useNice;
+    !execution.useNice && !execution.runLanesSequentially;
 
 /// Groups lanes that can run in parallel when admission is idle.
 ///
@@ -467,6 +469,13 @@ TestQueueShardExecution chooseTestQueueShardExecution({
   final busy = loadAverage >= idleLoadThreshold || memoryConstrained;
   if (busy) {
     return const TestQueueShardExecution(concurrency: 1, nice: 10);
+  }
+  if (loadAverage >= 1.0) {
+    return TestQueueShardExecution(
+      concurrency: cores,
+      nice: 0,
+      runLanesSequentially: true,
+    );
   }
   return TestQueueShardExecution(concurrency: cores, nice: 0);
 }
