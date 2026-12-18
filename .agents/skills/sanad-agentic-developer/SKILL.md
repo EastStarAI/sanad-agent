@@ -14,6 +14,7 @@ Load only the detailed procedure needed for the current task:
 - Read [Public Multi-Runtime Development](references/public-multi-runtime-development.md) before running multiple Agents, Homes, Clients, devices, worktrees, or workspaces concurrently.
 - Read [Local macOS Authentication](references/local-macos-auth-login.md) before automating a fresh macOS Client sign-in through `sanad-dev ui` and `agent-browser`.
 - Read [Daemon CLI Live Acceptance](references/daemon-cli-live-acceptance.md) before executing live agent acceptance tests, multi-phase session turns, or provider/compaction verifications against a background daemon via the CLI.
+- Read [Test Pruning](references/test-pruning.md) only when a task prunes, consolidates, or deletes existing tests.
 
 ## 1. Choose the Development Mode
 
@@ -256,6 +257,14 @@ suites run one at a time through the queue before a branch advances
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
+
+## 4.2 Test-Writing Rules
+
+- A test exists to protect a named defect or contract that no other test protects.
+- Search the existing tests first; extend the owning file or table case instead of adding a test or a file.
+- Reject a test that stays green when the production logic it names is deleted, a mock that asserts the value it returned, test-only production exports or hooks or flags, a snapshot as the sole oracle, and tests of deprecated paths.
+- Choose the smallest sufficient boundary that can fail for the real defect.
+- Deleting or consolidating a test with recorded evidence is a valid outcome.
 
 ## 5. Pull Request Delivery
 
