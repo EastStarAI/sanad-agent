@@ -1,7 +1,7 @@
 ---
 id: 635
 title: Large image unified preparation path and bounded payload classification
-status: in_progress
+status: done
 gate: G2
 remaining: ~90%
 created: 2026-12-17

@@ -98,6 +98,8 @@ Every task file must include:
 4. **Acceptance criteria:** explicit `- [ ]` checks describing observable, testable outcomes. Criteria may be global or attached to a gate, but they must be more precise than implementation activities.
 5. **Definition of Done:** analyzer/tests, documentation, graph maintenance, live verification when requested, and delivery constraints relevant to the task.
 6. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
+7. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
+8. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
 
 Use this minimal shape:
 
@@ -119,9 +121,20 @@ Use this minimal shape:
 
 ## Definition of Done
 - [ ] ...
+- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated
 ```
 
 Update the current gate, completed checkboxes, and remaining estimate whenever a gate closes. A gate closes only when its acceptance evidence exists; writing code alone is not completion.
+
+### Performance-first rule
+
+Never slow the product on all devices to support old hardware. A hot-path pull request states:
+
+- before/after measurements on a weak host and a fast host, the percentage of the real ceiling, CPU per unit plus peak RAM;
+- one verdict: `GOOD`, `BETTER-EXISTS-DEFERRED`, or `BAD`, with a correctness matrix;
+- any infrastructure anomaly excluded by an explicit list.
+
+Never quote an unmeasured number as measured.
 
 ## 3. Runtime Control and Diagnostics (`sanad-dev`)
 
@@ -186,6 +199,10 @@ Before invoking source handoff:
 7. Treat the original switch tool result as authoritative: it returns `complete`, `rolled_back`, `failed`, or `recovery_failed` after startup recovery. Do not retry a failed or rolled-back switch without another direct user instruction.
 8. After the switch tool returns and the session recovers, run `sanad-dev status` from the target worktree. Verify that the runtime source and branch match the target and that the expected agent and clients are running. Status is caller-worktree scoped and is required post-handoff verification, but it must not override or reinterpret the original switch result.
 
+### Live Verification Environments
+
+Run live checks only on designated test environments, from their own worktrees, with an explicit `--home`; never on a task worktree, the primary user home, or a scratch home. Create no new environment without the user's approval. Start an agent/client pair together and never run two builds at once. Prefer the lightest restart that proves the change: reload client < restart client < restart agent < stop/run, and use a full start only when dependencies changed.
+
 ### Manual Runtime Overrides
 
 Manual daemon/client commands are a diagnostic fallback only when debugging `sanad-dev` itself or one process in isolation. Preserve the current unified-home model: set one appropriate absolute `SANAD_HOME`, remove inherited `SANAD_STATE_HOME`, and pass ports inline without editing tracked configuration.
@@ -231,3 +248,6 @@ For review-bound work:
    Detail the tests run and results.
    EOF
    ```
+
+   A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran.
+4. Move the completed task plan to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
