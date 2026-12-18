@@ -46,6 +46,10 @@ export const ACTIONABLE_KINDS = new Set([
   // the transport is gone but part of the tree is not, so nothing may describe
   // the turn as unattended until a coordinator decides to signal that group.
   'worker_group_alive',
+  // Sanad moved a followed session to a different route by itself (for
+  // example, a provider hit its usage limit). The coordinator has to know so
+  // new sessions are not sent to the exhausted provider.
+  'route_changed',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -75,6 +79,7 @@ export const WATCH_STATUSES = new Set([
   'queued_stall',
   'supervisor_dead',
   'retry_exhausted',
+  'route_changed',
 ]);
 
 /**

@@ -335,6 +335,7 @@ export function followActivityFingerprint(snapshot) {
     retryAttempt: snapshot.retry?.attempt ?? null,
     retryBudget: snapshot.retry?.budget ?? null,
     retryResumeAt: snapshot.retryResumeAt ?? null,
+    routeRevision: snapshot.route?.revision ?? null,
     evidence,
   });
 }
@@ -445,6 +446,36 @@ export function firstText(...values) {
   return null;
 }
 
+/**
+ * The session route carried by a `sanad session show --json` projection.
+ *
+ * The follower already reads this projection, so the route costs no extra
+ * command: the provider instance, model, thinking mode, and the monotonic
+ * revision Sanad raises when it fails a session over on its own.
+ */
+export function sessionRoute(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const providerInstanceId = firstText(payload.provider_instance_id, payload.model_provider);
+  const model = firstText(payload.model);
+  const thinkingMode = firstText(payload.thinking_mode);
+  const rawRevision = payload.route_revision;
+  const revision = Number.isInteger(rawRevision)
+    ? rawRevision
+    : (typeof rawRevision === 'string' && /^\d+$/.test(rawRevision.trim())
+      ? Number(rawRevision.trim())
+      : null);
+  if (providerInstanceId == null && model == null && thinkingMode == null && revision == null) {
+    return null;
+  }
+  return {
+    sessionId: firstText(payload.session_id),
+    providerInstanceId,
+    model,
+    thinkingMode,
+    revision,
+  };
+}
+
 function isAskUserRequest(pending) {
   if (!pending || typeof pending !== 'object') return false;
   if (pending.tool_name === 'system_ask_user') return true;
@@ -505,6 +536,11 @@ export function parseSessionShowOutput(stdout) {
  * says whether the turn finished or was stopped.
  */
 export function interpretSessionSnapshot(payload) {
+  const base = interpretSnapshotBody(payload);
+  return { ...base, route: sessionRoute(payload) };
+}
+
+function interpretSnapshotBody(payload) {
   const empty = {
     kind: 'ended',
     state: 'idle',

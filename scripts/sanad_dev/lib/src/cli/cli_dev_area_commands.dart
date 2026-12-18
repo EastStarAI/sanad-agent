@@ -19,6 +19,7 @@ Future<bool> dispatchSanadDevDevAreaCommand(
       showAll: parsed.showAll,
       json: parsed.jsonOutput,
       pullRequests: parsed.pullRequestLookup,
+      measureDisk: !parsed.skipSizeScan,
     );
     return true;
   }

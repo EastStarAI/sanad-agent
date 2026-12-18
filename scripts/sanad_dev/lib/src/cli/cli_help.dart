@@ -11,7 +11,7 @@ void printUsage() {
     '  status                    Show the runtime source and all attached clients.',
   );
   print(
-    '  inventory [--all] [--pr] [--json] Show every worktree, runtime, client and orphaned record (read-only).',
+    '  inventory [--all] [--pr] [--json] [--no-size] [--no-remote] Show every worktree, runtime, client and orphaned record (read-only).',
   );
   print(
     '  cleanup-orphans [--confirm] [--json] List the dev-area orphans it can prune; delete only with --confirm.',
@@ -83,6 +83,8 @@ void printUsage() {
     '(cached, never required).',
   );
   print('  --no-pr                   Skip the pull request lookup (the default).');
+  print('  --no-size                 Skip the per-worktree disk scan in inventory.');
+  print('  --no-remote               Skip remote lookups (pull requests) in inventory.');
   print(
     '  --confirm                 Actually delete the listed orphan targets.',
   );
