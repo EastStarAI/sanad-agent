@@ -397,6 +397,63 @@ void main() {
       expectParity('s-column');
     });
 
+    test(
+      'legacy column-less boolean turn id keeps Dart string parity, not SQL 1/0',
+      () {
+        db.saveSession(session('s-legacy-bool'));
+        state.db.execute(
+          '''
+          INSERT INTO messages (session_id, data, history_status)
+          VALUES (?, ?, 'active'), (?, ?, 'active')
+          ''',
+          [
+            's-legacy-bool',
+            '{"role":"user","content":"legacy bool","metadata":'
+                '{"message_id":"m-bool-u","turn_id":true}}',
+            's-legacy-bool',
+            '{"role":"assistant","content":"legacy false","metadata":'
+                '{"message_id":"m-bool-a","turn_id":false}}',
+          ],
+        );
+        final repo = db.messageRepository;
+        expect(repo.latestActiveTurnId('s-legacy-bool'), 'false');
+        expect(
+          db.getMessages('s-legacy-bool').last.metadata?['turn_id'],
+          false,
+          reason: 'the SQL column stays unset on this legacy row',
+        );
+        expect(repo.latestActiveTurnId('s-legacy-bool'), isNot('0'));
+        expectParity('s-legacy-bool');
+      },
+    );
+
+    test(
+      'legacy column-less boolean turn id on the newest row beats SQL 1/0',
+      () {
+        db.saveSession(session('s-legacy-bool-newest'));
+        state.db.execute(
+          '''
+          INSERT INTO messages (session_id, data, history_status)
+          VALUES (?, ?, 'active')
+          ''',
+          [
+            's-legacy-bool-newest',
+            '{"role":"assistant","content":"legacy true","metadata":'
+                '{"message_id":"m-bool-true","turn_id":true}}',
+          ],
+        );
+        expect(
+          db.messageRepository.latestActiveTurnId('s-legacy-bool-newest'),
+          'true',
+        );
+        expect(
+          db.messageRepository.latestActiveTurnId('s-legacy-bool-newest'),
+          isNot('1'),
+        );
+        expectParity('s-legacy-bool-newest');
+      },
+    );
+
     test('legacy rows without any turn id fall back to null', () {
       db.saveSession(session('s-no-turn'));
       state.db.execute(

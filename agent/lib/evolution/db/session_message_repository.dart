@@ -716,7 +716,8 @@ class SessionMessageRepository {
   /// session's full history. `COALESCE(NULLIF(...))` matches
   /// [MessageHistoryIdentity.overlayFromRow], so a non-empty identity column
   /// wins over the JSON metadata copy and a legacy row whose column is unset
-  /// still matches its stored metadata field.
+  /// still matches its stored metadata field. `LIMIT 1` bounds rows returned,
+  /// not SQLite scan work for a fresh request id miss.
   Message? latestActiveDurableMessage({
     required String sessionId,
     required MessageRole role,
@@ -753,15 +754,16 @@ class SessionMessageRepository {
 
   /// `turn_id` of the newest active row carrying a non-empty turn id.
   ///
-  /// Uses the same column-over-metadata precedence as
-  /// [latestActiveDurableMessage] and reads at most one row.
+  /// SQL picks the newest qualifying row; identity decodes through
+  /// [MessageHistoryIdentity.fromRow] so a legacy column-less value keeps Dart
+  /// string form (`true`/`false`, not `json_extract`'s `1`/`0`).
   String? latestActiveTurnId(String sessionId) {
     const resolved =
         "COALESCE(NULLIF(turn_id, ''), "
         "json_extract(data, '\$.metadata.turn_id'))";
     final rows = _db.select(
       '''
-      SELECT $resolved AS turn_id FROM messages
+      SELECT * FROM messages
       WHERE session_id = ?
         AND (history_status = 'active' OR history_status IS NULL)
         AND $resolved IS NOT NULL
@@ -772,7 +774,10 @@ class SessionMessageRepository {
       [sessionId],
     );
     if (rows.isEmpty) return null;
-    return rows.first['turn_id']?.toString();
+    final turnId = MessageHistoryIdentity.read(
+      MessageHistoryIdentity.fromRow(rows.first),
+    ).turnId;
+    return turnId.isEmpty ? null : turnId;
   }
 
   /// Row id of the active root user row that accepted [requestId].
