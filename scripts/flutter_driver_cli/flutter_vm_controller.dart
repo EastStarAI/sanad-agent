@@ -1103,6 +1103,130 @@ class FlutterVmController {
     );
   }
 
+  /// Attaches local files to the mounted composer through the driver-only hook.
+  ///
+  /// The Client validates every absolute path and routes it through the same
+  /// composer picker entry the UI uses. Verification observes an observable
+  /// tree change (the attachment rail tile), unless `--no-verify` is passed.
+  Future<DriverActionResult> attach(
+    List<String> paths, {
+    Duration timeout = const Duration(seconds: 30),
+    Duration postDelay = const Duration(milliseconds: 300),
+    bool verify = true,
+    Duration verifyTimeout = defaultVerifyTimeout,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    if (paths.isEmpty) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message: 'attach requires at least one local file path',
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+      );
+    }
+
+    UiTreeCapture? before;
+    if (verify) {
+      try {
+        before = await captureTree();
+      } catch (_) {
+        before = null;
+      }
+    }
+
+    Object? extensionError;
+    Map<String, dynamic>? res;
+    try {
+      final isolateId = await _discoverIsolateId('ext.sanad_client.attach');
+      final response = await _callRpc('ext.sanad_client.attach', {
+        'isolateId': isolateId,
+        'paths': json.encode(paths),
+      });
+      if (response is Map) res = Map<String, dynamic>.from(response);
+    } catch (error) {
+      extensionError = error;
+    }
+
+    if (res == null || res['status'] != 'ok') {
+      stopwatch.stop();
+      final failureCode = res?['error'];
+      final detail = failureCode != null
+          ? failureCode.toString()
+          : (extensionError == null
+                ? 'extension returned no result'
+                : _conciseError(extensionError));
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message: 'Failed to attach ${paths.length} file(s): $detail',
+        data: res,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    if (postDelay > Duration.zero) {
+      await Future<void>.delayed(postDelay);
+    }
+
+    final admitted = res['admitted'];
+    final message = 'Attached ${admitted ?? 0} of ${paths.length} file(s)';
+    if (before == null) {
+      stopwatch.stop();
+      return DriverActionResult(
+        success: true,
+        action: 'attach',
+        message: message,
+        data: res,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    final deadline = Stopwatch()..start();
+    UiVerification? verifiedBy;
+    while (true) {
+      final latest = await captureTree();
+      if (latest.signature != before.signature) {
+        verifiedBy = UiVerification.tree;
+        break;
+      }
+      if (deadline.elapsed >= verifyTimeout) break;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
+    stopwatch.stop();
+    if (verifiedBy == null) {
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message:
+            'attach reported success but had no observable effect on the '
+            'composer within ${verifyTimeout.inMilliseconds}ms: the widget '
+            'tree did not change; pass --no-verify for a silent attachment '
+            'state check.',
+        data: res,
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
+    }
+
+    return DriverActionResult(
+      success: true,
+      action: 'attach',
+      message: message,
+      data: res,
+      duration: stopwatch.elapsed,
+      verification: verifiedBy,
+      generation: _nextGeneration(),
+    );
+  }
+
   /// Scrolls a scrollable container or scrolls until target widget is visible.
   ///
   /// `untilVisibleKey` is driven by bounded offset scrolling plus tree probes,

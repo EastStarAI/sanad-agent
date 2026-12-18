@@ -16,6 +16,77 @@ void main() {
       expect(await CliRunner(const ['--help']).run(), 0);
     });
 
+    test('attach rejects a missing --path before connecting', () async {
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--vm-url',
+          'http://127.0.0.1:1/',
+        ]).run(),
+        1,
+      );
+    });
+
+    test('attach forwards every --path as a JSON list to the extension', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 2,
+          'admitted': 2,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['a.png', 'b.png'],
+        },
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--path',
+            '/tmp/b.png',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 0);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isTrue);
+        expect(payload['action'], 'attach');
+        expect((payload['data'] as Map<String, dynamic>)['admitted'], 2);
+        expect(payload['verification'], 'none');
+        expect(fakeService.extensionCalls, hasLength(1));
+        expect(
+          json.decode(fakeService.extensionCalls.single['paths'] as String),
+          ['/tmp/a.png', '/tmp/b.png'],
+        );
+        expect(
+          fakeService.extensionCalls.single['isolateId'],
+          'isolates/main',
+        );
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach discovers the extension and exposes no OS input path', () {
+      final controllerSource = File(
+        '../scripts/flutter_driver_cli/flutter_vm_controller.dart',
+      ).readAsStringSync();
+      expect(
+        controllerSource,
+        contains("_discoverIsolateId('ext.sanad_client.attach')"),
+      );
+    });
+
     test('enter-text rejects a selector value as implicit input text', () async {
       expect(
         await CliRunner(const ['enter-text', '--key', 'chat_input']).run(),
@@ -2279,7 +2350,7 @@ void main() {
       expect(inspectSource, isNot(contains('types.length >')));
     });
 
-    test('driver_main registers all seven service extensions in documented order', () {
+    test('driver_main registers all eight service extensions in documented order', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
       const expectedRegistrationCalls = <String>[
         'registerAuthUrlExtension',
@@ -2289,6 +2360,7 @@ void main() {
         'registerTapExtension',
         'registerRevealExtension',
         'registerHoverExtension',
+        'registerAttachExtension',
       ];
       var lastCallIndex = -1;
       for (final call in expectedRegistrationCalls) {
@@ -2314,6 +2386,7 @@ void main() {
         'ext.sanad_client.tap',
         'ext.sanad_client.reveal',
         'ext.sanad_client.hover',
+        'ext.sanad_client.attach',
       ];
       var lastExtensionIndex = -1;
       for (final extensionName in expectedExtensions) {

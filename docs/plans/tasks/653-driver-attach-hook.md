@@ -1,8 +1,8 @@
 ---
 title: "653 — Driver-only composer file attach hook"
 status: in-progress
-current_gate: G1
-remaining: 0.85
+current_gate: G4
+remaining: 0.35
 ---
 
 ## Goal
@@ -26,27 +26,27 @@ Let a live tester attach one or more local image files to the running Client com
 ## Gates
 
 ### G0 — Study and task commit
-- [ ] Write `STUDY.md` in the study out-dir and align task file at `docs/plans/tasks/653-driver-attach-hook.md`.
-- [ ] Commit the task file on `chore/653-driver-attach-hook` (`docs/plans/tasks/653-driver-attach-hook.md`, `docs/llms.txt`), push, open DRAFT PR (Closes #653).
+- [x] Write `STUDY.md` in the study out-dir and align task file at `docs/plans/tasks/653-driver-attach-hook.md`.
+- [x] Commit the task file on `chore/653-driver-attach-hook` (`docs/plans/tasks/653-driver-attach-hook.md`, `docs/llms.txt`), push, open DRAFT PR (Closes #653).
 
 ### G1 — Red-first tests
-- [ ] Add client widget/unit test covering mounted-composer attach success (real temp PNG under `$TMPDIR` → draft attachment, source picker, ready) and validation failures (`path_not_found`, `not_regular_file` for directory and symlinked final component — `$TMPDIR` fixture proves symlinked parents pass while a symlinked final component is rejected, `too_large`, `attachments_unsupported`, `composer_not_mounted`, two mounted composers → `composer_ambiguous` with no draft mutation, non-image same-machine → path token).
-- [ ] Add same-client test cases for count/total limit rejection (typed error, `admitted: 0`, no new attachment) and duplicate-content no-op (`already_present`, no fresh admission).
-- [ ] Add guard test `client/test/guards/driver_only_absent_from_release_guard_test.dart`: first assert the driver-only surface exists (`lib/driver/attachment_driver_extension.dart` registers `ext.sanad_client.attach` and `lib/driver_main.dart` calls `registerAttachExtension()`), then assert absence (no `package:sanad_client/driver/` or `driver_main.dart` import from `lib/main.dart` or any non-driver `lib/` file; `ext.sanad_client.attach`/`registerAttachExtension` appear only in `lib/driver/` and `lib/driver_main.dart`). The presence assertions are what make the guard red before G2; keep both halves.
-- [ ] Extend `client/test/unit/scripts/flutter_driver_cli_test.dart`: documented-order test (:2282) includes `registerAttachExtension` in code and `ext.sanad_client.attach` in the `driver_main.dart` doc-comment list; update the test title ("all seven service extensions" → new count); attach parse tests (missing `--path` fails before connecting, `--path` forwarded as JSON list, `--no-verify`, unreachable endpoint proves no connection); controller-source assertion for `_discoverIsolateId('ext.sanad_client.attach')`.
-- [ ] Extend `scripts/sanad_dev/test/developer/sanad_dev_ui_driver_test.dart`: `--path` value fidelity (value equal to `--home` forwarded verbatim), wall-timeout budget, non-activating assertion.
-- [ ] Run focused tests and confirm red for the missing feature.
+- [x] Add client widget/unit test covering mounted-composer attach success (real temp PNG under `$TMPDIR` → draft attachment, source picker, ready) and validation failures (`path_not_found`, `not_regular_file` for directory and symlinked final component — `$TMPDIR` fixture proves symlinked parents pass while a symlinked final component is rejected, `too_large`, `attachments_unsupported`, `composer_not_mounted`, two mounted composers → `composer_ambiguous` with no draft mutation, non-image same-machine → path token).
+- [x] Add same-client test cases for count/total limit rejection (typed error, `admitted: 0`, no new attachment) and duplicate-content no-op (`already_present`, no fresh admission).
+- [x] Add guard test `client/test/guards/driver_only_absent_from_release_guard_test.dart`: first assert the driver-only surface exists (`lib/driver/attachment_driver_extension.dart` registers `ext.sanad_client.attach` and `lib/driver_main.dart` calls `registerAttachExtension()`), then assert absence (no `package:sanad_client/driver/` or `driver_main.dart` import from `lib/main.dart` or any non-driver `lib/` file; `ext.sanad_client.attach`/`registerAttachExtension` appear only in `lib/driver/` and `lib/driver_main.dart`). The presence assertions are what make the guard red before G2; keep both halves.
+- [x] Extend `client/test/unit/scripts/flutter_driver_cli_test.dart`: documented-order test (:2282) includes `registerAttachExtension` in code and `ext.sanad_client.attach` in the `driver_main.dart` doc-comment list; update the test title ("all seven service extensions" → new count); attach parse tests (missing `--path` fails before connecting, `--path` forwarded as JSON list, `--no-verify`, unreachable endpoint proves no connection); controller-source assertion for `_discoverIsolateId('ext.sanad_client.attach')`.
+- [x] Extend `scripts/sanad_dev/test/developer/sanad_dev_ui_driver_test.dart`: `--path` value fidelity (value equal to `--home` forwarded verbatim), wall-timeout budget, non-activating assertion.
+- [x] Run focused tests and confirm red for the missing feature.
 
 ### G2 — Client driver extension and composer entry
-- [ ] Extract the picker's post-pick routing from `ComposerContainer._routePickedFiles` into one public composer entry used by all existing callers and the driver handler; keep `ComposerInputRouter.routeItems` and `DraftAttachmentSource.picker` unchanged.
-- [ ] Add `client/lib/driver/attachment_driver_extension.dart` with `registerAttachExtension()`, collect-all composer lookup plus testable path-validation/attach helper (zero → `composer_not_mounted`, multiple → `composer_ambiguous`), scoped count/error observability (`admitted`, `already_present`, typed limit rejection), and bounded response with basenames/counts only.
-- [ ] Register `registerAttachExtension()` in `client/lib/driver_main.dart` in documented order and update its doc comment list.
-- [ ] Run `fvm flutter analyze` and focused client tests; confirm green.
+- [x] Extract the picker's post-pick routing from `ComposerContainer._routePickedFiles` into one public composer entry used by all existing callers and the driver handler; keep `ComposerInputRouter.routeItems` and `DraftAttachmentSource.picker` unchanged.
+- [x] Add `client/lib/driver/attachment_driver_extension.dart` with `registerAttachExtension()`, collect-all composer lookup plus testable path-validation/attach helper (zero → `composer_not_mounted`, multiple → `composer_ambiguous`), scoped count/error observability (`admitted`, `already_present`, typed limit rejection), and bounded response with basenames/counts only.
+- [x] Register `registerAttachExtension()` in `client/lib/driver_main.dart` in documented order and update its doc comment list.
+- [x] Run focused client tests; confirm green (full analyze rerun in G6).
 
 ### G3 — CLI plumbing
-- [ ] Add `attach` to `scripts/flutter_driver_cli/cli_runner.dart` (repeatable `--path`, validation before connect, usage text) and `attach(...)` to `scripts/flutter_driver_cli/flutter_vm_controller.dart` with tree verification and `--no-verify`.
-- [ ] Update `scripts/sanad_dev/lib/src/developer/developer_ui_driver.dart` (`--path` in `_uiDriverValueFlags`, `attach` in `uiDriverVerifyingCommands` only) and `scripts/sanad_dev/lib/src/cli/cli_help.dart`.
-- [ ] Run `fvm dart analyze` and focused `scripts/sanad_dev` tests; confirm green.
+- [x] Add `attach` to `scripts/flutter_driver_cli/cli_runner.dart` (repeatable `--path`, validation before connect, usage text) and `attach(...)` to `scripts/flutter_driver_cli/flutter_vm_controller.dart` with tree verification and `--no-verify`.
+- [x] Update `scripts/sanad_dev/lib/src/developer/developer_ui_driver.dart` (`--path` in `_uiDriverValueFlags`, `attach` in `uiDriverVerifyingCommands` only) and `scripts/sanad_dev/lib/src/cli/cli_help.dart`.
+- [x] Run focused `scripts/sanad_dev` tests; confirm green (analyze in G6).
 
 ### G4 — Documentation and skill
 - [ ] Update `docs/technical/flutter_vm_driver_cli.md` (components, public primitives, validation codes, picker-entry reuse, driver-only absence, verification; name `attach` as the validated path and raw `ext` as a diagnostic with no path-resolution guarantees), `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`, `.agents/skills/sanad-client-tester/references/interactive-ui-testing.md`.

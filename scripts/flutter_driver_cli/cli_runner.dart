@@ -80,6 +80,9 @@ class CliRunner {
         case 'hover':
           return await _handleHover(commandArgs, explicitUrl, isJson);
 
+        case 'attach':
+          return await _handleAttach(commandArgs, explicitUrl, isJson);
+
         case 'enter-text':
         case 'entertext':
         case 'type':
@@ -475,6 +478,62 @@ class CliRunner {
         strictVerify: strictVerify,
       );
 
+      if (isJson) {
+        _printJson(res.toJson());
+      } else {
+        print(res.toString());
+      }
+      return res.success ? 0 : 1;
+    } finally {
+      await controller.close();
+    }
+  }
+
+  Future<int> _handleAttach(
+    List<String> cmdArgs,
+    String? explicitUrl,
+    bool isJson,
+  ) async {
+    final rawPaths = _getAllOptions(cmdArgs, '--path');
+    if (rawPaths.isEmpty || rawPaths.any((path) => path.trim().isEmpty)) {
+      print('❌ attach requires at least one --path <file>.');
+      return 1;
+    }
+    final callerDir =
+        Platform.environment['SANAD_DEV_CALLER_DIR'] ??
+        Directory.current.path;
+    final separator = Platform.pathSeparator;
+    final paths = [
+      for (final raw in rawPaths)
+        File(raw).isAbsolute
+            ? raw
+            : '$callerDir${callerDir.endsWith(separator) ? '' : separator}${raw.trim()}',
+    ];
+    final timeoutSec = _getIntOption(
+      cmdArgs,
+      '--timeout',
+      defaultVal: defaultActionTimeoutSeconds,
+    );
+    final delayMs = _getIntOption(cmdArgs, '--delay', defaultVal: 300);
+    final verifyMs = _getIntOption(
+      cmdArgs,
+      '--verify-timeout',
+      defaultVal: 2000,
+    );
+    final verify = !_hasFlag(cmdArgs, '--no-verify');
+
+    final controller = await _connect(
+      explicitUrl: explicitUrl,
+      rpcTimeout: Duration(seconds: timeoutSec),
+    );
+    try {
+      final res = await controller.attach(
+        paths,
+        timeout: Duration(seconds: timeoutSec),
+        postDelay: Duration(milliseconds: delayMs),
+        verify: verify,
+        verifyTimeout: Duration(milliseconds: verifyMs),
+      );
       if (isJson) {
         _printJson(res.toJson());
       } else {
@@ -935,6 +994,12 @@ Commands:
                  that a failure. The result names the widget the pointer actually
                  landed on when a route or overlay covers the target.
 
+  attach         Attach local file(s) to the composer through the driver hook
+                 Options: --path <file> (repeatable), --no-verify, --verify-timeout <ms>, --timeout <sec>, --delay <ms>, --json
+                 Paths must be local absolute files; relative paths resolve against
+                 the caller directory. Validation rejects missing, directory, symlink,
+                 unsupported, or over-limit files before the draft is touched.
+
   enter-text     Enter text into an input field and verify the effect
                  Options: --key <k>, --text <t>, --no-tap-first, --no-verify, --verify-timeout <ms>, --timeout <sec>, --delay <ms>, --json
                  A field whose value is not exposed is verified by an observable tree change.
@@ -1014,6 +1079,20 @@ JSON Contract:
   `build_ms` appears only on a call that had to compile the driver artifact
   (first run after a source or dependency change).
 ''');
+  }
+
+  List<String> _getAllOptions(List<String> args, String flag) {
+    final values = <String>[];
+    for (var index = 0; index < args.length; index++) {
+      final arg = args[index];
+      if (arg == flag && index + 1 < args.length) {
+        values.add(args[index + 1]);
+        index++;
+      } else if (arg.startsWith('$flag=')) {
+        values.add(arg.substring(flag.length + 1));
+      }
+    }
+    return values;
   }
 
   String? _getOption(List<String> args, String flag) {
