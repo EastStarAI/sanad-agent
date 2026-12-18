@@ -151,6 +151,13 @@ abstract class ProviderSetupClient {
   /// transport rebinding.
   Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => '';
 
+  /// Side-effect-free current transport binding identity for `model.snapshot`
+  /// requests on [agent], resolved from existing endpoint selection without
+  /// connecting or touching delivery presence. Used only to qualify cached
+  /// authority on fresh hits; a `null` means the concrete client does not
+  /// model transport binding provenance (legacy fakes).
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => null;
+
   /// Monotonic API-call sequence used only by the wrappers for fakes that do
   /// not expose wire-flight provenance. It is not the wire-flight origin when
   /// a caller joins an already outstanding request.
