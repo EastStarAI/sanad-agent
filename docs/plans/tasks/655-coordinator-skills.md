@@ -25,16 +25,16 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 ## Gates
 
 ### G0 — Task file and draft PR
-- [ ] Task file written in the §2 format with all gates
-- [ ] Branch `docs/655-coordinator-skills`, first commit, Draft PR opened with `Closes #655` and mandatory labels
+- [x] Task file written in the §2 format with all gates
+- [x] Branch `docs/655-coordinator-skills`, first commit, Draft PR opened with `Closes #655` and mandatory labels
 
 ### G1 — `sanad-orchestrator` generic coordinator SOP and checklist template
-- [ ] Stage order and acceptance rules (completed ≠ accepted; implement → review → coordinator verification → live or test-provable → exact-head CI → merge)
-- [ ] Situation check, communication and evidence rules, study-worthiness with the coordinator-closable / owner-only decision split
-- [ ] Seat utilization, review triggers, flaky-test and safety rules, one worktree per task, task-versus-plan branch model
-- [ ] Checklist template: sections, "where information goes" table, no-growth rules, size caps, archive-before-edit
-- [ ] Pointers to `delegate-task-supervisor` and `sanad-delegate` for command detail
-- [ ] "In another project, use that project's developer skill instead" next to every `sanad-agentic-developer` mention
+- [x] Stage order and acceptance rules (completed ≠ accepted; implement → review → coordinator verification → live or test-provable → exact-head CI → merge)
+- [x] Situation check, communication and evidence rules, study-worthiness with the coordinator-closable / owner-only decision split
+- [x] Seat utilization, review triggers, flaky-test and safety rules, one worktree per task, task-versus-plan branch model
+- [x] Checklist template: sections, "where information goes" table, no-growth rules, size caps, archive-before-edit
+- [x] Pointers to `delegate-task-supervisor` and `sanad-delegate` for command detail
+- [x] "In another project, use that project's developer skill instead" next to every `sanad-agentic-developer` mention
 
 ### G2 — `delegate-task-supervisor` and `sanad-delegate` additions
 - [ ] Supervisor: outage recovery pinned to the same session with a one-word continue brief, `turn_in_flight` follow, one daemon session per task, watcher discipline, incident-regression rule
