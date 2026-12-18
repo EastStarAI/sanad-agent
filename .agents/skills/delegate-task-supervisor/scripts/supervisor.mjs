@@ -95,7 +95,7 @@ Usage:
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
-  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--verify-sec <n>] [--json]
+  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--provider <instance-id>] [--model <model-id>] [--thinking-mode <mode>] [--verify-sec <n>] [--json]
   supervisor.mjs steer --run <dir> --task <id> (--message <text> | --message-file <path>) [--json]
   supervisor.mjs retry --run <dir> --task <id> [--provider <instance-id>] [--model <model-id>] [--json]
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
@@ -130,7 +130,10 @@ so it still means "no new actionable event for n seconds".
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
 with a delta brief. Both are journaled, and steering never records the message
-body.
+body. A plain \`continue\` on a task that pins an existing session does not resend
+\`--provider\`, \`--model\`, or \`--thinking-mode\`, so the daemon keeps the route the
+session already holds; pass those flags explicitly to switch the route for that
+attempt, or \`--new-session\` to start a fresh conversation with the task's route.
 
 \`retry\` resumes a task the daemon left \`blocked\` or \`waiting\` by sending\n\`sanad session retry <session-id>\`, so a headless worker recovers the same way
 the Client's Retry action does. With --auto-retry (or a per-task \"autoRetry\"

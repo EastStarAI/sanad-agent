@@ -19,6 +19,7 @@
 //   2026-11-09/blocked-artifact-is-followed     a parked artifact is not a dead end
 //   2026-12-15/provider-rejection-with-final-reply  a rejected turn that replied completes
 //   2026-12-15/provider-rejection-without-reply     a rejected turn with no reply still fails
+//   2026-12-18/continue-keeps-session-route        a pinned continue keeps the session route
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -1086,6 +1087,154 @@ test('2026-12-17/continue-restores-launch-budget: a continued attempt gets three
   assert.equal(completed.attempts[1].status, 'completed');
   assert.equal(readRuns().length, 6, 'attempt 2 spawned once with 78 and once after its relaunch');
   closeRun(runDir, env);
+});
+
+// ===========================================================================
+// 2026-12-18 — `continue` resent the original route to an existing session
+//
+// A pinned task's stored `--provider`, `--model`, and `--thinking-mode` were
+// re-sent on every same-session continue, silently switching the conversation
+// back to its original provider and dropping the provider prompt cache after a
+// legitimate failover. The promise: a pinned continue keeps the daemon's route,
+// explicit route options on `continue` apply to that attempt, and `--new-session`
+// still sends the task's route.
+// ===========================================================================
+function routeValue(argv, flag) {
+  for (let index = 0; index < argv.length; index += 1) {
+    if (argv[index] === flag) return argv[index + 1] ?? null;
+    if (typeof argv[index] === 'string' && argv[index].startsWith(`${flag}=`)) {
+      return argv[index].slice(flag.length + 1);
+    }
+  }
+  return null;
+}
+
+function readRunEntries(env) {
+  if (!existsSync(env.MOCK_LOG)) return [];
+  return readFileSync(env.MOCK_LOG, 'utf8').split(/\r?\n/).filter(Boolean)
+    .flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    })
+    .filter((entry) => entry.kind === 'run');
+}
+
+async function waitForRunCount(env, count, label) {
+  return waitForCondition(() => {
+    const runs = readRunEntries(env);
+    return runs.length >= count ? runs : null;
+  }, 20_000, label);
+}
+
+test('2026-12-18/continue-keeps-session-route: a pinned continue omits route flags unless --new-session', async () => {
+  const root = incidentRoot('delegate-incident-route-');
+  const runDir = join(root, 'run');
+  const env = { ...fixtureEnv(root), MOCK_RUN_RESULT: 'completed' };
+  const command = writeFixtureImplementer(root);
+  const task = outageTask(root, 'routed', command);
+  task.args.push(
+    '--session', 'ses_route_1',
+    '--provider=provider-orig',
+    '--model', 'model-orig',
+    '--thinking-mode=high',
+  );
+  const spec = writeSpec(root, [task], 'tasks-route.json');
+  const manifestPath = join(runDir, 'manifest.json');
+  startRun(runDir, spec, env);
+  await waitForCondition(() => (readJsonFile(manifestPath).tasks.routed.status === 'completed' ? true : null));
+
+  const first = await waitForRunCount(env, 1, 'the first attempt invocation');
+  assert.equal(routeValue(first[0].argv, '--provider'), 'provider-orig');
+  assert.equal(routeValue(first[0].argv, '--model'), 'model-orig');
+  assert.equal(routeValue(first[0].argv, '--thinking-mode'), 'high');
+
+  const delta = writeBrief(root, 'delta.md', 'Delta: leave the route alone.');
+  const plain = JSON.parse(runNode(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'routed', '--brief-file', delta,
+    '--json', '--verify-sec', '10',
+  ], env));
+  assert.equal(plain.attempt, 2);
+  assert.equal(plain.routeKept, true, 'a pinned continue reports the session route kept');
+  await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.routed;
+    return state.attempt === 2 && state.status === 'completed' ? state : null;
+  }, 20_000, 'the plain continued attempt to complete');
+  const afterPlain = await waitForRunCount(env, 2, 'the plain continue invocation');
+  assert.equal(routeValue(afterPlain[1].argv, '--provider'), null);
+  assert.equal(routeValue(afterPlain[1].argv, '--model'), null);
+  assert.equal(routeValue(afterPlain[1].argv, '--thinking-mode'), null);
+  assert.equal(routeValue(afterPlain[1].argv, '--session'), 'ses_route_1');
+
+  const plainContinue = readJournal(runDir).find((event) => event.taskId === 'routed'
+    && event.kind === 'continue_requested' && event.attempt === 2);
+  assert.ok(plainContinue, 'the plain continue is journaled');
+  assert.equal(plainContinue.routeKept, true);
+  assert.deepEqual(plainContinue.routeFlags, { provider: null, model: null, thinkingMode: null });
+
+  // An explicit route switch on continue is passed through for that attempt.
+  const explicit = JSON.parse(runNode(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'routed', '--brief-file', delta,
+    '--provider', 'provider-alt', '--model', 'model-alt', '--thinking-mode', 'max',
+    '--json', '--verify-sec', '10',
+  ], env));
+  assert.equal(explicit.attempt, 3);
+  assert.equal(explicit.routeKept, false);
+  assert.deepEqual(explicit.routeFlags, {
+    provider: 'provider-alt',
+    model: 'model-alt',
+    thinkingMode: 'max',
+  });
+  await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.routed;
+    return state.attempt === 3 && state.status === 'completed' ? state : null;
+  }, 20_000, 'the explicit-route attempt to complete');
+  const afterExplicit = await waitForRunCount(env, 3, 'the explicit-route invocation');
+  assert.equal(routeValue(afterExplicit[2].argv, '--provider'), 'provider-alt');
+  assert.equal(routeValue(afterExplicit[2].argv, '--model'), 'model-alt');
+  assert.equal(routeValue(afterExplicit[2].argv, '--thinking-mode'), 'max');
+  assert.equal(afterExplicit[2].argv.includes('provider-orig'), false);
+  assert.equal(afterExplicit[2].argv.includes('model-orig'), false);
+  assert.equal(routeValue(afterExplicit[2].argv, '--session'), 'ses_route_1');
+  const explicitContinue = readJournal(runDir).find((event) => event.taskId === 'routed'
+    && event.kind === 'continue_requested' && event.attempt === 3);
+  assert.equal(explicitContinue.routeKept, false);
+  assert.deepEqual(explicitContinue.routeFlags, {
+    provider: 'provider-alt',
+    model: 'model-alt',
+    thinkingMode: 'max',
+  });
+  closeRun(runDir, env);
+
+  // `--new-session` starts a fresh conversation, so the task's route still goes.
+  const freshRoot = incidentRoot('delegate-incident-route-new-');
+  const freshRunDir = join(freshRoot, 'run');
+  const freshEnv = { ...fixtureEnv(freshRoot), MOCK_RUN_RESULT: 'completed' };
+  const freshCommand = writeFixtureImplementer(freshRoot);
+  const freshTask = outageTask(freshRoot, 'fresh', freshCommand);
+  freshTask.args.push(
+    '--session', 'ses_fresh_1',
+    '--provider', 'provider-fresh',
+    '--model', 'model-fresh',
+    '--thinking-mode', 'medium',
+  );
+  const freshSpec = writeSpec(freshRoot, [freshTask], 'tasks-route-new.json');
+  const freshManifest = join(freshRunDir, 'manifest.json');
+  startRun(freshRunDir, freshSpec, freshEnv);
+  await waitForCondition(() => (readJsonFile(freshManifest).tasks.fresh.status === 'completed' ? true : null));
+  const freshDelta = writeBrief(freshRoot, 'delta-new.md', 'Start a fresh session.');
+  runNode(SUPERVISOR, [
+    'continue', '--run', freshRunDir, '--task', 'fresh', '--brief-file', freshDelta,
+    '--new-session', '--json', '--verify-sec', '10',
+  ], freshEnv);
+  await waitForCondition(() => {
+    const state = readJsonFile(freshManifest).tasks.fresh;
+    return state.attempt === 2 && state.status === 'completed' ? state : null;
+  }, 20_000, 'the new-session attempt to complete');
+  const freshRuns = await waitForRunCount(freshEnv, 2, 'the new-session invocation');
+  assert.equal(routeValue(freshRuns[1].argv, '--provider'), 'provider-fresh');
+  assert.equal(routeValue(freshRuns[1].argv, '--model'), 'model-fresh');
+  assert.equal(routeValue(freshRuns[1].argv, '--thinking-mode'), 'medium');
+  assert.equal(routeValue(freshRuns[1].argv, '--session'), null);
+  closeRun(freshRunDir, freshEnv);
 });
 
 // ===========================================================================
