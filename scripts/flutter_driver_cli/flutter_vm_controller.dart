@@ -262,7 +262,13 @@ class FlutterVmController {
   Future<dynamic> _callRpc(
     String method, [
     Map<String, dynamic>? params,
-  ]) async {
+  ]) => _callRpcTracked(method, params, onSent: null);
+
+  Future<dynamic> _callRpcTracked(
+    String method,
+    Map<String, dynamic>? params, {
+    void Function()? onSent,
+  }) async {
     final socket = await _ensureSocket();
     final reqId = ++_requestId;
     final completer = Completer<dynamic>();
@@ -276,6 +282,7 @@ class FlutterVmController {
         'id': reqId,
       }),
     );
+    onSent?.call();
 
     try {
       return await completer.future.timeout(rpcTimeout);
@@ -1200,12 +1207,17 @@ class FlutterVmController {
 
     Object? extensionError;
     Map<String, dynamic>? res;
+    var attachRpcSent = false;
     try {
       final isolateId = await _discoverIsolateId('ext.sanad_client.attach').timeout(remaining());
-      final response = await _callRpc('ext.sanad_client.attach', {
-        'isolateId': isolateId,
-        'paths': json.encode(paths),
-      }).timeout(remaining());
+      final response = await _callRpcTracked(
+        'ext.sanad_client.attach',
+        {
+          'isolateId': isolateId,
+          'paths': json.encode(paths),
+        },
+        onSent: () => attachRpcSent = true,
+      ).timeout(remaining());
       if (response is Map) res = Map<String, dynamic>.from(response);
     } catch (error) {
       extensionError = error;
@@ -1216,6 +1228,29 @@ class FlutterVmController {
 
     if (res == null || res['status'] != 'ok') {
       stopwatch.stop();
+      // The request can time out after it was already sent; claiming it was
+      // not dispatched would invite a blind retry of a non-idempotent action.
+      if (res == null && attachRpcSent) {
+        final detail = extensionError == null
+            ? 'extension returned no result'
+            : _conciseError(extensionError!);
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'Failed to attach ${paths.length} file(s): the attach request '
+              'was sent but no response arrived ($detail); whether the files '
+              'were attached is unknown, so do not retry blindly.',
+          data: const {
+            'dispatched': 'unknown',
+            'rpc_sent': true,
+            'phase': 'rpc',
+          },
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
       final failureCode = res?['error'];
       final detail = failureCode != null
           ? failureCode.toString()
@@ -1225,8 +1260,16 @@ class FlutterVmController {
       return DriverActionResult(
         success: false,
         action: 'attach',
-        message: 'Failed to attach ${paths.length} file(s): $detail',
-        data: res ?? const {'dispatched': false},
+        message: res == null
+            ? 'attach was not dispatched: $detail'
+            : 'Failed to attach ${paths.length} file(s): $detail',
+        data:
+            res ??
+            const {
+              'dispatched': false,
+              'rpc_sent': false,
+              'phase': 'dispatch',
+            },
         duration: stopwatch.elapsed,
         verification: UiVerification.none,
         generation: _nextGeneration(),

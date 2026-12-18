@@ -124,6 +124,44 @@ void main() {
       }
     });
 
+    test('attach reports dispatch as unknown when the sent RPC times out', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        hangExtension: true,
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--timeout',
+            '1',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        expect(fakeService.extensionCalls, hasLength(1));
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('was sent'));
+        expect(payload['message'], contains('do not retry blindly'));
+        final data = payload['data'] as Map<String, dynamic>;
+        expect(data['dispatched'], 'unknown');
+        expect(data['rpc_sent'], isTrue);
+        expect(data['phase'], 'rpc');
+      } finally {
+        await fakeService.close();
+      }
+    });
+
     test('attach keeps the structured extension error payload in data', () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
@@ -2956,12 +2994,16 @@ class _FakeVmService {
     required this.advertiseExtension,
     required this.extensionName,
     required this.extraExtensions,
+    required this.hangExtension,
   });
 
   final HttpServer _server;
   final Map<String, dynamic>? extensionResult;
   final String? extensionError;
   final bool advertiseExtension;
+
+  /// Accept the extension request but never answer it, to exercise timeouts.
+  final bool hangExtension;
 
   /// Extension this fake advertises and answers.
   final String extensionName;
@@ -2982,6 +3024,7 @@ class _FakeVmService {
     bool advertiseExtension = true,
     String extensionName = 'ext.sanad_client.auth_url',
     Map<String, Map<String, dynamic>> extraExtensions = const {},
+    bool hangExtension = false,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final service = _FakeVmService._(
@@ -2991,6 +3034,7 @@ class _FakeVmService {
       advertiseExtension: advertiseExtension,
       extensionName: extensionName,
       extraExtensions: extraExtensions,
+      hangExtension: hangExtension,
     );
     server.listen(service._handleRequest);
     return service;
@@ -3030,6 +3074,7 @@ class _FakeVmService {
           } else if (method == extensionName) {
             extensionCalls.add(params);
             authUrlIsolateIds.add(params['isolateId'] as String);
+            if (hangExtension) return;
             if (extensionError != null) {
               response['error'] = {
                 'code': -32000,
