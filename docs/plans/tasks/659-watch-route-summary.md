@@ -45,9 +45,9 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 - [x] `sanad-dev inventory` supports `--no-size` and `--no-remote`
 
 ### G4 — Skills
-- [ ] `delegate-task-supervisor` documents the new watch output/options and retires the wrapper need
-- [ ] `sanad-orchestrator` §1 names `./scripts/sanad-dev inventory` for the situation check
-- [ ] `sanad-delegate` says the route arrives in watcher events and `session show` is only for a route decision
+- [x] `delegate-task-supervisor` documents the new watch output/options and retires the wrapper need
+- [x] `sanad-orchestrator` §1 names `./scripts/sanad-dev inventory` for the situation check
+- [x] `sanad-delegate` says the route arrives in watcher events and `session show` is only for a route decision
 
 ### G5 — Verification and delivery
 - [ ] Focused analyzer and tests pass with bounded output, touched test files one per process

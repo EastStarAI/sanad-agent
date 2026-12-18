@@ -405,7 +405,7 @@ sanad-client -d <remote-device-id> session stop <preallocated-session-id>
 
 ### 7.1. Read the current route before deciding anything
 
-`sanad session show <session-id> --json` reports the session's current `model`, `provider_instance_id`, `thinking_mode`, `route_revision`, and `route_updated_at`. Read it before any continuation or route decision, and after every follow event. A `route_revision` higher than at dispatch means Sanad switched the route itself (for example, a provider at its usage limit): record it, and do not send new sessions to the exhausted provider until it resets.
+`sanad session show <session-id> --json` reports the session's current `model`, `provider_instance_id`, `thinking_mode`, `route_revision`, and `route_updated_at`. The supervisor watcher already carries the current route on every event line and emits a separate `route_changed` event with the old and new route when `route_revision` rises, so read the watcher events instead of calling `session show` after every follow event. Run `session show` only when a route decision needs current detail the watcher did not carry (for example before a deliberate switch, or before a continuation when the route is not already known). A `route_revision` higher than at dispatch means Sanad switched the route itself (for example, a provider at its usage limit): record it, and do not send new sessions to the exhausted provider until it resets.
 
 ### 7.2. Measure context share and compact before reuse
 

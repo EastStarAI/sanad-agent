@@ -13,7 +13,7 @@ Skill names in this document are this repository's own. In another project, use 
 
 Run a situation check at session start, after every compaction, before dispatching anything that needs a shared resource (worktree, test environment, local stack), after every merge or cleanup, and before any status report. After every compaction, re-read the private checklist and this skill before acting.
 
-- Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command.
+- Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command. In this repository that command is `./scripts/sanad-dev inventory` — read-only and safe while other agents work: it lists worktrees, runtimes, clients, test slots, and orphans with their cleanup command. In another project, use its equivalent read-only inventory or status command.
 - Act on the result: remove worktrees whose commits are already on a remote branch, and report orphans and stale environment references to the user for approval before cleaning them.
 - The watcher output carries a short summary; read it instead of polling.
 
