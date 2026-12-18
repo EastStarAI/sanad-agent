@@ -255,6 +255,9 @@ function resolveSessionDetails(task, manifest) {
     // The daemon session every attempt of this task resumes, when its arguments
     // pin one. A task with no pin starts a fresh session on each attempt.
     pinnedSessionId: task.pinnedSessionId ?? null,
+    // Which route flags the last accepted continue sent, or the explicit
+    // "session route kept" verdict when a pinned continuation resent none.
+    route: formatRouteLine(task),
     cause: cause || '-',
     stateSince: formatIso(stateSince, '[unknown time]'),
     lastProgressAt: formatIso(lastProgressAt, '-'),
@@ -283,12 +286,23 @@ function resolveSessionDetails(task, manifest) {
   };
 }
 
+function formatRouteLine(task) {
+  const flags = task.routeFlags;
+  const parts = [];
+  if (flags?.provider) parts.push(`--provider ${flags.provider}`);
+  if (flags?.model) parts.push(`--model ${flags.model}`);
+  if (flags?.thinkingMode) parts.push(`--thinking-mode ${flags.thinkingMode}`);
+  if (parts.length) return parts.join(' ');
+  return task.routeKept === true ? 'none — session route kept' : '-';
+}
+
 function formatSessionFooter(details) {
   return [
     '--- Session Observability ---',
     `Task ID:            ${details.taskId}`,
     `Session State:      ${details.sessionState}`,
     `Pinned Session:     ${details.pinnedSessionId ?? '-'}`,
+    `Route:              ${details.route}`,
     `Cause:              ${details.cause}`,
     `State Since:        ${details.stateSince}`,
     `Last Progress:      ${details.lastProgressAt}`,

@@ -398,3 +398,43 @@ Orchestrators that use `delegate-task-supervisor` do not run `sanad-client` them
 sanad-client -d <remote-device-id> session answer <preallocated-session-id> "Option 2"
 sanad-client -d <remote-device-id> session stop <preallocated-session-id>
 ```
+
+---
+
+## 7. Session Continuity: Route, Context Share, Compaction, and Switches
+
+### 7.1. Read the current route before deciding anything
+
+`sanad session show <session-id> --json` reports the session's current `model`, `provider_instance_id`, `thinking_mode`, `route_revision`, and `route_updated_at`. The supervisor watcher already carries the current route on every event line and emits a separate `route_changed` event with the old and new route when `route_revision` rises, so read the watcher events instead of calling `session show` after every follow event. Run `session show` only when a route decision needs current detail the watcher did not carry (for example before a deliberate switch, or before a continuation when the route is not already known). A `route_revision` higher than at dispatch means Sanad switched the route itself (for example, a provider at its usage limit): record it, and do not send new sessions to the exhausted provider until it resets.
+
+### 7.2. Measure context share and compact before reuse
+
+`sanad session list --json` exposes each session's context share as `context_usage.input_tokens / context_window_tokens`. Before giving a reused session a new task or a new role, read that share. At 75 % or more, compact the session first:
+
+```bash
+sanad session compact <session-id>
+```
+
+`sanad session list --json` returns only the most recent sessions; when a session's share cannot be read, treat a long session (or one already auto-compacted) as 75 % or more and compact first.
+
+Generic auto-compaction runs near 90 % of the window and drops skill detail from the live context. After a compaction, and whenever the session changes role, the next brief names the role's skills to re-read.
+
+### 7.3. Route flags: new session or intended switch only
+
+`--provider`, `--model`, and `--thinking-mode` are route flags. Give them only to a new session or to an intended route switch.
+
+- Sanad fails over to another provider on the same model by itself. Route flags sent into a same-session turn are a new message to that turn: they undo the same-model provider failover and drop the prompt cache.
+- A `continue` on a pinned session sends no route flags unless they are given explicitly: the supervisor strips `--provider`, `--model`, and `--thinking-mode`, the session keeps its current route, and the output reports `route: none — session route kept`. Explicit flags on `continue` switch the route for that attempt.
+
+### 7.4. Switch a route only while the session is blocked or waiting
+
+```bash
+sanad session retry <session-id> --provider <provider-instance> --model <model>
+```
+
+This switches the route of the same session with no new message, only while the session is blocked or waiting. A healthy running turn cannot be switched silently: `sanad session stop <session-id>` ends it, and a retry then refuses. To move a healthy turn to another route, stop the session and re-add the task pinned to the same `--session` with a one-word continue brief and the new route.
+
+- After a provider usage-limit reset, a plain `sanad session retry <session-id>` resumes the scheduled work; a turn that timed out or was force-stopped reads idle, so a one-line `continue` brief is enough.
+- If the session blocks again after a retry, wait 30 minutes before retrying; after four failures, pause and ask the user.
+- Answer a clarification request with `sanad session answer <session-id> -r <request-id> --answer "<answer>"`; design answers come only from existing owner decisions.
+- One daemon session serves one task: stop the old session and confirm it is idle before any re-dispatch.

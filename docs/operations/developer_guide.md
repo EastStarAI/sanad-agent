@@ -358,10 +358,12 @@ install [--force]          Install FVM, pinned Flutter, and the user command.
 setup [--force]            Ensure install and resolve all package dependencies.
 run [all|agent|client]     Ensure setup, then launch all (default) or one component.
 status                    Show this worktree runtime and component status.
-inventory [--all] [--pr] [--json]
+inventory [--all] [--pr] [--json] [--no-size] [--no-remote]
                           Read-only view of every worktree, runtime, Client, Test
                           Home and orphaned record, with disk, commit age, upstream,
                           optional gh pull request, and a safe/keep removal verdict.
+                          --no-size skips the disk scan and --no-remote skips
+                          remote lookups for cheap watcher summaries.
 cleanup-orphans [--confirm] [--json]
                           Prune the dev-area orphans the inventory reports; dry run
                           unless --confirm is passed.

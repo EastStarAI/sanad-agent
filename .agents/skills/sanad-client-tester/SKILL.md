@@ -21,6 +21,15 @@ Use this skill to select and execute the smallest reliable verification boundary
 - Do not stop, restart, or mutate a runtime not proven to be owned by the current worktree. Runtime source switching requires explicit user authorization under the repository contract.
 - Keep logs bounded and free of secrets or entered values.
 
+## Live evidence reporting
+
+- Take a text snapshot (`sanad-dev ui snapshot`, `find`, `elements`) before any screenshot. Screenshots are only for layout evidence, and the report states how many were taken and why.
+- Use OS-level mouse and keyboard only with the user's permission; otherwise stop with `needs_input`.
+- Known limits end the step at once, marked "blocked by known limit": the desktop file/image attach dialog, and sign-in on any platform other than macOS desktop. Do not work around them or retry them.
+- Never press "Reset limits".
+- The live report includes an "Obstacles & timing" section (total and per scenario) plus a short evaluation of this skill for the run.
+- On a phone simulator or emulator, the user only signs in.
+
 ## Canonical conversation fast path
 
 When a request fits `scripts/sanad_conversation_workflow.py` and supplies its required device, conversation, provider/model, message, and return inputs, load only `references/jev-conversation-automation.md` and execute the runner immediately. Do not run separate `sanad-dev status`, `snapshot`, `find`, log reads, `--help`, or full `jev-dual-brain-automation` skill loading first. The runner's internal ownership resolution, snapshot, exact-key admission, one-shot phase ledger, event waits, Jev call, and return verification are the preflight and execution boundary.

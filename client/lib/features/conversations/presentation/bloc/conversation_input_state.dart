@@ -31,6 +31,28 @@ class DraftAttachmentError extends Equatable {
   List<Object?> get props => [kind, limit];
 }
 
+/// Per-item outcome of one draft attachment admission attempt.
+///
+/// The cubit still emits the same UI state as before; this typed result lets a
+/// caller route a batch without inferring outcomes from shared error/text state.
+enum DraftAttachmentAdmissionKind { added, duplicate, rejected }
+
+class DraftAttachmentAdmission {
+  const DraftAttachmentAdmission.added()
+    : kind = DraftAttachmentAdmissionKind.added,
+      error = null;
+
+  const DraftAttachmentAdmission.duplicate()
+    : kind = DraftAttachmentAdmissionKind.duplicate,
+      error = null;
+
+  const DraftAttachmentAdmission.rejected(DraftAttachmentError this.error)
+    : kind = DraftAttachmentAdmissionKind.rejected;
+
+  final DraftAttachmentAdmissionKind kind;
+  final DraftAttachmentError? error;
+}
+
 /// The one draft-attachment admission rule shared by the composer and the
 /// inline editor. Limits come from the agent [Capability], falling back to the
 /// canonical defaults when the agent advertises none.

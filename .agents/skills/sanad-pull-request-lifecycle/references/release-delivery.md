@@ -4,6 +4,9 @@ Load this reference only when a user asks to prepare, cut, create, or publish a
 Sanad RC or Stable release. The owning design and acceptance contracts are
 `docs/operations/release_and_signing.md` and
 `docs/qa_maintenance/release_verification.md`; do not duplicate them here.
+Release governance rules (ask-first actions, undeployed dependencies, blocker
+checks, tag recovery, the candidate dispatch window) live in
+`sanad-repository-maintainer`.
 
 ## Authorization
 
