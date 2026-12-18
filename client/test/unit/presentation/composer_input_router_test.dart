@@ -284,6 +284,83 @@ void main() {
     });
   });
 
+  group('ComposerRouteResult typed outcomes', () {
+    late SlashCommandTextController controller;
+    late ConversationInputCubit inputCubit;
+    setUp(() {
+      controller = SlashCommandTextController();
+      inputCubit = ConversationInputCubit(messagesCubit: _FakeSessionMessagesCubit());
+    });
+    tearDown(() async {
+      controller.dispose();
+      await inputCubit.close();
+    });
+
+    test('carries admission, duplicate, token, and rejection per item', () async {
+      const capability = Capability(supportsAttachments: true);
+      final first = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/photo.png',
+          name: 'photo.png',
+          bytes: Uint8List.fromList([1, 2, 3]),
+          sizeBytes: 3,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(first.outcome, ComposerRouteOutcome.admitted);
+
+      final duplicate = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/photo2.png',
+          name: 'photo2.png',
+          bytes: Uint8List.fromList([1, 2, 3]),
+          sizeBytes: 3,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(duplicate.outcome, ComposerRouteOutcome.duplicate);
+
+      final token = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/notes.txt',
+          name: 'notes.txt',
+          bytes: Uint8List.fromList([9]),
+          sizeBytes: 1,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: localAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(token.outcome, ComposerRouteOutcome.pathToken);
+
+      final rejected = await ComposerInputRouter.routeItem(
+        item: ComposerRoutableItem(
+          path: '/tmp/huge.zip',
+          name: 'huge.zip',
+          bytes: Uint8List(6 * 1024 * 1024),
+          sizeBytes: 6 * 1024 * 1024,
+        ),
+        controller: controller,
+        inputCubit: inputCubit,
+        activeAgent: remoteAgent,
+        capability: capability,
+        source: DraftAttachmentSource.picker,
+      );
+      expect(rejected.outcome, ComposerRouteOutcome.rejected);
+      expect(rejected.errorCode, 'too_large');
+    });
+  });
+
   group('ComposerInputRouter.routeItems execution', () {
     late SlashCommandTextController controller;
     late ConversationInputCubit inputCubit;

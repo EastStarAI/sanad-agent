@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_container.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 
@@ -68,7 +70,7 @@ DriverAttachOutcome _failure(
 );
 
 /// Validates [paths] and routes them through the mounted composer's picker
-/// entry. All paths are validated before any draft mutation.
+/// entry. All paths and the draft limits are validated before any mutation.
 Future<DriverAttachOutcome> attachLocalPathsToComposer(
   List<String> paths, {
   Element? root,
@@ -92,10 +94,15 @@ Future<DriverAttachOutcome> attachLocalPathsToComposer(
   if (composer == null) {
     return _failure('composer_not_mounted', requested: paths.length);
   }
+  final cubit = maybeInputCubit(attachElement);
+  if (cubit == null) {
+    return _failure('composer_not_mounted', requested: paths.length);
+  }
 
   final capability = composer.capabilities;
   final maxFileBytes = DraftAttachmentPolicy.maxFileBytes(capability);
   final trimmedPaths = <String>[];
+  final pending = <({String name, Uint8List bytes})>[];
   for (final raw in paths) {
     final path = raw.trim();
     if (path.isEmpty || !p.isAbsolute(path)) {
@@ -119,51 +126,69 @@ Future<DriverAttachOutcome> attachLocalPathsToComposer(
       );
     }
     trimmedPaths.add(path);
+    pending.add((name: p.basename(path), bytes: File(path).readAsBytesSync()));
   }
 
-  final cubit = maybeInputCubit(attachElement);
-  if (cubit == null) {
-    return _failure('composer_not_mounted', requested: paths.length);
-  }
   final scope = ConversationInputCubit.draftScopeKey(
     deviceId: composer.agentSlice.activeAgent?.id,
     sessionId: composer.sessionId,
   );
-  final errorScopeIsActive = cubit.draftScope == scope;
-  if (errorScopeIsActive) cubit.clearAttachmentError();
+  final preflightError = cubit.preflightDraftAttachments(
+    attachments: pending,
+    capability: capability,
+    scope: scope,
+  );
+  if (preflightError != null) {
+    return _failure(
+      _attachmentErrorCode(preflightError.kind),
+      requested: paths.length,
+      limit: preflightError.limit > 0 ? preflightError.limit : null,
+    );
+  }
 
-  final beforeIds = cubit
-      .scopedDraftAttachments(scope)
-      .map((item) => item.id)
-      .toSet();
-  final beforeText = composer.chatController.text;
+  if (cubit.draftScope == scope) cubit.clearAttachmentError();
 
-  await composer.attachFiles(
+  final results = await composer.attachFiles(
     attachElement,
     [for (final path in trimmedPaths) XFile(path)],
   );
 
-  final afterAttachments = cubit.scopedDraftAttachments(scope);
-  final newItems = afterAttachments
-      .where((item) => !beforeIds.contains(item.id))
-      .toList(growable: false);
-  final admitted = newItems.length;
-  final names = [for (final item in newItems) p.basename(item.name)];
-  final controllerChanged = composer.chatController.text != beforeText;
-  final pathTokens = controllerChanged ? paths.length - admitted : 0;
+  var admitted = 0;
+  var alreadyPresent = 0;
+  var pathTokens = 0;
+  final names = <String>[];
+  String? rejectedCode;
+  int? rejectedLimit;
+  for (final result in results) {
+    switch (result.outcome) {
+      case ComposerRouteOutcome.admitted:
+        admitted += 1;
+        names.add(p.basename(result.name ?? 'attachment'));
+      case ComposerRouteOutcome.duplicate:
+        alreadyPresent += 1;
+      case ComposerRouteOutcome.pathToken:
+        pathTokens += 1;
+      case ComposerRouteOutcome.rejected:
+        rejectedCode ??= result.errorCode;
+        final limit = result.error?.limit ?? 0;
+        rejectedLimit ??= limit > 0 ? limit : null;
+    }
+  }
+  // Identical repeated paths are collapsed by the router's dedupe; the caller
+  // asked for them as already-present duplicates of the admitted item.
+  if (results.length < paths.length) {
+    alreadyPresent += paths.length - results.length;
+  }
 
-  final attachmentError = errorScopeIsActive
-      ? cubit.state.attachmentError
-      : null;
-  if (attachmentError != null) {
+  if (rejectedCode != null) {
     return DriverAttachOutcome(
       ok: false,
-      error: _attachmentErrorCode(attachmentError.kind),
-      limit: attachmentError.limit > 0 ? attachmentError.limit : null,
+      error: rejectedCode,
+      limit: rejectedLimit,
       requested: paths.length,
       admitted: admitted,
-      alreadyPresent: 0,
-      pathTokens: pathTokens < 0 ? 0 : pathTokens,
+      alreadyPresent: alreadyPresent,
+      pathTokens: pathTokens,
       names: names,
     );
   }
@@ -172,9 +197,8 @@ Future<DriverAttachOutcome> attachLocalPathsToComposer(
     ok: true,
     requested: paths.length,
     admitted: admitted,
-    alreadyPresent:
-        (admitted == 0 && pathTokens == 0) ? paths.length : 0,
-    pathTokens: pathTokens < 0 ? 0 : pathTokens,
+    alreadyPresent: alreadyPresent,
+    pathTokens: pathTokens,
     names: names,
   );
 }
@@ -214,9 +238,7 @@ void registerAttachExtension() {
       if (decoded is! List || decoded.any((entry) => entry is! String)) {
         return _encode(_failure('invalid_path', requested: 0));
       }
-      final outcome = await attachLocalPathsToComposer(
-        decoded.cast<String>(),
-      );
+      final outcome = await attachLocalPathsToComposer(decoded.cast<String>());
       return _encode(outcome);
     } on FormatException {
       return _encode(_failure('invalid_path', requested: 0));

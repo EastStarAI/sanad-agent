@@ -22,7 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart' show ComposerInputRouter, ComposerRouteResult, ComposerRoutableItem;
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
@@ -335,14 +335,15 @@ class ComposerContainer extends StatelessWidget {
   ///
   /// The picker, mobile capture recovery, and the driver-only attach hook all
   /// use this one entry so attachment behavior is never forked.
-  Future<void> attachFiles(BuildContext context, List<XFile> files) async {
+  Future<List<ComposerRouteResult>> attachFiles(BuildContext context, List<XFile> files) async {
     final items = <ComposerRoutableItem>[];
     for (final file in files) {
       items.add(await ComposerRoutableItem.fromXFile(file));
     }
     final cubit = maybeInputCubit(context);
+    var results = const <ComposerRouteResult>[];
     if (cubit != null && items.isNotEmpty) {
-      await ComposerInputRouter.routeItems(
+      results = await ComposerInputRouter.routeItems(
         items: items,
         controller: chatController,
         inputCubit: cubit,
@@ -353,6 +354,7 @@ class ComposerContainer extends StatelessWidget {
       );
     }
     chatFocusNode.requestFocus();
+    return results;
   }
 
   Widget _buildBottomRow(BuildContext context) {

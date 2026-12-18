@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -245,33 +246,125 @@ void main() {
     expect(outcome.error, 'composer_not_mounted');
   });
 
-  testWidgets('two mounted composers fail closed as composer_ambiguous', (
+  testWidgets('two real mounted composers fail closed as composer_ambiguous', (
     tester,
   ) async {
+    final secondController = SlashCommandTextController();
+    final secondFocus = FocusNode();
+    final secondMessages = StubSessionMessagesCubit();
+    final secondCubit = ConversationInputCubit(messagesCubit: secondMessages);
+    final secondScope = StubSessionCubit();
+    final secondMessagesScope = StubSessionMessagesCubit();
+    addTearDown(() async {
+      secondController.dispose();
+      secondFocus.dispose();
+      await secondCubit.close();
+      await secondMessages.close();
+      await secondScope.close();
+      await secondMessagesScope.close();
+    });
+
+    final agentSlice = ConversationInputAgentSlice(
+      activeAgent: localAgent,
+      agents: [localAgent],
+    );
+    Widget composer({
+      required String sessionId,
+      required SlashCommandTextController controller,
+      required FocusNode focus,
+      required ConversationInputCubit cubit,
+    }) {
+      return MultiBlocProvider(
+        providers: [
+          BlocProvider<ComposerSlashCommandsCubit>.value(value: slashCubit),
+          BlocProvider<VoiceStreamCubit>.value(value: voiceCubit),
+          BlocProvider<ConversationInputCubit>.value(value: cubit),
+          BlocProvider<SessionCubit>.value(value: sessionScope),
+          BlocProvider<SessionMessagesCubit>.value(value: messagesScope),
+        ],
+        child: SizedBox(
+          height: 300,
+          child: ConversationInputComposer(
+            chatController: controller,
+            chatFocusNode: focus,
+            agentSlice: agentSlice,
+            inputSlice: idleSlice(),
+            capabilities: const Capability(supportsAttachments: true),
+            inputBgColor: Colors.white,
+            borderColor: Colors.grey,
+            dimTextColor: Colors.grey,
+            chipBgColor: Colors.white,
+            onSelectSlashSuggestion: (_) {},
+            onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) {},
+            onStop: null,
+            onConfirmFullAccess: () async => true,
+            agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
+            onPickAndCreateWorkspace: (_) async {},
+            sessionId: sessionId,
+          ),
+        ),
+      );
+    }
+
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
         home: Scaffold(
-          body: Row(
+          body: Column(
             children: [
-              Padding(
-                padding: EdgeInsets.all(1),
-                child: SizedBox(key: Key('composer_add_attachment')),
+              composer(
+                sessionId: 'session-1',
+                controller: chatController,
+                focus: focusNode,
+                cubit: inputCubit,
               ),
-              Padding(
-                padding: EdgeInsets.all(1),
-                child: SizedBox(key: Key('composer_add_attachment')),
+              composer(
+                sessionId: 'session-2',
+                controller: secondController,
+                focus: secondFocus,
+                cubit: secondCubit,
               ),
             ],
           ),
         ),
       ),
     );
+    await tester.pump();
+    await tester.runAsync(() async {
+      await inputCubit.addDraftAttachment(
+        name: 'existing-one.png',
+        bytes: Uint8List.fromList([7, 8, 9]),
+        source: DraftAttachmentSource.picker,
+        capability: const Capability(supportsAttachments: true),
+        scope: ConversationInputCubit.draftScopeKey(
+          deviceId: localAgent.id,
+          sessionId: 'session-1',
+        ),
+      );
+      await secondCubit.addDraftAttachment(
+        name: 'existing-two.png',
+        bytes: Uint8List.fromList([4, 5, 6]),
+        source: DraftAttachmentSource.picker,
+        capability: const Capability(supportsAttachments: true),
+        scope: ConversationInputCubit.draftScopeKey(
+          deviceId: localAgent.id,
+          sessionId: 'session-2',
+        ),
+      );
+    });
+    chatController.text = 'draft one';
+    secondController.text = 'draft two';
+    await tester.pump();
 
     final outcome = await attach(tester, [writeFile('photo.png', [1])]);
 
     expect(outcome.ok, isFalse);
     expect(outcome.error, 'composer_ambiguous');
-    expect(inputCubit.state.draftAttachments, isEmpty);
+    expect(inputCubit.state.draftAttachments, hasLength(1));
+    expect(secondCubit.state.draftAttachments, hasLength(1));
+    expect(chatController.text, 'draft one');
+    expect(secondController.text, 'draft two');
   });
 
   testWidgets('a same-machine non-image follows the picker path-token route', (
@@ -352,5 +445,45 @@ void main() {
     expect(second.limit, 4);
     expect(second.admitted, 0);
     expect(inputCubit.state.draftAttachments, hasLength(1));
+  });
+
+  testWidgets('a mixed duplicate + path-token batch reports each item exactly', (
+    tester,
+  ) async {
+    final duplicatePath = writeFile('photo.png', [1, 2, 3]);
+    final tokenPath = writeFile('notes.txt', [9, 9]);
+    await pumpComposer(tester);
+    final first = await attach(tester, [duplicatePath]);
+    expect(first.admitted, 1);
+
+    final mixed = await attach(tester, [duplicatePath, tokenPath]);
+
+    expect(mixed.ok, isTrue, reason: mixed.error);
+    expect(mixed.admitted, 0);
+    expect(mixed.alreadyPresent, 1);
+    expect(mixed.pathTokens, 1);
+    expect(inputCubit.state.draftAttachments, hasLength(1));
+  });
+
+  testWidgets('a multi-file batch over the limit mutates nothing and reports the limit', (
+    tester,
+  ) async {
+    final firstPath = writeFile('one.png', [1, 2, 3]);
+    final secondPath = writeFile('two.png', [4, 5, 6]);
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(
+        supportsAttachments: true,
+        attachmentMaxFilesPerMessage: 1,
+      ),
+    );
+
+    final outcome = await attach(tester, [firstPath, secondPath]);
+
+    expect(outcome.ok, isFalse);
+    expect(outcome.error, 'too_many');
+    expect(outcome.limit, 1);
+    expect(outcome.admitted, 0);
+    expect(inputCubit.state.draftAttachments, isEmpty);
   });
 }

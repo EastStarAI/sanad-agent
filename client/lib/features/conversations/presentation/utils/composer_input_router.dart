@@ -149,6 +149,51 @@ class ComposerRoutableItem {
   }
 }
 
+enum ComposerRouteOutcome { admitted, duplicate, pathToken, rejected }
+
+/// Per-item outcome of [ComposerInputRouter.routeItem].
+class ComposerRouteResult {
+  const ComposerRouteResult({
+    required this.decision,
+    this.admission,
+    this.error,
+    this.name,
+  });
+
+  final ComposerRoutingDecision decision;
+  final DraftAttachmentAdmission? admission;
+  final DraftAttachmentError? error;
+  final String? name;
+
+  ComposerRouteOutcome get outcome {
+    if (error != null) return ComposerRouteOutcome.rejected;
+    switch (decision) {
+      case ComposerRoutingDecision.attachment:
+        return admission?.kind == DraftAttachmentAdmissionKind.duplicate
+            ? ComposerRouteOutcome.duplicate
+            : ComposerRouteOutcome.admitted;
+      case ComposerRoutingDecision.filePathToken:
+        return ComposerRouteOutcome.pathToken;
+      case ComposerRoutingDecision.rejectTooLarge:
+      case ComposerRoutingDecision.rejectUnsupported:
+        return ComposerRouteOutcome.rejected;
+    }
+  }
+
+  String? get errorCode {
+    final failure = error;
+    if (failure == null) return null;
+    return switch (failure.kind) {
+      DraftAttachmentErrorKind.tooLarge => 'too_large',
+      DraftAttachmentErrorKind.tooMany => 'too_many',
+      DraftAttachmentErrorKind.totalTooLarge => 'total_too_large',
+      DraftAttachmentErrorKind.unsupported => 'attachments_unsupported',
+      DraftAttachmentErrorKind.sendFailed => 'send_failed',
+      DraftAttachmentErrorKind.readFailed => 'read_failed',
+    };
+  }
+}
+
 class ComposerInputRouter {
   ComposerInputRouter._();
 
@@ -243,7 +288,11 @@ class ComposerInputRouter {
     }
   }
 
-  static Future<void> routeItem({
+  /// Routes one item and returns its per-item outcome for typed callers.
+  ///
+  /// The decision stays owned by [decideRoute]; the UI-visible cubit error and
+  /// controller token behavior are unchanged.
+  static Future<ComposerRouteResult> routeItem({
     required ComposerRoutableItem item,
     required SlashCommandTextController controller,
     required ConversationInputCubit inputCubit,
@@ -265,34 +314,49 @@ class ComposerInputRouter {
     switch (decision) {
       case ComposerRoutingDecision.attachment:
         final bytes = await item.loadBytes();
-        await inputCubit.addDraftAttachment(
+        final admission = await inputCubit.addDraftAttachment(
           name: item.name ?? 'attachment',
           bytes: bytes,
           source: source,
           capability: capability,
           scope: scope,
         );
-        break;
+        return ComposerRouteResult(
+          decision: decision,
+          admission: admission,
+          name: item.name ?? 'attachment',
+        );
 
       case ComposerRoutingDecision.filePathToken:
         if (item.path != null) {
           controller.insertFileToken(item.path!, fileName: item.name);
         }
-        break;
+        return const ComposerRouteResult(
+          decision: ComposerRoutingDecision.filePathToken,
+        );
 
       case ComposerRoutingDecision.rejectTooLarge:
-        inputCubit.setAttachmentError(
-          DraftAttachmentError(DraftAttachmentErrorKind.tooLarge, limit: maxAttachmentBytes),
+        final error = DraftAttachmentError(
+          DraftAttachmentErrorKind.tooLarge,
+          limit: maxAttachmentBytes,
         );
-        break;
+        inputCubit.setAttachmentError(error);
+        return ComposerRouteResult(
+          decision: decision,
+          error: error,
+        );
 
       case ComposerRoutingDecision.rejectUnsupported:
-        inputCubit.setAttachmentError(const DraftAttachmentError(DraftAttachmentErrorKind.unsupported));
-        break;
+        const error = DraftAttachmentError(DraftAttachmentErrorKind.unsupported);
+        inputCubit.setAttachmentError(error);
+        return ComposerRouteResult(
+          decision: decision,
+          error: error,
+        );
     }
   }
 
-  static Future<void> routeItems({
+  static Future<List<ComposerRouteResult>> routeItems({
     required Iterable<ComposerRoutableItem> items,
     required SlashCommandTextController controller,
     required ConversationInputCubit inputCubit,
@@ -304,19 +368,23 @@ class ComposerInputRouter {
     // Bind every file of this paste/drop/pick to the scope it started in.
     final scope = draftScope ?? inputCubit.draftScope;
     final seenPaths = <String>{};
+    final results = <ComposerRouteResult>[];
     for (final item in items) {
       if (item.path != null && item.path!.isNotEmpty) {
         if (!seenPaths.add(item.path!)) continue;
       }
-      await routeItem(
-        item: item,
-        controller: controller,
-        inputCubit: inputCubit,
-        activeAgent: activeAgent,
-        capability: capability,
-        source: source,
-        draftScope: scope,
+      results.add(
+        await routeItem(
+          item: item,
+          controller: controller,
+          inputCubit: inputCubit,
+          activeAgent: activeAgent,
+          capability: capability,
+          source: source,
+          draftScope: scope,
+        ),
       );
     }
+    return results;
   }
 }
