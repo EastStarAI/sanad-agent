@@ -3048,13 +3048,24 @@ class _FakeVmService {
             };
           }
       }
-      socket.add(json.encode(response));
-    });
+      // The client can finish or time out a probe and close the socket while
+      // a response is still in flight; that close is not a test failure.
+      if (socket.readyState != WebSocket.open) return;
+      try {
+        socket.add(json.encode(response));
+      } on StateError {
+        // Closed between the readyState check and add.
+      }
+    }, onError: (_) {});
   }
 
   Future<void> close() async {
     for (final socket in _sockets) {
-      await socket.close();
+      try {
+        await socket.close();
+      } on StateError {
+        // Already closed by the client.
+      }
     }
     await _server.close(force: true);
   }
