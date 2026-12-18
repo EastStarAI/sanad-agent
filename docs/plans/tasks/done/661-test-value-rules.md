@@ -32,26 +32,26 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 - [x] Add the one-line test-value-over-volume law to `AGENTS.md` under the global project rules.
 
 ### G4 — Verification and close
-- [ ] Confirm the edited skills are not bundled in `agent/bundled_skills.json`, or regenerate and run the bundled skill tests if they are.
-- [ ] Verify section length, formatting, and that no private paths or non-English artifacts were introduced.
-- [ ] Move this task file to `docs/plans/tasks/done/` and index it in `docs/llms.txt`.
+- [x] Confirm the edited skills are not bundled in `agent/bundled_skills.json`, or regenerate and run the bundled skill tests if they are.
+- [x] Verify section length, formatting, and that no private paths or non-English artifacts were introduced.
+- [x] Move this task file to `docs/plans/tasks/done/` and index it in `docs/llms.txt`.
 
 ## Acceptance Criteria
 
-- [ ] `sanad-agentic-developer/SKILL.md` contains a "Test-writing rules" section of at most 15 lines covering every locked rule, plus a one-line link to `references/test-pruning.md`.
-- [ ] `references/test-pruning.md` covers scope, dispositions with one-line evidence, deletion proof (stronger keeper or manual break proof), protected categories, and baseline-failing tests as findings.
-- [ ] `sanad-pull-request-review/SKILL.md` contains one "changed tests" review axis naming regression protection, refactoring resilience, readable without reading the implementation, and the rejected patterns.
-- [ ] `AGENTS.md` contains one law line stating test value over volume.
-- [ ] No generated bundled-skill file or production source changes; docs index updated on completion.
+- [x] `sanad-agentic-developer/SKILL.md` contains a "Test-writing rules" section of at most 15 lines covering every locked rule, plus a one-line link to `references/test-pruning.md`.
+- [x] `references/test-pruning.md` covers scope, dispositions with one-line evidence, deletion proof (stronger keeper or manual break proof), protected categories, and baseline-failing tests as findings.
+- [x] `sanad-pull-request-review/SKILL.md` contains one "changed tests" review axis naming regression protection, refactoring resilience, readable without reading the implementation, and the rejected patterns.
+- [x] `AGENTS.md` contains one law line stating test value over volume.
+- [x] No generated bundled-skill file or production source changes; docs index updated on completion.
 
 ## Definition of Done
 
-- [ ] All gates checked and committed.
-- [ ] Task plan moved to `docs/plans/tasks/done/661-test-value-rules.md`.
-- [ ] `docs/llms.txt` indexes the completed task.
-- [ ] Branch backed up to `gitlab` after each gate commit; no GitHub access.
+- [x] All gates checked and committed.
+- [x] Task plan moved to `docs/plans/tasks/done/661-test-value-rules.md`.
+- [x] `docs/llms.txt` indexes the completed task.
+- [x] Branch backed up to `gitlab` after each gate commit; no GitHub access.
 
 ## Current Status
 
-- Current gate: G3 — Repository contract complete
-- Remaining: G4
+- Current gate: Complete (G0–G4)
+- Remaining: none

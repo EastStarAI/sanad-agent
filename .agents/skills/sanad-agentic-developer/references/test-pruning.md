@@ -41,4 +41,4 @@ Report suspected duplication inside these categories as a finding rather than de
 
 ## Baseline-Failing Tests
 
-A test that already fails before the change is a finding, never a deletion. Record the failure, name the owning owner, and leave the test in place.
+A test that already fails before the change is a finding, never a deletion. Record the failure, name the owner, and leave the test in place.
