@@ -44,6 +44,7 @@ const Set<String> uiDriverActivatingCommands = {
 /// post-condition window.
 const Set<String> uiDriverVerifyingCommands = {
   'tap',
+  'attach',
   'enter-text',
   'entertext',
   'type',
@@ -56,6 +57,7 @@ const Set<String> uiDriverVerifyingCommands = {
 const Set<String> _uiDriverValueFlags = {
   '--key',
   '-k',
+  '--path',
   '--text',
   '-t',
   '--type',

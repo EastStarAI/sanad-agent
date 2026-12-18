@@ -112,6 +112,45 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   /// The draft scope the composer is currently bound to.
   String get draftScope => _draftScope;
 
+  /// Draft attachments currently retained for [scope].
+  List<DraftAttachment> scopedDraftAttachments(String scope) => _scopeAttachments(scope);
+
+  /// First typed rejection that would occur if [attachments] were all added to
+  /// [scope] right now, without mutating any state.
+  ///
+  /// Duplicates of already retained content are skipped, matching
+  /// [addDraftAttachment]'s dedupe behavior.
+  DraftAttachmentError? preflightDraftAttachments({
+    required List<({String name, Uint8List bytes})> attachments,
+    required Capability capability,
+    String? scope,
+  }) {
+    final target = scope ?? _draftScope;
+    final current = _scopeAttachments(target);
+    final seenBytes = [for (final item in current) item.bytes];
+    var count = current.length;
+    var totalBytes = current.fold<int>(0, (sum, item) => sum + item.sizeBytes);
+    for (final attachment in attachments) {
+      final duplicate = seenBytes.any(
+        (bytes) =>
+            bytes.length == attachment.bytes.length &&
+            sha256.convert(bytes) == sha256.convert(attachment.bytes),
+      );
+      if (duplicate) continue;
+      final rejection = DraftAttachmentPolicy.check(
+        capability: capability,
+        existingCount: count,
+        existingBytes: totalBytes,
+        nextBytes: attachment.bytes.length,
+      );
+      if (rejection != null) return rejection;
+      count += 1;
+      totalBytes += attachment.bytes.length;
+      seenBytes.add(attachment.bytes);
+    }
+    return null;
+  }
+
   void setDraftScope({required String? deviceId, required String? sessionId}) {
     final nextScope = draftScopeKey(deviceId: deviceId, sessionId: sessionId);
     if (nextScope == _draftScope) return;
@@ -137,7 +176,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     emit(state.copyWith(isAwaitingMessageAcceptance: isPending));
   }
 
-  Future<void> addDraftAttachment({
+  Future<DraftAttachmentAdmission> addDraftAttachment({
     required String name,
     required Uint8List bytes,
     required DraftAttachmentSource source,
@@ -156,10 +195,12 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     );
     if (rejection != null) {
       if (target == _draftScope) emit(state.copyWith(attachmentError: rejection));
-      return;
+      return DraftAttachmentAdmission.rejected(rejection);
     }
     // The same file pasted or dropped twice stays one attachment.
-    if (_containsSameContent(current, bytes)) return;
+    if (_containsSameContent(current, bytes)) {
+      return const DraftAttachmentAdmission.duplicate();
+    }
     final item = DraftAttachment(
       id: const Uuid().v4(),
       name: _safeDraftName(name),
@@ -169,7 +210,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     _setScopeAttachments(target, [...current, item]);
     if (target == _draftScope) emit(state.copyWith(clearAttachmentError: true));
     await Future<void>.delayed(Duration.zero);
-    if (isClosed) return;
+    if (isClosed) return const DraftAttachmentAdmission.added();
     _setScopeAttachments(target, [
       for (final attachment in _scopeAttachments(target))
         attachment.id == item.id
@@ -179,6 +220,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
               )
             : attachment,
     ]);
+    return const DraftAttachmentAdmission.added();
   }
 
   void removeDraftAttachment(String id) {
