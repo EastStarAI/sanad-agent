@@ -103,9 +103,8 @@ Future<DriverAttachOutcome> attachLocalPathsToComposer(
   final maxFileBytes = DraftAttachmentPolicy.maxFileBytes(capability);
   final trimmedPaths = <String>[];
   final pending = <({String name, Uint8List bytes})>[];
-  for (final raw in paths) {
-    final path = raw.trim();
-    if (path.isEmpty || !p.isAbsolute(path)) {
+  for (final path in paths) {
+    if (path.trim().isEmpty || !p.isAbsolute(path)) {
       return _failure('invalid_path', requested: paths.length);
     }
     final type = FileSystemEntity.typeSync(path, followLinks: false);

@@ -167,6 +167,26 @@ void main() {
     expect(attachment.status, DraftAttachmentStatus.ready);
   });
 
+  testWidgets(
+    'a filename with surrounding whitespace keeps its exact path',
+    (tester) async {
+      final path = writeFile(' spaced name.png', [1, 2, 3]);
+      await pumpComposer(tester);
+
+      final outcome = await attach(tester, [path]);
+
+      expect(outcome.ok, isTrue, reason: outcome.error);
+      expect(outcome.admitted, 1);
+      expect(outcome.names, [' spaced name.png']);
+      expect(inputCubit.state.draftAttachments, hasLength(1));
+
+      final whitespaceOnly = await attach(tester, ['   ']);
+      expect(whitespaceOnly.ok, isFalse);
+      expect(whitespaceOnly.error, 'invalid_path');
+    },
+    skip: Platform.isWindows,
+  );
+
   testWidgets('a missing path fails closed without touching the draft', (
     tester,
   ) async {
