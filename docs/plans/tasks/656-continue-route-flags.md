@@ -1,8 +1,8 @@
 ---
 title: "Issue #656 — supervisor continue keeps the session route"
 status: in-progress
-current_gate: G1
-remaining: "G1 red-first test, G2 implementation, G3 skill text, G4 verification and delivery"
+current_gate: G2
+remaining: "G2 implementation, G3 skill text, G4 verification and delivery"
 ---
 
 # Issue #656 — supervisor continue keeps the session route
@@ -23,9 +23,9 @@ remaining: "G1 red-first test, G2 implementation, G3 skill text, G4 verification
 ## Gates
 
 ### G1 — Red-first incident regression test
-- [ ] Add a named incident-regression scenario in `.agents/skills/delegate-task-supervisor/test/incident_regression_test.mjs`: a pinned task continued without route options launches `sanad run` with no `--provider/--model/--thinking-mode`; explicit route options on `continue` are passed through; `--new-session` keeps the spec route.
-- [ ] Confirm the new scenario fails against the unfixed scripts and record the failing evidence.
-- [ ] Commit the task plan and the red test, push, and open a draft PR (`Closes #656`).
+- [x] Add a named incident-regression scenario in `.agents/skills/delegate-task-supervisor/test/incident_regression_test.mjs`: a pinned task continued without route options launches `sanad run` with no `--provider/--model/--thinking-mode`; explicit route options on `continue` are passed through; `--new-session` keeps the spec route.
+- [x] Confirm the new scenario fails against the unfixed scripts and record the failing evidence. (red: `routeKept` undefined on the plain continue acknowledgement)
+- [x] Commit the task plan and the red test, push, and open a draft PR (`Closes #656`). (PR #658)
 
 ### G2 — Implementation
 - [ ] `scripts/supervisor-control.mjs`: accept `--provider`, `--model`, and `--thinking-mode` on `continue`, validate non-empty values, send them in the control request, and report the route outcome in text/JSON output.
