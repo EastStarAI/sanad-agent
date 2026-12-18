@@ -19,11 +19,11 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 ## Gates
 
 ### G0 — Plan
-- [ ] Write this task plan in `docs/plans/tasks/661-test-value-rules.md` and commit it first.
+- [x] Write this task plan in `docs/plans/tasks/661-test-value-rules.md` and commit it first.
 
 ### G1 — Developer skill rules
-- [ ] Add the short "Test-writing rules" section to `.agents/skills/sanad-agentic-developer/SKILL.md`.
-- [ ] Add `.agents/skills/sanad-agentic-developer/references/test-pruning.md` and link it from `SKILL.md` in one line.
+- [x] Add the short "Test-writing rules" section to `.agents/skills/sanad-agentic-developer/SKILL.md`.
+- [x] Add `.agents/skills/sanad-agentic-developer/references/test-pruning.md` and link it from `SKILL.md` in one line.
 
 ### G2 — Review skill axis
 - [ ] Add the "changed tests" review axis to `.agents/skills/sanad-pull-request-review/SKILL.md`.
@@ -53,5 +53,5 @@ Record the owner-approved test-value rules in the developer and reviewer skills 
 
 ## Current Status
 
-- Current gate: G0 — Plan
-- Remaining: G1–G4
+- Current gate: G1 — Developer skill rules complete
+- Remaining: G2–G4
