@@ -220,7 +220,7 @@ Client update action nor `sanad update` can recover it, because the rejecting
 parser is inside the installed binary ([Forward compatibility and the publisher
 gate](#forward-compatibility-and-the-publisher-gate)). The user guide owns the
 user-facing paragraph in
-[Update Sanad](user_guide.md#reinstalling-an-agent-that-cannot-update-itself).
+[Update Sanad](../operations/user_guide.md#reinstalling-an-agent-that-cannot-update-itself).
 
 ```bash
 curl -fsSL https://sanad.eaststarai.com/install.sh -o install.sh && bash install.sh --no-login
