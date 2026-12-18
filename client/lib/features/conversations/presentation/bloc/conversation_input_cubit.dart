@@ -112,6 +112,9 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
   /// The draft scope the composer is currently bound to.
   String get draftScope => _draftScope;
 
+  /// Draft attachments currently retained for [scope].
+  List<DraftAttachment> scopedDraftAttachments(String scope) => _scopeAttachments(scope);
+
   void setDraftScope({required String? deviceId, required String? sessionId}) {
     final nextScope = draftScopeKey(deviceId: deviceId, sessionId: sessionId);
     if (nextScope == _draftScope) return;

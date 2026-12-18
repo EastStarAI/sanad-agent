@@ -305,7 +305,7 @@ class ComposerContainer extends StatelessWidget {
     if (!AppPlatform.isAndroid) return;
     final files = await picker.recoverLostCapture();
     if (!context.mounted || files.isEmpty) return;
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
   Future<void> _pickFromMobileSource(
@@ -323,15 +323,19 @@ class ComposerContainer extends StatelessWidget {
       return;
     }
     if (!context.mounted || files.isEmpty) return;
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
   Future<void> _pickFiles(BuildContext context) async {
     final files = await (pickAttachmentFiles ?? openFiles)();
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
-  Future<void> _routePickedFiles(BuildContext context, List<XFile> files) async {
+  /// Routes picked files through the shared composer attachment matrix.
+  ///
+  /// The picker, mobile capture recovery, and the driver-only attach hook all
+  /// use this one entry so attachment behavior is never forked.
+  Future<void> attachFiles(BuildContext context, List<XFile> files) async {
     final items = <ComposerRoutableItem>[];
     for (final file in files) {
       items.add(await ComposerRoutableItem.fromXFile(file));
