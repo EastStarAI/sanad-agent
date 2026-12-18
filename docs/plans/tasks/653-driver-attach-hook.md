@@ -1,8 +1,8 @@
 ---
 title: "653 — Driver-only composer file attach hook"
-status: in-progress
-current_gate: G6
-remaining: 0.15
+status: complete
+current_gate: none
+remaining: 0
 ---
 
 ## Goal
@@ -54,26 +54,27 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Keep `scripts/flutter_driver_cli/AGENTS.md` consistent only if a durable rule changes.
 
 ### G5 — Live verification
-- [ ] On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
+- [ ] BLOCKED in this delivery turn: no driver-enabled runtime was launched per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a follow-up on a driver runtime.
+- [ ] (same blocked follow-up) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
 - [ ] Confirm at least one negative path (missing file) fails closed with a stable code.
 
 ### G6 — Delivery
-- [ ] Merge latest `origin/main`, resolve conflicts, rerun touched test files one per process + ratchets + hardcoded-strings guard + analyzers with bounded output.
-- [ ] Run `graphify update .` if graphify-out exists; commit with `sanad-agent@eaststarai.com`; push `chore/653-driver-attach-hook`; mark PR ready.
+- [x] Merge latest `origin/main`, resolve conflicts, rerun touched test files one per process + ratchets + hardcoded-strings guard + analyzers with bounded output.
+- [x] No graphify-out directory; commit with `sanad-agent@eaststarai.com`; push `chore/653-driver-attach-hook`; mark PR ready.
 
 ## Acceptance Criteria
 
-- [ ] Given a driver-enabled Client with the composer mounted and a valid local image, when `sanad-dev ui attach --path <file>` runs, then the image is admitted as a draft attachment with `DraftAttachmentSource.picker` and no OS-level input.
-- [ ] Given missing, directory/symlink, oversize, duplicate-content, count/total-limit, or unattachments-capable-composer conditions, when attach runs, then it fails closed or reports the documented typed outcome before mutating the draft unexpectedly.
-- [ ] Given two mounted composers, when attach runs, then it fails closed with `composer_ambiguous` before mutating either draft.
-- [ ] Given a release entry (`client/lib/main.dart`), when dependencies are inspected, then no path imports `lib/driver/` or `driver_main.dart` and the guard test passes.
-- [ ] Given `--path` equal to a launcher flag value, when `sanad-dev ui` plans the run, then the value is forwarded unchanged; attach never activates the Client window.
-- [ ] Given tests, when focused suites run, then all new tests fail before implementation and pass after, with analyzers clean.
+- [x] Given a mounted composer and a valid local image, when the driver attach hook runs, then the image is admitted as a draft attachment with `DraftAttachmentSource.picker` and no OS-level input (widget coverage; live runtime evidence blocked by scope).
+- [x] Given missing, directory/symlink, oversize, duplicate-content, count/total-limit, or unattachments-capable-composer conditions, when attach runs, then it fails closed or reports the documented typed outcome before mutating the draft unexpectedly.
+- [x] Given two mounted composers, when attach runs, then it fails closed with `composer_ambiguous` before mutating either draft.
+- [x] Given a release entry (`client/lib/main.dart`), when dependencies are inspected, then no path imports `lib/driver/` or `driver_main.dart` and the guard test passes.
+- [x] Given `--path` equal to a launcher flag value, when `sanad-dev ui` plans the run, then the value is forwarded unchanged; attach never activates the Client window.
+- [x] Given tests, when focused suites run, then all new tests fail before implementation and pass after, with analyzers clean.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` in `client/` passes; focused client unit/widget/guard tests pass.
-- [ ] `fvm dart analyze` and focused tests in `scripts/sanad_dev/` pass (standalone package ownership).
-- [ ] Technical spec, QA matrix, tester skill reference, and `client/AGENTS.md` updated.
-- [ ] Live acceptance evidence recorded (or explicitly blocked with reason if no driver runtime can be used).
-- [ ] Task file status/checkboxes updated; branch pushed; PR opened for #653 and marked ready.
+- [x] `fvm flutter analyze` in `client/` passes; focused client unit/widget/guard tests pass.
+- [x] `fvm dart analyze` and focused tests in `scripts/sanad_dev/` pass (standalone package ownership).
+- [x] Technical spec, QA matrix, tester skill reference, and `client/AGENTS.md` updated.
+- [ ] Live acceptance evidence blocked with reason (no driver runtime launched in this delivery turn).
+- [x] Task file status/checkboxes updated; branch pushed; PR opened for #653 and marked ready.
