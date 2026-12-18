@@ -28,17 +28,25 @@ this page owns the verification evidence.
 
 | Scenario | Evidence |
 | --- | --- |
-| Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Idle machine uses full concurrency; high load or low memory uses concurrency 1 with `nice 10` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
-| JSON reporter maps failures to suite files; retry pass is a flake; persistent failure stays failing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
-| Live lock blocks another caller; dead holder is stale and reclaimed; fresh unparsable lock is held | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
+| OS advisory lock: one of two simultaneous processes acquires, process death releases it, release allows reacquire | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lock_probe.dart` |
+| `enqueue` starts the worker atomically under the queue lock; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
 | Conflicting branch rejects with reason `conflict` and runs no tests | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Green result advances `local/integration` to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Moved `local/integration` re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Failed result records failing files and keeps `local/integration` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Auto lanes are classified from candidate changed files through the runner | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Explicit lanes missing affected lanes record `diagnostic`/`partial-lanes` and never advance | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| CAS failure with unchanged integration records `failed`/`update-error` without re-queueing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Attached candidate worktree is rejected without reset; candidate cleanup removes untracked files at job exit | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Missing lane manifest falls closed to every lane; changed-file failure records `diff-failed` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Unverified Chrome withholds promotion only for client web changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Interrupted job is recovered only after its process group is proven gone; surviving group blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 
 ## Operator Expectations
 
@@ -52,4 +60,21 @@ this page owns the verification evidence.
   cheap governance scripts CI runs, and the native-stt lane runs its declared
   test entries.
 - Flakes are visible in the result line and JSON. A retry pass flips only that
-  file to a flake; it never hides the failure.
+  file to a flake; it never hides the failure. An incomplete reporter run marks
+  the shard `infra-failed` instead of guessing which files failed.
+- Explicit `--lanes` are diagnostic only. Promotion requires the requested lanes
+  to cover every affected lane; otherwise the job is `diagnostic` with reason
+  `partial-lanes`.
+- Missing prerequisites are honest, not silent: no native STT shim/runtime
+  marks `native-stt-runtime` unverified (withheld when native inputs changed),
+  and missing Chrome or the web guard marks `client-web-chrome` unverified
+  (withheld when client web paths changed). Unverified tokens appear on the
+  result line and in JSON.
+- A candidate worktree must be registered, detached, and rooted at its expected
+  path; an attached worktree is rejected without reset. Candidate cleanup runs
+  before promotion and at job exit. A CAS failure with an unchanged
+  `local/integration` is `failed`/`update-error`; only a moved ref re-queues.
+- Interrupted `running` jobs are recovered with verdict `interrupted` only after
+  their process group is terminated or proven gone; otherwise the worker
+  refuses to start rather than doubling a running suite. The queue owns no pub
+  cache.

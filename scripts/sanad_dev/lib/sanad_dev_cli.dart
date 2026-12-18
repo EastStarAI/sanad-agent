@@ -25,6 +25,7 @@ import 'src/infrastructure/scheduled_refresh.dart';
 import 'src/infrastructure/secure_runtime_file.dart';
 import 'src/infrastructure/startup_attempt.dart';
 import 'src/infrastructure/startup_probe.dart';
+import 'src/infrastructure/test_queue_lock.dart';
 import 'src/infrastructure/terminal_launcher.dart';
 import 'src/infrastructure/vm_service_out_file.dart';
 import 'src/infrastructure/web_chrome_profile.dart';

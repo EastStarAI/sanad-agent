@@ -4,56 +4,13 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart';
 import 'package:test/test.dart';
 
-Future<ProcessResult> _git(String cwd, List<String> args) =>
-    Process.run('git', ['-C', cwd, ...args]);
-
-Future<String> _gitOut(String cwd, List<String> args) async {
-  final result = await _git(cwd, args);
-  if (result.exitCode != 0) {
-    throw StateError('git ${args.join(' ')} failed: ${result.stderr}');
-  }
-  return result.stdout.toString().trim();
-}
-
-Future<Directory> _createRepo({String laneInputs = ''}) async {
-  final repo = await Directory.systemTemp.createTemp('sanad-queue-runner-');
-  await _git(repo.path, ['init']);
-  await _git(repo.path, ['config', 'user.name', 'Test']);
-  await _git(repo.path, ['config', 'user.email', 'test@example.com']);
-  await _git(repo.path, ['config', 'commit.gpgsign', 'false']);
-  await Directory('${repo.path}/scripts/ci').create(recursive: true);
-  await File(
-    '${repo.path}/scripts/ci/lane_inputs.txt',
-  ).writeAsString(laneInputs);
-  await File('${repo.path}/shared.txt').writeAsString('base\n');
-  await _git(repo.path, ['add', '.']);
-  await _git(repo.path, ['commit', '-m', 'base']);
-  await _git(repo.path, ['branch', '-M', 'local/integration']);
-  return repo;
-}
-
-Future<String> _commitChange(
-  Directory repo,
-  String path,
-  String content,
-  String message,
-) async {
-  final file = File(p.join(repo.path, path));
-  await file.parent.create(recursive: true);
-  await file.writeAsString(content);
-  await _git(repo.path, ['add', '.']);
-  await _git(repo.path, ['commit', '-m', message]);
-  return _gitOut(repo.path, ['rev-parse', 'HEAD']);
-}
-
-Future<String> _mainIntegration(Directory repo) =>
-    _gitOut(repo.path, ['rev-parse', 'refs/heads/local/integration']);
+import '../support/test_queue_runner_repo.dart';
 
 void main() {
   late Directory repo;
 
   setUp(() async {
-    repo = await _createRepo();
+    repo = await createTestQueueRepo();
   });
 
   tearDown(() async {
@@ -61,17 +18,17 @@ void main() {
   });
 
   test('conflicting branch is rejected with reason conflict', () async {
-    await _git(repo.path, ['checkout', '-b', 'conflict']);
-    await _commitChange(repo, 'shared.txt', 'conflict\n', 'conflict change');
-    await _git(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', '-b', 'conflict']);
+    await commitTestQueueChange(repo, 'shared.txt', 'conflict\n', 'conflict change');
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
     // A conflicting base change on local/integration.
-    await _commitChange(repo, 'shared.txt', 'integration\n', 'integration');
-    final base = await _mainIntegration(repo);
+    await commitTestQueueChange(repo, 'shared.txt', 'integration\n', 'integration');
+    final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
       branch: 'conflict',
-      requestedLanes: ['agent'],
+      requestedLanes: ['docs'],
       isAlive: (_) async => true,
     );
     var laneCalls = 0;
@@ -96,27 +53,27 @@ void main() {
     expect(job.verdict, 'rejected');
     expect(job.reason, 'conflict');
     expect(laneCalls, 0);
-    expect(await _mainIntegration(repo), base);
+    expect(await mainIntegrationSha(repo), base);
     expect(File(context.logPathFor(job.id)).existsSync(), isTrue);
   });
 
   test('green result advances local/integration to the merge candidate', () async {
     // Branch off local/integration, then advance local/integration separately so
     // the candidate is a real merge commit.
-    await _git(repo.path, ['checkout', '-b', 'feat']);
-    await _commitChange(repo, 'feat.txt', 'feat\n', 'feat change');
-    await _git(repo.path, ['checkout', 'local/integration']);
-    final base = await _commitChange(
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    final base = await commitTestQueueChange(
       repo,
-      'base2.txt',
-      'base2\n',
+      'docs/base2.md',
+      '# base2\n',
       'base advance',
     );
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
       branch: 'feat',
-      requestedLanes: ['agent'],
+      requestedLanes: ['docs'],
       isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
@@ -132,9 +89,9 @@ void main() {
       }) async {
         expect(baseSha, base);
         expect(Directory(candidateWorktree).existsSync(), isTrue);
-        expect(File(p.join(candidateWorktree, 'feat.txt')).existsSync(), isTrue);
+        expect(File(p.join(candidateWorktree, 'docs/feat.md')).existsSync(), isTrue);
         expect(
-          File(p.join(candidateWorktree, 'base2.txt')).existsSync(),
+          File(p.join(candidateWorktree, 'docs/base2.md')).existsSync(),
           isTrue,
         );
         return const TestQueueLaneOutcome(
@@ -151,8 +108,8 @@ void main() {
     expect(job.flakes, hasLength(1));
     expect(job.candidate, isNotNull);
     expect(job.candidate, isNot(base));
-    expect(await _mainIntegration(repo), job.candidate);
-    final parents = (await _gitOut(repo.path, [
+    expect(await mainIntegrationSha(repo), job.candidate);
+    final parents = (await queueTestGitOut(repo.path, [
       'rev-list',
       '--parents',
       '-n',
@@ -170,22 +127,22 @@ void main() {
   });
 
   test('moved integration re-queues the branch instead of advancing', () async {
-    await _git(repo.path, ['checkout', '-b', 'feat']);
-    await _commitChange(repo, 'feat.txt', 'feat\n', 'feat change');
-    await _git(repo.path, ['checkout', 'local/integration']);
-    await _git(repo.path, ['checkout', '-b', 'mover']);
-    final moverSha = await _commitChange(
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', '-b', 'mover']);
+    final moverSha = await commitTestQueueChange(
       repo,
-      'mover.txt',
-      'mover\n',
+      'docs/mover.md',
+      '# mover\n',
       'mover change',
     );
-    await _git(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
       branch: 'feat',
-      requestedLanes: ['agent'],
+      requestedLanes: ['docs'],
       isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
@@ -199,7 +156,7 @@ void main() {
         required lanes,
         required log,
       }) async {
-        final moved = await _git(repo.path, [
+        final moved = await queueTestGit(repo.path, [
           'update-ref',
           'refs/heads/local/integration',
           moverSha,
@@ -213,26 +170,26 @@ void main() {
     expect(job.reason, 'integration-moved');
     expect(job.advanced, isFalse);
     expect(job.requeuedId, 2);
-    expect(await _mainIntegration(repo), moverSha);
+    expect(await mainIntegrationSha(repo), moverSha);
     final jobs = await readTestQueueJobs(context);
     expect(jobs, hasLength(2));
     final requeued = jobs.last;
     expect(requeued.id, 2);
     expect(requeued.branch, 'feat');
-    expect(requeued.requestedLanes, ['agent']);
+    expect(requeued.requestedLanes, ['docs']);
     expect(requeued.status, 'queued');
   });
 
   test('failed result records failing files and keeps integration', () async {
-    await _git(repo.path, ['checkout', '-b', 'feat']);
-    await _commitChange(repo, 'feat.txt', 'feat\n', 'feat change');
-    await _git(repo.path, ['checkout', 'local/integration']);
-    final base = await _mainIntegration(repo);
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
       branch: 'feat',
-      requestedLanes: ['agent'],
+      requestedLanes: ['docs'],
       isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
@@ -254,22 +211,22 @@ void main() {
     );
     expect(job!.verdict, 'failed');
     expect(job.failingFiles, ['agent/test/failing_test.dart']);
-    expect(await _mainIntegration(repo), base);
+    expect(await mainIntegrationSha(repo), base);
   });
 
   test('auto lanes are classified from the candidate changed files', () async {
-    final autoRepo = await _createRepo(
+    final autoRepo = await createTestQueueRepo(
       laneInputs: 'glob client client/*\n',
     );
     addTearDown(() => autoRepo.delete(recursive: true));
-    await _git(autoRepo.path, ['checkout', '-b', 'feat']);
-    await _commitChange(
+    await queueTestGit(autoRepo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(
       autoRepo,
       'client/lib/a.dart',
       '// a\n',
       'client change',
     );
-    await _git(autoRepo.path, ['checkout', 'local/integration']);
+    await queueTestGit(autoRepo.path, ['checkout', 'local/integration']);
     final context = await resolveTestQueueContext(
       callerDirectory: autoRepo.path,
     );
@@ -300,4 +257,5 @@ void main() {
     expect(job!.lanes, ['client']);
     expect(job.verdict, 'green');
   });
+
 }

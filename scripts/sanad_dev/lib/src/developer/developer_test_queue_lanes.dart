@@ -14,6 +14,18 @@ class TestQueueShardRetryOutcome {
   final String? summary;
 }
 
+class TestQueueReporterReport {
+  const TestQueueReporterReport({
+    required this.complete,
+    this.failures = const [],
+  });
+
+  /// True only when the reporter emitted a `done` event and every planned file
+  /// appeared as a suite, so the run was not truncated or crashed mid-file.
+  final bool complete;
+  final List<String> failures;
+}
+
 class TestQueueSystemCapacity {
   const TestQueueSystemCapacity({
     required this.cpuCores,
@@ -28,12 +40,30 @@ class TestQueueSystemCapacity {
   final int totalMemoryBytes;
 }
 
-Future<List<String>> readTestQueueJsonReporterFailures(String path) async {
+String _normalizeTestQueueSuitePath(String path, String workingDirectory) {
+  final normalized = p.normalize(path);
+  if (p.isAbsolute(normalized)) {
+    return p.normalize(p.relative(normalized, from: workingDirectory));
+  }
+  return normalized;
+}
+
+/// Parses a `dart test --file-reporter json:` stream for completeness and
+/// failing suite files.
+Future<TestQueueReporterReport> readTestQueueJsonReporterReport(
+  String path, {
+  required List<String> plannedFiles,
+  required String workingDirectory,
+}) async {
   final file = File(path);
-  if (!await file.exists()) return const [];
+  if (!await file.exists()) {
+    return const TestQueueReporterReport(complete: false);
+  }
   final suites = <int, String>{};
   final testSuites = <int, int>{};
   final failures = <String>{};
+  final reportedSuites = <String>{};
+  var doneSeen = false;
   for (final line in await file.readAsLines()) {
     final trimmed = line.trim();
     if (trimmed.isEmpty) continue;
@@ -50,7 +80,12 @@ Future<List<String>> readTestQueueJsonReporterFailures(String path) async {
       if (suite is Map) {
         final suiteId = (suite['id'] as num?)?.toInt();
         final suitePath = suite['path']?.toString();
-        if (suiteId != null && suitePath != null) suites[suiteId] = suitePath;
+        if (suiteId != null && suitePath != null) {
+          suites[suiteId] = suitePath;
+          reportedSuites.add(
+            _normalizeTestQueueSuitePath(suitePath, workingDirectory),
+          );
+        }
       }
     } else if (type == 'testStart') {
       final test = decoded['test'];
@@ -70,50 +105,74 @@ Future<List<String>> readTestQueueJsonReporterFailures(String path) async {
       final suiteId = (decoded['suiteID'] as num?)?.toInt();
       final suitePath = suiteId == null ? null : suites[suiteId];
       if (suitePath != null) failures.add(suitePath);
+    } else if (type == 'done') {
+      doneSeen = true;
     }
   }
-  return failures.toList()..sort();
+  final planned = plannedFiles
+      .map((file) => p.normalize(file))
+      .toSet();
+  final covered = planned.every(reportedSuites.contains);
+  return TestQueueReporterReport(
+    complete: doneSeen && covered,
+    failures: failures.toList()..sort(),
+  );
 }
 
 /// Runs one set of test files, retrying each failed file exactly once.
+///
+/// Selective retry requires a complete reporter run covering every planned
+/// file. A truncated or crashed run is reported as `infra-failed` and never
+/// retried.
 Future<TestQueueShardRetryOutcome> runTestQueueShardWithRetry({
   required List<String> files,
   required Future<int> Function(List<String> files, String jsonPath) run,
   required String Function() nextJsonPath,
-  required Future<List<String>> Function(String jsonPath) readFailures,
+  required Future<TestQueueReporterReport> Function(
+    String jsonPath,
+    List<String> plannedFiles,
+  )
+  readReport,
   required void Function(String message) log,
-  bool retryAllOnUnknownFailure = false,
   String Function(String file)? displayFile,
   String? label,
 }) async {
   if (files.isEmpty) return const TestQueueShardRetryOutcome(passed: true);
   final display = displayFile ?? (file) => file;
+  final step = label ?? 'test-shard';
   final firstJson = nextJsonPath();
   final exitCode = await run(files, firstJson);
-  if (exitCode == 0) return const TestQueueShardRetryOutcome(passed: true);
-  var failed = await readFailures(firstJson);
-  if (failed.isEmpty && retryAllOnUnknownFailure) {
-    failed = [...files];
+  final report = await readReport(firstJson, files);
+  if (!report.complete) {
+    log('$step produced an incomplete test report; marking infra-failed.');
+    return TestQueueShardRetryOutcome(
+      passed: false,
+      failingFiles: [step],
+      summary: 'infra-failed',
+    );
   }
-  if (failed.isEmpty) {
-    final step = label ?? 'test-shard';
+  if (exitCode == 0 && report.failures.isEmpty) {
+    return const TestQueueShardRetryOutcome(passed: true);
+  }
+  if (report.failures.isEmpty) {
     log('$step failed with exit $exitCode and no reportable file.');
     return TestQueueShardRetryOutcome(
       passed: false,
       failingFiles: [step],
-      summary: 'test-shard-failed',
+      summary: 'tests-failed',
     );
   }
   log(
-    '${label ?? 'shard'} retrying ${failed.length} failed file(s): '
-    '${failed.join(', ')}',
+    '$step retrying ${report.failures.length} failed file(s): '
+    '${report.failures.join(', ')}',
   );
   final flakes = <String>[];
   final stillFailing = <String>[];
-  for (final file in failed) {
+  for (final file in report.failures) {
     final retryJson = nextJsonPath();
     final retryExit = await run([file], retryJson);
-    if (retryExit == 0) {
+    final retryReport = await readReport(retryJson, [file]);
+    if (retryExit == 0 && retryReport.complete && retryReport.failures.isEmpty) {
       flakes.add(display(file));
       log('Flake: ${display(file)} passed on retry.');
     } else {
@@ -201,29 +260,107 @@ int _parseKbLine(String line) {
   return kb * 1024;
 }
 
+Future<List<String>?> _listTestQueueShardFiles({
+  required String candidateRoot,
+  required String packageDir,
+  required List<String> args,
+  required void Function(String message) log,
+}) async {
+  final script = p.join(
+    candidateRoot,
+    'scripts',
+    'ci',
+    'list_test_shard.sh',
+  );
+  final scriptArgs = [...args];
+  log('\$ list_test_shard.sh ${scriptArgs.join(' ')}');
+  ProcessResult result;
+  try {
+    result = await Process.run(
+      'bash',
+      [script, '.', ...scriptArgs],
+      workingDirectory: packageDir,
+    );
+  } on ProcessException catch (error) {
+    log('Failed to run list_test_shard.sh: ${error.message}');
+    return null;
+  }
+  if (result.exitCode != 0) {
+    log('list_test_shard.sh failed: ${result.stderr}');
+    return null;
+  }
+  return result.stdout
+      .toString()
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
+}
+
+bool? _testQueueSetsidAvailable;
+bool? _testQueuePerlAvailable;
+
+bool _commandAvailable(String name) {
+  try {
+    final which = Process.runSync(
+      Platform.isWindows ? 'where' : 'which',
+      [name],
+    );
+    return which.exitCode == 0;
+  } on Object {
+    return false;
+  }
+}
+
+/// Wraps [command] in its own POSIX process group/session so a group signal
+/// takes the whole test tree.
+List<String> testQueueProcessGroupCommand(List<String> command) {
+  if (Platform.isWindows || command.isEmpty) return command;
+  final setsid = _testQueueSetsidAvailable ??= _commandAvailable('setsid');
+  if (setsid) return ['setsid', ...command];
+  final perl = _testQueuePerlAvailable ??= _commandAvailable('perl');
+  if (perl) {
+    return [
+      'perl',
+      '-MPOSIX',
+      '-e',
+      'POSIX::setsid(); exec @ARGV; exit 127;',
+      ...command,
+    ];
+  }
+  return command;
+}
+
 Future<int> runTestQueueProcess({
   required List<String> command,
   required String workingDirectory,
   int nice = 0,
+  Map<String, String>? environment,
   required void Function(String message) log,
+  Future<void> Function(int? groupId)? onProcessGroup,
 }) async {
   if (command.isEmpty) return 1;
-  final actual = (nice > 0 && !Platform.isWindows)
+  final base = (nice > 0 && !Platform.isWindows)
       ? ['nice', '-n', '$nice', ...command]
       : command;
-  log('\$ ${actual.join(' ')}');
+  final actual = testQueueProcessGroupCommand(base);
+  log('\$ ${base.join(' ')}');
   Process process;
   try {
     process = await Process.start(
       actual.first,
       actual.sublist(1),
       workingDirectory: workingDirectory,
+      environment: environment == null
+          ? null
+          : {...Platform.environment, ...environment},
       runInShell: Platform.isWindows,
     );
   } on ProcessException catch (error) {
     log('Failed to start ${actual.first}: ${error.message}');
     return 127;
   }
+  await onProcessGroup?.call(process.pid);
   final stdoutDone = process.stdout
       .transform(const SystemEncoding().decoder)
       .listen(log)
@@ -232,8 +369,12 @@ Future<int> runTestQueueProcess({
       .transform(const SystemEncoding().decoder)
       .listen(log)
       .asFuture<void>();
-  final exitCode = await process.exitCode;
-  await Future.wait([stdoutDone, stderrDone]);
-  if (exitCode != 0) log('(exit $exitCode)');
-  return exitCode;
+  try {
+    final exitCode = await process.exitCode;
+    await Future.wait([stdoutDone, stderrDone]);
+    if (exitCode != 0) log('(exit $exitCode)');
+    return exitCode;
+  } finally {
+    await onProcessGroup?.call(null);
+  }
 }

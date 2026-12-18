@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart';
+import 'package:sanad_dev/src/infrastructure/test_queue_lock.dart';
 import 'package:test/test.dart';
 
 Future<ProcessResult> _git(String cwd, List<String> args) =>
@@ -82,7 +83,7 @@ void main() {
     });
   });
 
-  group('lock', () {
+  group('OS advisory lock', () {
     late Directory dir;
 
     setUp(() async {
@@ -93,69 +94,95 @@ void main() {
       await dir.delete(recursive: true);
     });
 
-    test('a live holder blocks another caller and release frees it', () async {
+    Future<Process> startProbe(
+      String lockPath,
+      int holdMs,
+      int startAtMs,
+    ) {
+      return Process.start(
+        Platform.resolvedExecutable,
+        [
+          p.join(
+            Directory.current.path,
+            'test',
+            'support',
+            'test_queue_lock_probe.dart',
+          ),
+          lockPath,
+          '$holdMs',
+          '$startAtMs',
+        ],
+        workingDirectory: Directory.current.path,
+      );
+    }
+
+    test('acquire, held detection, release, and reacquire', () async {
       final lockFile = File('${dir.path}/run.lock');
-      final alive = <int>{100};
-      final now = DateTime.utc(2026, 1, 1);
-      final first = await tryAcquireTestQueueLock(
+      final lock = await TestQueueOsLock.tryAcquire(lockFile);
+      expect(lock, isNotNull);
+      await lock!.release();
+      expect(await isTestQueueOsLockHeld(lockFile), isFalse);
+      final again = await TestQueueOsLock.acquire(
         lockFile,
-        pid: 100,
-        startedAt: now,
-        isAlive: (pid) async => alive.contains(pid),
+        timeout: const Duration(seconds: 2),
       );
-      expect(first.acquired, isTrue);
-      final second = await tryAcquireTestQueueLock(
-        lockFile,
-        pid: 200,
-        startedAt: now,
-        isAlive: (pid) async => alive.contains(pid),
-      );
-      expect(second.acquired, isFalse);
-      expect(second.holderPid, 100);
-      await first.handle!.release();
-      expect(lockFile.existsSync(), isFalse);
-      alive.add(200);
-      final third = await tryAcquireTestQueueLock(
-        lockFile,
-        pid: 200,
-        startedAt: now,
-        isAlive: (pid) async => alive.contains(pid),
-      );
-      expect(third.acquired, isTrue);
-      await third.handle!.release();
+      await again.release();
     });
 
-    test('a dead holder is stale and reclaimed', () async {
-      final lockFile = File('${dir.path}/run.lock');
-      await lockFile.writeAsString(
-        jsonEncode({
-          'pid': 99999,
-          'started_at': '2025-01-01T00:00:00.000Z',
-        }),
-      );
-      final attempt = await tryAcquireTestQueueLock(
-        lockFile,
-        pid: 300,
-        startedAt: DateTime.utc(2026, 1, 1),
-        isAlive: (pid) async => pid == 300,
-      );
-      expect(attempt.acquired, isTrue);
-      expect(attempt.reclaimedStale, isTrue);
-      final stored = jsonDecode(await lockFile.readAsString()) as Map;
-      expect(stored['pid'], 300);
-      await attempt.handle!.release();
+    test('only one of two simultaneous processes acquires the lock', () async {
+      final lockFile = '${dir.path}/run.lock';
+      final startAt = DateTime.now()
+          .add(const Duration(milliseconds: 800))
+          .millisecondsSinceEpoch;
+      final first = await startProbe(lockFile, 400, startAt);
+      final second = await startProbe(lockFile, 400, startAt);
+      final firstOut = first.stdout.transform(utf8.decoder).join();
+      final secondOut = second.stdout.transform(utf8.decoder).join();
+      final codes = await Future.wait([first.exitCode, second.exitCode]);
+      final outputs = [await firstOut, await secondOut]
+          .map((text) => text.trim())
+          .toList()
+        ..sort();
+      expect(codes, [0, 0]);
+      expect(outputs, ['acquired', 'busy']);
     });
 
-    test('a freshly created but unwritten lock is treated as held', () async {
+    test('lock is released when the holding process dies', () async {
       final lockFile = File('${dir.path}/run.lock');
-      await lockFile.writeAsString('');
-      final attempt = await tryAcquireTestQueueLock(
-        lockFile,
-        pid: 400,
-        startedAt: DateTime.now(),
-        isAlive: (pid) async => true,
+      final child = await startProbe(lockFile.path, 5000, 0);
+      final firstLine = await child.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first;
+      expect(firstLine.trim(), 'acquired');
+      final held = await Process.run(
+        Platform.resolvedExecutable,
+        [
+          p.join(
+            Directory.current.path,
+            'test',
+            'support',
+            'test_queue_lock_probe.dart',
+          ),
+          lockFile.path,
+          '0',
+          '0',
+        ],
+        workingDirectory: Directory.current.path,
       );
-      expect(attempt.acquired, isFalse);
+      expect(held.stdout.toString().trim(), 'busy');
+      child.kill(ProcessSignal.sigkill);
+      await child.exitCode;
+      TestQueueOsLock? acquired;
+      for (var attempt = 0; attempt < 50 && acquired == null; attempt++) {
+        acquired = await TestQueueOsLock.tryAcquire(lockFile);
+        if (acquired == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      expect(acquired, isNotNull);
+      await acquired!.release();
+      expect(await isTestQueueOsLockHeld(lockFile), isFalse);
     });
   });
 
@@ -223,6 +250,125 @@ void main() {
         job['log_path'],
         context.shortPath(context.logPathFor(1)),
       );
+    });
+
+    test('enqueue starts the worker atomically under the queue lock', () async {
+      var starts = 0;
+      Future<int> starter({
+        required String executable,
+        required List<String> arguments,
+        required String workingDirectory,
+        required String callerDirectory,
+      }) async {
+        starts++;
+        return 777;
+      }
+
+      await enqueueTestQueueJob(
+        context,
+        branch: 'feat/a',
+        requestedLanes: const ['docs'],
+        isAlive: (pid) async => pid == 777,
+        startWorker: true,
+        startChild: starter,
+      );
+      expect(starts, 1);
+      expect(
+        await readLiveTestQueueWorkerPid(
+          context,
+          isAlive: (pid) async => pid == 777,
+        ),
+        777,
+      );
+      await enqueueTestQueueJob(
+        context,
+        branch: 'feat/b',
+        requestedLanes: const ['docs'],
+        isAlive: (pid) async => pid == 777,
+        startWorker: true,
+        startChild: starter,
+      );
+      expect(starts, 1);
+      expect((await readTestQueueJobs(context)).length, 2);
+    });
+
+    test('enqueue racing worker retirement never strands a job', () async {
+      final marker = '${repo.path}/worker-started.marker';
+      final probe = p.join(
+        Directory.current.path,
+        'test',
+        'support',
+        'test_queue_lifecycle_probe.dart',
+      );
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final jobsDir = Directory(context.jobsDir);
+        if (jobsDir.existsSync()) {
+          for (final entity in jobsDir.listSync()) {
+            entity.deleteSync(recursive: true);
+          }
+        }
+        if (File(context.workerFile).existsSync()) {
+          File(context.workerFile).deleteSync();
+        }
+        if (File(context.nextIdFile).existsSync()) {
+          File(context.nextIdFile).deleteSync();
+        }
+        if (File(marker).existsSync()) File(marker).deleteSync();
+        await writeTestQueueWorkerRecord(
+          context,
+          processId: 555,
+          startedAt: DateTime.utc(2026, 1, 1),
+        );
+        final startAt = DateTime.now()
+            .add(const Duration(milliseconds: 900))
+            .millisecondsSinceEpoch;
+        final retire = await Process.start(
+          Platform.resolvedExecutable,
+          [probe, 'retire', repo.path, '$startAt'],
+          workingDirectory: Directory.current.path,
+        );
+        final enqueue = await Process.start(
+          Platform.resolvedExecutable,
+          [probe, 'enqueue', repo.path, '$startAt', marker],
+          workingDirectory: Directory.current.path,
+        );
+        final retireOut = retire.stdout.transform(utf8.decoder).join();
+        final enqueueOut = enqueue.stdout.transform(utf8.decoder).join();
+        final errors = await Future.wait([
+          retire.stderr.transform(utf8.decoder).join(),
+          enqueue.stderr.transform(utf8.decoder).join(),
+        ]);
+        final codes = await Future.wait([retire.exitCode, enqueue.exitCode]);
+        expect(codes, [0, 0], reason: errors.join('\n'));
+        final retireText = (await retireOut).trim();
+        final enqueueText = (await enqueueOut).trim();
+        expect(enqueueText, startsWith('enqueued 1'));
+        final jobs = await readTestQueueJobs(context);
+        expect(jobs, hasLength(1));
+        expect(jobs.single.status, 'queued');
+        final recordExists = File(context.workerFile).existsSync();
+        final markerExists = File(marker).existsSync();
+        expect(recordExists || markerExists, isTrue);
+        if (retireText == 'retired') {
+          expect(markerExists, isTrue);
+          expect(
+            await readLiveTestQueueWorkerPid(
+              context,
+              isAlive: (pid) async => pid == 777,
+            ),
+            777,
+          );
+        } else {
+          expect(retireText, 'kept');
+          expect(
+            await readLiveTestQueueWorkerPid(
+              context,
+              isAlive: (pid) async => pid == 555,
+            ),
+            555,
+          );
+        }
+      }
     });
 
     test('worker record is live only while its pid is alive', () async {

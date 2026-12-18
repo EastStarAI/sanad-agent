@@ -140,16 +140,13 @@ Future<void> _handleTestQueueEnqueue(
     branch: branch,
     requestedLanes: requestedLanes,
     isAlive: isProcessRunning,
-  );
-  final started = await ensureTestQueueWorker(
-    context,
-    isAlive: isProcessRunning,
+    startWorker: true,
   );
   final logPath = context.shortPath(context.logPathFor(job.id));
   print(
     'queued ${job.id} ${job.branch} '
     'lanes=${job.lanes.isNotEmpty ? job.lanes.join(',') : job.requestedLanesText} '
-    'worker=${started ? 'started' : 'running'} log=$logPath',
+    'log=$logPath',
   );
 }
 
@@ -206,3 +203,16 @@ Future<void> _handleTestQueueLog(
   }
   stdout.write(await file.readAsString());
 }
+
+String printTestQueueUsage() => '''
+Usage: sanad-dev test-queue <command> [options]
+
+Commands:
+  enqueue --branch <ref> [--lanes auto|<lane,...>]  Queue a branch for full-suite testing.
+  status [--json]                                   Show queued and completed jobs.
+  run                                               Drain the FIFO queue (worker).
+  log <id>                                          Print a job log.
+
+Lanes: ${testQueueLaneOrder.join(', ')}
+State lives under <git-common-dir>/sanad-test-queue/.
+''';

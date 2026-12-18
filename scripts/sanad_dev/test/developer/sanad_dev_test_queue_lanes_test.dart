@@ -91,13 +91,52 @@ void main() {
       expect(selection.lanes, testQueueLaneOrder);
     });
 
-    test('release-only change selects no test lanes', () {
+    test('release-only change selects governance lane', () {
       final selection = classifyTestQueueLanes(
         changedPaths: ['scripts/install.sh'],
         laneInputs: _laneInputs,
       );
-      expect(selection.lanes, isEmpty);
+      expect(selection.lanes, ['docs']);
       expect(selection.everyLane, isFalse);
+    });
+
+    test('missing manifest fails closed to every lane', () {
+      final selection = classifyTestQueueLanes(
+        changedPaths: ['docs/product/a.md'],
+        laneInputs: null,
+      );
+      expect(selection.everyLane, isTrue);
+      expect(selection.lanes, testQueueLaneOrder);
+    });
+
+    test('test entries exclude provisioning tools', () {
+      final parsed = parseTestQueueLaneInputs('''
+entry native-stt agent/test/stt/smoke_test.dart
+entry native-stt agent/tool/ensure_native_stt.dart
+''');
+      expect(testQueueLaneTestEntries(parsed, 'native-stt', 'agent/'), [
+        'test/stt/smoke_test.dart',
+      ]);
+    });
+
+    test('client web predicate is scoped to web paths', () {
+      expect(
+        testQueueTouchesClientWeb(['client/web/index.dart']),
+        isTrue,
+      );
+      expect(
+        testQueueTouchesClientWeb(['client/test/web/guard_test.dart']),
+        isTrue,
+      );
+      expect(testQueueTouchesClientWeb(['client/lib/core/a.dart']), isFalse);
+    });
+
+    test('governance commands include offline release checks', () {
+      final joined = testQueueDocsGovernanceCommands()
+          .map((command) => command.join(' '))
+          .join('\n');
+      expect(joined, contains('test_workflow_fork_guards.sh'));
+      expect(joined, contains('check_workflow_fork_guards.rb'));
     });
 
     test('glob star matches nested path segments', () {
@@ -223,7 +262,7 @@ void main() {
   });
 
   group('shard reporting and retry', () {
-    test('json reporter failures map tests to suite files', () async {
+    test('json reporter report maps failures and requires completeness', () async {
       final dir = await Directory.systemTemp.createTemp('sanad-queue-json-');
       addTearDown(() => dir.delete(recursive: true));
       final file = File('${dir.path}/report.jsonl');
@@ -240,13 +279,25 @@ void main() {
         },
         {'type': 'testDone', 'testID': 10, 'result': 'failure'},
         {'type': 'testDone', 'testID': 11, 'result': 'success'},
+        {'type': 'done', 'success': false},
       ];
       await file.writeAsString(
         events.map((event) => jsonEncode(event)).join('\n'),
       );
-      expect(await readTestQueueJsonReporterFailures(file.path), [
-        'test/a_test.dart',
-      ]);
+      final report = await readTestQueueJsonReporterReport(
+        file.path,
+        plannedFiles: ['test/a_test.dart', 'test/b_test.dart'],
+        workingDirectory: dir.path,
+      );
+      expect(report.complete, isTrue);
+      expect(report.failures, ['test/a_test.dart']);
+
+      final truncated = await readTestQueueJsonReporterReport(
+        file.path,
+        plannedFiles: ['test/a_test.dart', 'test/missing_test.dart'],
+        workingDirectory: dir.path,
+      );
+      expect(truncated.complete, isFalse);
     });
 
     test('failed file passes on retry and is recorded as flake', () async {
@@ -257,7 +308,10 @@ void main() {
         run: (files, jsonPath) async =>
             files.length > 1 ? 1 : (files.single == 'test/a_test.dart' ? 0 : 1),
         nextJsonPath: () => 'json-${++retryJson}',
-        readFailures: (jsonPath) async => ['test/a_test.dart'],
+        readReport: (jsonPath, planned) async => TestQueueReporterReport(
+          complete: true,
+          failures: jsonPath == 'json-1' ? const ['test/a_test.dart'] : const [],
+        ),
         log: logs.add,
         displayFile: (file) => 'agent/$file',
       );
@@ -272,7 +326,11 @@ void main() {
         files: ['test/a_test.dart'],
         run: (files, jsonPath) async => 1,
         nextJsonPath: () => 'json-${++retryJson}',
-        readFailures: (jsonPath) async => ['test/a_test.dart'],
+        readReport: (jsonPath, planned) async =>
+            const TestQueueReporterReport(
+              complete: true,
+              failures: ['test/a_test.dart'],
+            ),
         log: (_) {},
       );
       expect(outcome.passed, isFalse);
@@ -280,22 +338,27 @@ void main() {
       expect(outcome.flakes, isEmpty);
     });
 
-    test('unknown failures can retry every file', () async {
+    test('truncated shard is infra-failed without selective retry', () async {
+      var runs = 0;
       var retryJson = 0;
       final outcome = await runTestQueueShardWithRetry(
-        files: ['test/a.mjs', 'test/b.mjs'],
+        files: ['test/a_test.dart', 'test/b_test.dart'],
         run: (files, jsonPath) async {
-          if (files.length > 1) return 1;
-          return files.single == 'test/a.mjs' ? 0 : 1;
+          runs++;
+          return 1;
         },
         nextJsonPath: () => 'json-${++retryJson}',
-        readFailures: (jsonPath) async => const [],
-        retryAllOnUnknownFailure: true,
+        readReport: (jsonPath, planned) async =>
+            const TestQueueReporterReport(
+              complete: false,
+              failures: ['test/a_test.dart'],
+            ),
         log: (_) {},
       );
+      expect(runs, 1);
       expect(outcome.passed, isFalse);
-      expect(outcome.flakes, ['test/a.mjs']);
-      expect(outcome.failingFiles, ['test/b.mjs']);
+      expect(outcome.summary, 'infra-failed');
+      expect(outcome.flakes, isEmpty);
     });
   });
 }

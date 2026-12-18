@@ -89,11 +89,18 @@ class TestQueueLaneSelection {
 /// Applies the CI classifier to [changedPaths] using [laneInputs] text.
 ///
 /// Mirrors the `classify` job of `ci.yml`: component path patterns, declared
-/// lane input sets, the `all` trigger, and the unmatched-path fallback.
+/// lane input sets, the `all` trigger, and the unmatched-path fallback. A
+/// missing manifest (`null`) fails closed to every lane.
 TestQueueLaneSelection classifyTestQueueLanes({
   required List<String> changedPaths,
-  required String laneInputs,
+  required String? laneInputs,
 }) {
+  if (laneInputs == null) {
+    return const TestQueueLaneSelection(
+      lanes: testQueueLaneOrder,
+      everyLane: true,
+    );
+  }
   TestQueueLaneInputs parsed;
   try {
     parsed = parseTestQueueLaneInputs(laneInputs);
@@ -197,8 +204,57 @@ TestQueueLaneSelection classifyTestQueueLanes({
   if (agent) lanes.add('supervisor');
   if (sanadDevInputs) lanes.add('sanad-dev');
   if (nativeInputs) lanes.add('native-stt');
-  if (docs) lanes.add('docs');
+  // Release and security changes run the cheap offline governance checks.
+  if (docs || release || security) lanes.add('docs');
   return TestQueueLaneSelection(lanes: lanes, everyLane: everyLane);
+}
+
+/// Declared test-file entries for [lane]; provisioning tools are excluded.
+List<String> testQueueLaneTestEntries(
+  TestQueueLaneInputs inputs,
+  String lane,
+  String prefix,
+) {
+  return (inputs.entries[lane] ?? const <String>[])
+      .where((entry) => entry.endsWith('_test.dart'))
+      .where((entry) => entry.startsWith(prefix))
+      .map((entry) => entry.substring(prefix.length))
+      .toList();
+}
+
+/// True when any changed path matches the declared native-stt inputs.
+bool testQueueNativeInputsChanged({
+  required List<String> changedPaths,
+  required String? laneInputs,
+}) {
+  if (laneInputs == null) return changedPaths.isNotEmpty;
+  TestQueueLaneInputs parsed;
+  try {
+    parsed = parseTestQueueLaneInputs(laneInputs);
+  } on TestQueueException {
+    return changedPaths.isNotEmpty;
+  }
+  final nativePatterns = parsed.globs['native-stt'] ?? const <String>[];
+  final nativeEntries = parsed.entries['native-stt'] ?? const <String>[];
+  for (final path in changedPaths) {
+    if (_testQueueMatchesAny(path, nativePatterns)) return true;
+    for (final entry in nativeEntries) {
+      if (path == entry) return true;
+    }
+  }
+  return false;
+}
+
+/// Simple client-web code predicate that gates the Chrome test prerequisite.
+bool testQueueTouchesClientWeb(List<String> changedPaths) {
+  for (final path in changedPaths) {
+    if (testQueueGlobMatches('client/web/*', path) ||
+        testQueueGlobMatches('client/test/web/*', path) ||
+        testQueueGlobMatches('client/lib/*web*', path)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Parses `--lanes` into either `auto` or an explicit validated lane list.
@@ -284,13 +340,16 @@ class TestQueueJob {
     this.verdict,
     this.reason,
     this.lanes = const [],
+    this.affectedLanes = const [],
     this.startedAt,
     this.finishedAt,
     this.durationMs,
     this.base,
     this.candidate,
+    this.activePgid,
     this.flakes = const [],
     this.failingFiles = const [],
+    this.unverified = const [],
     this.advanced,
     this.requeuedId,
   });
@@ -308,14 +367,23 @@ class TestQueueJob {
   String? verdict;
   String? reason;
   List<String> lanes;
+
+  /// Lanes recomputed for this candidate from the CI classifier.
+  List<String> affectedLanes;
   String enqueuedAt;
   String? startedAt;
   String? finishedAt;
   int? durationMs;
   String? base;
   String? candidate;
+
+  /// Process group id of the currently executing command, if any.
+  int? activePgid;
   List<TestQueueFlake> flakes;
   List<String> failingFiles;
+
+  /// Checks the lane could not run locally (for example missing Chrome).
+  List<String> unverified;
   bool? advanced;
   int? requeuedId;
 
@@ -330,14 +398,17 @@ class TestQueueJob {
     'verdict': verdict,
     'reason': reason,
     'lanes': lanes,
+    'affected_lanes': affectedLanes,
     'enqueued_at': enqueuedAt,
     'started_at': startedAt,
     'finished_at': finishedAt,
     'duration_ms': durationMs,
     'base': base,
     'candidate': candidate,
+    'active_pgid': activePgid,
     'flakes': flakes.map((flake) => flake.toJson()).toList(),
     'failing_files': failingFiles,
+    'unverified': unverified,
     'advanced': advanced,
     'requeued_id': requeuedId,
   };
@@ -356,12 +427,16 @@ class TestQueueJob {
       lanes: ((json['lanes'] as List?) ?? const [])
           .map((lane) => lane.toString())
           .toList(),
+      affectedLanes: ((json['affected_lanes'] as List?) ?? const [])
+          .map((lane) => lane.toString())
+          .toList(),
       enqueuedAt: json['enqueued_at']?.toString() ?? '',
       startedAt: json['started_at']?.toString(),
       finishedAt: json['finished_at']?.toString(),
       durationMs: (json['duration_ms'] as num?)?.toInt(),
       base: json['base']?.toString(),
       candidate: json['candidate']?.toString(),
+      activePgid: (json['active_pgid'] as num?)?.toInt(),
       flakes: ((json['flakes'] as List?) ?? const [])
           .whereType<Map>()
           .map(
@@ -372,6 +447,9 @@ class TestQueueJob {
           .toList(),
       failingFiles: ((json['failing_files'] as List?) ?? const [])
           .map((file) => file.toString())
+          .toList(),
+      unverified: ((json['unverified'] as List?) ?? const [])
+          .map((item) => item.toString())
           .toList(),
       advanced: json['advanced'] as bool?,
       requeuedId: (json['requeued_id'] as num?)?.toInt(),
@@ -403,7 +481,10 @@ String formatTestQueueResultLine(TestQueueJob job, {required String logPath}) {
   final failing = job.failingFiles.isEmpty
       ? ''
       : ' failing=${job.failingFiles.join(',')}';
+  final unverified = job.unverified.isEmpty
+      ? ''
+      : ' unverified=${job.unverified.join(',')}';
   return '${job.id} ${job.branch} lanes=$lanes verdict=$verdict$reason '
       'duration=${formatTestQueueDuration(job.durationMs)} '
-      'flakes=$flakes$failing log=$logPath';
+      'flakes=$flakes$unverified$failing log=$logPath';
 }
