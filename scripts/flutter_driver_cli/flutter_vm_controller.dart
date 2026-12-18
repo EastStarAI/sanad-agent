@@ -9,9 +9,12 @@ import 'models.dart';
 import 'tree_state.dart';
 
 class _DriverException implements Exception {
-  const _DriverException(this.message);
+  const _DriverException(this.message, {this.payload});
 
   final String message;
+
+  /// Structured payload carried by a VM service extension error, when present.
+  final Map<String, dynamic>? payload;
 
   @override
   String toString() => message;
@@ -19,21 +22,29 @@ class _DriverException implements Exception {
 
 String _conciseError(Object error) => error.toString().split('\n').first.trim();
 
+Map<String, dynamic>? _rpcErrorPayload(Object? error) {
+  if (error is! Map) return null;
+  final data = error['data'];
+  if (data is! Map) return null;
+  final details = data['details'];
+  if (details is String) {
+    try {
+      final decoded = json.decode(details);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      // Fall through to the VM service message.
+    }
+  } else if (details is Map) {
+    return Map<String, dynamic>.from(details);
+  }
+  return null;
+}
+
 String _rpcErrorMessage(Object? error) {
   if (error is Map) {
-    final data = error['data'];
-    if (data is Map) {
-      final details = data['details'];
-      if (details is String) {
-        try {
-          final decoded = json.decode(details);
-          if (decoded is Map && decoded['error'] != null) {
-            return decoded['error'].toString();
-          }
-        } on FormatException {
-          // Fall through to the VM service message.
-        }
-      }
+    final payload = _rpcErrorPayload(error);
+    if (payload != null && payload['error'] != null) {
+      return payload['error'].toString();
     }
     if (error['message'] != null) return error['message'].toString();
   }
@@ -221,7 +232,10 @@ class FlutterVmController {
             final completer = _pendingRpc.remove(id)!;
             if (response['error'] != null) {
               completer.completeError(
-                _DriverException(_rpcErrorMessage(response['error'])),
+                _DriverException(
+                  _rpcErrorMessage(response['error']),
+                  payload: _rpcErrorPayload(response['error']),
+                ),
               );
             } else {
               completer.complete(response['result']);
@@ -1126,27 +1140,78 @@ class FlutterVmController {
         verification: UiVerification.none,
       );
     }
+    Duration remaining() {
+      final left = timeout - stopwatch.elapsed;
+      return left.isNegative ? Duration.zero : left;
+    }
 
     UiTreeCapture? before;
+    var baselineFailed = false;
+    Object? baselineError;
     if (verify) {
-      try {
-        before = await captureTree();
-      } catch (_) {
-        before = null;
+      if (remaining() <= Duration.zero) {
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'attach was not dispatched: the ${timeout.inMilliseconds}ms '
+              'deadline expired before the baseline snapshot.',
+          data: const {'dispatched': false, 'phase': 'baseline'},
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
       }
+      try {
+        before = await captureTree().timeout(remaining());
+      } catch (error) {
+        baselineFailed = true;
+        baselineError = error;
+      }
+      if (baselineFailed) {
+        return DriverActionResult(
+          success: false,
+          action: 'attach',
+          message:
+              'attach was not dispatched: the verification baseline snapshot '
+              'is unavailable (${_conciseError(baselineError!)}). Re-snapshot '
+              'the Client or pass --no-verify for a draft-only attach.',
+          data: const {'dispatched': false, 'phase': 'baseline'},
+          duration: stopwatch.elapsed,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
+    }
+
+    if (remaining() <= Duration.zero) {
+      return DriverActionResult(
+        success: false,
+        action: 'attach',
+        message:
+            'attach was not dispatched: the ${timeout.inMilliseconds}ms '
+            'deadline expired before dispatch.',
+        data: const {'dispatched': false, 'phase': 'dispatch'},
+        duration: stopwatch.elapsed,
+        verification: UiVerification.none,
+        generation: _nextGeneration(),
+      );
     }
 
     Object? extensionError;
     Map<String, dynamic>? res;
     try {
-      final isolateId = await _discoverIsolateId('ext.sanad_client.attach');
+      final isolateId = await _discoverIsolateId('ext.sanad_client.attach').timeout(remaining());
       final response = await _callRpc('ext.sanad_client.attach', {
         'isolateId': isolateId,
         'paths': json.encode(paths),
-      });
+      }).timeout(remaining());
       if (response is Map) res = Map<String, dynamic>.from(response);
     } catch (error) {
       extensionError = error;
+      if (error is _DriverException && error.payload != null) {
+        res = error.payload;
+      }
     }
 
     if (res == null || res['status'] != 'ok') {
@@ -1156,25 +1221,25 @@ class FlutterVmController {
           ? failureCode.toString()
           : (extensionError == null
                 ? 'extension returned no result'
-                : _conciseError(extensionError));
+                : _conciseError(extensionError!));
       return DriverActionResult(
         success: false,
         action: 'attach',
         message: 'Failed to attach ${paths.length} file(s): $detail',
-        data: res,
+        data: res ?? const {'dispatched': false},
         duration: stopwatch.elapsed,
         verification: UiVerification.none,
         generation: _nextGeneration(),
       );
     }
 
-    if (postDelay > Duration.zero) {
-      await Future<void>.delayed(postDelay);
-    }
-
     final admitted = res['admitted'];
     final message = 'Attached ${admitted ?? 0} of ${paths.length} file(s)';
-    if (before == null) {
+    if (!verify) {
+      if (postDelay > Duration.zero) {
+        final delay = postDelay < remaining() ? postDelay : remaining();
+        if (delay > Duration.zero) await Future<void>.delayed(delay);
+      }
       stopwatch.stop();
       return DriverActionResult(
         success: true,
@@ -1187,16 +1252,34 @@ class FlutterVmController {
       );
     }
 
-    final deadline = Stopwatch()..start();
+    if (postDelay > Duration.zero) {
+      final delay = postDelay < remaining() ? postDelay : remaining();
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+    }
+
+    final observeBudget = verifyTimeout < remaining()
+        ? verifyTimeout
+        : remaining();
+    final observeDeadline = Stopwatch()..start();
     UiVerification? verifiedBy;
     while (true) {
-      final latest = await captureTree();
-      if (latest.signature != before.signature) {
-        verifiedBy = UiVerification.tree;
+      final left = observeBudget - observeDeadline.elapsed;
+      if (left <= Duration.zero) break;
+      try {
+        final latest = await captureTree().timeout(left);
+        if (latest.signature != before!.signature) {
+          verifiedBy = UiVerification.tree;
+          break;
+        }
+      } catch (_) {
         break;
       }
-      if (deadline.elapsed >= verifyTimeout) break;
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final afterProbe = observeBudget - observeDeadline.elapsed;
+      if (afterProbe <= Duration.zero) break;
+      final sleep = afterProbe < const Duration(milliseconds: 120)
+          ? afterProbe
+          : const Duration(milliseconds: 120);
+      await Future<void>.delayed(sleep);
     }
 
     stopwatch.stop();
@@ -1205,8 +1288,8 @@ class FlutterVmController {
         success: false,
         action: 'attach',
         message:
-            'attach reported success but had no observable effect on the '
-            'composer within ${verifyTimeout.inMilliseconds}ms: the widget '
+            'attach was dispatched but no observable effect appeared on the '
+            'composer within ${observeBudget.inMilliseconds}ms: the widget '
             'tree did not change; pass --no-verify for a silent attachment '
             'state check.',
         data: res,

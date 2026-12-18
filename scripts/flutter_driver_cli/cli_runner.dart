@@ -49,15 +49,35 @@ class CliRunner {
 
   Future<int> run() async {
     if (args.isEmpty ||
-        args.contains('-h') ||
-        args.contains('--help') ||
-        args.first == 'help') {
+        args.first == 'help' ||
+        args.first == '-h' ||
+        args.first == '--help') {
       _printUsage();
       return 0;
     }
 
     final command = args.first.toLowerCase();
-    final commandArgs = args.sublist(1);
+    var commandArgs = args.sublist(1);
+    var attachPaths = const <String>[];
+    String? attachError;
+
+    // Attach consumes its own option values before any flag interpretation, so
+    // a filename equal to `--help` or `--no-verify` stays a filename.
+    if (command == 'attach') {
+      final parsed = _consumeAttachArgs(commandArgs);
+      commandArgs = parsed.remaining;
+      attachPaths = parsed.paths;
+      attachError = parsed.error;
+    }
+
+    if (commandArgs.contains('-h') || commandArgs.contains('--help')) {
+      _printUsage();
+      return 0;
+    }
+    if (attachError != null) {
+      print('❌ $attachError');
+      return 1;
+    }
     final isJson = _hasFlag(commandArgs, '--json');
     final explicitUrl =
         _getOption(commandArgs, '--vm-url') ?? _getOption(commandArgs, '-u');
@@ -81,7 +101,12 @@ class CliRunner {
           return await _handleHover(commandArgs, explicitUrl, isJson);
 
         case 'attach':
-          return await _handleAttach(commandArgs, explicitUrl, isJson);
+          return await _handleAttach(
+            commandArgs,
+            attachPaths,
+            explicitUrl,
+            isJson,
+          );
 
         case 'enter-text':
         case 'entertext':
@@ -491,11 +516,11 @@ class CliRunner {
 
   Future<int> _handleAttach(
     List<String> cmdArgs,
+    List<String> rawPaths,
     String? explicitUrl,
     bool isJson,
   ) async {
-    final rawPaths = _getAllOptions(cmdArgs, '--path');
-    if (rawPaths.isEmpty || rawPaths.any((path) => path.trim().isEmpty)) {
+    if (rawPaths.isEmpty || rawPaths.any((path) => path.isEmpty)) {
       print('❌ attach requires at least one --path <file>.');
       return 1;
     }
@@ -507,7 +532,7 @@ class CliRunner {
       for (final raw in rawPaths)
         File(raw).isAbsolute
             ? raw
-            : '$callerDir${callerDir.endsWith(separator) ? '' : separator}${raw.trim()}',
+            : '$callerDir${callerDir.endsWith(separator) ? '' : separator}$raw',
     ];
     final timeoutSec = _getIntOption(
       cmdArgs,
@@ -1081,18 +1106,30 @@ JSON Contract:
 ''');
   }
 
-  List<String> _getAllOptions(List<String> args, String flag) {
-    final values = <String>[];
+  /// Consumes every `--path` value (including flag-shaped and whitespace
+  /// values) before flag interpretation. A dangling `--path` is an error.
+  ({List<String> paths, List<String> remaining, String? error}) _consumeAttachArgs(
+    List<String> args,
+  ) {
+    final paths = <String>[];
+    final remaining = <String>[];
+    String? error;
     for (var index = 0; index < args.length; index++) {
       final arg = args[index];
-      if (arg == flag && index + 1 < args.length) {
-        values.add(args[index + 1]);
+      if (arg == '--path') {
+        if (index + 1 >= args.length) {
+          error ??= 'dangling --path without a file value.';
+          continue;
+        }
+        paths.add(args[index + 1]);
         index++;
-      } else if (arg.startsWith('$flag=')) {
-        values.add(arg.substring(flag.length + 1));
+      } else if (arg.startsWith('--path=')) {
+        paths.add(arg.substring('--path='.length));
+      } else {
+        remaining.add(arg);
       }
     }
-    return values;
+    return (paths: paths, remaining: remaining, error: error);
   }
 
   String? _getOption(List<String> args, String flag) {

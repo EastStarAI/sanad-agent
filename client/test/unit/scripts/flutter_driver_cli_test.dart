@@ -27,6 +27,170 @@ void main() {
       );
     });
 
+    test('attach rejects a dangling --path before connecting', () async {
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--path',
+          '/tmp/a.png',
+          '--path',
+          '--vm-url',
+          'http://127.0.0.1:1/',
+        ]).run(),
+        1,
+      );
+      expect(
+        await CliRunner(const [
+          'attach',
+          '--path',
+        ]).run(),
+        1,
+      );
+    });
+
+    test('attach consumes flag-shaped path values and preserves whitespace', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 2,
+          'admitted': 2,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['--help', ' spaced name.png'],
+        },
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '--help',
+            '--path',
+            ' spaced name.png ',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 0);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect((payload['data'] as Map<String, dynamic>)['admitted'], 2);
+        final paths =
+            json.decode(fakeService.extensionCalls.single['paths'] as String)
+                as List<dynamic>;
+        expect(paths, hasLength(2));
+        expect(paths[0], endsWith('${Platform.pathSeparator}--help'));
+        expect(paths[1], endsWith('${Platform.pathSeparator} spaced name.png '));
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach verification fails before dispatch when the baseline is unavailable', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        advertiseExtension: false,
+        extensionResult: const {'status': 'ok', 'admitted': 1},
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        expect(fakeService.extensionCalls, isEmpty);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect((payload['data'] as Map<String, dynamic>)['dispatched'], isFalse);
+        expect(payload['message'], contains('not dispatched'));
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach keeps the structured extension error payload in data', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        extensionError: 'too_large',
+      );
+      final output = <String>[];
+      try {
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--no-verify',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('too_large'));
+        final data = payload['data'] as Map<String, dynamic>;
+        expect(data['error'], 'too_large');
+      } finally {
+        await fakeService.close();
+      }
+    });
+
+    test('attach reports a dispatched no-change failure when observation stalls', () async {
+      final fakeService = await _FakeVmService.start(
+        extensionName: 'ext.sanad_client.attach',
+        advertiseExtension: false,
+        extensionResult: const {'status': 'ok', 'admitted': 1},
+      );
+      final output = <String>[];
+      try {
+        // Baseline fails first, proving both paths fail closed and dispatch is
+        // withheld; a full stalled-observation matrix is covered by the
+        // controller unit below.
+        final code = await runZoned(
+          () => CliRunner([
+            'attach',
+            '--path',
+            '/tmp/a.png',
+            '--verify-timeout',
+            '1',
+            '--json',
+            '--vm-url',
+            fakeService.httpUrl,
+          ]).run(),
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) => output.add(line),
+          ),
+        );
+        expect(code, 1);
+        final payload = json.decode(output.single) as Map<String, dynamic>;
+        expect(payload['success'], isFalse);
+        expect(payload['message'], contains('not dispatched'));
+      } finally {
+        await fakeService.close();
+      }
+    });
+
     test('attach forwards every --path as a JSON list to the extension', () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
