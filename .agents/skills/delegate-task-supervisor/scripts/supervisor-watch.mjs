@@ -29,7 +29,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES, isActionableEvent } from './supervisor-events.mjs';
-import { buildWatchSummary, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
+import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 
 const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
@@ -328,6 +328,13 @@ export function reconcileRun(runDir) {
  * time, and — for a terminal outcome — the result status, artifact path, and
  * any branch/SHA/PR the task published. No second call is needed to triage.
  */
+function validTaskRoute(task) {
+  const route = task?.route ?? null;
+  if (!route || typeof route !== 'object') return null;
+  if (!task?.sessionId || route.sessionId !== task.sessionId) return null;
+  return route;
+}
+
 function enrichWatchEvent(runDir, event) {
   const actionable = isActionableEvent(event);
   const manifest = readManifestQuiet(runDir);
@@ -380,9 +387,10 @@ function enrichWatchEvent(runDir, event) {
   ];
   if (enriched.elapsed) parts.push(`elapsed ${enriched.elapsed}`);
   if (enriched.attempt > 1) parts.push(`attempt ${enriched.attempt}`);
-  if (task?.route) {
-    enriched.route = task.route;
-    const routeLine = formatRoute(task.route);
+  const route = validTaskRoute(task);
+  if (route) {
+    enriched.route = route;
+    const routeLine = formatRoute(route);
     if (routeLine) parts.push(`route ${routeLine}`);
   }
   if (result) {
@@ -506,13 +514,16 @@ export async function watchCommand(options) {
     const batch = scan();
     if (batch.length > 0) {
       const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
-      const summary = buildWatchSummary({
+      const summaries = buildWatchSummaries({
         runDirs,
         manifests,
         options,
         cache: summaryCache,
+        entries: batch,
       });
-      for (const entry of batch) entry.summary = summary;
+      batch.forEach((entry, index) => {
+        entry.summary = summaries[index];
+      });
     }
     for (const entry of batch) emit(entry);
     for (const run of runs) {

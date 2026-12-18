@@ -336,6 +336,7 @@ function replaceBriefArgument(args, briefPath) {
     ctx.persistTasks();
 
     const previousStatus = state.status;
+    const replacesSession = req.newSession === true || !sessionPin(nextArgs).pinned;
     state.attempt = attemptNumber;
     ctx.notice(task, 'continue_requested', {
       attempt: attemptNumber,
@@ -365,6 +366,7 @@ function replaceBriefArgument(args, briefPath) {
       progressStall: null,
       cancellationRequested: false,
       sessionId: null,
+      ...(replacesSession ? { route: null } : {}),
       // A new accepted attempt starts a fresh exit-78 relaunch budget; the
       // previous attempt stays in `attempts` and the journal.
       launchRetries: [],

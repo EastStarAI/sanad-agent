@@ -10,7 +10,7 @@
 
 import { spawnSync, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 import { codeStaleness } from './supervisor-provenance.mjs';
 import { runPaths } from './supervisor-core.mjs';
@@ -18,9 +18,6 @@ import { runPaths } from './supervisor-core.mjs';
 const SUMMARY_COMMAND_TIMEOUT_MS = 10_000;
 const GIT_TIMEOUT_MS = 2_000;
 const VERSION_TIMEOUT_MS = 3_000;
-// Commit staleness moves slowly, while events can arrive in bursts: one small
-// cached read keeps a burst from spawning a git child per event.
-const BEHIND_CACHE_TTL_MS = 5_000;
 
 /** Compact rendering of one session route for an event line. */
 export function formatRoute(route) {
@@ -81,12 +78,14 @@ function headCommit(cwd) {
   return git(['rev-parse', 'HEAD'], cwd);
 }
 
-function behindOriginMain(cwd, commit) {
+export function behindOriginMain(cwd, commit) {
   if (!commit || !/^[0-9a-f]{7,40}$/i.test(commit)) return null;
   if (!cwd || !existsSync(cwd)) return null;
   const originMain = git(['rev-parse', '--verify', '--quiet', 'origin/main'], cwd);
   if (!originMain) return null;
-  const behind = Number(git(['rev-list', '--count', `${commit}..origin/main`], cwd));
+  const raw = git(['rev-list', '--count', `${commit}..origin/main`], cwd);
+  if (raw == null || !/^\d+$/.test(raw)) return null;
+  const behind = Number(raw);
   return Number.isInteger(behind) && behind >= 0 ? behind : null;
 }
 
@@ -119,8 +118,13 @@ function processAlive(pid) {
   }
 }
 
-/** The route Sanad's own CLI reports for the binary, including its build commit. */
-function cliBehindForTask(task, fallbackRoots) {
+/**
+ * The build identity of the delegation CLI a task spawns, cached once per
+ * watcher process. Only the commit (not its distance from a moving local ref)
+ * is cached; the count is recomputed against the local `origin/main` on every
+ * refresh so a fetch or local update is visible immediately.
+ */
+function cliIdentityForTask(task, fallbackRoots) {
   if (!task?.command) return null;
   const base = basename(task.command).toLowerCase();
   const cwd = task.spawnCwd || task.workspace || process.cwd();
@@ -138,63 +142,121 @@ function cliBehindForTask(task, fallbackRoots) {
       ?? output.match(/\bcommit\s*[:=]\s*([0-9a-f]{7,40})\b/i);
     const commit = match?.[1] ?? null;
     if (!commit) return null;
-    for (const root of fallbackRoots) {
-      const behind = behindOriginMain(root, commit);
-      if (behind != null) return behind;
-    }
-    return null;
+    return {
+      commit,
+      roots: [...new Set([
+        task.sourceRoot,
+        task.spawnCwd || task.workspace,
+        ...fallbackRoots,
+      ].filter(Boolean))],
+    };
   }
   if (/^(fvm|dart)(\.(exe|cmd|bat))?$/.test(base)) {
     const checkout = task.sourceRoot || task.spawnCwd || task.workspace;
     const commit = headCommit(checkout);
-    return behindOriginMain(checkout, commit);
+    if (!commit) return null;
+    return {
+      commit,
+      roots: [...new Set([checkout, ...fallbackRoots].filter(Boolean))],
+    };
+  }
+  return null;
+}
+
+function cliBehindFromIdentity(identity) {
+  if (!identity?.commit) return null;
+  for (const root of identity.roots ?? []) {
+    const behind = behindOriginMain(root, identity.commit);
+    if (behind != null) return behind;
+  }
+  return null;
+}
+
+function endpointPort(value) {
+  if (value == null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) return Number(text);
+  try {
+    const parsed = new URL(text);
+    if (parsed.port) return Number(parsed.port);
+    if (parsed.protocol === 'http:') return 80;
+    if (parsed.protocol === 'https:') return 443;
+  } catch {
+    const match = text.match(/:(\d+)(?:\/|$)/);
+    if (match) return Number(match[1]);
   }
   return null;
 }
 
 /**
- * The source checkout of the daemon a task talks to.
- *
- * `sanad-dev` records a live lease under `<home>/dev/runtime-launcher-<port>.json`
- * with the running runtime's `source_root` and `source_commit`. Reading the
- * record is a local file read with no subprocess and no socket call; when the
- * lease family is absent the task's declared `sourceRoot` is the fallback.
+ * Live `sanad-dev` runtime leases under one task Home. A lease whose launcher
+ * is gone is not a running daemon and is ignored.
  */
-function daemonSourceForHomes(homes, tasks) {
-  const candidates = [];
-  for (const home of homes) {
-    if (!home) continue;
-    const dir = join(home, 'dev');
-    if (!existsSync(dir)) continue;
-    let names;
+function liveRuntimeLeases(home) {
+  if (!home) return [];
+  const dir = join(home, 'dev');
+  if (!existsSync(dir)) return [];
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const leases = [];
+  for (const name of names) {
+    const fileMatch = name.match(/^runtime-launcher-(\d+)\.json$/);
+    if (!fileMatch) continue;
+    let lease;
     try {
-      names = readdirSync(dir);
+      lease = JSON.parse(readFileSync(join(dir, name), 'utf8'));
     } catch {
       continue;
     }
-    for (const name of names) {
-      if (!/^runtime-launcher-\d+\.json$/.test(name)) continue;
-      let lease;
-      try {
-        lease = JSON.parse(readFileSync(join(dir, name), 'utf8'));
-      } catch {
-        continue;
-      }
-      if (!lease?.source_root || !processAlive(Number(lease.launcher_pid))) continue;
-      candidates.push({
-        root: lease.source_root,
-        commit: lease.source_commit || null,
-        updatedAt: String(lease.updated_at ?? ''),
-      });
-    }
+    if (!lease?.source_root || !processAlive(Number(lease.launcher_pid))) continue;
+    if (lease.sanad_home && resolve(String(lease.sanad_home)) !== resolve(home)) continue;
+    const leasePort = Number.isInteger(Number(lease.agent_port))
+      ? Number(lease.agent_port)
+      : Number(fileMatch[1]);
+    leases.push({
+      root: String(lease.source_root),
+      commit: lease.source_commit ? String(lease.source_commit).trim() : null,
+      port: leasePort,
+    });
   }
-  candidates.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  if (candidates[0]) return candidates[0];
-  const fallback = tasks.find((task) => task?.sourceRoot);
-  if (fallback) {
-    return { root: fallback.sourceRoot, commit: headCommit(fallback.sourceRoot), updatedAt: '' };
+  return leases;
+}
+
+/**
+ * The running daemon for one event, identified by the event task's Home and
+ * gateway endpoint. A missing Home, a remote task, an ambiguous Home, or an
+ * endpoint with no matching live lease is unknown (`?`) instead of borrowing
+ * another runtime's commit or the checkout's current HEAD.
+ */
+function daemonBehindForEvent({ eventTask, daemonCache }) {
+  if (!eventTask || eventTask.remote) return null;
+  const home = eventTask.home ?? taskArg(eventTask.args, '--home') ?? null;
+  if (!home) return null;
+  const gateway = taskArg(eventTask.args, '--gateway-url')
+    ?? eventTask.gatewayUrl
+    ?? eventTask.endpoint
+    ?? null;
+  const port = endpointPort(gateway);
+  const key = `${resolve(home)}|${port ?? gateway ?? ''}`;
+  if (daemonCache?.has(key)) return daemonCache.get(key);
+  const leases = liveRuntimeLeases(home);
+  let match = null;
+  if (port != null) {
+    const exact = leases.filter((lease) => lease.port === port);
+    if (exact.length === 1) match = exact[0];
+  } else if (leases.length === 1) {
+    match = leases[0];
   }
-  return null;
+  const behind = match?.root && match?.commit
+    ? behindOriginMain(match.root, match.commit)
+    : null;
+  daemonCache?.set(key, behind);
+  return behind;
 }
 
 /** Condenses an inventory command's output into one short status segment. */
@@ -325,14 +387,7 @@ function capSegment(caps) {
   return parts.join(' ');
 }
 
-/**
- * The whole one-line situation summary for the current event batch.
- *
- * Every input is a cheap local read: manifests/tasks JSON, optional configured
- * command output, bounded git refs, one `statfsSync`, and `stat` calls for the
- * configured file caps. `cache` is owned by the watcher for its lifetime.
- */
-export function buildWatchSummary({ runDirs, manifests, options, cache = {} }) {
+function buildSharedSummary({ runDirs, manifests, options, cache = {} }) {
   let active = 0;
   let max = 0;
   let queued = 0;
@@ -344,8 +399,9 @@ export function buildWatchSummary({ runDirs, manifests, options, cache = {} }) {
       if (task?.status === 'queued') queued += 1;
     }
   }
-  const parts = [`seats ${active}/${max} queued=${queued}`];
+  const seats = `seats ${active}/${max} queued=${queued}`;
 
+  let situation = null;
   const summaryCommand = options?.['summary-command'];
   if (summaryCommand) {
     const probe = spawnSync(summaryCommand, {
@@ -361,43 +417,85 @@ export function buildWatchSummary({ runDirs, manifests, options, cache = {} }) {
     const condensed = probe.error == null && probe.status === 0
       ? condenseSummaryOutput(probe.stdout)
       : null;
-    parts.push(condensed ?? 'situation=unavailable');
+    situation = condensed ?? 'situation=unavailable';
   }
 
   const tasks = runDirs.flatMap((runDir) => readTasks(runDir));
-  const homes = [...new Set(tasks.map((task) => task?.home ?? taskArg(task?.args, '--home')).filter(Boolean))];
-  const now = Date.now();
-  if (!cache.behind || now - cache.behind.at > BEHIND_CACHE_TTL_MS) {
-    const supervisorCode = manifests.find((manifest) => manifest?.code)?.code ?? null;
-    const supervisorRoot = supervisorCode?.root ?? null;
-    const fallbackRoots = [...new Set([
-      supervisorRoot,
-      ...tasks.map((task) => task?.sourceRoot),
-      ...tasks.map((task) => task?.spawnCwd || task?.workspace),
-    ].filter(Boolean))];
-    // CLI identity never changes inside one watcher process, so probe it once.
-    if (cache.cli === undefined) {
-      const sanadTask = tasks.find((task) => task?.implementer === 'sanad' && task?.command && !task?.remote);
-      const firstTask = sanadTask ?? tasks.find((task) => task?.command);
-      cache.cli = firstTask ? cliBehindForTask(firstTask, fallbackRoots) : null;
-    }
-    const staleness = supervisorCode ? codeStaleness(supervisorCode) : null;
-    const supervisorBehind = staleness?.behind ?? null;
-    const daemon = daemonSourceForHomes(homes, tasks);
-    const daemonBehind = daemon
-      ? behindOriginMain(daemon.root, daemon.commit || headCommit(daemon.root))
-      : null;
-    cache.behind = { at: now, cli: cache.cli, daemon: daemonBehind, sup: supervisorBehind };
+  const supervisorCode = manifests.find((manifest) => manifest?.code)?.code ?? null;
+  const supervisorRoot = supervisorCode?.root ?? null;
+  const fallbackRoots = [...new Set([
+    supervisorRoot,
+    ...tasks.map((task) => task?.sourceRoot),
+    ...tasks.map((task) => task?.spawnCwd || task?.workspace),
+  ].filter(Boolean))];
+  // Only the CLI build identity is cached for the watcher's lifetime; its
+  // distance from `origin/main` is recomputed on every refresh.
+  if (cache.cli === undefined) {
+    const sanadTask = tasks.find((task) => task?.implementer === 'sanad' && task?.command && !task?.remote);
+    const firstTask = sanadTask ?? tasks.find((task) => task?.command);
+    cache.cli = firstTask ? cliIdentityForTask(firstTask, fallbackRoots) : null;
   }
-  const behind = cache.behind;
-  const label = (value) => (value == null ? '?' : String(value));
-  parts.push(`behind cli=${label(behind.cli)} daemon=${label(behind.daemon)} sup=${label(behind.sup)}`);
-
+  const cli = cache.cli ? cliBehindFromIdentity(cache.cli) : null;
+  const staleness = supervisorCode ? codeStaleness(supervisorCode) : null;
+  const sup = staleness?.behind ?? null;
   const disk = diskFree();
-  if (disk) parts.push(`disk ${disk}`);
-
   const caps = capSegment(parseSizeCaps(options?.sizeCaps ?? []));
-  if (caps) parts.push(`caps ${caps}`);
 
+  return { seats, situation, cli, sup, disk, caps };
+}
+
+function formatSummaryLine(shared, daemonBehind) {
+  const parts = [shared.seats];
+  if (shared.situation) parts.push(shared.situation);
+  const label = (value) => (value == null ? '?' : String(value));
+  parts.push(`behind cli=${label(shared.cli)} daemon=${label(daemonBehind)} sup=${label(shared.sup)}`);
+  if (shared.disk) parts.push(`disk ${shared.disk}`);
+  if (shared.caps) parts.push(`caps ${shared.caps}`);
   return parts.join('  ');
+}
+
+/**
+ * The whole one-line situation summary for one event context.
+ *
+ * Every input is a cheap local read: manifests/tasks JSON, optional configured
+ * command output, bounded git refs, one `statfsSync`, and `stat` calls for the
+ * configured file caps. `cache` is owned by the watcher for its lifetime.
+ */
+export function buildWatchSummary({
+  runDirs,
+  manifests,
+  options,
+  cache = {},
+  eventTask = null,
+  daemonCache = new Map(),
+}) {
+  const shared = buildSharedSummary({ runDirs, manifests, options, cache });
+  const daemon = daemonBehindForEvent({ eventTask, daemonCache });
+  return formatSummaryLine(shared, daemon);
+}
+
+/**
+ * Summaries for one event batch: shared reads (seats, configured command, disk,
+ * caps, CLI, supervisor code) run once, while each event resolves its own
+ * runtime from its task Home and endpoint, reusing one result per runtime
+ * within the batch.
+ */
+export function buildWatchSummaries({
+  runDirs,
+  manifests,
+  options,
+  cache = {},
+  entries = [],
+}) {
+  const shared = buildSharedSummary({ runDirs, manifests, options, cache });
+  const tasksByRun = new Map(runDirs.map((runDir) => [resolve(runDir), readTasks(runDir)]));
+  const daemonCache = new Map();
+  return entries.map((entry) => {
+    const tasks = tasksByRun.get(resolve(entry.run ?? '')) ?? [];
+    const eventTask = entry.taskId
+      ? tasks.find((task) => task?.id === entry.taskId) ?? null
+      : null;
+    const daemon = daemonBehindForEvent({ eventTask, daemonCache });
+    return formatSummaryLine(shared, daemon);
+  });
 }

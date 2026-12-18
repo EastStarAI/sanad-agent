@@ -467,7 +467,13 @@ export function sessionRoute(payload) {
   if (providerInstanceId == null && model == null && thinkingMode == null && revision == null) {
     return null;
   }
-  return { providerInstanceId, model, thinkingMode, revision };
+  return {
+    sessionId: firstText(payload.session_id),
+    providerInstanceId,
+    model,
+    thinkingMode,
+    revision,
+  };
 }
 
 function isAskUserRequest(pending) {

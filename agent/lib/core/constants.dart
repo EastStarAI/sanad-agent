@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/sanad_home/installed_home_record.dart';
@@ -202,12 +204,49 @@ const _agentBuildCommit = String.fromEnvironment(
   defaultValue: '',
 );
 
+const _sourceCommitProbeTimeout = Duration(milliseconds: 750);
+
+Future<String?> _probeGitHead(Directory directory, Map<String, String>? environment) async {
+  Process process;
+  try {
+    process = await Process.start(
+      'git',
+      const ['rev-parse', 'HEAD'],
+      workingDirectory: directory.path,
+      environment: environment,
+    );
+  } catch (_) {
+    return null;
+  }
+  final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+  final stderrFuture = process.stderr.transform(utf8.decoder).join();
+  final exitFuture = process.exitCode;
+  final pending = Future.wait<Object?>([
+    exitFuture,
+    stdoutFuture,
+    stderrFuture,
+  ]);
+  unawaited(pending.then<void>((_) {}, onError: (_) {}));
+  try {
+    final values = await pending.timeout(_sourceCommitProbeTimeout);
+    final exitCode = values[0] as int?;
+    final commit = (values[1] as String? ?? '').trim();
+    if (exitCode == 0 && commit.isNotEmpty) return commit;
+  } on TimeoutException {
+    process.kill(ProcessSignal.sigkill);
+  } catch (_) {
+    process.kill(ProcessSignal.sigkill);
+  }
+  return null;
+}
+
 /// The commit this binary was built from.
 ///
 /// Native builds embed `SANAD_AGENT_COMMIT` at compile time; a source run
-/// answers with the checkout's own HEAD. `unknown` is reported instead of a
-/// guess when neither is available.
-String loadAgentCommit() {
+/// answers with the checkout's own HEAD through a bounded probe that kills a
+/// stalled Git child. `unknown` is reported instead of a guess when neither is
+/// available.
+Future<String> loadAgentCommit({Map<String, String>? environment}) async {
   final embedded = _agentBuildCommit.trim();
   if (embedded.isNotEmpty) return embedded;
   try {
@@ -217,13 +256,8 @@ String loadAgentCommit() {
       for (var i = 0; i < 6; i++) {
         final gitPath = p.join(dir.path, '.git');
         if (Directory(gitPath).existsSync() || File(gitPath).existsSync()) {
-          final result = Process.runSync(
-            'git',
-            const ['rev-parse', 'HEAD'],
-            workingDirectory: dir.path,
-          );
-          final commit = result.stdout.toString().trim();
-          if (result.exitCode == 0 && commit.isNotEmpty) return commit;
+          final commit = await _probeGitHead(dir, environment);
+          if (commit != null) return commit;
           break;
         }
         if (dir.path == dir.parent.path) break;

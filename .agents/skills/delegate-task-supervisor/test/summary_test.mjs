@@ -1,15 +1,53 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  behindOriginMain,
+  buildWatchSummaries,
   buildWatchSummary,
   condenseSummaryOutput,
   formatRoute,
   parseSizeCaps,
 } from '../scripts/supervisor-summary.mjs';
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+// A repository whose local `origin/main` contains [behind] commits after base.
+// Returns the base commit, which is the commit a lease/CLI reports as built.
+function repoWithOriginBehind(root, behind) {
+  mkdirSync(root, { recursive: true });
+  git(root, ['init', '-q']);
+  git(root, ['config', 'user.email', 'test@example.com']);
+  git(root, ['config', 'user.name', 'Test']);
+  writeFileSync(join(root, 'state.txt'), `${root}\n`, 'utf8');
+  git(root, ['add', 'state.txt']);
+  git(root, ['commit', '-qm', 'base']);
+  const base = git(root, ['rev-parse', 'HEAD']);
+  for (let index = 1; index <= behind; index += 1) {
+    writeFileSync(join(root, 'state.txt'), `${index}\n`, 'utf8');
+    git(root, ['commit', '-qam', `advance ${index}`]);
+  }
+  git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  return base;
+}
+
+function writeLease(home, port, { root, commit }) {
+  const dev = join(home, 'dev');
+  mkdirSync(dev, { recursive: true });
+  writeFileSync(join(dev, `runtime-launcher-${port}.json`), JSON.stringify({
+    launcher_pid: process.pid,
+    source_root: root,
+    source_commit: commit,
+    sanad_home: home,
+    agent_port: port,
+  }), 'utf8');
+}
 
 test('formatRoute names provider instance, model, thinking mode, and revision', () => {
   assert.equal(
@@ -93,4 +131,160 @@ test('buildWatchSummary reports seats, disk, and configured file caps from local
   assert.match(summary, /behind cli=\S+ daemon=\S+ sup=\S+/);
   assert.match(summary, /disk \S+/);
   assert.match(summary, /caps notes\.md=32B\/16B OVER/);
+});
+
+test('behindOriginMain keeps failed comparisons unknown instead of coercing them to zero', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-summary-git-'));
+  const first = join(root, 'first');
+  const second = join(root, 'second');
+  const base = repoWithOriginBehind(first, 2);
+  assert.equal(behindOriginMain(first, base), 2);
+  repoWithOriginBehind(second, 1);
+  // The commit exists in `first` but not in `second`: rev-list fails there and
+  // must report unknown, never the zero Number(null) would produce.
+  assert.equal(behindOriginMain(second, base), null);
+});
+
+test('the CLI build SHA is cached while its behind count follows the local ref', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-summary-refresh-'));
+  const repo = join(root, 'repo');
+  const base = repoWithOriginBehind(repo, 1);
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const task = {
+    id: 'cli',
+    implementer: 'sanad',
+    command: 'fvm',
+    sourceRoot: repo,
+    spawnCwd: repo,
+    workspace: repo,
+    args: [],
+  };
+  writeFileSync(join(runDir, 'tasks.json'), JSON.stringify({ tasks: [task] }), 'utf8');
+  const manifests = [{ active: 0, maxConcurrency: 1, tasks: {} }];
+  const cache = {};
+  // HEAD equals origin/main right now, so the cached SHA is zero commits behind.
+  const first = buildWatchSummary({
+    runDirs: [runDir], manifests, options: {}, cache, eventTask: task,
+  });
+  assert.match(first, /behind cli=0 /);
+  // Advance origin/main locally: the same cached SHA is now one commit behind.
+  writeFileSync(join(repo, 'state.txt'), '2\n', 'utf8');
+  git(repo, ['commit', '-qam', 'advance origin/main']);
+  git(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const second = buildWatchSummary({
+    runDirs: [runDir], manifests, options: {}, cache, eventTask: task,
+  });
+  assert.match(second, /behind cli=1 /);
+  assert.ok(base);
+});
+
+test('a compiled CLI commit missing from the first checkout is still found in another', {
+  skip: process.platform === 'win32',
+}, () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-summary-cli-roots-'));
+  const firstCheckout = join(root, 'first');
+  const secondCheckout = join(root, 'second');
+  repoWithOriginBehind(firstCheckout, 1);
+  const base = repoWithOriginBehind(secondCheckout, 2);
+  const command = join(root, 'sanad');
+  writeFileSync(command, `#!/bin/sh\necho "Commit: ${base}"\n`, 'utf8');
+  chmodSync(command, 0o755);
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const task = {
+    id: 'cli',
+    implementer: 'sanad',
+    command,
+    sourceRoot: firstCheckout,
+    spawnCwd: firstCheckout,
+    workspace: firstCheckout,
+    args: [],
+  };
+  writeFileSync(join(runDir, 'tasks.json'), JSON.stringify({ tasks: [task] }), 'utf8');
+  const manifests = [{
+    active: 0,
+    maxConcurrency: 1,
+    code: { root: secondCheckout },
+    tasks: {},
+  }];
+  const summary = buildWatchSummary({
+    runDirs: [runDir], manifests, options: {}, cache: {}, eventTask: task,
+  });
+  assert.match(summary, /behind cli=2 /);
+});
+
+test('buildWatchSummaries resolves the daemon per event Home and endpoint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-summary-runtime-'));
+  const repoA = join(root, 'repo-a');
+  const repoB = join(root, 'repo-b');
+  const baseA = repoWithOriginBehind(repoA, 1);
+  const baseB = repoWithOriginBehind(repoB, 3);
+  const homeA = join(root, 'home-a');
+  const homeB = join(root, 'home-b');
+  const homeAmbiguous = join(root, 'home-ambiguous');
+  writeLease(homeA, 5801, { root: repoA, commit: baseA });
+  writeLease(homeB, 5999, { root: repoB, commit: baseB });
+  writeLease(homeAmbiguous, 6001, { root: repoA, commit: baseA });
+  writeLease(homeAmbiguous, 6002, { root: repoB, commit: baseB });
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const tasks = [
+    {
+      id: 'a',
+      implementer: 'sanad',
+      command: 'fvm',
+      home: homeA,
+      sourceRoot: repoA,
+      workspace: repoA,
+      args: ['dart', 'run', 'agent/bin/sanad_agent.dart', 'run', '--gateway-url', 'http://127.0.0.1:5801'],
+    },
+    {
+      id: 'b',
+      implementer: 'sanad',
+      command: 'fvm',
+      home: homeB,
+      sourceRoot: repoB,
+      workspace: repoB,
+      args: ['dart', 'run', 'agent/bin/sanad_agent.dart', 'run', '--gateway-url', 'http://127.0.0.1:5999'],
+    },
+    {
+      id: 'no-lease-for-endpoint',
+      implementer: 'sanad',
+      command: 'fvm',
+      home: homeA,
+      sourceRoot: repoA,
+      workspace: repoA,
+      args: ['dart', 'run', 'agent/bin/sanad_agent.dart', 'run', '--gateway-url', 'http://127.0.0.1:7777'],
+    },
+    {
+      id: 'ambiguous-home',
+      implementer: 'sanad',
+      command: 'fvm',
+      home: homeAmbiguous,
+      sourceRoot: repoA,
+      workspace: repoA,
+      args: ['dart', 'run', 'agent/bin/sanad_agent.dart', 'run'],
+    },
+  ];
+  writeFileSync(join(runDir, 'tasks.json'), JSON.stringify({ tasks }), 'utf8');
+  const manifests = [{ active: 0, maxConcurrency: 1, tasks: {} }];
+  const entries = [
+    { run: runDir, taskId: 'a' },
+    { run: runDir, taskId: 'b' },
+    { run: runDir, taskId: 'a' },
+    { run: runDir, taskId: 'no-lease-for-endpoint' },
+    { run: runDir, taskId: 'ambiguous-home' },
+    { run: runDir, taskId: 'missing' },
+  ];
+  const summaries = buildWatchSummaries({
+    runDirs: [runDir], manifests, options: {}, cache: {}, entries,
+  });
+  const daemonOf = (summary) => summary.match(/behind cli=\S+ daemon=(\S+) sup=/)?.[1];
+  assert.equal(daemonOf(summaries[0]), '1');
+  assert.equal(daemonOf(summaries[1]), '3');
+  assert.equal(daemonOf(summaries[2]), '1', 'the same runtime reuses its batch result');
+  assert.equal(daemonOf(summaries[3]), '?', 'an unmatched endpoint is unknown');
+  assert.equal(daemonOf(summaries[4]), '?', 'an ambiguous Home without an endpoint is unknown');
+  assert.equal(daemonOf(summaries[5]), '?', 'a run-level event has no runtime identity');
 });

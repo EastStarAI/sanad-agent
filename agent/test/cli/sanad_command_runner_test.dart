@@ -129,9 +129,9 @@ void main() {
       expect(stdoutBuffer.toString(), contains('Commit:'));
     });
 
-    test('printVersion reports the build commit it was given', () {
+    test('printVersion reports the build commit it was given', () async {
       final sink = StringBuffer();
-      printVersion(
+      await printVersion(
         versionOverride: '1.2.3',
         commitOverride: 'abcdef1234567890',
         output: sink,

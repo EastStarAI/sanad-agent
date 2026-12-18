@@ -13,9 +13,11 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 ## Locked decisions and scope
 
 - Route data comes from the `sanad session show --json` projection the follower already reads; the follower stores it on the task and `watch` reads the manifest. No extra CLI call per event.
-- Route fields are `provider_instance_id`, `model`, `thinking_mode`, and `route_revision`. A rising revision journals one `route_changed` event carrying the old and new route.
+- Route fields are `provider_instance_id`, `model`, `thinking_mode`, `route_revision`, and the owning `sessionId`. The route and revision baseline are bound to the session id: a session replacement (`continue --new-session`, or a continuation with no pinned session) clears the old route and `watch` suppresses a route whose session id does not match the task's session id. A rising revision within the same session journals one `route_changed` event carrying the old and new route; a fresh session starts a new baseline with no false failover.
 - `watch` prints one compact event line plus one short `summary` line per event in text mode; JSON entries carry the same summary string in `summary` and the route in `route`/`fromRoute`/`toRoute`.
-- The summary uses cheap local reads only: run manifests (seats/queued), optional configured read-only command output condensed (test environments, worktrees removable/keep/dirty, orphans), git comparisons with `origin/main` for the delegation CLI, the running daemon's source checkout, and the supervisor code, one `statfsSync` call for disk free, and configured file-size caps. No running-test-process count, no network, no per-session CLI calls, no extra process for disk.
+- The summary uses cheap local reads only: run manifests (seats/queued), optional configured read-only command output condensed (test environments, worktrees removable/keep/dirty, orphans), git comparisons with `origin/main` for the delegation CLI, the running daemon resolved from the event task's Home and gateway endpoint (live lease only; `?` when no matching runtime can be identified), and the supervisor code, one `statfsSync` call for disk free, and configured file-size caps. No running-test-process count, no network, no per-session CLI calls, no extra process for disk.
+- A failed git comparison stays unknown (`?`), never `0`. The watcher caches the CLI build SHA (not its behind count) and recomputes the count against the local `origin/main` on every refresh; another checkout can supply the commit when the first lacks it. Daemon staleness is resolved per event runtime and reused per runtime within one batch.
+- `sanad --version`'s source-run Git probe is bounded by a short deadline that kills a stalled child and reports `unknown` on failure. The compiled CLI cache resolves the full source SHA once, derives the cache key from it, passes that same optional value to the build's `SANAD_AGENT_COMMIT` define, and builds without the define when Git is unavailable.
 - Options: `--summary-command <command>` (run once per event batch, output condensed) and repeatable `--size-cap <path>:<bytes>`.
 - `sanad --version` prints the commit the binary was built from (`SANAD_AGENT_COMMIT` compile define, falling back to the source checkout HEAD); release and `sanad-dev` cached builds pass the define.
 - `sanad-dev inventory` accepts `--no-size` (skip the per-worktree disk scan) and `--no-remote` (skip remote lookups) so the documented repository summary command is cheap.
@@ -53,6 +55,15 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 - [x] Focused analyzer and tests pass with bounded output, touched test files one per process
 - [x] Relevant docs/contracts updated
 - [x] Task file moved to `docs/plans/tasks/done/`
+
+### G6 — Independent review fixes (REQUEST-CHANGES)
+- [x] Bind route + revision baseline to the session id; clear/suppress on session replacement; add continuation regression (`2026-12-19/continue-new-session-resets-route-baseline`)
+- [x] Keep failed git comparisons unknown (`?`); cache the CLI build SHA (not the count), search all candidate checkout roots, and recompute against the local `origin/main` each refresh
+- [x] Resolve daemon staleness per event Home/endpoint from live leases, reuse per runtime within the batch, and report `?` when the runtime cannot be identified (no checkout-HEAD fallback)
+- [x] Bound the source-run Git probe with a deadline that kills the child and returns `unknown` on failure
+- [x] Resolve the full source SHA once in the compiled CLI cache, derive the key and pass the same optional value to the build define, and build without the define when Git fails
+- [x] Add the exact `./scripts/sanad-dev inventory --no-size --no-pr --no-remote` watcher example to the supervisor skill
+- [x] Rerun touched tests one per process and commit with backup to `gitlab`
 
 ## Acceptance Criteria
 

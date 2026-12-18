@@ -314,6 +314,58 @@ void main() {
       expect(builds.single, contains('bin/sanad_agent.dart'));
     });
 
+    test('resolves the source commit once for both the cache key and define', () async {
+      var reads = 0;
+      final consistent = CompiledCliCache(
+        workspaceRoot: workspace.path,
+        repositoryRoot: repository.path,
+        sourceCommit: () async {
+          reads += 1;
+          return reads == 1 ? fixtureSourceCommit : 'ffff00001111';
+        },
+        dartSdkVersion: () async => 'dart 3.10.7',
+        builder: ({required workingDirectory, required arguments}) async {
+          builds.add(arguments);
+          final outputIndex = arguments.indexOf('-o') + 1;
+          await File(arguments[outputIndex]).writeAsString('agent-binary');
+          return 0;
+        },
+      );
+
+      final artifact = await consistent.ensure(CompiledCliComponent.agent);
+
+      expect(reads, 1);
+      expect(artifact.cacheKey, fixtureCacheKey(fixtureSourceCommit));
+      expect(
+        builds.single,
+        contains('-DSANAD_AGENT_COMMIT=$fixtureSourceCommit'),
+      );
+    });
+
+    test('builds the Agent CLI without the commit define when Git fails', () async {
+      final noGit = CompiledCliCache(
+        workspaceRoot: workspace.path,
+        repositoryRoot: repository.path,
+        sourceCommit: () async => throw ProcessException('git', const []),
+        dartSdkVersion: () async => 'dart 3.10.7',
+        builder: ({required workingDirectory, required arguments}) async {
+          builds.add(arguments);
+          final outputIndex = arguments.indexOf('-o') + 1;
+          await File(arguments[outputIndex]).writeAsString('agent-binary');
+          return 0;
+        },
+      );
+
+      final artifact = await noGit.ensure(CompiledCliComponent.agent);
+
+      expect(artifact.cacheKey, 'nogit');
+      expect(
+        builds.single.where((arg) => arg.startsWith('-DSANAD_AGENT_COMMIT=')),
+        isEmpty,
+      );
+      expect(builds.single, contains('-DSANAD_AGENT_VERSION=1.2.3'));
+    });
+
     test('builds the Client CLI as a bundle beside its libraries', () async {
       final artifact = await cache().ensure(CompiledCliComponent.client);
 

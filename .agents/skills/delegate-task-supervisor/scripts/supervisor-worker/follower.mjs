@@ -493,22 +493,38 @@ export function createFollower(ctx) {
       const snapshot = interpretSessionSnapshot(parsed.payload);
       // The projection already carries the route: keep it on the task and
       // journal a route revision increase as its own actionable event, because
-      // that is Sanad failing the session over on its own (2026-12-18).
+      // that is Sanad failing the session over on its own (2026-12-18). The
+      // route and its revision baseline belong to one session id: a new session
+      // starts a new baseline, never a failover from the previous session's route.
       const previousRoute = current.route ?? null;
-      if (snapshot.route) {
-        current.route = snapshot.route;
+      const snapshotSessionId = snapshot.route?.sessionId
+        ?? firstText(parsed.payload?.session_id, parsed.payload?.id)
+        ?? current.sessionId
+        ?? null;
+      const nextRoute = snapshot.route
+        ? { ...snapshot.route, sessionId: snapshot.route.sessionId ?? snapshotSessionId }
+        : null;
+      if (nextRoute) {
+        current.route = nextRoute;
+        const sameSession = previousRoute != null
+          && previousRoute.sessionId != null
+          && previousRoute.sessionId === nextRoute.sessionId;
         const previousRevision = previousRoute?.revision;
-        if (Number.isInteger(previousRevision) && Number.isInteger(snapshot.route.revision)
-          && snapshot.route.revision > previousRevision) {
+        if (sameSession && Number.isInteger(previousRevision)
+          && Number.isInteger(nextRoute.revision)
+          && nextRoute.revision > previousRevision) {
           ctx.notice(task, 'route_changed', {
-            sessionId: current.sessionId ?? null,
+            sessionId: nextRoute.sessionId,
             fromRoute: previousRoute,
-            toRoute: snapshot.route,
-            route: snapshot.route,
+            toRoute: nextRoute,
+            route: nextRoute,
           });
         } else {
           ctx.persist();
         }
+      } else if (previousRoute && previousRoute.sessionId !== snapshotSessionId) {
+        current.route = null;
+        ctx.persist();
       }
       current.follow.lastSnapshot = {
         kind: snapshot.kind,
