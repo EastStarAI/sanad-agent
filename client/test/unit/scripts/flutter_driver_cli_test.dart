@@ -159,21 +159,27 @@ void main() {
     test('attach reports a dispatched no-change failure when observation stalls', () async {
       final fakeService = await _FakeVmService.start(
         extensionName: 'ext.sanad_client.attach',
-        advertiseExtension: false,
-        extensionResult: const {'status': 'ok', 'admitted': 1},
+        extensionResult: const {
+          'status': 'ok',
+          'requested': 1,
+          'admitted': 1,
+          'already_present': 0,
+          'path_tokens': 0,
+          'names': ['a.png'],
+        },
+        extraExtensions: const {
+          'ext.sanad_client.inspect_ui': {'elements': []},
+        },
       );
       final output = <String>[];
       try {
-        // Baseline fails first, proving both paths fail closed and dispatch is
-        // withheld; a full stalled-observation matrix is covered by the
-        // controller unit below.
         final code = await runZoned(
           () => CliRunner([
             'attach',
             '--path',
             '/tmp/a.png',
             '--verify-timeout',
-            '1',
+            '120',
             '--json',
             '--vm-url',
             fakeService.httpUrl,
@@ -183,9 +189,11 @@ void main() {
           ),
         );
         expect(code, 1);
+        expect(fakeService.extensionCalls, hasLength(1));
         final payload = json.decode(output.single) as Map<String, dynamic>;
         expect(payload['success'], isFalse);
-        expect(payload['message'], contains('not dispatched'));
+        expect(payload['message'], contains('was dispatched'));
+        expect(payload['verification'], 'none');
       } finally {
         await fakeService.close();
       }
@@ -2947,6 +2955,7 @@ class _FakeVmService {
     required this.extensionError,
     required this.advertiseExtension,
     required this.extensionName,
+    required this.extraExtensions,
   });
 
   final HttpServer _server;
@@ -2956,6 +2965,9 @@ class _FakeVmService {
 
   /// Extension this fake advertises and answers.
   final String extensionName;
+
+  /// Additional extension methods (for example `inspect_ui`) with fixed results.
+  final Map<String, Map<String, dynamic>> extraExtensions;
   final List<WebSocket> _sockets = [];
   final List<String> authUrlIsolateIds = [];
 
@@ -2969,6 +2981,7 @@ class _FakeVmService {
     String? extensionError,
     bool advertiseExtension = true,
     String extensionName = 'ext.sanad_client.auth_url',
+    Map<String, Map<String, dynamic>> extraExtensions = const {},
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final service = _FakeVmService._(
@@ -2977,6 +2990,7 @@ class _FakeVmService {
       extensionError: extensionError,
       advertiseExtension: advertiseExtension,
       extensionName: extensionName,
+      extraExtensions: extraExtensions,
     );
     server.listen(service._handleRequest);
     return service;
@@ -3007,11 +3021,13 @@ class _FakeVmService {
         case 'getIsolate':
           response['result'] = {
             'extensionRPCs': advertiseExtension && params['isolateId'] == 'isolates/main'
-                ? [extensionName]
+                ? [extensionName, ...extraExtensions.keys]
                 : ['ext.unrelated'],
           };
         default:
-          if (method == extensionName) {
+          if (extraExtensions.containsKey(method)) {
+            response['result'] = extraExtensions[method];
+          } else if (method == extensionName) {
             extensionCalls.add(params);
             authUrlIsolateIds.add(params['isolateId'] as String);
             if (extensionError != null) {
