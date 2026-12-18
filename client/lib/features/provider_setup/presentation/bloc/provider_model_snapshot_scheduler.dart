@@ -55,12 +55,70 @@ class ProviderModelSnapshotScheduler {
     return _cache.localDeviceId;
   }
 
-  Future<String> _resolveBindingKey(DeviceConfig? agent) async {
+  /// Side-effect-free current transport binding identity, distinguished from
+  /// a lookup failure. A client that returns `null` does not model transport
+  /// binding provenance (legacy no-key support).
+  ({bool ok, String? key}) _currentBindingKey(DeviceConfig? agent) {
+    try {
+      return (ok: true, key: _client.modelSnapshotCurrentBindingKey(agent: agent));
+    } on NoSuchMethodError {
+      return (ok: true, key: null);
+    } on UnimplementedError {
+      return (ok: true, key: null);
+    } catch (_) {
+      return (ok: false, key: null);
+    }
+  }
+
+  /// Resolves the transport binding for a dispatch, distinguishing legacy
+  /// clients that do not implement binding keys (`''`) from a real lookup
+  /// failure (`null`).
+  Future<String?> _resolveBindingOrNull(DeviceConfig? agent) async {
     try {
       return await _client.modelSnapshotBindingKey(agent: agent);
-    } catch (_) {
+    } on NoSuchMethodError {
       return '';
+    } on UnimplementedError {
+      return '';
+    } catch (_) {
+      return null;
     }
+  }
+
+  /// Whether the slot's accepted snapshot authority was produced on the
+  /// current transport binding. Legacy authority with no wire transport key is
+  /// retained for compatibility. An unknown current lookup is not a change:
+  /// retain previously accepted authority without issuing a request, and never
+  /// treat the last dispatched binding as accepted evidence; a client without
+  /// binding support keeps the existing legacy path.
+  bool _authorityMatchesBinding(ProviderModelSnapshotSlot slot, DeviceConfig? agent) {
+    final accepted = slot.acceptedTransportKey;
+    if (accepted == null) return true;
+    final current = _currentBindingKey(agent);
+    if (!current.ok) return true;
+    if (current.key == null) return true;
+    return current.key == accepted;
+  }
+
+  /// Projects a pending binding lookup into loading when no accepted snapshot
+  /// can cover the pending state, so consumers never render the not-reported
+  /// state while a lookup is still outstanding.
+  void _beginBindingLookup(ProviderModelSnapshotSlot slot, {required bool projectLoading}) {
+    slot.pendingLookups += 1;
+    if (projectLoading) {
+      _cache.markLoading(slot, resetAuthoritative: false);
+    }
+  }
+
+  /// Clears loading left by a completed lookup that admitted no flight. An
+  /// active raw/ensure flight owns its loading state until it settles.
+  void _settleLookupLoading(ProviderModelSnapshotSlot slot) {
+    if (slot.pendingLookups > 0) return;
+    if (slot.activeRaw.isNotEmpty) return;
+    if (_ensureFlights.values.any((flight) => flight.logicalKey == slot.logicalKey && !flight.completed)) {
+      return;
+    }
+    _cache.clearLoading(slot);
   }
 
   bool hasActiveActivityForKey(String logicalKey) {
@@ -96,16 +154,28 @@ class ProviderModelSnapshotScheduler {
     bool force = false,
   }) async {
     if (_closed) return null;
+    // An incomplete thinking pair is not a target: reject it before mutating
+    // the slot or dispatching a request. The catalog path still loads a
+    // snapshot without a route.
+    final normalizedProviderId = providerId?.trim();
+    final normalizedModelId = modelId?.trim();
+    if (normalizedProviderId == null ||
+        normalizedProviderId.isEmpty ||
+        normalizedModelId == null ||
+        normalizedModelId.isEmpty) {
+      return null;
+    }
     final logicalKey = logicalDeviceIdFor(agent);
     final slot = _cache.obtainSlot(logicalKey, agent: agent);
-    final targetKey = '${providerId?.trim() ?? ''}|${modelId?.trim() ?? ''}';
+    final targetKey = '$normalizedProviderId|$normalizedModelId';
     final targetChanged = slot.targetKey != null && slot.targetKey != targetKey;
-    final fresh = !targetChanged && _cache.isFresh(slot) && slot.snapshotState.snapshot != null;
+    final bindingMismatch = slot.snapshotState.hasCatalogState && !_authorityMatchesBinding(slot, agent);
+    final fresh = !targetChanged && !bindingMismatch && _cache.isFresh(slot) && slot.snapshotState.snapshot != null;
     if (!force && fresh) {
       // A catalog or external publication can populate the slot without a
       // thinking target. Register the admitted target/agent here so the next
       // route change and matching capability events observe this route, while
-      // keeping the fresh hit request-free.
+      // keeping the fresh hit request-free and free of connection work.
       slot.updateTarget(
         targetKey: targetKey,
         providerId: providerId,
@@ -118,6 +188,7 @@ class ProviderModelSnapshotScheduler {
     if (!force &&
         !onlineRetry &&
         !targetChanged &&
+        !bindingMismatch &&
         !slot.needsCapabilityRefresh &&
         !slot.snapshotState.isLoading &&
         slot.snapshotState.hasError) {
@@ -128,6 +199,12 @@ class ProviderModelSnapshotScheduler {
       _cache.retireForTargetChange(slot, clientStartSequence);
       _completeFollowUpsFor(slot.logicalKey);
       _rawFlights.removeWhere((_, flight) => flight.logicalKey == slot.logicalKey);
+    } else if (bindingMismatch) {
+      // Authority produced under a different transport binding must not be
+      // shown or allowed to win for the current caller. Retire it so the
+      // current binding fetches once through the normal ordered path.
+      _cache.retireForBindingChange(slot, clientStartSequence);
+      _completeFollowUpsFor(slot.logicalKey);
     }
     slot.updateTarget(
       targetKey: targetKey,
@@ -139,12 +216,13 @@ class ProviderModelSnapshotScheduler {
     final invalidationEpoch = slot.invalidationEpoch;
     final capabilityEpoch = slot.capabilityEpoch;
     final ordinal = ++_requestOrdinal;
-    slot.pendingLookups += 1;
-    String bindingKey;
+    _beginBindingLookup(
+      slot,
+      projectLoading: slot.snapshotState.snapshot == null || targetChanged,
+    );
+    String? bindingKey;
     try {
-      bindingKey = await _resolveBindingKey(agent);
-    } catch (_) {
-      bindingKey = '';
+      bindingKey = await _resolveBindingOrNull(agent);
     } finally {
       slot.pendingLookups -= 1;
     }
@@ -153,9 +231,19 @@ class ProviderModelSnapshotScheduler {
         slot.invalidationEpoch != invalidationEpoch ||
         slot.capabilityEpoch != capabilityEpoch ||
         slot.targetKey != targetKey) {
+      _settleLookupLoading(slot);
       return null;
     }
-    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
+    if (bindingKey == null) {
+      // Lookup failure is not no-key support: never install `''` over a known
+      // binding or treat unknown evidence as another caller's binding.
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) {
+      _settleLookupLoading(slot);
+      return null;
+    }
 
     final flightKey = '${slot.logicalKey}|$targetKey|$bindingKey';
     final existingFlight = _ensureFlights[flightKey];
@@ -195,30 +283,33 @@ class ProviderModelSnapshotScheduler {
     if (_closed) return null;
     final logicalKey = logicalDeviceIdFor(agent);
     final slot = _cache.obtainSlot(logicalKey, agent: agent);
+    final authorityMatchesBinding = _authorityMatchesBinding(slot, agent);
     if (!force &&
-        (slot.snapshotState.snapshot != null ||
-            slot.snapshotState.hasAuthoritativeDisplayNames)) {
+        (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames) &&
+        (slot.snapshotState.snapshot == null || authorityMatchesBinding)) {
       return _cache.currentTokenFor(slot);
     }
+    final bindingMismatch = slot.snapshotState.hasCatalogState && !authorityMatchesBinding;
     final onlineRetry = _onlineRetrySlots.remove(slot.logicalKey);
-    if (!force && !onlineRetry) {
+    if (!force && !onlineRetry && !bindingMismatch) {
       final targetless = slot.targetKey == null && slot.providerId == null && slot.modelId == null;
-      if (targetless &&
-          !slot.needsCapabilityRefresh &&
-          !slot.snapshotState.isLoading &&
-          slot.snapshotState.hasError) {
+      if (targetless && !slot.needsCapabilityRefresh && !slot.snapshotState.isLoading && slot.snapshotState.hasError) {
         return null;
       }
+    }
+    if (bindingMismatch) {
+      _cache.retireForBindingChange(slot, clientStartSequence);
     }
     final invalidationEpoch = slot.invalidationEpoch;
     final capabilityEpoch = slot.capabilityEpoch;
     final ordinal = ++_requestOrdinal;
-    slot.pendingLookups += 1;
-    String bindingKey;
+    _beginBindingLookup(
+      slot,
+      projectLoading: slot.snapshotState.snapshot == null,
+    );
+    String? bindingKey;
     try {
-      bindingKey = await _resolveBindingKey(agent);
-    } catch (_) {
-      bindingKey = '';
+      bindingKey = await _resolveBindingOrNull(agent);
     } finally {
       slot.pendingLookups -= 1;
     }
@@ -226,12 +317,22 @@ class ProviderModelSnapshotScheduler {
         !identical(_cache.peekSlot(logicalKey), slot) ||
         slot.invalidationEpoch != invalidationEpoch ||
         slot.capabilityEpoch != capabilityEpoch) {
+      _settleLookupLoading(slot);
       return null;
     }
-    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
-    if (!force &&
-        (slot.snapshotState.snapshot != null ||
-            slot.snapshotState.hasAuthoritativeDisplayNames)) {
+    if (bindingKey == null) {
+      // Lookup failure is not no-key support: never install `''` over a known
+      // binding, never bless mismatched authority, and add no per-rebuild
+      // request.
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) {
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!force && (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames)) {
+      _settleLookupLoading(slot);
       return _cache.currentTokenFor(slot);
     }
     final raw = await _requestRaw(

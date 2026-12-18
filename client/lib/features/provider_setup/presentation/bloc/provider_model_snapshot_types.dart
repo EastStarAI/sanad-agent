@@ -123,6 +123,11 @@ class ProviderModelSnapshotSlot {
   String? modelId;
   String? targetKey;
   String? bindingKey;
+
+  /// Transport binding key carried by the actual response or stream
+  /// publication that produced the currently accepted authority. `null` while
+  /// authority came from a legacy wrapper without wire provenance.
+  String? acceptedTransportKey;
   int bindingOrdinal = 0;
   int bindingEpoch = 0;
   int pendingLookups = 0;
