@@ -41,7 +41,7 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 - [x] This task plan is tracked in `docs/plans/tasks/` and referenced in `docs/llms.txt`.
 
 ### G1 — Red-first tests
-- [ ] Add `client/test/unit/repositories/conversation_cache_repository_resumed_session_visibility_test.dart` using the real fake-socket→SessionCubit→cache repository path and count command deltas by device/section (`limit=6`, no cursor, `unscoped_only` for unscoped). Cover:
+- [x] Add `client/test/unit/repositories/conversation_cache_repository_resumed_session_visibility_test.dart` using the real fake-socket→SessionCubit→cache repository path and count command deltas by device/section (`limit=6`, no cursor, `unscoped_only` for unscoped). Cover:
   - lone unknown-session live `user_message` on loaded expanded sections issues exactly one bounded first page per eligible section and shows the authoritative row at the top with retained running attention after `session.execution_state_changed`;
   - execution state first in a control issues zero requests until `user_message`;
   - a held first reply followed by a second unknown-session event issues zero parallel requests, then exactly one trailing request after the first slot releases and the later row appears after its reply (first reply lacking the later row), with no further requests;
@@ -54,8 +54,8 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
   - accepted `session.pending_steer_changed` keeps local updates and issues zero requests;
   - a Client-echoed send for an off-page session (local acceptance pending request id captured before draft clearing) issues zero requests;
   - local create/delete/send remain zero at the event/action boundary.
-- [ ] Extend `client/test/unit/stores/session_section_cache_test.dart` (and `conversation_cache_store_test.dart` as needed) so `applyUserMessageAccepted` reports found/not-found in a loaded section while preserving bump, draft-clear, and anchor-clear behavior.
-- [ ] Record defect-specific red-before evidence (failing tests against current production code) before production changes; regression controls may already be green.
+- [x] Extend `client/test/unit/stores/session_section_cache_test.dart` (and `conversation_cache_store_test.dart` as needed) so `applyUserMessageAccepted` reports found/not-found in a loaded section while preserving bump, draft-clear, and anchor-clear behavior.
+- [x] Record defect-specific red-before evidence (failing tests against current production code) before production changes; regression controls may already be green.
 
 ### G2 — Implementation
 - [ ] `SessionSectionCache.applyUserMessageAccepted` returns whether the session was found in a loaded section; draft and anchor clearing are unchanged.
