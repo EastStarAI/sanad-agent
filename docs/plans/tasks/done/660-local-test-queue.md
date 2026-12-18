@@ -49,30 +49,30 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Update `scripts/sanad_dev/AGENTS.md`, add a `docs/qa_maintenance/` page, update `sanad-agentic-developer` local mode, and index in `docs/llms.txt`.
 
 ### G4 — Verification and close
-- [ ] Run analyzer and focused test files one per process.
-- [ ] Smoke-check the CLI against a temp Git repo.
-- [ ] Move this task file to `docs/plans/tasks/done/` and commit the final gate.
+- [x] Run analyzer and focused test files one per process.
+- [x] Smoke-check the CLI against a temp Git repo.
+- [x] Move this task file to `docs/plans/tasks/done/` and commit the final gate.
 
 ## Acceptance Criteria
 
-- [ ] Given changed paths in a candidate versus `local/integration`, when lanes are auto-selected, then the same lane triggers as `scripts/ci/lane_inputs.txt` and CI classification apply.
-- [ ] Given a live lock holder, when another worker tries to run, then it does not run a suite; given a dead holder, the lock is reclaimed.
-- [ ] Given a branch that conflicts with `local/integration`, when the job runs, then it is rejected with reason `conflict` and no tests run.
-- [ ] Given green tests and an unchanged `local/integration`, then the ref advances to the candidate; given a moved ref, the branch is re-queued instead.
-- [ ] Given a failed test file that passes on retry, then the result records a flake and the job can still be green.
-- [ ] Given an idle machine, shard concurrency equals CPU cores; given high load, concurrency is 1 with `nice 10`.
-- [ ] Automated coverage proves the above in temp Git repositories.
+- [x] Given changed paths in a candidate versus `local/integration`, when lanes are auto-selected, then the same lane triggers as `scripts/ci/lane_inputs.txt` and CI classification apply.
+- [x] Given a live lock holder, when another worker tries to run, then it does not run a suite; given a dead holder, the lock is reclaimed.
+- [x] Given a branch that conflicts with `local/integration`, when the job runs, then it is rejected with reason `conflict` and no tests run.
+- [x] Given green tests and an unchanged `local/integration`, then the ref advances to the candidate; given a moved ref, the branch is re-queued instead.
+- [x] Given a failed test file that passes on retry, then the result records a flake and the job can still be green.
+- [x] Given an idle machine, shard concurrency equals CPU cores; given high load, concurrency is 1 with `nice 10`.
+- [x] Automated coverage proves the above in temp Git repositories.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` passes in `scripts/sanad_dev`.
-- [ ] New focused test files pass when run one file per process.
-- [ ] `sanad-dev` package size guard passes.
-- [ ] Documentation updated in the same session and indexed in `docs/llms.txt`.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
-- [ ] Commits are local only; no push or GitHub access.
+- [x] `fvm dart analyze` passes in `scripts/sanad_dev`.
+- [x] New focused test files pass when run one file per process.
+- [x] `sanad-dev` package size guard passes.
+- [x] Documentation updated in the same session and indexed in `docs/llms.txt`.
+- [x] Task file moved to `docs/plans/tasks/done/`.
+- [x] Commits are local only; no push or GitHub access.
 
 ## Current Status
 
-- Current gate: G4 — Verification and close
-- Remaining: G4
+- Current gate: Complete
+- Remaining: none
