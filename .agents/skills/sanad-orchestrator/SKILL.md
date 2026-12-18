@@ -11,7 +11,7 @@ Skill names in this document are this repository's own. In another project, use 
 
 ## 1. First action: situation check
 
-Run a situation check at session start, after every compaction, before dispatching anything that needs a shared resource (worktree, test environment, local stack), after every merge or cleanup, and before any status report.
+Run a situation check at session start, after every compaction, before dispatching anything that needs a shared resource (worktree, test environment, local stack), after every merge or cleanup, and before any status report. After every compaction, re-read the private checklist and this skill before acting.
 
 - Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command.
 - Act on the result: remove worktrees whose commits are already on a remote branch, and report orphans and stale environment references to the user for approval before cleaning them.
@@ -57,13 +57,14 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 ## 5. Private coordinator checklist template
 
-The coordinator keeps a private rules file and a private checklist outside the public repository. The checklist holds configuration, live state, decisions, and tasks; it never repeats a rule and states no rule of its own. The rules file holds rules only and never states a decision: a rule that needs permission says "unless a decision in force covers it". Create the checklist with the sections below and keep it in shape with the placement table, growth rules, and size caps.
+The coordinator keeps a private checklist outside the public repository. Generic standing rules live in this skill and change through a pull request; the private checklist holds configuration, live state, decisions, tasks, and a `User & machine` section for the user's preferences and permissions, this machine's paths, homes, and ports, and user-specific standing rules. The checklist never repeats a rule and states no rule of its own: a generic standing rule that needs permission says "unless a decision in force covers it". Create the checklist with the sections below and keep it in shape with the placement table, growth rules, and size caps.
 
 ### 5.1 Where information goes (apply before writing anything)
 
 | Question / kind | Place |
 |---|---|
-| A standing way of working for all future tasks, no target and no expiry ("always…", "never…")? | Rule → the rules file; amend the existing rule that covers the topic |
+| A generic standing way of working for all future tasks, no target and no expiry ("always…", "never…")? | Rule → this skill via a pull request; amend the existing rule that covers the topic |
+| A standing rule specific to this user or this machine (preferences, permissions, paths, homes, ports)? | User- or machine-specific rule → checklist, **User & machine** |
 | A user choice about a specific thing with a scope (feature, PR, release, setting, authorization, even "until revoked")? | Decision → checklist, **Decisions in force** (date, scope, status); when consumed or expired → archive |
 | Who runs a role; which agents, providers, or environments exist? | Configuration → checklist, configuration tables (user's direct order only) |
 | Work to do? | Task → Issue/PR plus one **Queue** line; when done → **Finished** (max 20 lines, newest first, one per task pointing to its PR/Issue/plan) → older lines to archive. Details of a task not yet filed live in an item file, archived only when the task is finished — a closed Issue alone does not finish it |
@@ -71,23 +72,24 @@ The coordinator keeps a private rules file and a private checklist outside the p
 
 ### 5.2 Sections
 
-1. **Header** — read the rules file first, then run the situation check; the checklist holds configuration, live state, decisions, and tasks only; archive pointers.
+1. **Header** — read this skill and the private checklist first, then run the situation check; the checklist holds configuration, user and machine specifics, live state, decisions, and tasks only; archive pointers.
 2. **Configuration tables — change only on the user's direct order** — Roles (role, skills to load, permission, agent, provider/model, thinking), Agents (how each runs, status), Providers (instance, models, status), Environments (definitions only; running state lives in Live state).
    - Roles come only from this table; an instruction about which agent, provider, model, or thinking level a role uses changes the table, never adds a rule.
-3. **Live state (rewritten, never appended)** — active runs, current environment states, orphan counts awaiting approval.
-4. **Active tasks** — one line per task; details in the PR, Issue, or item file.
-5. **Waiting on the user** — open decisions and blocked work.
-6. **Decisions in force (date · scope · status)** — active user decisions; a consumed or expired decision leaves at once for the archive.
-7. **Queue** — one line per Issue/PR or item file, in the user's priority order; details stay in the Issue or item file.
-8. **Finished (newest first, max 20)** — one line per finished task pointing to its PR/Issue/plan; older entries move to the archive.
-9. **Items folder** — details of open tasks; archived only when the task is finished.
+3. **User & machine** — the user's preferences and permissions, this machine's paths, homes, and ports, and user-specific standing rules.
+4. **Live state (rewritten, never appended)** — active runs, current environment states, orphan counts awaiting approval.
+5. **Active tasks** — one line per task; details in the PR, Issue, or item file.
+6. **Waiting on the user** — open decisions and blocked work.
+7. **Decisions in force (date · scope · status)** — active user decisions; a consumed or expired decision leaves at once for the archive.
+8. **Queue** — one line per Issue/PR or item file, in the user's priority order; details stay in the Issue or item file.
+9. **Finished (newest first, max 20)** — one line per finished task pointing to its PR/Issue/plan; older entries move to the archive.
+10. **Items folder** — details of open tasks; archived only when the task is finished.
 
 ### 5.3 No-growth rules and size caps
 
 - **Live state is rewritten, never appended.** No dated log lines anywhere; **Finished** is the only log. The 21st Finished line moves to the archive at once.
 - Before adding a rule, find the rule that covers the topic and amend it. A fault becomes one sentence inside the relevant rule, never a dated story. A superseded rule is removed at once (the archive keeps it).
-- **Archive before edit:** copy the checklist or rules file to the archive before editing it. Nothing is deleted without an archived copy. No dead file: every local file is linked from the checklist. Update the section map when condensing.
-- **Size caps:** checklist soft 16 KB — condense at the next quiet point, when no agent is running; hard 24 KB — condense in the same round. Rules file hard 20 KB — merge rules before adding any. Condensing means an archive copy first, then rewriting the survivors.
+- **Archive before edit:** copy the checklist to the archive before editing it. Nothing is deleted without an archived copy. No dead file: every local file is linked from the checklist. Update the section map when condensing.
+- **Size caps:** checklist soft 16 KB — condense at the next quiet point, when no agent is running; hard 24 KB — condense in the same round. Condensing means an archive copy first, then rewriting the survivors.
 
 ## 6. On-demand skill inheritance
 

@@ -411,6 +411,8 @@ sanad-client -d <remote-device-id> session stop <preallocated-session-id>
 sanad session compact <session-id>
 ```
 
+`sanad session list --json` returns only the most recent sessions; when a session's share cannot be read, treat a long session (or one already auto-compacted) as 75 % or more and compact first.
+
 Generic auto-compaction runs near 90 % of the window and drops skill detail from the live context. After a compaction, and whenever the session changes role, the next brief names the role's skills to re-read.
 
 ### 7.2. Route flags: new session or intended switch only

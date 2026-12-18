@@ -1,6 +1,6 @@
 ---
 title: "Steer attachment delivery and refusal on first-class user rows"
-status: in_progress
+status: done
 current_gate: G7
 remaining: "G7"
 ---

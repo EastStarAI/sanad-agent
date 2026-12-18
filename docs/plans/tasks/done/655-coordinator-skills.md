@@ -1,7 +1,7 @@
 ---
 title: Move generic coordinator and delegation procedures into skills; enforce the done/ move; bundle coordinator skills
 issue: 655
-status: in-progress
+status: done
 ---
 
 # Task 655 — Coordinator skills, done/ move, bundled coordinator skills
