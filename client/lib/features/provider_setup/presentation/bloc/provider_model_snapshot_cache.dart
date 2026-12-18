@@ -165,11 +165,28 @@ class ProviderModelSnapshotCache {
     slot.provenance.authorityVersion += 1;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.needsCapabilityRefresh = false;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
     slot.modelId = null;
+  }
+
+  /// Retires accepted snapshot authority produced on a transport binding that
+  /// no longer matches the caller, while keeping the logical route target so
+  /// the current binding refetches once through the ordered path.
+  void retireForBindingChange(ProviderModelSnapshotSlot slot, int cutoff) {
+    slot.provenance.invalidationEpoch += 1;
+    slot.provenance.invalidationCutoff = cutoff;
+    slot.provenance.authorityVersion += 1;
+    slot.acceptanceOrder = 0;
+    slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
+    slot.needsCapabilityRefresh = false;
+    slot.recoveryIntent = null;
+    slot.snapshotState = const ProviderModelSnapshotState();
+    if (!closed) _onEntryChanged(slot.logicalKey, null);
   }
 
   bool invalidateDevice({
@@ -188,6 +205,7 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
@@ -220,6 +238,7 @@ class ProviderModelSnapshotCache {
     }
     final state = slot.snapshotState;
     if (state.hasCatalogState) {
+      slot.acceptedTransportKey = null;
       slot.snapshotState = const ProviderModelSnapshotState();
       _emit(slot);
     }
@@ -278,6 +297,7 @@ class ProviderModelSnapshotCache {
     slot.needsCapabilityRefresh = false;
     slot.acceptanceOrder = 0;
     slot.acceptedStartSequence = null;
+    slot.acceptedTransportKey = null;
     slot.recoveryIntent = null;
     slot.targetKey = null;
     slot.providerId = null;
@@ -353,6 +373,9 @@ class ProviderModelSnapshotCache {
       }
       if (order > slot.acceptanceOrder) slot.acceptanceOrder = order;
       slot.needsCapabilityRefresh = false;
+      if (provenance.transportKey != null) {
+        slot.acceptedTransportKey = provenance.transportKey;
+      }
       if (newerAuthority) slot.provenance.authorityVersion += 1;
       if (!identical(next, current)) {
         slot.snapshotState = next;
@@ -369,6 +392,7 @@ class ProviderModelSnapshotCache {
     }
     slot.needsCapabilityRefresh = false;
     if (startSequence != null) slot.acceptedStartSequence = startSequence;
+    slot.acceptedTransportKey = provenance.transportKey;
     slot.acceptanceOrder = order;
     slot.provenance.authorityVersion += 1;
     slot.snapshotState = ProviderModelSnapshotState(
@@ -401,6 +425,14 @@ class ProviderModelSnapshotCache {
     );
     if (next == current) return;
     slot.snapshotState = next;
+    _emit(slot);
+  }
+
+  void clearLoading(ProviderModelSnapshotSlot slot) {
+    if (closed) return;
+    final current = slot.snapshotState;
+    if (!current.isLoading) return;
+    slot.snapshotState = current.copyWith(isLoading: false);
     _emit(slot);
   }
 

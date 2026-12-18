@@ -130,6 +130,7 @@ class ConversationCommands {
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -173,6 +174,7 @@ class ConversationCommands {
         sessionId: sessionId,
         requestId: requestId,
         attachments: attachments,
+        onProgress: onAttachmentUploadProgress,
       );
     }
     if (attachmentIds.length != attachments.length) {

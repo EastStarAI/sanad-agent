@@ -223,17 +223,6 @@ class AgentRunner with ModelStepImagePreparationHost
   /// Only an admitted turn may move [_turnCapabilityProfile] to a new route.
   bool _turnCapabilityProfileAdmitted = false;
 
-  static bool _profileMatchesRoute(
-    RouteCapabilityProfile? profile,
-    String? providerInstanceId,
-    String? modelId,
-  ) =>
-      profile != null &&
-      providerInstanceId != null &&
-      modelId != null &&
-      profile.providerInstanceId.trim() == providerInstanceId.trim() &&
-      profile.modelId.trim() == modelId.trim();
-
   /// Completes once the most recently cancelled turn stream has unwound.
   @visibleForTesting
   Future<void> get debugDetachedTurnStreamUnwind =>
@@ -891,7 +880,7 @@ class AgentRunner with ModelStepImagePreparationHost
     final mId = routing.model ?? _turnRoute.effectiveModel;
 
     final existingProfile = _turnCapabilityProfile;
-    final matchesRoute = _profileMatchesRoute(existingProfile, pId, mId);
+    final matchesRoute = existingProfile?.matchesRoute(pId, mId) ?? false;
 
     final profile = matchesRoute
         ? existingProfile
@@ -1054,8 +1043,10 @@ class AgentRunner with ModelStepImagePreparationHost
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
-    var effectiveHistory = await _prepareProviderHistory(
-      runtimeSystemPrompt: runtimeSystemPrompt,
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    var effectiveHistory = await continuation.withLeakInstructionFrom(
+      () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+      applyLeakInstruction,
     );
 
     final routing = _turnRoute.resolveTurnRouting();
@@ -1237,8 +1228,9 @@ class AgentRunner with ModelStepImagePreparationHost
           finalizeMissing('route_failover');
         }
         try {
-          effectiveHistory = await _prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = await continuation.withLeakInstructionFrom(
+            () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
@@ -1297,7 +1289,13 @@ class AgentRunner with ModelStepImagePreparationHost
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
-
+    if (continuation.claimLeakRetryFor(responseMessage)) {
+      _settleProviderRequest();
+      return await _getNextResponse(
+        runtimeSystemPrompt: runtimeSystemPrompt,
+        continuation: continuation,
+      );
+    }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
       await pluginManager.notifyMessage(responseMessage);
@@ -1652,7 +1650,7 @@ class AgentRunner with ModelStepImagePreparationHost
     String? providerInstanceId,
     String? modelId,
   ) =>
-      _profileMatchesRoute(_turnCapabilityProfile, providerInstanceId, modelId);
+      _turnCapabilityProfile?.matchesRoute(providerInstanceId, modelId) ?? false;
 
   @override
   void resolveTurnCapabilityProfile({

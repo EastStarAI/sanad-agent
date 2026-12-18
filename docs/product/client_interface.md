@@ -239,12 +239,25 @@ name, size, status, and remove action; other files admitted to the rail use
 compact cards with the same controls and the same file-type icon as file
 references. Sent messages and the inline message editor show non-image
 attachments with that file-type icon too. Validation or remote transfer shows
-progress, and Send remains unavailable until every attachment is ready. A failed
-item preserves the draft and offers Retry or Remove. On a remote device, the
-client never sends its local path as runtime input: the file must be admitted on
-the agent first. Missing hosted attachment capability disables remote attachment
-admission with a clear error rather than embedding bytes in the conversation
-command.
+progress, and Send remains unavailable until every attachment is ready. On an
+image send, the composer enters its sending state immediately when Enter or Send
+is pressed, keeps the image visible in the rail with a thin progress indicator,
+and blocks duplicate submission until admission settles; hosted uploads show a
+determinate bar (with percentage text only when real byte progress exists) driven
+by chunk acknowledgements that stay below 100% until the terminal acceptance
+acknowledgement, while the single local admission request shows an
+indeterminate bar. Image-only drafts send without text. A failed item preserves
+the draft, clears the sending state, keeps every image as failed, and offers
+manual Retry or Remove; non-image attachments keep their ready state and never
+show image upload-failed copy. Retry resets the failed images of that failed
+submission and re-dispatches the full retained submission (text and all retained
+attachments) once with the original delivery intent, Enter/Send stays blocked
+while failed, and nothing resends automatically. New-conversation, existing-conversation, and
+steer image sends keep the same retained progress and immediate sending state.
+On a remote device, the client never sends its local path as runtime input: the
+file must be admitted on the agent first. Missing hosted attachment capability
+disables remote attachment admission with a clear error rather than embedding
+bytes in the conversation command.
 
 A workspace created elsewhere in the client appears on the selector's first
 opening; users never need to close and reopen the menu to refresh it.

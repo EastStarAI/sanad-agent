@@ -396,6 +396,16 @@ class ProviderSetupClientImpl extends ProviderSetupClient {
   }
 
   @override
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) {
+    final target = _targetDevice(agent);
+    final endpoint = _connectionCoordinator.resolve(target);
+    return _modelSnapshotFlightKey(
+      endpoint,
+      _connectionCoordinator.transportGenerationFor(endpoint),
+    );
+  }
+
+  @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     return (await readModelSnapshot(agent: agent)).snapshot;
   }
