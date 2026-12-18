@@ -2,7 +2,7 @@
 title: "Busy daemon exit 78, supervisor relaunch budget/backoff, synchronous resume/admission work (639a/639b)"
 status: in_progress
 current_gate: "G5 (639b) — review fixes"
-remaining: "639b review fixes (G5 health target/barrier proof, legacy turn identity decoder, task status) before done/"
+remaining: "G5 open: /health health-tail target not met (cold max 64.81 vs 64.77 ms, burst max 29.22 vs 28.25 ms) — needs the tail target met or an explicit re-scope decision; task stays out of done/"
 ---
 
 # 639 — Busy daemon launch, supervisor relaunch budget/backoff, synchronous resume/admission work
@@ -106,7 +106,7 @@ Reference-host target set from this baseline: during admission, `/health` tail m
 
 ### 639b review-fix evidence (PR #652 REQUEST-CHANGES)
 
-- Deterministic admission health barrier: `agent/test/interfaces/runtime/daemon_admission_health_barrier_test.dart` pauses a real turn on a barrier inside `buildSessionMetadata` after the durable work item owns admission (`isSessionBusy` true, active work item `running`), then proves unauthenticated `/health` returns 401 and authenticated `/health` returns 200 `{status: ok}` while that ownership is still held; every request is awaited and asserted so HTTP/transport failures fail the test. Shared route helper: `agent/test/interfaces/runtime/daemon_admission_probe_support.dart`. No millisecond threshold and no worker.
+- Admission-ownership/lock-independence barrier: `agent/test/interfaces/runtime/daemon_admission_health_barrier_test.dart` pauses a real turn on a barrier inside `buildSessionMetadata` after the durable work item owns admission (`isSessionBusy` true, active work item `running`), then requires unauthenticated `/health` 401 and authenticated `/health` 200 `{status: ok}` while that ownership is still held; every request is awaited and asserted so HTTP/transport failures fail the test. Shared route helper: `agent/test/interfaces/runtime/daemon_admission_probe_support.dart`. No millisecond threshold and no worker. Because the barrier is an async pause, this proves `/health` is not gated on admission ownership or completion; it is not synchronous-starvation regression coverage and does not prove the unmet `/health` tail target that keeps G5 open.
 - Legacy turn identity: `latestActiveTurnId` still selects the newest qualifying row in SQL but decodes identity through `MessageHistoryIdentity.fromRow`; `agent/test/interfaces/runtime/session_turn_durable_lookup_test.dart` adds column-less `turn_id: true/false` parity cases against the old reverse scan (asserting `true`/`false`, not `1`/`0`).
 - History envelope parity fixture now seeds populated `context_usage`, durable execution snapshot (`running`), pending steer, and durable runtime notice, and asserts all are projected on the tail page while absent on older pages (`agent/test/interfaces/platforms/sanad_gateway/history_envelope_metadata_only_test.dart`).
 - Task status restored to `status: in_progress`; the file stays in `docs/plans/tasks/` until 639a and 639b acceptance/DoD are all evidenced; G5 is open.
