@@ -114,6 +114,15 @@ void main() {
     when(mockSessionManager.getSessionRecord(any)).thenReturn(testSession);
     when(mockSessionManager.getMessages(any)).thenReturn(const []);
     when(
+      mockSessionManager.latestActiveDurableMessage(
+        sessionId: anyNamed('sessionId'),
+        role: anyNamed('role'),
+        requestId: anyNamed('requestId'),
+        runId: anyNamed('runId'),
+      ),
+    ).thenReturn(null);
+    when(mockSessionManager.latestActiveTurnId(any)).thenReturn(null);
+    when(
       mockSessionManager.recordCanonicalUserMessageAccepted(any, any),
     ).thenReturn(null);
     when(mockSessionManager.saveSessionMetadata(any, any)).thenReturn(null);

@@ -75,6 +75,28 @@ input uses the database append operation and updates the runner-owned list with
 the returned canonical message rather than reloading and comparing the full
 prefix before the first provider request.
 
+Turn admission never reads full history for identity checks.
+`SessionTurnExecutor._findDurableMessage` and `_findLatestDurableTurnId` resolve
+through bounded single-row lookups owned by `SessionMessageRepository`
+(`latestActiveDurableMessage` for a matching active turn by `requestId` or
+`runId`, `latestActiveTurnId` for the newest active turn id) delegated through
+`SessionDB` and `SessionManager`, instead of decoding the session's active
+message list. `latestActiveTurnId` lets SQL pick the newest qualifying row but
+decodes the identity through `MessageHistoryIdentity.fromRow`, because
+`json_extract` maps JSON booleans to `1`/`0` while the legacy reader used Dart
+string form (`true`/`false`). `LIMIT 1` bounds returned rows and Dart decoding,
+not SQLite scan work: a fresh request id miss can still scan the session's
+active rows and parse their JSON to filter role and identity. The trace
+`find_durable_message` and `post_commit_lookup` markers report the bounded
+result row count (0 or 1).
+
+The `session_history` envelope derives session/fork identity, title, metadata,
+and cursor/revision propagation from the metadata-only session record
+(`getSessionRecord`) plus the bounded history page read; the envelope path never
+hydrates full session history through `getSession`. History snapshot reuse and
+revision validation for turn execution are unchanged and remain owned by
+`SessionManager`.
+
 ---
 
 ## 2. Environment Adaptability (`EnvironmentHints`)
@@ -716,7 +738,7 @@ Handlers receive `orchestrator`, `runtimeRecovery`, `config`, `agentRuntime`, `p
 
 Wire-name translation is its own owner. `protocol/canonical_command_translator.dart` holds the accepted command set and the canonical event each accepted command produces — the payload-only, session-scoped, and device-directed tables plus the envelope merge of `device_id` / `request_id` — and `SanadProtocolBridge.handleCommand` only dispatches the event it returns (`null` means no owner handles the command). An accepted command's canonical type is its own wire name, so adding a command touches exactly one translator table or branch instead of the bridge.
 
-Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
+Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope from the metadata-only session record (`getSessionRecord`) without full-history hydration. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
 
 #### AgentRunner (`agent/lib/engine/`)
 

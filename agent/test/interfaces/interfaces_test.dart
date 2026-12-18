@@ -287,6 +287,15 @@ Use the review skill.''',
       (mockSessionManager as dynamic).getSessionRecord(any),
     ).thenAnswer(existingSession);
     when(mockSessionManager.getMessages(any)).thenReturn(const []);
+    when(
+      mockSessionManager.latestActiveDurableMessage(
+        sessionId: anyNamed('sessionId'),
+        role: anyNamed('role'),
+        requestId: anyNamed('requestId'),
+        runId: anyNamed('runId'),
+      ),
+    ).thenReturn(null);
+    when(mockSessionManager.latestActiveTurnId(any)).thenReturn(null);
 
     when(mockSessionManager.saveSessionMetadata(any, any)).thenReturn(null);
     when(mockSessionManager.getSessionMetadata(any)).thenReturn(null);
@@ -2360,6 +2369,38 @@ Use the review skill.''',
           ),
         ],
       );
+      var resuming = false;
+      when(
+        mockSessionManager.latestActiveDurableMessage(
+          sessionId: anyNamed('sessionId'),
+          role: anyNamed('role'),
+          requestId: anyNamed('requestId'),
+          runId: anyNamed('runId'),
+        ),
+      ).thenAnswer((invocation) {
+        if (!resuming) return null;
+        final role = invocation.namedArguments[#role] as MessageRole?;
+        final requestId = invocation.namedArguments[#requestId] as String?;
+        if (role != MessageRole.user || requestId != 'req-suspended-1') {
+          return null;
+        }
+        return Message(
+          role: MessageRole.user,
+          content: 'Hi suspended',
+          metadata: const {
+            'request_id': 'req-suspended-1',
+            'message_id': 'message-req-suspended-1',
+            'turn_id': 'turn-req-suspended-1',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+            'replay_eligible': true,
+          },
+        );
+      });
+      when(
+        mockSessionManager.latestActiveTurnId(any),
+      ).thenAnswer((_) => resuming ? 'turn-req-suspended-1' : null);
+      resuming = true;
       await orchestrator.resumeSuspended('session-suspended-test');
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
