@@ -475,35 +475,87 @@ Future<TestQueueJob> executeTestQueueJob(
   }
 }
 
+/// Non-interactive environment for the best-effort backup push.
+Map<String, String> testQueueBackupPushEnvironment([
+  Map<String, String>? base,
+]) {
+  final environment = base ?? Platform.environment;
+  return {
+    ...environment,
+    'GIT_TERMINAL_PROMPT': '0',
+    'GIT_ASKPASS': 'true',
+    'SSH_ASKPASS': 'true',
+    'SSH_ASKPASS_REQUIRE': 'never',
+    'GCM_INTERACTIVE': 'never',
+  };
+}
+
+/// Pushes `local/integration` best-effort with no prompts and a bounded wait.
+///
+/// Returns null on success, or a warning message on any failure or timeout.
+Future<String?> pushTestQueueBackup({
+  required String root,
+  required String remote,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  try {
+    final process = await Process.start(
+      'git',
+      ['-C', root, 'push', remote, 'local/integration'],
+      environment: testQueueBackupPushEnvironment(),
+    );
+    final stdoutBuffer = StringBuffer();
+    final stderrBuffer = StringBuffer();
+    final outSub = process.stdout
+        .transform(const SystemEncoding().decoder)
+        .listen(stdoutBuffer.write);
+    final errSub = process.stderr
+        .transform(const SystemEncoding().decoder)
+        .listen(stderrBuffer.write);
+    var timedOut = false;
+    final exitCode = await process.exitCode.timeout(
+      timeout,
+      onTimeout: () {
+        timedOut = true;
+        process.kill(ProcessSignal.sigkill);
+        return process.exitCode;
+      },
+    );
+    await outSub.cancel();
+    await errSub.cancel();
+    if (timedOut) {
+      return 'Backup push to $remote timed out after '
+          '${timeout.inMilliseconds}ms';
+    }
+    if (exitCode == 0) return null;
+    final output = '${stderrBuffer.toString()}${stdoutBuffer.toString()}'.trim();
+    return output.isEmpty
+        ? 'git push to $remote failed (exit $exitCode)'
+        : output;
+  } on Object catch (error) {
+    return 'Backup push to $remote failed: $error';
+  }
+}
+
 /// Best-effort backup push after a green advance; failure is a warning only.
 Future<void> _backupTestQueueIntegration(
   TestQueueContext context,
   TestQueueJob job,
   void Function(String message) log,
 ) async {
-  String? remote;
-  try {
-    remote = await readTestQueueBackupRemote(context);
-    if (remote == null) return;
-    job.backupRemote = remote;
-    final push = await runTestQueueGit(context.primaryRoot, [
-      'push',
-      remote,
-      'local/integration',
-    ]);
-    if (push.exitCode == 0) {
-      log('Backed up local/integration to $remote.');
-      return;
-    }
-    final output = '${push.stderr}${push.stdout}'.trim();
-    job.backupWarning = output.isEmpty
-        ? 'git push to $remote failed'
-        : output;
-  } on Object catch (error) {
-    final target = remote ?? 'backup remote';
-    job.backupWarning = 'Backup push to $target failed: $error';
+  final remote = await readTestQueueBackupRemote(context);
+  if (remote == null) return;
+  job.backupRemote = remote;
+  final warning = await pushTestQueueBackup(
+    root: context.primaryRoot,
+    remote: remote,
+  );
+  if (warning == null) {
+    log('Backed up local/integration to $remote.');
+    return;
   }
-  log('Backup push warning: ${job.backupWarning}');
+  job.backupWarning = warning;
+  log('Backup push warning: $warning');
 }
 
 Future<TestQueueJob> _finalizeJob(

@@ -29,14 +29,21 @@ Future<bool> recoverInterruptedTestQueueJobs(
   Duration waitTimeout = const Duration(seconds: 10),
   Duration poll = const Duration(milliseconds: 100),
   int? recordedGroupId,
+  bool useRecordedGroupSnapshot = false,
 }) async {
   ensureTestQueuePosixPlatform();
   final clock = now ?? DateTime.now;
   final jobs = await readTestQueueJobs(context);
   final running = jobs.where((job) => job.status == 'running').toList();
   if (running.isEmpty) return true;
-  final record = await readTestQueueWorkerRecord(context);
-  final pgid = recordedGroupId ?? record?.processGroupId;
+  final int? pgid;
+  if (useRecordedGroupSnapshot) {
+    // The replacement worker already overwrote worker.json; never read it.
+    pgid = recordedGroupId;
+  } else {
+    final record = await readTestQueueWorkerRecord(context);
+    pgid = record?.processGroupId;
+  }
   if (pgid == null || pgid <= 0) return false;
   final aliveCheck =
       groupAlive ?? (group) async => _defaultTestQueueGroupAlive(group);
@@ -157,6 +164,7 @@ Future<int> runTestQueueWorker(
       terminateGroup: terminateGroup,
       waitTimeout: waitTimeout,
       recordedGroupId: previousWorker?.processGroupId,
+      useRecordedGroupSnapshot: true,
     )) {
       await withTestQueueQueueLock(context, () async {
         final file = File(context.workerFile);

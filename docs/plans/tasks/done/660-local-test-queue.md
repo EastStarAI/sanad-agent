@@ -66,6 +66,10 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Focused tests for each blocker split across lanes/state/runner/runner_safety test files; one file per process; analyzer and size guard clean; docs/AGENTS updated.
 - [x] Non-blocking review note: the queue does not own a pub cache; it uses the existing user cache.
 
+### G7 — Re-check 2 blocker and hardening
+- [x] Snapshot previous worker record before writing replacement; recovery uses only snapshot; missing/corrupt/pre-pgid previous record refuses with non-zero and leaves running job blocked; never reads replacement worker's pgid.
+- [x] Backup push bounded timeout and non-interactive environment; timeout/failure only warns; integration test covers hung pre-receive hook and non-interactive env.
+
 ### G6 — Review 660 re-check decisions (owner/coordinator)
 - [x] POSIX-only queue: refuse Windows with a clear message and document it.
 - [x] Worker becomes a process-group leader and writes its pgid in `worker.json` before spawning any suite; all suites inherit that group; recovery terminates and proves gone the recorded group before marking jobs `interrupted` (missing/surviving record blocks the worker).
@@ -74,6 +78,8 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Chrome unverified withholds promotion for any client input (matching CI's client-web trigger); docs lane includes the remaining cheap offline release-integrity checks from `.github/workflows/ci.yml` lines 1062–1098.
 - [x] Native lane exports `SANAD_SHERPA_REQUIRE_NATIVE=1`, gates on both whisper shim and sherpa payload (missing → `native-stt-runtime` unverified, withheld when native inputs changed), and with a missing `lane_inputs.txt` still plans fallback native test entries (runs or marks unverified, never silent pass).
 - [x] Optional `--backup-remote <name>` on `run`/`enqueue` persists in queue state; after a green advance `git push <name> local/integration` is best-effort with failure as a result warning (`backup=failed:<remote>`) and never a job failure; no remote is a no-op. `status --brief` prints one watcher line with running job + lanes, queued count, and last verdict.
+- [x] Recovery snapshot fix (re-check 2): the replacement worker snapshots the previous worker record before writing its own; recovery uses only that snapshot and refuses (non-zero, job stays `running`, no group termination) when the previous record is missing, corrupt, pre-pgid, or its group survives. Tested through `runTestQueueWorker` with a running job and no previous record plus corrupt/pre-pgid records.
+- [x] Backup push hardening: bounded timeout kills a hung push and returns a warning; push uses a non-interactive environment (`GIT_TERMINAL_PROMPT=0`, non-interactive askpass, no interactive credential manager). Tested with a hung pre-receive hook and environment assertions.
 - [x] Tests added/updated and run one file per process; `fvm dart analyze` clean; size guard clean; docs and task updated; local commit and `git push gitlab <branch>` backup.
 
 ## Acceptance Criteria

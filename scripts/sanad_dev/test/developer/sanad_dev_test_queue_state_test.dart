@@ -492,6 +492,66 @@ void main() {
       expect(File(context.workerFile).existsSync(), isFalse);
     });
 
+    test('worker refuses a running job when previous record is missing or corrupt', () async {
+      await enqueueTestQueueJob(
+        context,
+        branch: 'local/integration',
+        requestedLanes: const ['docs'],
+      );
+      final claimed = await claimNextQueuedTestQueueJob(context);
+      expect(claimed!.status, 'running');
+      var groupAliveCalls = 0;
+      var terminateCalls = 0;
+      var laneCalls = 0;
+      for (final mode in ['missing', 'corrupt', 'pre-pgid']) {
+        if (File(context.workerFile).existsSync()) {
+          File(context.workerFile).deleteSync();
+        }
+        if (mode == 'corrupt') {
+          await File(context.workerFile).writeAsString('{broken');
+        } else if (mode == 'pre-pgid') {
+          await File(context.workerFile).writeAsString(
+            jsonEncode({
+              'pid': 5,
+              'started_at': '2026-01-01T00:00:00.000Z',
+            }),
+          );
+        }
+        final status = await runTestQueueWorker(
+          context,
+          processId: 4321,
+          makeGroupLeader: () => 9001,
+          groupAlive: (pgid) async {
+            groupAliveCalls++;
+            return false;
+          },
+          terminateGroup: (pgid) async {
+            terminateCalls++;
+          },
+          waitTimeout: Duration.zero,
+          laneExecutor: ({
+            required context,
+            required job,
+            required candidateWorktree,
+            required baseSha,
+            required candidateSha,
+            required lanes,
+            required log,
+          }) async {
+            laneCalls++;
+            return const TestQueueLaneOutcome(passed: false);
+          },
+        );
+        expect(status, 1, reason: mode);
+        expect(groupAliveCalls, 0, reason: mode);
+        expect(terminateCalls, 0, reason: mode);
+        expect(laneCalls, 0, reason: mode);
+        final stillRunning = await readTestQueueJob(context, claimed.id);
+        expect(stillRunning!.status, 'running', reason: mode);
+        expect(File(context.workerFile).existsSync(), isFalse, reason: mode);
+      }
+    });
+
     test('brief status line shows running lanes, queued count, and last verdict', () {
       final jobs = [
         TestQueueJob(

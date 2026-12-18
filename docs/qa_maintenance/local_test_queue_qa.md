@@ -38,7 +38,8 @@ this page owns the verification evidence.
 | `enqueue` starts the worker atomically under the queue lock; stale worker PID record never blocks start; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
 | Worker liveness follows the run lock, not PID existence; worker records its process-group id before spawning suites; POSIX guard refuses Windows with a clear message | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | Backup remote persists in queue state; CLI parses `--backup-remote` and `status --brief`; brief line reports running lanes, queued count, and last verdict | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
-| Green advance pushes `local/integration` to a configured backup remote; push failure is a result warning and never fails the job; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Green advance pushes `local/integration` to a configured backup remote; push failure is a result warning and never fails the job; hung push is killed at timeout; push environment is non-interactive; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Worker with a running job and missing/corrupt/pre-pgid previous worker record returns non-zero, never terminates its own group, and leaves the job running | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | Conflicting branch rejects with reason `conflict` and runs no tests | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Green result advances `local/integration` to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Moved `local/integration` re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
@@ -81,10 +82,16 @@ this page owns the verification evidence.
   suites and every suite runs in that group. Recovery terminates and proves the
   recorded group gone before marking a job interrupted.
 - `--backup-remote <name>` persists in queue state on `run`/`enqueue`; after a
-  green advance the queue pushes `local/integration` best-effort. Failure is a
-  `backup=failed:<remote>` warning in the result and never fails the job.
-  `status --brief` prints one watcher line with running job/lanes, queued
-  count, and last verdict.
+  green advance the queue pushes `local/integration` best-effort with a bounded
+  timeout and non-interactive Git environment (`GIT_TERMINAL_PROMPT=0`,
+  non-interactive askpass, no interactive credential manager). Failure or
+  timeout is a `backup=failed:<remote>` warning in the result and never fails
+  the job. `status --brief` prints one watcher line with running job/lanes,
+  queued count, and last verdict.
+- Recovery snapshots the previous worker record before the replacement worker
+  writes its own and uses only that snapshot. A missing, corrupt, pre-pgid, or
+  surviving previous record returns non-zero and leaves the running job blocked;
+  recovery never falls back to the replacement worker's own pgid.
 - A candidate worktree must be registered, detached, and rooted at its expected
   path; an attached worktree is rejected without reset. Candidate cleanup runs
   before promotion and at job exit. A CAS failure with an unchanged

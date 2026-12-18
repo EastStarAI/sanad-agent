@@ -113,6 +113,40 @@ void main() {
     expect(line, contains('backup=failed:missing'));
   });
 
+  test('backup push environment is non-interactive', () {
+    final env = testQueueBackupPushEnvironment({
+      'PATH': Platform.environment['PATH'] ?? '',
+      'GIT_ASKPASS': 'user-askpass',
+    });
+    expect(env['GIT_TERMINAL_PROMPT'], '0');
+    expect(env['GIT_ASKPASS'], 'true');
+    expect(env['SSH_ASKPASS'], 'true');
+    expect(env['SSH_ASKPASS_REQUIRE'], 'never');
+    expect(env['GCM_INTERACTIVE'], 'never');
+  });
+
+  test('hung backup push is killed at timeout and returns a warning', () async {
+    final repo = await createTestQueueRepo();
+    final bare = await Directory.systemTemp.createTemp('sanad-queue-slow-');
+    addTearDown(() async {
+      await repo.delete(recursive: true);
+      await bare.delete(recursive: true);
+    });
+    await queueTestGit(bare.path, ['init', '--bare']);
+    await queueTestGit(repo.path, ['remote', 'add', 'slow', bare.path]);
+    final hook = File(p.join(bare.path, 'hooks', 'pre-receive'));
+    await hook.writeAsString('#!/bin/sh\nsleep 2\n');
+    final chmod = await Process.run('chmod', ['+x', hook.path]);
+    expect(chmod.exitCode, 0);
+    final warning = await pushTestQueueBackup(
+      root: repo.path,
+      remote: 'slow',
+      timeout: const Duration(milliseconds: 300),
+    );
+    expect(warning, isNotNull);
+    expect(warning, contains('timed out'));
+  });
+
   test('no backup remote is a no-op and native lane fails closed without manifest', () async {
     final repo = await createTestQueueRepo();
     final candidate = await Directory.systemTemp.createTemp('sanad-queue-cand-');
