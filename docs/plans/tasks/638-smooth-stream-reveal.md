@@ -1,6 +1,6 @@
 # 638 — Smooth Streamed Text Reveal and Continuous Follow-Tail
 
-Status: G1–G9 complete; merged latest parent `perf/530-incremental-markdown` at `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`; G10 reopened after owner TH1 feedback; remaining ≈20% (G10 + owner-test r2 branch). The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
+Status: G1–G10 complete; merged latest parent `perf/530-incremental-markdown` at `a25204d788c4c2affbb966f0d2f3a4ebbd16b173`; owner-test branch `live/th1-625-642-651-r2` prepared from local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble`. The owner/coordinator instrumented BEFORE/AFTER profile series and Test Home remain pending.
 
 ## Goal
 
@@ -94,7 +94,7 @@ Streaming assistant text reaches the screen at a steady, backlog-adaptive pace i
 - [x] Add a red-first pulse test (one-line growth must not be consumed in ≤ 2 frames at steady streaming) and keep the follow/scroll suites green.
 - [x] Update owning docs (`P/AGENTS.md`, `docs/technical/reasoning_thoughts_separation.md`, `docs/qa_maintenance/client_incremental_markdown_rendering_qa.md`).
 - [x] Report the #625 profile harness nonzero-motion coverage and max per-frame step BEFORE/AFTER on the identical synthetic fixture; no unmeasured claims.
-- [ ] Create fresh owner-test branch `live/th1-625-642-651-r2` = local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble` in temporary worktree `.agent/worktrees/th1-r2-tmp`, resolve `docs/llms.txt` / `docs/qa_maintenance/MOC.md` conflicts keeping every entry, push to `gitlab`, remove the temporary worktree (keep the branch). Do not touch `.agent/worktrees/test-home` or any running environment.
+- [x] Create fresh owner-test branch `live/th1-625-642-651-r2` = local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble` in temporary worktree `.agent/worktrees/th1-r2-tmp`, resolve `docs/llms.txt` / `docs/qa_maintenance/MOC.md` conflicts keeping every entry, push to `gitlab`, remove the temporary worktree (keep the branch). Do not touch `.agent/worktrees/test-home` or any running environment.
 
 ## Acceptance Criteria
 
