@@ -59,7 +59,7 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 - [x] No duplicate rule text across skills (cross-references only)
 - [x] Grep of the diff for private terms (coordinator home paths, test-environment names, provider ids, user names) is empty
 - [x] This task file moved to `docs/plans/tasks/done/`
-- [ ] Latest `origin/main` merged, pushed, PR marked ready
+- [x] Latest `origin/main` merged, pushed, PR marked ready
 
 ## Acceptance Criteria
 
