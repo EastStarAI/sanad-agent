@@ -398,3 +398,37 @@ Orchestrators that use `delegate-task-supervisor` do not run `sanad-client` them
 sanad-client -d <remote-device-id> session answer <preallocated-session-id> "Option 2"
 sanad-client -d <remote-device-id> session stop <preallocated-session-id>
 ```
+
+---
+
+## 7. Session Continuity: Context Share, Compaction, and Routes
+
+### 7.1. Measure context share and compact before reuse
+
+`sanad session list --json` exposes each session's context share as `context_usage.input_tokens / context_window_tokens`. Before giving a reused session a new task or a new role, read that share. At 75 % or more, compact the session first:
+
+```bash
+sanad session compact <session-id>
+```
+
+Generic auto-compaction runs near 90 % of the window and drops skill detail from the live context. After a compaction, and whenever the session changes role, the next brief names the role's skills to re-read.
+
+### 7.2. Route flags: new session or intended switch only
+
+`--provider`, `--model`, and `--thinking-mode` are route flags. Give them only to a new session or to an intended route switch.
+
+- Sanad fails over to another provider on the same model by itself. Route flags sent into a same-session turn are a new message to that turn: they undo the same-model provider failover and drop the prompt cache.
+- Until `continue` strips them, express a same-session turn as a new task id pinned to the existing `--session` with no route flags.
+
+### 7.3. Switch a route only while the session is blocked or waiting
+
+```bash
+sanad session retry <session-id> --provider <provider-instance> --model <model>
+```
+
+This switches the route of the same session with no new message, only while the session is blocked or waiting. A healthy running turn cannot be switched silently: `sanad session stop <session-id>` ends it, and a retry then refuses. To move a healthy turn to another route, stop the session and re-add the task pinned to the same `--session` with a one-word continue brief and the new route.
+
+- After a provider usage-limit reset, a plain `sanad session retry <session-id>` resumes the scheduled work; a turn that timed out or was force-stopped reads idle, so a one-line `continue` brief is enough.
+- If the session blocks again after a retry, wait 30 minutes before retrying; after four failures, pause and ask the user.
+- Answer a clarification request with `sanad session answer <session-id> -r <request-id> --answer "<answer>"`; design answers come only from existing owner decisions.
+- One daemon session serves one task: stop the old session and confirm it is idle before any re-dispatch.

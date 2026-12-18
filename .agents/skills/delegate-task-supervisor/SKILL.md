@@ -234,6 +234,12 @@ node "<skill-dir>/scripts/supervisor.mjs" close \
   [--wait]
 ```
 
+### 4.5. One session per task, and recovery after an outage
+
+- A task is one conversation across its attempts. A re-dispatch after an attempt stopped ends the old daemon session first (`sanad session stop <id>`) and confirms it is idle; never run two turns in one session.
+- Continue the same task with `continue --task <id> --brief-file <short delta>`. Never resend a brief into a session that already holds it.
+- After a daemon or host outage, start ONE new run instead of reusing dead runs, and re-add only tasks whose last turn did not finish. Check both the session state and the task's result and gates: a finished session with its final answer and satisfied gates is never re-added. Re-add under a new task id pinned to the SAME `--session` with a one-word continue brief. A busy session refuses dispatch with `turn_in_flight`, which the supervisor surfaces so the coordinator follows the active turn instead of re-dispatching; an idle session starts a new turn. A merged supervisor fix needs a new run, so the run executes the fixed scripts.
+
 ## 5. Wait for intervention without scheduling or polling
 
 Wait event-first for one meaningful transition:
@@ -247,6 +253,8 @@ node "<skill-dir>/scripts/watch-once.mjs" \
 This command is event-driven. By default, it blocks until a task enters an intervention status (`needs_input`, `needs_permission`) or a terminal status (`completed`, `failed`, `blocked`, `timeout`, `aborted`, `interrupted`, `cancelled`, `incomplete`, `needs_review`, `follow_lost`), prints one JSON event, and exits. It does not wake on routine `running` or `resumed` transitions unless `--all` is passed. A stall wake-up is a real stall (see §6), never a task that is busy or merely waiting for a free slot. It also returns a synthetic `supervisor_stale` intervention event when a manifest says `running` but its supervisor PID is dead, using filesystem events first and a one-second bounded liveness fallback so callers cannot block forever on stale state. Review that task or intervention, update the cursor from the returned `seq`, then invoke `watch-once` again.
 
 A watcher can be interrupted and restarted without stopping workers or losing already-journaled events.
+
+**Watcher discipline.** Launch the watcher in the background (never a shell `&`), keep exactly one watcher per run, and never add a parallel polling loop beside it. Read every event as it arrives, act on `blocked`, `follow_lost`, `failed`, and `needs_input` at once, and re-arm in the SAME turn. When no task is active, pause the watcher and re-arm on the next enqueue. A session that left supervisor tracking (after a follow deadline or a manual session retry) is stopped and re-entered with `continue`, or as a new task id pinned to the same session when the provider must change — never watched by an extra poller. After any outage or daemon restart, run `status --brief` and `session show` for every running task before acting.
 
 **A one-shot watcher is not a daemon.** `supervisor.mjs watch --once` prints the current batch and returns by design: everything journaled after it exits stays unread until it is invoked again. On 2026-11-09 (run13) that cost three `blocked` transitions and four `follow_lost` records, which sat unread for 17 minutes after the run had already stopped. For a coordinator that wants to be told, keep the watcher running with an additive linger window instead of re-invoking it by hand:
 
@@ -376,4 +384,4 @@ A terminal status means the relay exited; it does not prove correctness. Follow 
 
 The pure policy modules `scripts/supervisor-events.mjs`, `scripts/supervisor-stalls.mjs`, `scripts/supervisor-retry.mjs`, and `scripts/supervisor-follow.mjs` are imported by these owners as well; none of the scripts keeps a private copy of their rules.
 
-`test/` holds the mechanism suite (`supervisor_test.mjs`, `retry_policy_test.mjs`, `follow_classification_test.mjs`, `process_guard_test.mjs`, `bootstrap_test.mjs`) and `test/incident_regression_test.mjs`, which states one named scenario per past supervisor incident. Run them from this directory with `node --test test/*_test.mjs`; Public CI runs the same command as the `Supervisor skill tests` job, so a change that breaks following, alerting, or a previous incident fails a pull request instead of a live run.
+`test/` holds the mechanism suite (`supervisor_test.mjs`, `retry_policy_test.mjs`, `follow_classification_test.mjs`, `process_guard_test.mjs`, `bootstrap_test.mjs`) and `test/incident_regression_test.mjs`, which states one named scenario per past supervisor incident. Every supervisor fix ships a named incident-regression test there. Run them from this directory with `node --test test/*_test.mjs`; Public CI runs the same command as the `Supervisor skill tests` job, so a change that breaks following, alerting, or a previous incident fails a pull request instead of a live run.
