@@ -107,7 +107,7 @@ this page owns the verification evidence.
   target branch is `failed`/`update-error`; only a moved ref re-queues.
 - `enqueue`, `status`, and `log` only touch queue state and run from package
   source without requiring `sanad-dev setup`; `run` still requires the prepared
-  runtime. Candidates merge the job target branch with subject
+  runtime. Every job record carries `job_version` and `advance_mode`; a worker refuses a newer schema or unknown/inconsistent advance mode before candidate preparation so an older worker cannot advance a no-advance job. Candidates merge the job target branch with subject
   `Merge <branch> into <target> (test-queue job N)`. `--target-branch` defaults
   to `main` and is stored per job; enqueue warns when the target is checked out
   in a worktree. A clean checked-out target worktree (untracked files allowed)
