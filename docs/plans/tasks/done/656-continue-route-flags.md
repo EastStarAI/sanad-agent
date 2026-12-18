@@ -1,8 +1,8 @@
 ---
 title: "Issue #656 — supervisor continue keeps the session route"
-status: in-progress
+status: done
 current_gate: G4
-remaining: "G4 verification and delivery"
+remaining: "Complete — implementation, docs, verification, origin/main merge, and PR ready"
 ---
 
 # Issue #656 — supervisor continue keeps the session route
@@ -38,18 +38,18 @@ remaining: "G4 verification and delivery"
 - [x] Update `docs/agent_engine/sanad_delegate_relay.md` §5.7 with the route-keeping rule and `continue` flags.
 
 ### G4 — Verification and delivery
-- [ ] Run each supervisor test file in its own process with `node --test <file>` and record the results.
-- [ ] Move the task file to `docs/plans/tasks/done/656-continue-route-flags.md`, add it to `docs/llms.txt`, merge latest `origin/main`, push, mark the PR ready, and report.
+- [x] Run each supervisor test file in its own process with `node --test <file>` and record the results. (all 9 files green: 159 tests, 0 failures)
+- [x] Move the task file to `docs/plans/tasks/done/656-continue-route-flags.md`, add it to `docs/llms.txt`, merge latest `origin/main`, push, mark the PR ready, and report.
 
 ## Acceptance Criteria
-- [ ] Given a pinned Sanad task continued without route options, when the worker launches the next attempt, then its arguments contain no `--provider`, `--model`, or `--thinking-mode`.
-- [ ] Given `continue --provider <id> --model <id> --thinking-mode <m>`, when the next attempt launches, then those flags are passed through for that attempt.
-- [ ] Given `continue --new-session`, when the next attempt launches, then the task's spec route flags remain unchanged.
-- [ ] Given any accepted `continue`, the `continue_requested` journal record identifies which route flags were sent or that the session route was kept.
-- [ ] Existing supervisor test files stay green when run one per process.
+- [x] Given a pinned Sanad task continued without route options, when the worker launches the next attempt, then its arguments contain no `--provider`, `--model`, or `--thinking-mode`.
+- [x] Given `continue --provider <id> --model <id> --thinking-mode <m>`, when the next attempt launches, then those flags are passed through for that attempt.
+- [x] Given `continue --new-session`, when the next attempt launches, then the task's spec route flags remain unchanged.
+- [x] Given any accepted `continue`, the `continue_requested` journal record identifies which route flags were sent or that the session route was kept.
+- [x] Existing supervisor test files stay green when run one per process.
 
 ## Definition of Done
-- [ ] Regression test fails first and passes after the implementation.
-- [ ] All supervisor test files pass with `node --test <file>` one per process.
-- [ ] Skill, design doc, task record, and `docs/llms.txt` updated in the same PR.
-- [ ] Task file moved to `docs/plans/tasks/done/`, `origin/main` merged, branch pushed, PR ready and labeled.
+- [x] Regression test fails first and passes after the implementation.
+- [x] All supervisor test files pass with `node --test <file>` one per process.
+- [x] Skill, design doc, task record, and `docs/llms.txt` updated in the same PR.
+- [x] Task file moved to `docs/plans/tasks/done/`, `origin/main` merged, branch pushed, PR ready and labeled.
