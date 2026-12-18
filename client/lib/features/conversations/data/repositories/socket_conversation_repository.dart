@@ -47,8 +47,11 @@ class SocketConversationRepository
 
   @override
   bool isDeviceReadyForRefresh(DeviceConfig agent) {
-    final client = _clientFor(agent);
-    return client.config.isOnline && client.isConnected;
+    final registry = _clientRegistry;
+    final client = registry is ConversationClientLookupSource
+        ? (registry as ConversationClientLookupSource).existingConversationClientForAgentId(agent.id)
+        : _clientFor(agent);
+    return client != null && client.config.isOnline && client.isConnected;
   }
 
   @override

@@ -608,6 +608,47 @@ void main() {
     expect(workspaceSectionRequests(), hasLength(2));
   });
 
+  test('device Offline while the socket stays connected keeps pending intent without reinstalling stale config', () async {
+    await loadReadySidebar();
+    final heldRefresh = await startHeldWorkspaceRefresh();
+
+    emitUserMessage('old-1', requestId: 'req-1');
+    await pumpEventQueue();
+    expect(unscopedSectionRequests(), hasLength(1));
+    reply(unscopedSectionRequests().single, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+
+    // The device goes Offline while its cloud socket stays connected, and the
+    // registry receives the Offline config before the held section settles.
+    registry.retainClientsFor([device.copyWith(isOnline: false)]);
+    await pumpEventQueue();
+    expect(transport.isDeviceReadyForRefresh(device), isFalse);
+
+    reply(
+      heldRefresh,
+      'sessions_list',
+      sessionsBody(ids: workspaceSessions[workspaceId]!, workspaceId: workspaceId),
+    );
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1), reason: 'the pending drain must retain intent while Offline');
+    expect(workspaceRowIds(), isNot(contains('old-1')));
+
+    // Online re-announce drains the retained intent exactly once.
+    registry.retainClientsFor([device.copyWith(isOnline: true)]);
+    await pumpEventQueue();
+    final resumedRequests = workspaceSectionRequests();
+    expect(resumedRequests, hasLength(2));
+    reply(
+      resumedRequests.last,
+      'sessions_list',
+      sessionsBody(ids: ['old-1', ...workspaceSessions[workspaceId]!.take(5)], workspaceId: workspaceId),
+    );
+    await answerEveryPending();
+    expect(workspaceRowIds().first, 'old-1');
+    expect(workspaceSectionRequests(), hasLength(2));
+  });
+
   test('a reconnect without pending intent keeps existing resync counts', () async {
     await loadReadySidebar();
 
