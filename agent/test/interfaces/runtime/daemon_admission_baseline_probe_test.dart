@@ -6,43 +6,23 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
-import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/llm_finish_reason.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_query_handler.dart';
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon/http_control_routes.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
-import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_security.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:test/test.dart';
 
 import '../../support/memory_agent_secret_store.dart';
+import 'daemon_admission_probe_support.dart';
 import 'turn_stage_trace_review_fixture.dart';
 
 const int _rows = 486;
 const int _contentChars = 1024;
-const String _tokenValue = '639b-probe-token';
-
-class _ProbeConfig extends Config {
-  _ProbeConfig(this._port, String home)
-    : super(environment: {'SANAD_HOME': home});
-
-  final int _port;
-
-  @override
-  String get localGatewayHost => '127.0.0.1';
-
-  @override
-  int get localGatewayPort => _port;
-
-  @override
-  String get localGatewayUrl => 'http://127.0.0.1:$_port';
-}
 
 List<Message> _fixedLongHistory({String prefix = 'seed'}) =>
     List<Message>.generate(_rows, (index) {
@@ -152,7 +132,7 @@ class _HealthDriver {
     final isolate = await Isolate.spawn(_healthDriverMain, <Object?>[
       results.sendPort,
       'http://127.0.0.1:$port/health',
-      _tokenValue,
+      daemonAdmissionProbeToken,
     ]);
     final inbox = await ready.future.timeout(const Duration(seconds: 5));
     return _HealthDriver._(isolate, inbox, done, results);
@@ -165,55 +145,6 @@ class _HealthDriver {
     _isolate.kill(priority: Isolate.beforeNextEvent);
     return probes;
   }
-}
-
-Future<Map<String, dynamic>> _startHealthRoute(String home) async {
-  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-  final config = _ProbeConfig(server.port, home);
-  final security = LocalGatewaySecurity(
-    config: LocalGatewaySecurityConfig(allowedPort: server.port),
-    expectedToken: const LocalGatewayCredential(_tokenValue),
-  );
-  final routes = LocalDaemonHttpControlRoutes(
-    config: config,
-    platformId: 'local_gateway',
-    logger: Logger('DaemonAdmissionProbe'),
-    authManager: () => throw StateError('unused in health probe'),
-    restartCoordinator: () => throw StateError('unused in health probe'),
-    cloudRegistered: () => false,
-    homeId: () => null,
-    writeJsonResponse:
-        (response, data, {int statusCode = HttpStatus.ok}) async {
-          response.statusCode = statusCode;
-          response.headers.contentType = ContentType.json;
-          response.write(jsonEncode(data));
-          await response.close();
-        },
-  );
-  server.listen((request) async {
-    try {
-      final gate = security.verifyHttp(
-        headers: request.headers,
-        remoteAddress: request.connectionInfo?.remoteAddress,
-      );
-      if (!gate.isOk) {
-        request.response.statusCode = HttpStatus.unauthorized;
-        await request.response.close();
-        return;
-      }
-      if (!await routes.handle(request)) {
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
-      }
-    } catch (_) {
-      try {
-        request.response.statusCode = HttpStatus.internalServerError;
-        await request.response.close();
-      } catch (_) {}
-    }
-  });
-  await Future<void>.delayed(const Duration(milliseconds: 10));
-  return <String, dynamic>{'server': server, 'port': server.port};
 }
 
 double _percentileMs(List<int> micros, double percentile) {
@@ -286,9 +217,10 @@ void main() {
       getIt.registerSingleton<AuthManager>(
         AuthManager(secretStore: MemoryAgentSecretStore()),
       );
-      final health = await _startHealthRoute(harness.tempDir.path);
-      healthServer = health['server'] as HttpServer;
-      final port = health['port'] as int;
+      healthServer = await startDaemonAdmissionHealthRoute(
+        harness.tempDir.path,
+      );
+      final port = healthServer.port;
 
       final persisted = harness.state.db
           .select(
