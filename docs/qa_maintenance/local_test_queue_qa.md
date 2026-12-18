@@ -53,6 +53,10 @@ this page owns the verification evidence.
 | Unverified Chrome withholds promotion for any client input and not for non-client changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Every lane step environment carries a UTF-8 locale (`LANG`/`LC_ALL` default `en_US.UTF-8`, inherited UTF-8 kept) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| `test-queue enqueue`, `status`, and `log` need no prepared runtime or setup and run source-current; `test-queue run` still fails closed without a prepared runtime | `scripts/sanad_dev/test/cli/sanad_dev_queue_state_bootstrap_test.dart` |
+| Candidate merge commit subject names the branch and job; integration checked out in a worktree warns on enqueue and advance refuses with `update-error: integration branch checked out in <path>` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
+| Capacity is admitted once per job, idle independent lanes run concurrently, shard listings union into one invocation, supervisor runs one Node test process, and failed supervisor files retry as flakes | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
+| Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
 
 ## Operator Expectations
 
@@ -97,6 +101,27 @@ this page owns the verification evidence.
   path; an attached worktree is rejected without reset. Candidate cleanup runs
   before promotion and at job exit. A CAS failure with an unchanged
   `local/integration` is `failed`/`update-error`; only a moved ref re-queues.
+- `enqueue`, `status`, and `log` only touch queue state and run from package
+  source without requiring `sanad-dev setup`; `run` still requires the prepared
+  runtime. Candidates merge with subject
+  `Merge <branch> into local/integration (test-queue job N)`. If
+  `local/integration` is checked out in any worktree, enqueue warns and advance
+  refuses with `update-error: integration branch checked out in <path>`.
+- Capacity is sampled once before the job starts. Idle admission runs
+  independent lanes concurrently while loaded admission keeps them sequential;
+  concurrent lanes split the admitted budget so the first lane keeps the
+  remainder after each secondary lane takes one worker. Each package lane runs
+  its non-isolated files in one invocation at the admitted concurrency (with
+  isolated files separately), and the supervisor lane uses one
+  `node --test --test-concurrency=<n>` process.
+- Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
+  repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
+  to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside
+  the repository is refused. The job temp directory is removed in `finally`,
+  stale `job-*` directories are swept at worker start, and missing space below
+  the disk floor (default 10 GiB, configurable via config
+  `min_free_disk_bytes` or `SANAD_DEV_TEST_QUEUE_MIN_FREE_DISK_BYTES`) blocks
+  the job with verdict `blocked` and reason `low-disk` before candidate setup.
 - Interrupted `running` jobs are recovered with verdict `interrupted` only after
   their process group is terminated or proven gone; otherwise the worker
   refuses to start rather than doubling a running suite. The queue owns no pub

@@ -72,7 +72,7 @@ void main() {
   test('CAS failure without a mover is failed update-error', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final base = await mainIntegrationSha(repo);
     final lockFile = File(
       p.join(repo.path, '.git', 'refs', 'heads', 'local', 'integration.lock'),
@@ -200,7 +200,7 @@ void main() {
       '# docs\n',
       'docs change',
     );
-    await queueTestGit(noManifest.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(noManifest);
     final context = await resolveTestQueueContext(
       callerDirectory: noManifest.path,
     );
@@ -359,7 +359,7 @@ void main() {
       '# docs\n',
       'docs change',
     );
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,

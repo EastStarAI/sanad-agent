@@ -20,6 +20,7 @@ class TestQueueCliArguments {
     this.brief = false,
     this.id,
     this.backupRemote,
+    this.tmpRoot,
     this.help = false,
   });
 
@@ -29,6 +30,7 @@ class TestQueueCliArguments {
   final bool brief;
   final int? id;
   final String? backupRemote;
+  final String? tmpRoot;
   final bool help;
 }
 
@@ -39,6 +41,7 @@ TestQueueCliArguments parseTestQueueCliArguments(
   String? branch;
   String? lanes;
   String? backupRemote;
+  String? tmpRoot;
   var json = false;
   var brief = false;
   int? id;
@@ -63,6 +66,10 @@ TestQueueCliArguments parseTestQueueCliArguments(
       backupRemote = args[++i];
     } else if (arg.startsWith('--backup-remote=')) {
       backupRemote = arg.substring('--backup-remote='.length);
+    } else if (arg == '--tmp-root' && i + 1 < args.length) {
+      tmpRoot = args[++i];
+    } else if (arg.startsWith('--tmp-root=')) {
+      tmpRoot = arg.substring('--tmp-root='.length);
     } else if (arg.startsWith('-')) {
       throw TestQueueException('Unknown option: $arg', exitStatus: 64);
     } else if (subcommand == 'log' && id == null) {
@@ -84,6 +91,7 @@ TestQueueCliArguments parseTestQueueCliArguments(
     brief: brief,
     id: id,
     backupRemote: backupRemote,
+    tmpRoot: tmpRoot,
     help: help,
   );
 }
@@ -150,8 +158,17 @@ Future<void> _handleTestQueueEnqueue(
       exitStatus: 64,
     );
   }
+  final integrationCheckouts = await testQueueIntegrationCheckoutPaths(context);
+  if (integrationCheckouts.isNotEmpty) {
+    stderr.writeln(testQueueIntegrationCheckoutWarning(integrationCheckouts));
+  }
   if (parsed.backupRemote != null) {
     await setTestQueueBackupRemote(context, parsed.backupRemote!);
+  }
+  if (parsed.tmpRoot != null) {
+    await setTestQueueTmpRoot(context, parsed.tmpRoot!);
+  } else {
+    await readTestQueueTmpRoot(context);
   }
   final job = await enqueueTestQueueJob(
     context,
@@ -201,6 +218,10 @@ Future<void> _handleTestQueueRun(
   if (parsed.backupRemote != null) {
     await setTestQueueBackupRemote(context, parsed.backupRemote!);
   }
+  if (parsed.tmpRoot != null) {
+    await setTestQueueTmpRoot(context, parsed.tmpRoot!);
+  }
+  await readTestQueueTmpRoot(context);
   final status = await runTestQueueWorker(
     context,
     laneExecutor: executeTestQueueLanes,
@@ -227,17 +248,3 @@ Future<void> _handleTestQueueLog(
   }
   stdout.write(await file.readAsString());
 }
-
-String printTestQueueUsage() => '''
-Usage: sanad-dev test-queue <command> [options]
-
-Commands:
-  enqueue --branch <ref> [--lanes auto|<lane,...>]
-          [--backup-remote <name>]                  Queue a branch for full-suite testing.
-  status [--brief|--json]                           Show queued and completed jobs.
-  run [--backup-remote <name>]                      Drain the FIFO queue (worker).
-  log <id>                                          Print a job log.
-
-POSIX-only (macOS/Linux). Lanes: ${testQueueLaneOrder.join(', ')}
-State lives under <git-common-dir>/sanad-test-queue/.
-''';

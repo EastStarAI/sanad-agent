@@ -185,6 +185,7 @@ Future<int> runTestQueueWorker(
       );
       return 1;
     }
+    await removeDeadTestQueueJobTempDirs(context);
     while (true) {
       final job = await processNextTestQueueJob(
         context,

@@ -23,6 +23,7 @@ void main() {
     await queueTestGit(repo.path, ['checkout', 'local/integration']);
     // A conflicting base change on local/integration.
     await commitTestQueueChange(repo, 'shared.txt', 'integration\n', 'integration');
+    await detachTestQueueIntegration(repo);
     final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
@@ -67,6 +68,7 @@ void main() {
       '# base2\n',
       'base advance',
     );
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
@@ -113,6 +115,15 @@ void main() {
       job.candidate!,
     ])).split(' ');
     expect(parents, hasLength(3));
+    expect(
+      await queueTestGitOut(repo.path, [
+        'show',
+        '-s',
+        '--format=%s',
+        job.candidate!,
+      ]),
+      'Merge feat into local/integration (test-queue job 1)',
+    );
     expect(File(context.logPathFor(job.id)).existsSync(), isTrue);
     final resultLine = formatTestQueueResultLine(
       job,
@@ -133,7 +144,7 @@ void main() {
       '# mover\n',
       'mover change',
     );
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
@@ -177,7 +188,7 @@ void main() {
   test('failed result records failing files and keeps integration', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(repo);
     final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
@@ -218,7 +229,7 @@ void main() {
       '// a\n',
       'client change',
     );
-    await queueTestGit(autoRepo.path, ['checkout', 'local/integration']);
+    await detachTestQueueIntegration(autoRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: autoRepo.path,
     );

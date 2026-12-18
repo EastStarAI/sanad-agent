@@ -51,3 +51,16 @@ Future<String> commitTestQueueChange(
 
 Future<String> mainIntegrationSha(Directory repo) =>
     queueTestGitOut(repo.path, ['rev-parse', 'refs/heads/local/integration']);
+
+/// Leaves `local/integration` unchecked-out in the primary worktree so the
+/// queue may advance its ref without making a worktree stale.
+Future<void> detachTestQueueIntegration(Directory repo) async {
+  final result = await queueTestGit(repo.path, [
+    'checkout',
+    '--detach',
+    'local/integration',
+  ]);
+  if (result.exitCode != 0) {
+    throw StateError('git checkout --detach failed: ${result.stderr}');
+  }
+}
