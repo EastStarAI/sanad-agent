@@ -208,9 +208,9 @@ void main() {
   test('generated product bundle contains exactly the selected skills', () {
     expect(
       bundledSkills.map((skill) => skill.id),
-      containsAllInOrder(['skill-creator', 'find-skills', 'agent-browser']),
+      containsAllInOrder(['skill-creator', 'find-skills', 'agent-browser', 'sanad-setup']),
     );
-    expect(bundledSkills, hasLength(3));
+    expect(bundledSkills, hasLength(4));
     for (final skill in bundledSkills) {
       expect(skill.files.any((file) => file.path == 'SKILL.md'), isTrue);
       expect(skill.files.any((file) => file.path == 'LICENSE.txt'), isTrue);

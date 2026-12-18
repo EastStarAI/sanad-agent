@@ -33,6 +33,14 @@
       "upstream_revision": "548b159b30eef119ccf6846c8bc807d0eaa3f6f8",
       "license": "Apache-2.0",
       "license_file": "LICENSE.txt"
+    },
+    {
+      "id": "sanad-setup",
+      "source": ".agents/skills/sanad-setup",
+      "upstream": "https://github.com/EastStarAI/sanad-agent",
+      "upstream_revision": "f3a558ab0c16dfb2772879260437a8abf6bfff5c",
+      "license": "MIT",
+      "license_file": "LICENSE.txt"
     }
   ]
 }

@@ -629,7 +629,10 @@ jobs:
             "skills/skill-creator/SKILL.md",
             "skills/skill-creator/references/schemas.md",
             "skills/find-skills/LICENSE.txt",
-            "skills/agent-browser/LICENSE.txt"
+            "skills/agent-browser/LICENSE.txt",
+            "skills/sanad-setup/SKILL.md",
+            "skills/sanad-setup/references/playbooks/firecrawl.md",
+            "skills/sanad-setup/LICENSE.txt"
           ) | ForEach-Object {
             if (-not (Test-Path (Join-Path $sanadHome $_) -PathType Leaf)) {
               throw "Missing extracted bundled skill file: $_"
@@ -888,6 +891,9 @@ jobs:
           test -f "$home/skills/skill-creator/references/schemas.md"
           test -f "$home/skills/find-skills/LICENSE.txt"
           test -f "$home/skills/agent-browser/LICENSE.txt"
+          test -f "$home/skills/sanad-setup/SKILL.md"
+          test -f "$home/skills/sanad-setup/references/playbooks/firecrawl.md"
+          test -f "$home/skills/sanad-setup/LICENSE.txt"
           # A gateway command must reach the gateway without opening the Agent
           # vault: opening the OS credential vault can make the shipped binary
           # wait in an authorization dialog nobody answers, with no output and
