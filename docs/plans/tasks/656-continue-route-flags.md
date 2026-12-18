@@ -1,8 +1,8 @@
 ---
 title: "Issue #656 — supervisor continue keeps the session route"
 status: in-progress
-current_gate: G2
-remaining: "G2 implementation, G3 skill text, G4 verification and delivery"
+current_gate: G3
+remaining: "G3 skill text, G4 verification and delivery"
 ---
 
 # Issue #656 — supervisor continue keeps the session route
@@ -28,9 +28,10 @@ remaining: "G2 implementation, G3 skill text, G4 verification and delivery"
 - [x] Commit the task plan and the red test, push, and open a draft PR (`Closes #656`). (PR #658)
 
 ### G2 — Implementation
-- [ ] `scripts/supervisor-control.mjs`: accept `--provider`, `--model`, and `--thinking-mode` on `continue`, validate non-empty values, send them in the control request, and report the route outcome in text/JSON output.
-- [ ] `scripts/supervisor-worker/requests.mjs` (`continueTask`): strip route flags on a pinned session unless `--new-session`; apply explicit route options given to `continue` for that attempt; journal which route flags were sent (or that the session route was kept).
-- [ ] `scripts/supervisor.mjs`: update `HELP` usage and explanatory text for `continue`.
+- [x] `scripts/supervisor-control.mjs`: accept `--provider`, `--model`, and `--thinking-mode` on `continue`, validate non-empty values, send them in the control request, and report the route outcome in text/JSON output.
+- [x] `scripts/supervisor-worker/requests.mjs` (`continueTask`): strip route flags on a pinned session unless `--new-session`; apply explicit route options given to `continue` for that attempt; journal which route flags were sent (or that the session route was kept).
+- [x] `scripts/supervisor.mjs`: update `HELP` usage and explanatory text for `continue`.
+- [x] Shared route-argument owner in `scripts/supervisor-core.mjs`, task state/journal fields, and the `status` route line in `scripts/supervisor-views.mjs`.
 
 ### G3 — Skill and design documentation
 - [ ] `.agents/skills/delegate-task-supervisor/SKILL.md`: one short generic paragraph documenting the continue route rule (no private paths or ids); keep it small so the parallel Issue #655 edit merges trivially.
