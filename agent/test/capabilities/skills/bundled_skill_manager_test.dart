@@ -215,9 +215,10 @@ void main() {
         'sanad-orchestrator',
         'sanad-delegate',
         'delegate-task-supervisor',
+        'sanad-setup',
       ]),
     );
-    expect(bundledSkills, hasLength(6));
+    expect(bundledSkills, hasLength(7));
     for (final skill in bundledSkills) {
       expect(skill.files.any((file) => file.path == 'SKILL.md'), isTrue);
       expect(
