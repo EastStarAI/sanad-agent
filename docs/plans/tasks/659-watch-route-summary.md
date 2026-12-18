@@ -40,9 +40,9 @@ Give the coordinator everything it needs from one `supervisor.mjs watch` stream:
 - [x] `watch` prints one short summary line per event (text) and attaches it to JSON entries; no summary line when no event prints
 
 ### G3 — `sanad --version` commit and inventory flags
-- [ ] `SANAD_AGENT_COMMIT` compile define, source fallback, and `Commit:` line in `sanad --version`
-- [ ] Release workflow and `sanad-dev` compiled CLI cache pass the commit define
-- [ ] `sanad-dev inventory` supports `--no-size` and `--no-remote`
+- [x] `SANAD_AGENT_COMMIT` compile define, source fallback, and `Commit:` line in `sanad --version`
+- [x] Release workflow and `sanad-dev` compiled CLI cache pass the commit define
+- [x] `sanad-dev inventory` supports `--no-size` and `--no-remote`
 
 ### G4 — Skills
 - [ ] `delegate-task-supervisor` documents the new watch output/options and retires the wrapper need

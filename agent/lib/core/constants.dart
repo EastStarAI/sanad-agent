@@ -196,3 +196,39 @@ String loadAgentVersion() {
     defaultValue: '1.0.0',
   );
 }
+
+const _agentBuildCommit = String.fromEnvironment(
+  'SANAD_AGENT_COMMIT',
+  defaultValue: '',
+);
+
+/// The commit this binary was built from.
+///
+/// Native builds embed `SANAD_AGENT_COMMIT` at compile time; a source run
+/// answers with the checkout's own HEAD. `unknown` is reported instead of a
+/// guess when neither is available.
+String loadAgentCommit() {
+  final embedded = _agentBuildCommit.trim();
+  if (embedded.isNotEmpty) return embedded;
+  try {
+    final scriptUri = Platform.script;
+    if (scriptUri.isScheme('file')) {
+      var dir = Directory(p.dirname(scriptUri.toFilePath()));
+      for (var i = 0; i < 6; i++) {
+        if (Directory(p.join(dir.path, '.git')).existsSync()) {
+          final result = Process.runSync(
+            'git',
+            const ['rev-parse', 'HEAD'],
+            workingDirectory: dir.path,
+          );
+          final commit = result.stdout.toString().trim();
+          if (result.exitCode == 0 && commit.isNotEmpty) return commit;
+          break;
+        }
+        if (dir.path == dir.parent.path) break;
+        dir = dir.parent;
+      }
+    }
+  } catch (_) {}
+  return 'unknown';
+}

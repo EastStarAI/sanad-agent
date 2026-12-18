@@ -26,11 +26,17 @@ class VersionCommand extends SanadCommand {
 }
 
 /// Helper function to format and print version output.
-void printVersion({String? versionOverride, StringSink? output}) {
+void printVersion({
+  String? versionOverride,
+  String? commitOverride,
+  StringSink? output,
+}) {
   final sink = output ?? stdout;
   final version = versionOverride ?? loadAgentVersion();
+  final commit = commitOverride ?? loadAgentCommit();
   sink.writeln('Sanad Agent');
   sink.writeln('Version: $version');
+  sink.writeln('Commit: $commit');
   sink.writeln(
     'Platform: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})',
   );

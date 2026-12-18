@@ -396,6 +396,13 @@ class CompiledCliCache {
     return dependencies;
   }
 
+  /// `-DSANAD_AGENT_COMMIT=<source commit>` so the cached binary can report it.
+  String? _agentCommitDefine(String? commit) {
+    final trimmed = commit?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    return '-DSANAD_AGENT_COMMIT=$trimmed';
+  }
+
   /// `-DSANAD_AGENT_VERSION=<agent/pubspec.yaml version>` when readable.
   String? _agentVersionDefine() {
     final pubspec = File(p.join(repositoryRoot, 'agent', 'pubspec.yaml'));
@@ -437,6 +444,7 @@ class CompiledCliCache {
       case CompiledCliComponent.agent:
         final staging = '$target.building';
         _deletePathSync(staging);
+        final commitDefine = _agentCommitDefine(await _sourceCommit());
         final exitCode = await _builder(
           workingDirectory: workingDirectory,
           arguments: [
@@ -446,6 +454,7 @@ class CompiledCliCache {
             // Keep `sanad --version` identical to the `fvm dart run` path; a
             // compiled binary cannot read the package pubspec.
             if (_agentVersionDefine() case final define?) define,
+            if (commitDefine != null) commitDefine,
             'bin/sanad_agent.dart',
             '-o',
             staging,

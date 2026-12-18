@@ -310,6 +310,7 @@ void main() {
       await cache().ensure(CompiledCliComponent.agent);
 
       expect(builds.single, contains('-DSANAD_AGENT_VERSION=1.2.3'));
+      expect(builds.single, contains('-DSANAD_AGENT_COMMIT=$fixtureSourceCommit'));
       expect(builds.single, contains('bin/sanad_agent.dart'));
     });
 
