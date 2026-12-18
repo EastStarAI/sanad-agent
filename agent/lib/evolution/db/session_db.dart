@@ -329,6 +329,21 @@ class SessionDB {
   int? activeRowIdForMessageId(String sessionId, String messageId) =>
       _messageRepository.activeRowIdForMessageId(sessionId, messageId);
 
+  Message? latestActiveDurableMessage({
+    required String sessionId,
+    required MessageRole role,
+    String? requestId,
+    String? runId,
+  }) => _messageRepository.latestActiveDurableMessage(
+    sessionId: sessionId,
+    role: role,
+    requestId: requestId,
+    runId: runId,
+  );
+
+  String? latestActiveTurnId(String sessionId) =>
+      _messageRepository.latestActiveTurnId(sessionId);
+
   int? legacyRouteNoticeAnchorRowId(
     String sessionId,
     String requestId,

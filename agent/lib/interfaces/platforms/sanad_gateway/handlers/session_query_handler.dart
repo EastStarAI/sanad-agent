@@ -222,7 +222,9 @@ class SessionQueryHandler {
 
   Map<String, dynamic> _buildHistoryEnvelope(CanonicalEvent event) {
     final sessionId = event.sessionId ?? 'default';
-    final session = _sessionManager.getSession(sessionId);
+    // History envelope needs only the session record (metadata, fork marker,
+    // revision); the page read below supplies the message rows.
+    final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
     final pendingPermissionRequest = _runtimeProjection
         .pendingPermissionRequest(sessionId);
