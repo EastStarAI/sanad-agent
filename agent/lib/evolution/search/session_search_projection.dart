@@ -70,6 +70,9 @@ class SearchSurfaceDefinition {
     if (_isSetToOne(message.metadata?['superseded_by_steer'])) {
       return const <SearchSurface>[];
     }
+    if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message)) {
+      return const <SearchSurface>[];
+    }
     switch (message.role) {
       case MessageRole.user:
         return _userSurfaces(message);
@@ -563,15 +566,17 @@ class SearchProjectionWriter {
     Database db,
     String sessionId,
   ) {
-    final row = db.select(
-      '''
+    final row = db
+        .select(
+          '''
       SELECT COUNT(*) AS c, COALESCE(MAX(id), 0) AS m
       FROM messages
       WHERE session_id = ?
         AND (history_status = 'active' OR history_status IS NULL)
       ''',
-      [sessionId],
-    ).first;
+          [sessionId],
+        )
+        .first;
     return (count: row['c'] as int, maxId: row['m'] as int);
   }
 
@@ -691,11 +696,7 @@ class SearchProjectionWriter {
   /// row is fixed by the insert, but the successor of a mid-history insert is
   /// not, and guessing would leave a permanently wrong terminality behind a
   /// `complete = 1` session.
-  static bool _isNewestActiveRow(
-    Database db,
-    String sessionId,
-    int rowId,
-  ) {
+  static bool _isNewestActiveRow(Database db, String sessionId, int rowId) {
     final rows = db.select(
       '''
       SELECT id FROM messages
@@ -788,9 +789,7 @@ class SearchProjectionWriter {
     required List<SearchSurface> surfaces,
     bool assumeAbsent = false,
   }) {
-    final existing = assumeAbsent
-        ? const <Row>[]
-        : _storedSurfaces(db, rowId);
+    final existing = assumeAbsent ? const <Row>[] : _storedSurfaces(db, rowId);
     if (existing.isEmpty && surfaces.isEmpty) return;
     if (_matches(existing, surfaces)) return;
     if (surfaces.isEmpty) {

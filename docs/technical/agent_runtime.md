@@ -740,7 +740,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 
 #### SessionRunOrchestrator (`agent/lib/interfaces/runtime/`)
 
-`session_run_orchestrator.dart` (~1.45k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
+`session_run_orchestrator.dart` (~1.32k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
 
 | Coordinator | Owns | Lines |
 |---|---|---|
@@ -749,6 +749,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
+| `SessionStartupRecoveryCoordinator` | startup orchestration around persisted-state restoration: pending stop-draft reconciliation, restorer construction, `decision_ready` reclaim scheduling, and the restore-failure fallback | ~165 |
 | `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
 | `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history, clearing of the current root marker before provider context construction, and defense-in-depth reconciliation of orphaned flagged roots on later turn commits | 99 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |

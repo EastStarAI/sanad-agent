@@ -271,6 +271,7 @@ class SessionMessageRepository {
   ) {
     return SqliteTransaction.readSnapshot(_db, () {
       final summary = _summarizeProjectedHistory(sessionId);
+      final failedTurns = _failedTurnStatus(sessionId);
       final visibility = _compactionVisibility(
         sessionId,
         compactionOperations.toList(growable: false),
@@ -279,8 +280,34 @@ class SessionMessageRepository {
         summary: summary,
         latestCompaction: visibility.latest,
         visibleCompactionCount: visibility.visibleCount,
+        failedTurnCount: failedTurns.count,
+        latestFailedTurn: failedTurns.latest,
       );
     });
+  }
+
+  ({int count, Message? latest}) _failedTurnStatus(String sessionId) {
+    const failedTurnFilter = '''
+      session_id = ?
+      AND (history_status = 'active' OR history_status IS NULL)
+      AND json_extract(data, '\$.metadata.display_kind') = 'failed_turn'
+    ''';
+    final countRows = _db.select(
+      'SELECT COUNT(*) AS failed_turn_count FROM messages WHERE $failedTurnFilter',
+      [sessionId],
+    );
+    final count = (countRows.first['failed_turn_count'] as int?) ?? 0;
+    if (count == 0) return (count: 0, latest: null);
+    final latestRows = _db.select(
+      'SELECT * FROM messages WHERE $failedTurnFilter ORDER BY id DESC LIMIT 1',
+      [sessionId],
+    );
+    return (
+      count: count,
+      latest: latestRows.isEmpty
+          ? null
+          : persistedMessageFromRow(latestRows.first).message,
+    );
   }
 
   SessionHistorySummary _summarizeProjectedHistory(String sessionId) {

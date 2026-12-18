@@ -1868,13 +1868,13 @@ OPENROUTER_API_KEY=sk-or-test
     );
 
     test(
-      'continue_with_provider reroutes a resumed run waiting on a retry',
+      'continue_with_provider reroutes a waiting retry after manual retry',
       () async {
         final repo = getIt<ProviderInstanceRepository>();
         final sessionManager = getIt<SessionManager>();
         final orchestrator = getIt<SessionRunOrchestrator>();
         final recovery = getIt<RuntimeRecoveryService>();
-        final adapter = _BlockedThenWaitingAdapter();
+        final adapter = _RetryThenWaitThenSucceedAdapter();
         final runtime = _RecordingRuntimeService(repo, adapter);
         getIt.registerSingleton<AgentRuntimeService>(runtime);
         getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
@@ -1935,9 +1935,9 @@ OPENROUTER_API_KEY=sk-or-test
         await _waitUntil(
           () =>
               recovery.activeNotice(session.sessionId)?.status ==
-              RuntimeNoticeStatus.blocked,
+              RuntimeNoticeStatus.waiting,
         );
-        expect(orchestrator.hasSuspendedEvent(session.sessionId), isTrue);
+        expect(orchestrator.hasSuspendedEvent(session.sessionId), isFalse);
 
         final retry = sendCommand(
           'session.runtime_retry',
@@ -2149,7 +2149,7 @@ OPENROUTER_API_KEY=sk-or-test
     );
 
     test(
-      'concurrent session.runtime_retry commands resume exactly once and never emit a missing-work blocked notice',
+      'concurrent session.runtime_retry commands retry exactly once and never emit a missing-work blocked notice',
       () async {
         final repo = getIt<ProviderInstanceRepository>();
         final recovery = getIt<RuntimeRecoveryService>();
@@ -2190,7 +2190,7 @@ OPENROUTER_API_KEY=sk-or-test
         );
 
         // Start the initial request without awaiting so the test stays in
-        // control while the orchestrator's auto-retry loop is suspended.
+        // control while the orchestrator's retry wait is pending.
         final running = orchestrator.handleEvent(
           GatewayEvent(
             sessionId: session.sessionId,
@@ -2207,14 +2207,14 @@ OPENROUTER_API_KEY=sk-or-test
           ),
         );
 
-        // Wait for the first failure and the suspended notice to settle.
+        // Wait for the first failure and the waiting notice to settle.
         await adapter.firstFailure.future;
         await _waitUntil(() {
           final notice = recovery.activeNotice(session.sessionId);
-          return notice?.status == RuntimeNoticeStatus.blocked;
+          return notice?.status == RuntimeNoticeStatus.waiting;
         });
 
-        expect(orchestrator.hasSuspendedEvent(session.sessionId), isTrue);
+        expect(orchestrator.hasSuspendedEvent(session.sessionId), isFalse);
         expect(adapter.callCount, equals(1));
 
         final firstRetry = sendCommand(
@@ -2324,7 +2324,7 @@ OPENROUTER_API_KEY=sk-or-test
         );
 
         // Start the initial request without awaiting so the test stays in
-        // control while the orchestrator's auto-retry loop is suspended.
+        // control while the orchestrator's retry wait is pending.
         final running = orchestrator.handleEvent(
           GatewayEvent(
             sessionId: session.sessionId,
@@ -2344,14 +2344,14 @@ OPENROUTER_API_KEY=sk-or-test
           ),
         );
 
-        // Wait for the first failure and the suspended notice to settle.
+        // Wait for the first failure and the waiting notice to settle.
         await adapter.firstFailure.future;
         await _waitUntil(() {
           final notice = recovery.activeNotice(session.sessionId);
-          return notice?.status == RuntimeNoticeStatus.blocked;
+          return notice?.status == RuntimeNoticeStatus.waiting;
         });
 
-        expect(orchestrator.hasSuspendedEvent(session.sessionId), isTrue);
+        expect(orchestrator.hasSuspendedEvent(session.sessionId), isFalse);
         expect(adapter.callCount, equals(1));
 
         final retry = sendCommand(
@@ -2882,7 +2882,7 @@ class _RetryThenSucceedTwiceAdapter implements LLMAdapter {
   }
 }
 
-class _BlockedThenWaitingAdapter implements LLMAdapter {
+class _RetryThenWaitThenSucceedAdapter implements LLMAdapter {
   final Completer<void> firstFailure = Completer<void>();
   final Completer<void> resumedFailure = Completer<void>();
   int callCount = 0;
@@ -2901,12 +2901,9 @@ class _BlockedThenWaitingAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async {
     callCount += 1;
-    if (callCount == 1) {
-      firstFailure.complete();
-      throw Exception('unexpected internal failure');
-    }
-    if (callCount == 2) {
-      resumedFailure.complete();
+    if (callCount <= 2) {
+      final failure = callCount == 1 ? firstFailure : resumedFailure;
+      if (!failure.isCompleted) failure.complete();
       throw const LlmHttpException(
         statusCode: 429,
         body: 'Too Many Requests',
@@ -2961,10 +2958,15 @@ class _RetryThenHangAdapter implements LLMAdapter {
       if (!firstFailure.isCompleted) {
         firstFailure.complete();
       }
-      // Throw a non-HTTP error that classifies as `unknown` (budget 0) so the
-      // run is immediately suspended without an auto-retry loop. This creates
-      // a stable blocked notice + suspended owner for concurrent-resume tests.
-      throw Exception('unexpected internal failure');
+      // Throw a retryable 429 with a long retry-after so the turn waits in
+      // recovery instead of closing, giving concurrent commands a stable
+      // waiting owner that a manual retry aborts for the in-flight attempt.
+      throw const LlmHttpException(
+        statusCode: 429,
+        body: 'Too Many Requests',
+        headers: {'retry-after': '60'},
+        operation: 'chat.completions',
+      );
     }
     if (!resumeStarted.isCompleted) {
       resumeStarted.complete();
