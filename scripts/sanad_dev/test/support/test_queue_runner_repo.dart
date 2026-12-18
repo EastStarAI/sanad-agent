@@ -31,7 +31,7 @@ Future<Directory> createTestQueueRepo({
   await File('${repo.path}/shared.txt').writeAsString('base\n');
   await queueTestGit(repo.path, ['add', '.']);
   await queueTestGit(repo.path, ['commit', '-m', 'base']);
-  await queueTestGit(repo.path, ['branch', '-M', 'local/integration']);
+  await queueTestGit(repo.path, ['branch', '-M', 'main']);
   return repo;
 }
 
@@ -50,15 +50,15 @@ Future<String> commitTestQueueChange(
 }
 
 Future<String> mainIntegrationSha(Directory repo) =>
-    queueTestGitOut(repo.path, ['rev-parse', 'refs/heads/local/integration']);
+    queueTestGitOut(repo.path, ['rev-parse', 'refs/heads/main']);
 
-/// Leaves `local/integration` unchecked-out in the primary worktree so the
-/// queue may advance its ref without making a worktree stale.
+/// Leaves `main` unchecked-out so the queue ref update does not fast-forward
+/// the primary worktree during unrelated tests.
 Future<void> detachTestQueueIntegration(Directory repo) async {
   final result = await queueTestGit(repo.path, [
     'checkout',
     '--detach',
-    'local/integration',
+    'main',
   ]);
   if (result.exitCode != 0) {
     throw StateError('git checkout --detach failed: ${result.stderr}');

@@ -46,7 +46,6 @@ Future<bool> _runShardedPackageLane({
     }
   }
   final testCommand = [...baseCommand, 'test'];
-  final shardListings = <List<String>>[];
   for (var index = 0; index < totalShards; index++) {
     final listed = await _listTestQueueShardFiles(
       candidateRoot: candidateRoot,
@@ -59,21 +58,21 @@ Future<bool> _runShardedPackageLane({
       recorder.summary = 'shard-listing-failed';
       return false;
     }
-    shardListings.add(listed);
-  }
-  final files = mergeTestQueueShardFiles(
-    shardListings,
-    excludeFiles: excludeFiles,
-  );
-  if (files.isNotEmpty) {
+    final files = listed
+        .where((file) => !excludeFiles.contains(file))
+        .toList();
+    if (files.isEmpty) continue;
     final execution = shard.execution;
+    final label = totalShards == 1
+        ? packageRelativePath
+        : '$packageRelativePath shard ${index + 1}/$totalShards';
     shard.log(
-      '== $packageRelativePath: ${files.length} file(s), '
+      '== $label: ${files.length} file(s), '
       'concurrency ${execution.concurrency}'
       '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
     );
     final outcome = await shard.runFiles(
-      label: packageRelativePath,
+      label: label,
       files: files,
       workingDirectory: packageDir,
       commandPrefix: testCommand,
@@ -440,11 +439,13 @@ class _LaneRunResult {
     required this.lane,
     required this.passed,
     required this.recorder,
+    required this.durationMs,
   });
 
   final String lane;
   final bool passed;
   final _LaneRecorder recorder;
+  final int durationMs;
 }
 
 Future<_LaneRunResult> _runTestQueueLane({
@@ -456,6 +457,7 @@ Future<_LaneRunResult> _runTestQueueLane({
   required void Function(String message) log,
 }) async {
   final recorder = _LaneRecorder();
+  final laneStarted = DateTime.now();
   log('==== lane $lane ====');
   final tmpRoot = await readTestQueueTmpRoot(context);
   final laneShard = _ShardContext(
@@ -501,10 +503,13 @@ Future<_LaneRunResult> _runTestQueueLane({
       recorder.summary = 'unknown-lane';
       passed = false;
   }
+  final durationMs = DateTime.now().difference(laneStarted).inMilliseconds;
+  log('== lane $lane elapsed ${(durationMs / 1000).toStringAsFixed(1)}s ==');
   return _LaneRunResult(
     lane: lane,
     passed: passed,
     recorder: recorder,
+    durationMs: durationMs < 0 ? 0 : durationMs,
   );
 }
 
@@ -585,9 +590,11 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
     }
   }
   final recorder = _LaneRecorder();
+  final laneDurationsMs = <String, int>{};
   for (final lane in lanes) {
     final result = results[lane];
     if (result == null) continue;
+    laneDurationsMs[lane] = result.durationMs;
     recorder.flakes.addAll(result.recorder.flakes);
     recorder.unverified.addAll(result.recorder.unverified);
     if (!result.passed) {
@@ -598,6 +605,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
         flakes: recorder.flakes,
         failingFiles: recorder.failingFiles,
         unverified: recorder.unverified,
+        laneDurationsMs: laneDurationsMs,
         summary: recorder.summary,
       );
     }
@@ -606,5 +614,6 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
     passed: true,
     flakes: recorder.flakes,
     unverified: recorder.unverified,
+    laneDurationsMs: laneDurationsMs,
   );
 }

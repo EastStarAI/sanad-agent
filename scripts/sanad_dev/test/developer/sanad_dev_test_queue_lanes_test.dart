@@ -242,7 +242,7 @@ entry native-stt agent/tool/ensure_native_stt.dart
           .writeAsString(_laneInputs);
       await _git(repo.path, ['add', '.']);
       await _git(repo.path, ['commit', '-m', 'base']);
-      await _git(repo.path, ['branch', '-M', 'local/integration']);
+      await _git(repo.path, ['branch', '-M', 'main']);
       await _git(repo.path, ['checkout', '-b', 'feat']);
       await Directory('${repo.path}/client/lib').create(recursive: true);
       await File('${repo.path}/client/lib/a.dart').writeAsString('// a\n');
@@ -258,7 +258,7 @@ entry native-stt agent/tool/ensure_native_stt.dart
       final diff = await _git(repo.path, [
         'diff',
         '--name-only',
-        'local/integration',
+        'main',
         'feat',
       ]);
       final changed = (diff.stdout as String)

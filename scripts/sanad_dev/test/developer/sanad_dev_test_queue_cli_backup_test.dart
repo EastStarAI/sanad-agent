@@ -28,7 +28,7 @@ void main() {
     expect(status.json, isFalse);
   });
 
-  test('green advance pushes local/integration to configured backup remote', () async {
+  test('green advance pushes main to configured backup remote', () async {
     final repo = await createTestQueueRepo();
     final bare = await Directory.systemTemp.createTemp('sanad-queue-bare-');
     addTearDown(() async {
@@ -66,7 +66,7 @@ void main() {
     expect(
       await queueTestGitOut(bare.path, [
         'rev-parse',
-        'refs/heads/local/integration',
+        'refs/heads/main',
       ]),
       job.candidate,
     );

@@ -152,6 +152,8 @@ Future<TestQueueJob> enqueueTestQueueJob(
   TestQueueContext context, {
   required String branch,
   required List<String>? requestedLanes,
+  String targetBranch = testQueueDefaultTargetBranch,
+  bool noAdvance = false,
   DateTime Function()? now,
   bool startWorker = false,
   TestQueueWorkerStarter? startChild,
@@ -173,9 +175,12 @@ Future<TestQueueJob> enqueueTestQueueJob(
         final id = int.tryParse(p.basenameWithoutExtension(entity.path));
         if (id != null && id >= nextId) nextId = id + 1;
       }
+      final target = targetBranch.trim();
       final job = TestQueueJob(
         id: nextId,
         branch: branch,
+        targetBranch: target.isEmpty ? testQueueDefaultTargetBranch : target,
+        noAdvance: noAdvance,
         requestedLanes: requestedLanes,
         status: 'queued',
         enqueuedAt: clock().toUtc().toIso8601String(),
