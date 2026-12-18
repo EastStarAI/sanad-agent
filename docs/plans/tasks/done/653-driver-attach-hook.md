@@ -1,8 +1,8 @@
 ---
 title: "653 — Driver-only composer file attach hook"
-status: complete
-current_gate: none
-remaining: 0
+status: completed
+current_gate: G6
+remaining: 0.0
 ---
 
 ## Goal
@@ -30,6 +30,7 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Commit the task file on `chore/653-driver-attach-hook` (`docs/plans/tasks/653-driver-attach-hook.md`, `docs/llms.txt`), push, open DRAFT PR (Closes #653).
 
 ### G1 — Red-first tests
+- [x] BLOCKER 1 (review): release guard resolves import/export/part URIs (relative, package, conditional) against each source/package root; pin relative + package cases while keeping the presence check. Closed in c256c5ac (`client/test/guards/driver_only_absent_from_release_guard_test.dart`, 4 tests).
 - [x] Add client widget/unit test covering mounted-composer attach success (real temp PNG under `$TMPDIR` → draft attachment, source picker, ready) and validation failures (`path_not_found`, `not_regular_file` for directory and symlinked final component — `$TMPDIR` fixture proves symlinked parents pass while a symlinked final component is rejected, `too_large`, `attachments_unsupported`, `composer_not_mounted`, two mounted composers → `composer_ambiguous` with no draft mutation, non-image same-machine → path token).
 - [x] Add same-client test cases for count/total limit rejection (typed error, `admitted: 0`, no new attachment) and duplicate-content no-op (`already_present`, no fresh admission).
 - [x] Add guard test `client/test/guards/driver_only_absent_from_release_guard_test.dart`: first assert the driver-only surface exists (`lib/driver/attachment_driver_extension.dart` registers `ext.sanad_client.attach` and `lib/driver_main.dart` calls `registerAttachExtension()`), then assert absence (no `package:sanad_client/driver/` or `driver_main.dart` import from `lib/main.dart` or any non-driver `lib/` file; `ext.sanad_client.attach`/`registerAttachExtension` appear only in `lib/driver/` and `lib/driver_main.dart`). The presence assertions are what make the guard red before G2; keep both halves.
@@ -38,12 +39,15 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Run focused tests and confirm red for the missing feature.
 
 ### G2 — Client driver extension and composer entry
+- [x] BLOCKER 2 (review): carry per-item admission/duplicate/token/rejection outcomes back through the picker route (no shared error/text-delta inference); preflight limits for attach so no-mutation holds; mixed-outcome and multi-file limit tests; ambiguity test uses two REAL mounted composers with separate draft scopes and asserts both drafts/text unchanged. Closed in c256c5ac (`ComposerRouteResult`, `DraftAttachmentAdmission`, `preflightDraftAttachments`, widget/unit tests).
 - [x] Extract the picker's post-pick routing from `ComposerContainer._routePickedFiles` into one public composer entry used by all existing callers and the driver handler; keep `ComposerInputRouter.routeItems` and `DraftAttachmentSource.picker` unchanged.
 - [x] Add `client/lib/driver/attachment_driver_extension.dart` with `registerAttachExtension()`, collect-all composer lookup plus testable path-validation/attach helper (zero → `composer_not_mounted`, multiple → `composer_ambiguous`), scoped count/error observability (`admitted`, `already_present`, typed limit rejection), and bounded response with basenames/counts only.
 - [x] Register `registerAttachExtension()` in `client/lib/driver_main.dart` in documented order and update its doc comment list.
 - [x] Run focused client tests; confirm green (full analyze rerun in G6).
 
 ### G3 — CLI plumbing
+- [x] BLOCKER 3 (review): consume attach option values before flag interpretation, reject a dangling `--path` before connect, preserve filename whitespace; flag-shaped value and malformed-repeat end-to-end tests with the fake VM service. Closed in 6be9c075 (`_consumeAttachArgs` in `scripts/flutter_driver_cli/cli_runner.dart`; tests in `client/test/unit/scripts/flutter_driver_cli_test.dart`).
+- [x] BLOCKER 4 (review): attach verification fails before dispatch when the baseline is unavailable, applies the remaining deadline to discovery/RPC/observation, states whether dispatch happened, keeps the structured VM extension error in `data`; tests for baseline failure, stalled observation, and VM error response. Closed in 6be9c075 and 5ad068e4 (`scripts/flutter_driver_cli/flutter_vm_controller.dart`; baseline/stalled/VM-error tests in `client/test/unit/scripts/flutter_driver_cli_test.dart`).
 - [x] Add `attach` to `scripts/flutter_driver_cli/cli_runner.dart` (repeatable `--path`, validation before connect, usage text) and `attach(...)` to `scripts/flutter_driver_cli/flutter_vm_controller.dart` with tree verification and `--no-verify`.
 - [x] Update `scripts/sanad_dev/lib/src/developer/developer_ui_driver.dart` (`--path` in `_uiDriverValueFlags`, `attach` in `uiDriverVerifyingCommands` only) and `scripts/sanad_dev/lib/src/cli/cli_help.dart`.
 - [x] Run focused `scripts/sanad_dev` tests; confirm green (analyze in G6).
@@ -54,11 +58,12 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] Keep `scripts/flutter_driver_cli/AGENTS.md` consistent only if a durable rule changes.
 
 ### G5 — Live verification
-- [ ] BLOCKED in this delivery turn: no driver-enabled runtime was launched per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a follow-up on a driver runtime.
-- [ ] (same blocked follow-up) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
-- [ ] Confirm at least one negative path (missing file) fails closed with a stable code.
+- [ ] (coordinator live check pending) No driver-enabled runtime was launched in this delivery turn per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a coordinator-owned follow-up on a driver runtime.
+- [ ] (coordinator live check pending) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
+- [ ] (coordinator live check pending) Confirm at least one negative path (missing file) fails closed with a stable code.
 
 ### G6 — Delivery
+- [x] BLOCKER 5 (review): investigate the "Supervisor skill tests" CI failure at d21ec06f (pre-existing vs PR-caused), fix if PR-caused, report either way; add required `type/*`/`comp/*` labels. Finding: not PR-caused — the failing test is `2026-12-17/continue-restores-launch-budget` (20 s timing wait) in `.agents/skills/delegate-task-supervisor/test/incident_regression_test.mjs`, which the PR does not modify; the lane runs only because `.agents/skills/*` maps to `agent=true`; `main` run 50186169642 (head 7cb696fe) passed the lane (job 154771473992), and three targeted local reruns passed. PR #654 labeled `type/feature`, `comp/client`, `comp/tools`.
 - [x] Merge latest `origin/main`, resolve conflicts, rerun touched test files one per process + ratchets + hardcoded-strings guard + analyzers with bounded output.
 - [x] No graphify-out directory; commit with `sanad-agent@eaststarai.com`; push `chore/653-driver-attach-hook`; mark PR ready.
 
@@ -76,5 +81,5 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] `fvm flutter analyze` in `client/` passes; focused client unit/widget/guard tests pass.
 - [x] `fvm dart analyze` and focused tests in `scripts/sanad_dev/` pass (standalone package ownership).
 - [x] Technical spec, QA matrix, tester skill reference, and `client/AGENTS.md` updated.
-- [ ] Live acceptance evidence blocked with reason (no driver runtime launched in this delivery turn).
+- [ ] Live acceptance evidence deferred to coordinator (coordinator live check pending; no driver runtime launched in this delivery turn).
 - [x] Task file status/checkboxes updated; branch pushed; PR opened for #653 and marked ready.
