@@ -29,7 +29,6 @@ void main() {
       context,
       branch: 'conflict',
       requestedLanes: ['docs'],
-      isAlive: (_) async => true,
     );
     var laneCalls = 0;
     final job = await runNextTestQueueJob(
@@ -46,7 +45,6 @@ void main() {
         laneCalls++;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(job, isNotNull);
     expect(job!.status, 'done');
@@ -74,7 +72,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: ['docs'],
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -101,7 +98,6 @@ void main() {
           ],
         );
       },
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'green');
     expect(job.advanced, isTrue);
@@ -143,7 +139,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: ['docs'],
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -164,7 +159,6 @@ void main() {
         expect(moved.exitCode, 0);
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'requeued');
     expect(job.reason, 'integration-moved');
@@ -190,7 +184,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: ['docs'],
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -207,7 +200,6 @@ void main() {
         failingFiles: ['agent/test/failing_test.dart'],
         summary: 'tests-failed',
       ),
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'failed');
     expect(job.failingFiles, ['agent/test/failing_test.dart']);
@@ -234,7 +226,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: null,
-      isAlive: (_) async => true,
     );
     List<String>? seenLanes;
     final job = await runNextTestQueueJob(
@@ -251,7 +242,6 @@ void main() {
         seenLanes = lanes;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(seenLanes, ['client']);
     expect(job!.lanes, ['client']);

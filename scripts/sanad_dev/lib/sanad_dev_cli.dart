@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi' show Abi;
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
@@ -41,11 +41,15 @@ part 'src/cli/cli_runtime_tooling.dart';
 part 'src/cli/runtime_selection.dart';
 part 'src/developer/developer_journal.dart';
 part 'src/developer/developer_test_queue_cli.dart';
+part 'src/developer/developer_test_queue_docs_commands.dart';
 part 'src/developer/developer_test_queue_lane_runners.dart';
 part 'src/developer/developer_test_queue_lanes.dart';
 part 'src/developer/developer_test_queue_models.dart';
+part 'src/developer/developer_test_queue_native_prerequisites.dart';
+part 'src/developer/developer_test_queue_process_group.dart';
 part 'src/developer/developer_test_queue_runner.dart';
 part 'src/developer/developer_test_queue_state.dart';
+part 'src/developer/developer_test_queue_worker.dart';
 part 'src/developer/developer_client.dart';
 part 'src/developer/developer_agent.dart';
 part 'src/developer/developer_ui_driver.dart';

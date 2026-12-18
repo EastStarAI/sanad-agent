@@ -21,6 +21,15 @@ class TestQueueException implements Exception {
   String toString() => message;
 }
 
+/// Rejects the queue on Windows: it relies on POSIX process groups.
+void ensureTestQueuePosixPlatform({bool? isWindows}) {
+  if (isWindows ?? Platform.isWindows) {
+    throw const TestQueueException(
+      'sanad-dev test-queue is POSIX-only and is not supported on Windows.',
+    );
+  }
+}
+
 class TestQueueLaneInputs {
   const TestQueueLaneInputs({required this.globs, required this.entries});
 
@@ -245,12 +254,16 @@ bool testQueueNativeInputsChanged({
   return false;
 }
 
-/// Simple client-web code predicate that gates the Chrome test prerequisite.
+/// True when a change triggers CI's client-web job (any client input).
 bool testQueueTouchesClientWeb(List<String> changedPaths) {
   for (final path in changedPaths) {
-    if (testQueueGlobMatches('client/web/*', path) ||
-        testQueueGlobMatches('client/test/web/*', path) ||
-        testQueueGlobMatches('client/lib/*web*', path)) {
+    if (_testQueueMatchesAny(path, const [
+      'client/*',
+      'shared/auth_lock/*',
+      'release/contract/*',
+      'release/release-contract.json',
+      'agent/test/fixtures/cli_relay_grammar.json',
+    ])) {
       return true;
     }
   }
@@ -352,6 +365,8 @@ class TestQueueJob {
     this.unverified = const [],
     this.advanced,
     this.requeuedId,
+    this.backupRemote,
+    this.backupWarning,
   });
 
   final int id;
@@ -387,6 +402,12 @@ class TestQueueJob {
   bool? advanced;
   int? requeuedId;
 
+  /// Configured backup remote used after a green advance, if any.
+  String? backupRemote;
+
+  /// Best-effort backup push failure; never changes the job verdict.
+  String? backupWarning;
+
   String get requestedLanesText =>
       requestedLanes == null ? 'auto' : requestedLanes!.join(',');
 
@@ -411,6 +432,8 @@ class TestQueueJob {
     'unverified': unverified,
     'advanced': advanced,
     'requeued_id': requeuedId,
+    'backup_remote': backupRemote,
+    'backup_warning': backupWarning,
   };
 
   static TestQueueJob fromJson(Map<String, dynamic> json) {
@@ -453,6 +476,8 @@ class TestQueueJob {
           .toList(),
       advanced: json['advanced'] as bool?,
       requeuedId: (json['requeued_id'] as num?)?.toInt(),
+      backupRemote: json['backup_remote']?.toString(),
+      backupWarning: json['backup_warning']?.toString(),
     );
   }
 }
@@ -484,7 +509,32 @@ String formatTestQueueResultLine(TestQueueJob job, {required String logPath}) {
   final unverified = job.unverified.isEmpty
       ? ''
       : ' unverified=${job.unverified.join(',')}';
+  final backup = job.backupRemote == null
+      ? ''
+      : job.backupWarning == null
+      ? ' backup=ok:${job.backupRemote}'
+      : ' backup=failed:${job.backupRemote}';
   return '${job.id} ${job.branch} lanes=$lanes verdict=$verdict$reason '
       'duration=${formatTestQueueDuration(job.durationMs)} '
-      'flakes=$flakes$unverified$failing log=$logPath';
+      'flakes=$flakes$unverified$backup$failing log=$logPath';
+}
+
+/// One compact status line for coordinator watchers.
+String formatTestQueueBriefLine(List<TestQueueJob> jobs) {
+  TestQueueJob? running;
+  TestQueueJob? last;
+  var queued = 0;
+  for (final job in jobs) {
+    if (job.status == 'running' && running == null) running = job;
+    if (job.status == 'queued') queued++;
+    if (job.status == 'done' && job.verdict != null) last = job;
+  }
+  final runningText = running == null
+      ? 'running=none'
+      : 'running=${running.id}:${running.branch}:'
+            '${running.lanes.isNotEmpty ? running.lanes.join(',') : running.requestedLanesText}';
+  final lastText = last == null
+      ? 'last=none'
+      : 'last=${last.id}:${last.verdict}';
+  return '$runningText queued=$queued $lastText';
 }

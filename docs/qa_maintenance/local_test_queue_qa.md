@@ -35,18 +35,22 @@ this page owns the verification evidence.
 | JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | OS advisory lock: one of two simultaneous processes acquires, process death releases it, release allows reacquire | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lock_probe.dart` |
-| `enqueue` starts the worker atomically under the queue lock; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
+| `enqueue` starts the worker atomically under the queue lock; stale worker PID record never blocks start; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
+| Worker liveness follows the run lock, not PID existence; worker records its process-group id before spawning suites; POSIX guard refuses Windows with a clear message | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
+| Backup remote persists in queue state; CLI parses `--backup-remote` and `status --brief`; brief line reports running lanes, queued count, and last verdict | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Green advance pushes `local/integration` to a configured backup remote; push failure is a result warning and never fails the job; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
 | Conflicting branch rejects with reason `conflict` and runs no tests | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Green result advances `local/integration` to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Moved `local/integration` re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Failed result records failing files and keeps `local/integration` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Auto lanes are classified from candidate changed files through the runner | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
-| Explicit lanes missing affected lanes record `diagnostic`/`partial-lanes` and never advance | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Explicit lanes cover every affected lane may promote; missing affected lanes record `diagnostic`/`partial-lanes` and never advance | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | CAS failure with unchanged integration records `failed`/`update-error` without re-queueing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Attached candidate worktree is rejected without reset; candidate cleanup removes untracked files at job exit | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
-| Missing lane manifest falls closed to every lane; changed-file failure records `diff-failed` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
-| Unverified Chrome withholds promotion only for client web changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
-| Interrupted job is recovered only after its process group is proven gone; surviving group blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Missing lane manifest falls closed to every lane; changed-file failure records `diff-failed`; native fallback entries plan tests or mark unverified | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Native prerequisite discovery requires whisper and sherpa payload; docs governance includes CI release-integrity promotion/provenance checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Unverified Chrome withholds promotion for any client input and not for non-client changes; unverified native runtime withholds when native inputs change | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 
 ## Operator Expectations
 
@@ -62,14 +66,25 @@ this page owns the verification evidence.
 - Flakes are visible in the result line and JSON. A retry pass flips only that
   file to a flake; it never hides the failure. An incomplete reporter run marks
   the shard `infra-failed` instead of guessing which files failed.
-- Explicit `--lanes` are diagnostic only. Promotion requires the requested lanes
-  to cover every affected lane; otherwise the job is `diagnostic` with reason
-  `partial-lanes`.
-- Missing prerequisites are honest, not silent: no native STT shim/runtime
-  marks `native-stt-runtime` unverified (withheld when native inputs changed),
-  and missing Chrome or the web guard marks `client-web-chrome` unverified
-  (withheld when client web paths changed). Unverified tokens appear on the
-  result line and in JSON.
+- Explicit `--lanes` promote only when they cover every affected lane; an
+  uncovered job is `diagnostic` with reason `partial-lanes`.
+- Missing prerequisites are honest, not silent: no native STT whisper shim or
+  sherpa payload marks `native-stt-runtime` unverified (withheld when native
+  inputs changed; the native lane exports `SANAD_STT_REQUIRE_NATIVE=1` and
+  `SANAD_SHERPA_REQUIRE_NATIVE=1`), and missing Chrome or the web guard marks
+  `client-web-chrome` unverified (withheld for any client input). With a
+  missing `lane_inputs.txt`, the native lane still plans its fallback native
+  test entries and either runs them or records unverified. Unverified tokens
+  appear on the result line and in JSON.
+- The queue is POSIX-only (macOS/Linux) and refuses Windows. Worker liveness is
+  the OS run lock; the worker records its process-group id before spawning
+  suites and every suite runs in that group. Recovery terminates and proves the
+  recorded group gone before marking a job interrupted.
+- `--backup-remote <name>` persists in queue state on `run`/`enqueue`; after a
+  green advance the queue pushes `local/integration` best-effort. Failure is a
+  `backup=failed:<remote>` warning in the result and never fails the job.
+  `status --brief` prints one watcher line with running job/lanes, queued
+  count, and last verdict.
 - A candidate worktree must be registered, detached, and rooted at its expected
   path; an attached worktree is rejected without reset. Candidate cleanup runs
   before promotion and at job exit. A CAS failure with an unchanged

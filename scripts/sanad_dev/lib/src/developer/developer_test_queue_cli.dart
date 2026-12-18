@@ -17,14 +17,18 @@ class TestQueueCliArguments {
     this.branch,
     this.lanes,
     this.json = false,
+    this.brief = false,
     this.id,
+    this.backupRemote,
     this.help = false,
   });
 
   final String? branch;
   final String? lanes;
   final bool json;
+  final bool brief;
   final int? id;
+  final String? backupRemote;
   final bool help;
 }
 
@@ -34,7 +38,9 @@ TestQueueCliArguments parseTestQueueCliArguments(
 ) {
   String? branch;
   String? lanes;
+  String? backupRemote;
   var json = false;
+  var brief = false;
   int? id;
   var help = false;
   for (var i = 0; i < args.length; i++) {
@@ -43,6 +49,8 @@ TestQueueCliArguments parseTestQueueCliArguments(
       help = true;
     } else if (arg == '--json') {
       json = true;
+    } else if (arg == '--brief') {
+      brief = true;
     } else if (arg == '--branch' && i + 1 < args.length) {
       branch = args[++i];
     } else if (arg.startsWith('--branch=')) {
@@ -51,6 +59,10 @@ TestQueueCliArguments parseTestQueueCliArguments(
       lanes = args[++i];
     } else if (arg.startsWith('--lanes=')) {
       lanes = arg.substring('--lanes='.length);
+    } else if (arg == '--backup-remote' && i + 1 < args.length) {
+      backupRemote = args[++i];
+    } else if (arg.startsWith('--backup-remote=')) {
+      backupRemote = arg.substring('--backup-remote='.length);
     } else if (arg.startsWith('-')) {
       throw TestQueueException('Unknown option: $arg', exitStatus: 64);
     } else if (subcommand == 'log' && id == null) {
@@ -69,7 +81,9 @@ TestQueueCliArguments parseTestQueueCliArguments(
     branch: branch,
     lanes: lanes,
     json: json,
+    brief: brief,
     id: id,
+    backupRemote: backupRemote,
     help: help,
   );
 }
@@ -97,6 +111,7 @@ Future<void> handleSanadDevTestQueueCommand(List<String> args) async {
       stdout.write(printTestQueueUsage());
       return;
     }
+    ensureTestQueuePosixPlatform();
     final context = await resolveTestQueueContext(
       callerDirectory: _callerDirectory,
     );
@@ -106,7 +121,7 @@ Future<void> handleSanadDevTestQueueCommand(List<String> args) async {
       case 'status':
         await _handleTestQueueStatus(context, parsed);
       case 'run':
-        await _handleTestQueueRun(context);
+        await _handleTestQueueRun(context, parsed);
       case 'log':
         await _handleTestQueueLog(context, parsed);
     }
@@ -135,11 +150,13 @@ Future<void> _handleTestQueueEnqueue(
       exitStatus: 64,
     );
   }
+  if (parsed.backupRemote != null) {
+    await setTestQueueBackupRemote(context, parsed.backupRemote!);
+  }
   final job = await enqueueTestQueueJob(
     context,
     branch: branch,
     requestedLanes: requestedLanes,
-    isAlive: isProcessRunning,
     startWorker: true,
   );
   final logPath = context.shortPath(context.logPathFor(job.id));
@@ -154,10 +171,12 @@ Future<void> _handleTestQueueStatus(
   TestQueueContext context,
   TestQueueCliArguments parsed,
 ) async {
+  if (parsed.brief) {
+    print(formatTestQueueBriefLine(await readTestQueueJobs(context)));
+    return;
+  }
   if (parsed.json) {
-    print(
-      await testQueueStatusJson(context, isAlive: isProcessRunning),
-    );
+    print(await testQueueStatusJson(context));
     return;
   }
   final jobs = await readTestQueueJobs(context);
@@ -175,11 +194,16 @@ Future<void> _handleTestQueueStatus(
   }
 }
 
-Future<void> _handleTestQueueRun(TestQueueContext context) async {
+Future<void> _handleTestQueueRun(
+  TestQueueContext context,
+  TestQueueCliArguments parsed,
+) async {
+  if (parsed.backupRemote != null) {
+    await setTestQueueBackupRemote(context, parsed.backupRemote!);
+  }
   final status = await runTestQueueWorker(
     context,
     laneExecutor: executeTestQueueLanes,
-    isAlive: isProcessRunning,
     log: print,
     logError: stderr.writeln,
   );
@@ -208,11 +232,12 @@ String printTestQueueUsage() => '''
 Usage: sanad-dev test-queue <command> [options]
 
 Commands:
-  enqueue --branch <ref> [--lanes auto|<lane,...>]  Queue a branch for full-suite testing.
-  status [--json]                                   Show queued and completed jobs.
-  run                                               Drain the FIFO queue (worker).
+  enqueue --branch <ref> [--lanes auto|<lane,...>]
+          [--backup-remote <name>]                  Queue a branch for full-suite testing.
+  status [--brief|--json]                           Show queued and completed jobs.
+  run [--backup-remote <name>]                      Drain the FIFO queue (worker).
   log <id>                                          Print a job log.
 
-Lanes: ${testQueueLaneOrder.join(', ')}
+POSIX-only (macOS/Linux). Lanes: ${testQueueLaneOrder.join(', ')}
 State lives under <git-common-dir>/sanad-test-queue/.
 ''';

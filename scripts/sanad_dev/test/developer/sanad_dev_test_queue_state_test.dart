@@ -204,13 +204,11 @@ void main() {
         context,
         branch: 'feat/a',
         requestedLanes: null,
-        isAlive: (_) async => true,
       );
       final second = await enqueueTestQueueJob(
         context,
         branch: 'feat/b',
         requestedLanes: ['client', 'agent'],
-        isAlive: (_) async => true,
       );
       expect(first.id, 1);
       expect(second.id, 2);
@@ -223,25 +221,41 @@ void main() {
       expect(File(context.jobPathFor(1)).existsSync(), isTrue);
     });
 
-    test('status json exposes queue jobs and log paths', () async {
+    test('status json exposes queue jobs and worker metadata', () async {
       await enqueueTestQueueJob(
         context,
         branch: 'feat/a',
         requestedLanes: ['docs'],
-        isAlive: (_) async => true,
       );
-      final document =
+      await writeTestQueueWorkerRecord(
+        context,
+        processId: 555,
+        processGroupId: 556,
+        startedAt: DateTime.utc(2026, 1, 1),
+      );
+      final idle =
           jsonDecode(
                 await testQueueStatusJson(
                   context,
-                  isAlive: (_) async => true,
+                  runLockHeld: () async => false,
                 ),
               )
               as Map<String, dynamic>;
-      expect(document['schema'], 1);
-      expect(document['state_dir'], context.stateDir);
-      expect(document['worker_pid'], isNull);
-      final jobs = document['jobs'] as List;
+      expect(idle['schema'], 1);
+      expect(idle['state_dir'], context.stateDir);
+      expect(idle['worker_pid'], isNull);
+      expect(idle['worker_pgid'], isNull);
+      final active =
+          jsonDecode(
+                await testQueueStatusJson(
+                  context,
+                  runLockHeld: () async => true,
+                ),
+              )
+              as Map<String, dynamic>;
+      expect(active['worker_pid'], 555);
+      expect(active['worker_pgid'], 556);
+      final jobs = active['jobs'] as List;
       expect(jobs, hasLength(1));
       final job = jobs.single as Map<String, dynamic>;
       expect(job['branch'], 'feat/a');
@@ -252,7 +266,7 @@ void main() {
       );
     });
 
-    test('enqueue starts the worker atomically under the queue lock', () async {
+    test('enqueue starts worker atomically and ignores stale PID reuse', () async {
       var starts = 0;
       Future<int> starter({
         required String executable,
@@ -268,28 +282,37 @@ void main() {
         context,
         branch: 'feat/a',
         requestedLanes: const ['docs'],
-        isAlive: (pid) async => pid == 777,
         startWorker: true,
         startChild: starter,
+        runLockHeld: () async => false,
       );
       expect(starts, 1);
-      expect(
-        await readLiveTestQueueWorkerPid(
-          context,
-          isAlive: (pid) async => pid == 777,
-        ),
-        777,
-      );
+      expect(File(context.workerFile).existsSync(), isFalse);
       await enqueueTestQueueJob(
         context,
         branch: 'feat/b',
         requestedLanes: const ['docs'],
-        isAlive: (pid) async => pid == 777,
         startWorker: true,
         startChild: starter,
+        runLockHeld: () async => true,
       );
       expect(starts, 1);
-      expect((await readTestQueueJobs(context)).length, 2);
+      await writeTestQueueWorkerRecord(
+        context,
+        processId: 99999,
+        processGroupId: 99999,
+        startedAt: DateTime.utc(2026, 1, 1),
+      );
+      await enqueueTestQueueJob(
+        context,
+        branch: 'feat/c',
+        requestedLanes: const ['docs'],
+        startWorker: true,
+        startChild: starter,
+        runLockHeld: () async => false,
+      );
+      expect(starts, 2);
+      expect((await readTestQueueJobs(context)).length, 3);
     });
 
     test('enqueue racing worker retirement never strands a job', () async {
@@ -317,6 +340,7 @@ void main() {
         await writeTestQueueWorkerRecord(
           context,
           processId: 555,
+          processGroupId: 555,
           startedAt: DateTime.utc(2026, 1, 1),
         );
         final startAt = DateTime.now()
@@ -351,48 +375,168 @@ void main() {
         expect(recordExists || markerExists, isTrue);
         if (retireText == 'retired') {
           expect(markerExists, isTrue);
-          expect(
-            await readLiveTestQueueWorkerPid(
-              context,
-              isAlive: (pid) async => pid == 777,
-            ),
-            777,
-          );
         } else {
           expect(retireText, 'kept');
-          expect(
-            await readLiveTestQueueWorkerPid(
-              context,
-              isAlive: (pid) async => pid == 555,
-            ),
-            555,
-          );
+          expect(recordExists, isTrue);
         }
       }
     });
 
-    test('worker record is live only while its pid is alive', () async {
+    test('worker liveness follows the run lock, not PID existence', () async {
       await writeTestQueueWorkerRecord(
         context,
         processId: 555,
+        processGroupId: 556,
         startedAt: DateTime.utc(2026, 1, 1),
       );
-      expect(
-        await readLiveTestQueueWorkerPid(
-          context,
-          isAlive: (pid) async => pid == 555,
-        ),
-        555,
+      final live = await readLiveTestQueueWorkerRecord(
+        context,
+        runLockHeld: () async => true,
       );
+      expect(live?.processId, 555);
+      expect(live?.processGroupId, 556);
       expect(
-        await readLiveTestQueueWorkerPid(
+        await readLiveTestQueueWorkerRecord(
           context,
-          isAlive: (_) async => false,
+          runLockHeld: () async => false,
         ),
         isNull,
       );
       await clearTestQueueWorkerRecord(context, processId: 555);
       expect(File(context.workerFile).existsSync(), isFalse);
+    });
+
+    test('backup remote persists in queue state', () async {
+      expect(await readTestQueueBackupRemote(context), isNull);
+      await setTestQueueBackupRemote(context, 'gitlab');
+      expect(await readTestQueueBackupRemote(context), 'gitlab');
+      await setTestQueueBackupRemote(context, 'backup');
+      expect(await readTestQueueBackupRemote(context), 'backup');
+    });
+
+    test('POSIX guard refuses Windows with a clear message', () {
+      ensureTestQueuePosixPlatform(isWindows: false);
+      expect(
+        () => ensureTestQueuePosixPlatform(isWindows: true),
+        throwsA(
+          isA<TestQueueException>().having(
+            (error) => error.message,
+            'message',
+            contains('POSIX-only'),
+          ),
+        ),
+      );
+    });
+
+    test('process-group leader helper creates a session only when needed', () {
+      expect(
+        testQueueBecomeProcessGroupLeader(
+          processId: 77,
+          getProcessGroup: () => 77,
+          createSession: () => throw StateError('unexpected setsid'),
+        ),
+        77,
+      );
+      var created = 0;
+      final pgid = testQueueBecomeProcessGroupLeader(
+        processId: 77,
+        getProcessGroup: () => created == 0 ? 10 : 77,
+        createSession: () {
+          created++;
+          return 77;
+        },
+      );
+      expect(pgid, 77);
+      expect(created, 1);
+      expect(
+        () => testQueueBecomeProcessGroupLeader(
+          processId: 77,
+          getProcessGroup: () => 10,
+          createSession: () => -1,
+        ),
+        throwsA(isA<TestQueueException>()),
+      );
+    });
+
+    test('worker records its process group before spawning suites', () async {
+      await enqueueTestQueueJob(
+        context,
+        branch: 'local/integration',
+        requestedLanes: const ['docs'],
+      );
+      TestQueueWorkerRecord? seen;
+      final status = await runTestQueueWorker(
+        context,
+        processId: 4321,
+        makeGroupLeader: () => 9001,
+        laneExecutor: ({
+          required context,
+          required job,
+          required candidateWorktree,
+          required baseSha,
+          required candidateSha,
+          required lanes,
+          required log,
+        }) async {
+          seen = await readTestQueueWorkerRecord(context);
+          return const TestQueueLaneOutcome(
+            passed: false,
+            failingFiles: ['docs/step-1'],
+            summary: 'tests-failed',
+          );
+        },
+      );
+      expect(status, 0);
+      expect(seen?.processId, 4321);
+      expect(seen?.processGroupId, 9001);
+      expect(File(context.workerFile).existsSync(), isFalse);
+    });
+
+    test('brief status line shows running lanes, queued count, and last verdict', () {
+      final jobs = [
+        TestQueueJob(
+          id: 1,
+          branch: 'old',
+          requestedLanes: null,
+          status: 'done',
+          enqueuedAt: '',
+          verdict: 'green',
+        ),
+        TestQueueJob(
+          id: 2,
+          branch: 'mid',
+          requestedLanes: null,
+          status: 'done',
+          enqueuedAt: '',
+          verdict: 'failed',
+        ),
+        TestQueueJob(
+          id: 3,
+          branch: 'now',
+          requestedLanes: null,
+          status: 'running',
+          enqueuedAt: '',
+          lanes: const ['client', 'agent'],
+        ),
+        TestQueueJob(
+          id: 4,
+          branch: 'next',
+          requestedLanes: null,
+          status: 'queued',
+          enqueuedAt: '',
+        ),
+        TestQueueJob(
+          id: 5,
+          branch: 'later',
+          requestedLanes: null,
+          status: 'queued',
+          enqueuedAt: '',
+        ),
+      ];
+      expect(
+        formatTestQueueBriefLine(jobs),
+        'running=3:now:client,agent queued=2 last=2:failed',
+      );
     });
   });
 }

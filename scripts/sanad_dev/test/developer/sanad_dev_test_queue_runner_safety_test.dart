@@ -44,7 +44,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['client'],
-      isAlive: (_) async => true,
     );
     var laneCalls = 0;
     final job = await runNextTestQueueJob(
@@ -61,7 +60,6 @@ void main() {
         laneCalls++;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(laneCalls, 1);
     expect(job!.verdict, 'diagnostic');
@@ -86,7 +84,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -99,7 +96,6 @@ void main() {
         required lanes,
         required log,
       }) async => const TestQueueLaneOutcome(passed: true),
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'failed');
     expect(job.reason, 'update-error');
@@ -131,7 +127,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
     var laneCalls = 0;
     final job = await runNextTestQueueJob(
@@ -148,7 +143,6 @@ void main() {
         laneCalls++;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(laneCalls, 0);
     expect(job!.status, 'done');
@@ -167,7 +161,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -189,7 +182,6 @@ void main() {
           summary: 'tests-failed',
         );
       },
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'failed');
     expect(
@@ -216,7 +208,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: null,
-      isAlive: (_) async => true,
     );
     List<String>? seenLanes;
     final job = await runNextTestQueueJob(
@@ -233,7 +224,6 @@ void main() {
         seenLanes = lanes;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
     );
     expect(seenLanes, testQueueLaneOrder);
     expect(job!.affectedLanes, testQueueLaneOrder);
@@ -252,7 +242,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
     var laneCalls = 0;
     final job = await runNextTestQueueJob(
@@ -269,7 +258,6 @@ void main() {
         laneCalls++;
         return const TestQueueLaneOutcome(passed: true);
       },
-      isAlive: (_) async => true,
       changedFilesResolver: (context, baseSha, candidateSha) async => null,
     );
     expect(laneCalls, 0);
@@ -297,7 +285,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: null,
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -313,7 +300,6 @@ void main() {
         passed: true,
         unverified: ['client-web-chrome'],
       ),
-      isAlive: (_) async => true,
     );
     expect(job!.verdict, 'unverified');
     expect(job.reason, 'client-web-chrome');
@@ -322,17 +308,20 @@ void main() {
     expect(await mainIntegrationSha(webRepo), base);
   });
 
-  test('unverified chrome does not withhold non-web client changes', () async {
-    final clientRepo = await createTestQueueRepo(laneInputs: 'glob client client/*\n');
+  test('unverified chrome withholds any client change', () async {
+    final clientRepo = await createTestQueueRepo(
+      laneInputs: 'glob client client/*\n',
+    );
     addTearDown(() => clientRepo.delete(recursive: true));
     await queueTestGit(clientRepo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(
       clientRepo,
-      'client/lib/a.dart',
-      '// a\n',
+      'client/lib/core/theme.dart',
+      '// theme\n',
       'client change',
     );
     await queueTestGit(clientRepo.path, ['checkout', 'local/integration']);
+    final base = await mainIntegrationSha(clientRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: clientRepo.path,
     );
@@ -340,7 +329,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: null,
-      isAlive: (_) async => true,
     );
     final job = await runNextTestQueueJob(
       context,
@@ -356,7 +344,42 @@ void main() {
         passed: true,
         unverified: ['client-web-chrome'],
       ),
-      isAlive: (_) async => true,
+    );
+    expect(job!.verdict, 'unverified');
+    expect(job.reason, 'client-web-chrome');
+    expect(job.advanced, isNot(true));
+    expect(await mainIntegrationSha(clientRepo), base);
+  });
+
+  test('unverified chrome does not withhold non-client changes', () async {
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(
+      repo,
+      'docs/feat.md',
+      '# docs\n',
+      'docs change',
+    );
+    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: null,
+    );
+    final job = await runNextTestQueueJob(
+      context,
+      laneExecutor: ({
+        required context,
+        required job,
+        required candidateWorktree,
+        required baseSha,
+        required candidateSha,
+        required lanes,
+        required log,
+      }) async => const TestQueueLaneOutcome(
+        passed: true,
+        unverified: ['client-web-chrome'],
+      ),
     );
     expect(job!.verdict, 'green');
     expect(job.advanced, isTrue);
@@ -383,7 +406,6 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: null,
-      isAlive: (_) async => true,
     );
     List<String>? seenLanes;
     final job = await runNextTestQueueJob(
@@ -403,7 +425,6 @@ void main() {
           unverified: ['native-stt-runtime'],
         );
       },
-      isAlive: (_) async => true,
     );
     expect(seenLanes, contains('native-stt'));
     expect(job!.verdict, 'unverified');
@@ -412,26 +433,30 @@ void main() {
     expect(await mainIntegrationSha(nativeRepo), base);
   });
 
-  test('interrupted job is recovered only after its group is gone', () async {
+  test('interrupted job is recovered only after its recorded group is gone', () async {
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
-    final claimed = await claimNextQueuedTestQueueJob(
+    final claimed = await claimNextQueuedTestQueueJob(context);
+    await writeTestQueueWorkerRecord(
       context,
-      isAlive: (_) async => true,
+      processId: 900,
+      processGroupId: 4242,
+      startedAt: DateTime.utc(2026, 1, 1),
     );
-    claimed!.activePgid = 4242;
-    await writeTestQueueJob(context, claimed);
     var alive = true;
     var terminated = 0;
     final recovered = await recoverInterruptedTestQueueJobs(
       context,
-      groupAlive: (pgid) async => alive,
+      groupAlive: (pgid) async {
+        expect(pgid, 4242);
+        return alive;
+      },
       terminateGroup: (pgid) async {
+        expect(pgid, 4242);
         terminated++;
         alive = false;
       },
@@ -439,7 +464,7 @@ void main() {
     );
     expect(recovered, isTrue);
     expect(terminated, 1);
-    final done = await readTestQueueJob(context, claimed.id);
+    final done = await readTestQueueJob(context, claimed!.id);
     expect(done!.status, 'done');
     expect(done.verdict, 'interrupted');
     expect(done.reason, 'worker-died');
@@ -449,14 +474,14 @@ void main() {
       context,
       branch: 'feat',
       requestedLanes: const ['docs'],
-      isAlive: (_) async => true,
     );
-    final second = await claimNextQueuedTestQueueJob(
+    final second = await claimNextQueuedTestQueueJob(context);
+    await writeTestQueueWorkerRecord(
       context,
-      isAlive: (_) async => true,
+      processId: 901,
+      processGroupId: 4343,
+      startedAt: DateTime.utc(2026, 1, 1),
     );
-    second!.activePgid = 4343;
-    await writeTestQueueJob(context, second);
     final blocked = await recoverInterruptedTestQueueJobs(
       context,
       groupAlive: (pgid) async => true,
@@ -464,7 +489,23 @@ void main() {
       waitTimeout: Duration.zero,
     );
     expect(blocked, isFalse);
-    final stillRunning = await readTestQueueJob(context, second.id);
+    final stillRunning = await readTestQueueJob(context, second!.id);
     expect(stillRunning!.status, 'running');
-    expect(stillRunning.activePgid, 4343);
-  });}
+
+    await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: const ['docs'],
+    );
+    final third = await claimNextQueuedTestQueueJob(context);
+    File(context.workerFile).deleteSync();
+    final missing = await recoverInterruptedTestQueueJobs(
+      context,
+      groupAlive: (pgid) async => false,
+      terminateGroup: (pgid) async {},
+      waitTimeout: Duration.zero,
+    );
+    expect(missing, isFalse);
+    expect((await readTestQueueJob(context, third!.id))!.status, 'running');
+  });
+}

@@ -23,6 +23,7 @@ class TestQueueContext {
   String get runLockFile => p.join(stateDir, 'run.lock');
   String get queueLockFile => p.join(stateDir, 'queue.lock');
   String get workerFile => p.join(stateDir, 'worker.json');
+  String get configFile => p.join(stateDir, 'config.json');
   String get nextIdFile => p.join(stateDir, 'next_id');
 
   /// Dedicated candidate merge worktree shared by every queue job.
@@ -121,16 +122,13 @@ Future<void> writeAtomicFile(File file, String content) async {
 
 Future<bool> _startTestQueueWorkerLocked(
   TestQueueContext context, {
-  required Future<bool> Function(int pid) isAlive,
   required TestQueueWorkerStarter starter,
   required DateTime Function() clock,
+  Future<bool> Function()? runLockHeld,
 }) async {
-  final livePid = await readLiveTestQueueWorkerPid(
-    context,
-    isAlive: isAlive,
-  );
-  if (livePid != null) return false;
-  if (await isTestQueueOsLockHeld(File(context.runLockFile))) return false;
+  final held = await (runLockHeld ??
+      () => isTestQueueOsLockHeld(File(context.runLockFile)))();
+  if (held) return false;
   final scriptPath = Platform.script.toFilePath();
   final nativeExecutable = sanadDevUsesNativeRuntimeExecutable(
     executablePath: Platform.resolvedExecutable,
@@ -141,16 +139,11 @@ Future<bool> _startTestQueueWorkerLocked(
     'test-queue',
     'run',
   ];
-  final childPid = await starter(
+  await starter(
     executable: Platform.resolvedExecutable,
     arguments: arguments,
     workingDirectory: context.primaryRoot,
     callerDirectory: context.primaryRoot,
-  );
-  await writeTestQueueWorkerRecord(
-    context,
-    processId: childPid,
-    startedAt: clock(),
   );
   return true;
 }
@@ -159,11 +152,10 @@ Future<TestQueueJob> enqueueTestQueueJob(
   TestQueueContext context, {
   required String branch,
   required List<String>? requestedLanes,
-  required Future<bool> Function(int pid) isAlive,
-  int? processId,
   DateTime Function()? now,
   bool startWorker = false,
   TestQueueWorkerStarter? startChild,
+  Future<bool> Function()? runLockHeld,
 }) async {
   final clock = now ?? DateTime.now;
   await Directory(context.jobsDir).create(recursive: true);
@@ -196,9 +188,9 @@ Future<TestQueueJob> enqueueTestQueueJob(
       if (startWorker) {
         await _startTestQueueWorkerLocked(
           context,
-          isAlive: isAlive,
           starter: startChild ?? startSanadDevBackgroundChild,
           clock: clock,
+          runLockHeld: runLockHeld,
         );
       }
       return job;
@@ -248,37 +240,76 @@ Future<TestQueueJob?> readTestQueueJob(TestQueueContext context, int id) async {
   }
 }
 
+class TestQueueWorkerRecord {
+  const TestQueueWorkerRecord({
+    required this.processId,
+    required this.processGroupId,
+    required this.startedAt,
+  });
+
+  final int processId;
+  final int processGroupId;
+  final String startedAt;
+
+  static TestQueueWorkerRecord? fromJson(Object? decoded) {
+    if (decoded is! Map) return null;
+    final workerPid = (decoded['pid'] as num?)?.toInt();
+    final pgid = (decoded['pgid'] as num?)?.toInt();
+    if (workerPid == null ||
+        workerPid <= 0 ||
+        pgid == null ||
+        pgid <= 0) {
+      return null;
+    }
+    return TestQueueWorkerRecord(
+      processId: workerPid,
+      processGroupId: pgid,
+      startedAt: decoded['started_at']?.toString() ?? '',
+    );
+  }
+}
+
 Future<void> writeTestQueueWorkerRecord(
   TestQueueContext context, {
   required int processId,
+  required int processGroupId,
   required DateTime startedAt,
 }) async {
   await writeAtomicFile(
     File(context.workerFile),
     jsonEncode({
       'pid': processId,
+      'pgid': processGroupId,
       'started_at': startedAt.toUtc().toIso8601String(),
     }),
   );
 }
 
-Future<int?> readLiveTestQueueWorkerPid(
-  TestQueueContext context, {
-  required Future<bool> Function(int pid) isAlive,
-}) async {
+Future<TestQueueWorkerRecord?> readTestQueueWorkerRecord(
+  TestQueueContext context,
+) async {
   final file = File(context.workerFile);
   if (!await file.exists()) return null;
   try {
-    final decoded = jsonDecode(await file.readAsString());
-    if (decoded is! Map) return null;
-    final workerPid = (decoded['pid'] as num?)?.toInt();
-    if (workerPid == null || workerPid <= 0) return null;
-    return await isAlive(workerPid) ? workerPid : null;
+    return TestQueueWorkerRecord.fromJson(
+      jsonDecode(await file.readAsString()),
+    );
   } on FileSystemException {
     return null;
   } on FormatException {
     return null;
   }
+}
+
+/// A worker is live only while the OS run lock is held; the record is metadata.
+Future<TestQueueWorkerRecord?> readLiveTestQueueWorkerRecord(
+  TestQueueContext context, {
+  Future<bool> Function()? runLockHeld,
+}) async {
+  final held = await (runLockHeld ??
+      () => isTestQueueOsLockHeld(File(context.runLockFile)))();
+  if (!held) return null;
+  return readTestQueueWorkerRecord(context);
 }
 
 Future<void> clearTestQueueWorkerRecord(
@@ -321,20 +352,66 @@ Future<bool> retireTestQueueWorkerIfEmpty(
   });
 }
 
+Future<String?> readTestQueueBackupRemote(TestQueueContext context) async {
+  final file = File(context.configFile);
+  if (!await file.exists()) return null;
+  try {
+    final decoded = jsonDecode(await file.readAsString());
+    if (decoded is! Map) return null;
+    final remote = decoded['backup_remote']?.toString().trim();
+    return remote == null || remote.isEmpty ? null : remote;
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+Future<void> setTestQueueBackupRemote(
+  TestQueueContext context,
+  String remote,
+) async {
+  final trimmed = remote.trim();
+  if (trimmed.isEmpty) {
+    throw const TestQueueException(
+      '--backup-remote requires a git remote name.',
+      exitStatus: 64,
+    );
+  }
+  await withTestQueueQueueLock(context, () async {
+    var settings = <String, dynamic>{};
+    final file = File(context.configFile);
+    if (await file.exists()) {
+      try {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) settings = Map<String, dynamic>.from(decoded);
+      } on FormatException {
+        settings = <String, dynamic>{};
+      }
+    }
+    settings['backup_remote'] = trimmed;
+    await writeAtomicFile(
+      file,
+      const JsonEncoder.withIndent('  ').convert(settings),
+    );
+  });
+}
+
 Future<String> testQueueStatusJson(
   TestQueueContext context, {
-  required Future<bool> Function(int pid) isAlive,
+  Future<bool> Function()? runLockHeld,
   DateTime Function()? now,
 }) async {
   final jobs = await readTestQueueJobs(context);
-  final workerPid = await readLiveTestQueueWorkerPid(
+  final worker = await readLiveTestQueueWorkerRecord(
     context,
-    isAlive: isAlive,
+    runLockHeld: runLockHeld,
   );
   return const JsonEncoder.withIndent('  ').convert({
     'schema': 1,
     'state_dir': context.stateDir,
-    'worker_pid': workerPid,
+    'worker_pid': worker?.processId,
+    'worker_pgid': worker?.processGroupId,
     'generated_at': (now ?? DateTime.now)().toUtc().toIso8601String(),
     'jobs': [
       for (final job in jobs)

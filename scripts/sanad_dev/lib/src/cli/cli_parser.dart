@@ -209,6 +209,9 @@ SanadDevCliInvocation? parseSanadDevInvocation(List<String> args) {
       // Parsed by the test-queue command handler; accepted here so the generic
       // parser never mistakes its value for a target.
       i++;
+    } else if ((arg == '--lanes' || arg == '--backup-remote') &&
+        i + 1 < args.length) {
+      i++;
     } else if (arg.startsWith('--runtime=')) {
       runtimeSelector = arg.substring(10).toLowerCase();
     }

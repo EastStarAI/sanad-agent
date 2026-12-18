@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart';
 import 'package:test/test.dart';
 
@@ -119,7 +120,7 @@ entry native-stt agent/tool/ensure_native_stt.dart
       ]);
     });
 
-    test('client web predicate is scoped to web paths', () {
+    test('client web predicate matches any client input', () {
       expect(
         testQueueTouchesClientWeb(['client/web/index.dart']),
         isTrue,
@@ -128,15 +129,75 @@ entry native-stt agent/tool/ensure_native_stt.dart
         testQueueTouchesClientWeb(['client/test/web/guard_test.dart']),
         isTrue,
       );
-      expect(testQueueTouchesClientWeb(['client/lib/core/a.dart']), isFalse);
+      expect(testQueueTouchesClientWeb(['client/lib/core/theme.dart']), isTrue);
+      expect(
+        testQueueTouchesClientWeb(['shared/auth_lock/lib/a.dart']),
+        isTrue,
+      );
+      expect(testQueueTouchesClientWeb(['docs/product/a.md']), isFalse);
     });
 
-    test('governance commands include offline release checks', () {
+    test('governance commands include offline release integrity checks', () {
       final joined = testQueueDocsGovernanceCommands()
           .map((command) => command.join(' '))
           .join('\n');
       expect(joined, contains('test_workflow_fork_guards.sh'));
       expect(joined, contains('check_workflow_fork_guards.rb'));
+      expect(joined, contains('Select and verify validated candidate'));
+      expect(joined, contains('RELEASE_CANDIDATE_PROMOTION'));
+      expect(joined, contains('promote_release_candidate.sh'));
+      expect(joined, contains('--deny-self-hosted-runners'));
+      expect(joined, contains('Create immutable Draft candidate'));
+      expect(joined, contains('.ticketContents[]'));
+    });
+
+    test('native lane plans fallback entries and gates on whisper and sherpa', () async {
+      expect(
+        testQueueNativeTestEntries(null),
+        testQueueFallbackNativeTestEntries,
+      );
+      expect(
+        testQueueNativeTestEntries(
+          'entry native-stt agent/test/stt/only_test.dart\n'
+          'entry native-stt agent/tool/ensure_native_stt.dart\n',
+        ),
+        ['test/stt/only_test.dart'],
+      );
+      final tag = testQueueNativeTargetTag();
+      if (tag == null) return;
+      final dir = await Directory.systemTemp.createTemp('sanad-queue-native-');
+      addTearDown(() => dir.delete(recursive: true));
+      final os = tag.split('-').first;
+      final shim = os == 'macos'
+          ? 'libsanad_whisper.dylib'
+          : 'libsanad_whisper.so';
+      final nativeDir = p.join(dir.path, 'agent', 'native', tag);
+      final shimFile = File(p.join(nativeDir, shim));
+      await shimFile.parent.create(recursive: true);
+      await shimFile.writeAsString('shim');
+      final sherpaDir = p.join(nativeDir, 'sherpa');
+      final sherpaFile = File(
+        p.join(sherpaDir, testQueueSherpaFirstLibrary()),
+      );
+      await sherpaFile.parent.create(recursive: true);
+      await sherpaFile.writeAsString('sherpa');
+      final complete = discoverTestQueueNativePrerequisites(
+        dir.path,
+        dir.path,
+        environment: const {},
+      );
+      expect(complete.complete, isTrue);
+      expect(complete.whisperLibraryPath, shimFile.path);
+      expect(complete.sherpaDirectory, sherpaDir);
+      await sherpaFile.delete();
+      final missingSherpa = discoverTestQueueNativePrerequisites(
+        dir.path,
+        dir.path,
+        environment: const {},
+      );
+      expect(missingSherpa.whisperLibraryPath, shimFile.path);
+      expect(missingSherpa.sherpaDirectory, isNull);
+      expect(missingSherpa.complete, isFalse);
     });
 
     test('glob star matches nested path segments', () {

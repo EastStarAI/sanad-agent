@@ -66,6 +66,16 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Focused tests for each blocker split across lanes/state/runner/runner_safety test files; one file per process; analyzer and size guard clean; docs/AGENTS updated.
 - [x] Non-blocking review note: the queue does not own a pub cache; it uses the existing user cache.
 
+### G6 — Review 660 re-check decisions (owner/coordinator)
+- [x] POSIX-only queue: refuse Windows with a clear message and document it.
+- [x] Worker becomes a process-group leader and writes its pgid in `worker.json` before spawning any suite; all suites inherit that group; recovery terminates and proves gone the recorded group before marking jobs `interrupted` (missing/surviving record blocks the worker).
+- [x] Worker liveness is the run lock being held, not PID existence; stale worker PID records never block a new start. Enqueue starts a detached worker only when the run lock is free.
+- [x] Coverage-based promotion accepted: an explicit `--lanes` set that covers every recomputed affected lane may promote; an uncovered set is `diagnostic`/`partial-lanes` and never advances.
+- [x] Chrome unverified withholds promotion for any client input (matching CI's client-web trigger); docs lane includes the remaining cheap offline release-integrity checks from `.github/workflows/ci.yml` lines 1062–1098.
+- [x] Native lane exports `SANAD_SHERPA_REQUIRE_NATIVE=1`, gates on both whisper shim and sherpa payload (missing → `native-stt-runtime` unverified, withheld when native inputs changed), and with a missing `lane_inputs.txt` still plans fallback native test entries (runs or marks unverified, never silent pass).
+- [x] Optional `--backup-remote <name>` on `run`/`enqueue` persists in queue state; after a green advance `git push <name> local/integration` is best-effort with failure as a result warning (`backup=failed:<remote>`) and never a job failure; no remote is a no-op. `status --brief` prints one watcher line with running job + lanes, queued count, and last verdict.
+- [x] Tests added/updated and run one file per process; `fvm dart analyze` clean; size guard clean; docs and task updated; local commit and `git push gitlab <branch>` backup.
+
 ## Acceptance Criteria
 
 - [x] Given changed paths in a candidate versus `local/integration`, when lanes are auto-selected, then the same lane triggers as `scripts/ci/lane_inputs.txt` and CI classification apply.
@@ -73,8 +83,9 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 - [x] Given a branch that conflicts with `local/integration`, when the job runs, then it is rejected with reason `conflict` and no tests run.
 - [x] Given green tests and an unchanged `local/integration`, then the ref advances to the candidate; given a moved ref, the branch is re-queued instead; given a failed update while unchanged, the job is `failed`/`update-error`.
 - [x] Given a failed test file that passes on retry, then the result records a flake and the job can still be green; given an incomplete reporter run, the shard is `infra-failed` with no retry.
-- [x] Given explicit lanes missing affected lanes, or missing native/Chrome prerequisites on relevant changes, then the job records `diagnostic` or `unverified` and never advances.
-- [x] Given a dead worker with a running job, recovery waits until the process group is gone; an enqueue racing retirement never strands a queued job.
+- [x] Given explicit lanes missing affected lanes, or missing native/Chrome prerequisites on relevant changes, then the job records `diagnostic` or `unverified` and never advances; a covering explicit set may promote (accepted).
+- [x] Given a dead worker with a running job, recovery waits until the recorded worker group is terminated and gone; missing or surviving group records block the worker. An enqueue racing retirement never strands a queued job.
+- [x] Given a configured backup remote, a green advance pushes `local/integration` best-effort with failure only as a warning; no remote is a no-op. `status --brief` returns one watcher line.
 - [x] Given an idle machine, shard concurrency equals CPU cores; given high load, concurrency is 1 with `nice 10`.
 - [x] Automated coverage proves the above in temp Git repositories.
 
@@ -89,5 +100,5 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 ## Current Status
 
-- Current gate: Complete (including Review 660 blocker fixes)
-- Remaining: none (local commits only; no push or GitHub access)
+- Current gate: Complete (including Review 660 re-check decisions G6)
+- Remaining: none (local commit plus backup push to `gitlab` only; no GitHub access)

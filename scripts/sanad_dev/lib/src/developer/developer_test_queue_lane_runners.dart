@@ -30,11 +30,6 @@ class _ShardContext {
     );
   }
 
-  Future<void> setProcessGroup(int? pgid) async {
-    job.activePgid = pgid;
-    await writeTestQueueJob(context, job);
-  }
-
   Future<int> runProcess({
     required List<String> command,
     required String workingDirectory,
@@ -46,7 +41,6 @@ class _ShardContext {
       workingDirectory: workingDirectory,
       nice: nice,
       log: log,
-      onProcessGroup: setProcessGroup,
       environment: environment,
     );
   }
@@ -338,42 +332,6 @@ Future<bool> _runSanadDevLane(
   return true;
 }
 
-String? _testQueueNativeLibraryPath(String candidateRoot, String primaryRoot) {
-  final override = Platform.environment['SANAD_WHISPER_LIB'];
-  if (override != null && override.isNotEmpty && File(override).existsSync()) {
-    return override;
-  }
-  final os = Platform.isMacOS
-      ? 'macos'
-      : Platform.isLinux
-      ? 'linux'
-      : Platform.isWindows
-      ? 'windows'
-      : null;
-  if (os == null) return null;
-  final abi = Abi.current().toString().toLowerCase();
-  final cpu = abi.contains('arm64')
-      ? 'arm64'
-      : abi.contains('x64')
-      ? 'x64'
-      : null;
-  if (cpu == null) return null;
-  final tag = '$os-$cpu';
-  final shim = os == 'macos'
-      ? 'libsanad_whisper.dylib'
-      : os == 'linux'
-      ? 'libsanad_whisper.so'
-      : 'sanad_whisper.dll';
-  final directories = [tag, if (os == 'macos' && cpu == 'arm64') 'macos'];
-  for (final root in [candidateRoot, primaryRoot]) {
-    for (final directory in directories) {
-      final path = p.join(root, 'agent', 'native', directory, shim);
-      if (File(path).existsSync()) return path;
-    }
-  }
-  return null;
-}
-
 Future<bool> _runNativeSttLane(
   _ShardContext shard,
   _LaneRecorder recorder,
@@ -383,18 +341,20 @@ Future<bool> _runNativeSttLane(
   final laneFile = File(
     p.join(candidateRoot, 'scripts', 'ci', 'lane_inputs.txt'),
   );
-  final inputs = parseTestQueueLaneInputs(
-    await laneFile.exists() ? await laneFile.readAsString() : '',
-  );
-  final entries = testQueueLaneTestEntries(inputs, 'native-stt', 'agent/');
+  final laneInputsText = await laneFile.exists()
+      ? await laneFile.readAsString()
+      : null;
+  final entries = testQueueNativeTestEntries(laneInputsText);
   if (entries.isEmpty) return true;
-  final libraryPath = _testQueueNativeLibraryPath(
+  final prerequisites = discoverTestQueueNativePrerequisites(
     candidateRoot,
     shard.context.primaryRoot,
   );
-  if (libraryPath == null) {
+  if (!prerequisites.complete) {
     shard.log(
-      'Native dictation runtime prerequisite is missing; lane unverified.',
+      'Native dictation runtime prerequisite is missing '
+      '(whisper=${prerequisites.whisperLibraryPath != null}, '
+      'sherpa=${prerequisites.sherpaDirectory != null}); lane unverified.',
     );
     recorder.unverified.add('native-stt-runtime');
     return true;
@@ -419,8 +379,10 @@ Future<bool> _runNativeSttLane(
     concurrency: execution.concurrency,
     nice: execution.nice,
     environment: {
-      'SANAD_WHISPER_LIB': libraryPath,
+      'SANAD_WHISPER_LIB': prerequisites.whisperLibraryPath!,
+      'SANAD_STT_RUNTIME_DIR': prerequisites.sherpaDirectory!,
       'SANAD_STT_REQUIRE_NATIVE': '1',
+      'SANAD_SHERPA_REQUIRE_NATIVE': '1',
     },
     displayFile: (file) => 'agent/$file',
   );
@@ -495,80 +457,6 @@ Future<bool> _runClientChromeCheck(
   return false;
 }
 
-List<List<String>> testQueueDocsGovernanceCommands() => [
-  ['ruby', 'scripts/community/validate_governance.rb'],
-  ['ruby', 'scripts/ci/check_plan_numbers.rb'],
-  ['bash', 'scripts/ci/test_plan_numbers.sh'],
-  ['ruby', 'scripts/ci/check_workflow_fork_guards.rb'],
-  ['bash', 'scripts/ci/test_workflow_fork_guards.sh'],
-  [
-    'bash',
-    '-c',
-    r"""! grep -R "[p]ull_request_target" .github/workflows""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""! grep -R -E '[f]irebase|[g]oogle-services|[G]oogleService-Info' .github/workflows""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""! git ls-files | grep -E '\.(p12|p8|jks|keystore|mobileprovision|provisionprofile)$'""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""! git ls-files | grep -E '(^|/)dsa_priv\.pem$|(^|/)appcast(-rc)?\.xml$'""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""grep -F 'environment: release-publication' .github/workflows/release.yml""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""grep -F 'validation_only:' .github/workflows/release.yml""",
-  ],
-  [
-    'bash',
-    '-c',
-    r"""test "$(git ls-files '.vscode/*.json' | sort)" = $'.vscode/extensions.json\n.vscode/launch.json\n.vscode/tasks.json'""",
-  ],
-  [
-    'ruby',
-    '-rjson',
-    '-e',
-    'ARGV.each { |path| JSON.parse(File.read(path)) }',
-    '.vscode/extensions.json',
-    '.vscode/launch.json',
-    '.vscode/tasks.json',
-  ],
-  [
-    'bash',
-    '-c',
-    r"""! grep -R -E '/Users/|/Volumes/|[A-Za-z]:[/\\]' .vscode""",
-  ],
-  [
-    'ruby',
-    '-rjson',
-    '-e',
-    'values = JSON.parse(File.read(".vscode/tasks.json")).fetch("tasks")'
-        '.flat_map { |task| [task["label"], task["command"], *Array(task["args"])] }.compact; '
-        'abort("ownership-sensitive VS Code task") if values.any? { |value| '
-        r'value.match?(/\b(?:switch|stop|restart|takeover)\b|cleanup-target-orphans/i) }',
-    '.vscode/tasks.json',
-  ],
-  ['bash', 'scripts/community/test_sync_labels.sh'],
-  ['ruby', 'scripts/community/simulate_workflows.rb'],
-];
-
 Future<bool> _runDocsLane(
   _ShardContext shard,
   _LaneRecorder recorder,
@@ -630,12 +518,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
 }) async {
   final recorder = _LaneRecorder();
   final laneInputsText = await _candidateLaneInputsText(context);
-  final laneInputs = parseTestQueueLaneInputs(laneInputsText ?? '');
-  final nativeTestFiles = testQueueLaneTestEntries(
-    laneInputs,
-    'native-stt',
-    'agent/',
-  ).toSet();
+  final nativeTestFiles = testQueueNativeTestEntries(laneInputsText).toSet();
   final excludeFromAgent =
       lanes.contains('native-stt') ? nativeTestFiles : const <String>{};
   for (final lane in lanes) {

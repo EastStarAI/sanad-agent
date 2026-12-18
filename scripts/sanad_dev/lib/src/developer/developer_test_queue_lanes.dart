@@ -297,9 +297,6 @@ Future<List<String>?> _listTestQueueShardFiles({
       .toList();
 }
 
-bool? _testQueueSetsidAvailable;
-bool? _testQueuePerlAvailable;
-
 bool _commandAvailable(String name) {
   try {
     final which = Process.runSync(
@@ -312,55 +309,36 @@ bool _commandAvailable(String name) {
   }
 }
 
-/// Wraps [command] in its own POSIX process group/session so a group signal
-/// takes the whole test tree.
-List<String> testQueueProcessGroupCommand(List<String> command) {
-  if (Platform.isWindows || command.isEmpty) return command;
-  final setsid = _testQueueSetsidAvailable ??= _commandAvailable('setsid');
-  if (setsid) return ['setsid', ...command];
-  final perl = _testQueuePerlAvailable ??= _commandAvailable('perl');
-  if (perl) {
-    return [
-      'perl',
-      '-MPOSIX',
-      '-e',
-      'POSIX::setsid(); exec @ARGV; exit 127;',
-      ...command,
-    ];
-  }
-  return command;
-}
-
+/// Runs [command] inside the worker's process group.
+///
+/// The worker is the group leader and records that group before any suite
+/// starts, so every descendant stays reachable by one group signal.
 Future<int> runTestQueueProcess({
   required List<String> command,
   required String workingDirectory,
   int nice = 0,
   Map<String, String>? environment,
   required void Function(String message) log,
-  Future<void> Function(int? groupId)? onProcessGroup,
 }) async {
   if (command.isEmpty) return 1;
   final base = (nice > 0 && !Platform.isWindows)
       ? ['nice', '-n', '$nice', ...command]
       : command;
-  final actual = testQueueProcessGroupCommand(base);
   log('\$ ${base.join(' ')}');
   Process process;
   try {
     process = await Process.start(
-      actual.first,
-      actual.sublist(1),
+      base.first,
+      base.sublist(1),
       workingDirectory: workingDirectory,
       environment: environment == null
           ? null
           : {...Platform.environment, ...environment},
-      runInShell: Platform.isWindows,
     );
   } on ProcessException catch (error) {
-    log('Failed to start ${actual.first}: ${error.message}');
+    log('Failed to start ${base.first}: ${error.message}');
     return 127;
   }
-  await onProcessGroup?.call(process.pid);
   final stdoutDone = process.stdout
       .transform(const SystemEncoding().decoder)
       .listen(log)
@@ -369,12 +347,8 @@ Future<int> runTestQueueProcess({
       .transform(const SystemEncoding().decoder)
       .listen(log)
       .asFuture<void>();
-  try {
-    final exitCode = await process.exitCode;
-    await Future.wait([stdoutDone, stderrDone]);
-    if (exitCode != 0) log('(exit $exitCode)');
-    return exitCode;
-  } finally {
-    await onProcessGroup?.call(null);
-  }
+  final exitCode = await process.exitCode;
+  await Future.wait([stdoutDone, stderrDone]);
+  if (exitCode != 0) log('(exit $exitCode)');
+  return exitCode;
 }

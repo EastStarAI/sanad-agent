@@ -21,7 +21,6 @@ Future<void> main(List<String> args) async {
       context,
       branch: 'race',
       requestedLanes: const ['docs'],
-      isAlive: (pid) async => pid == 555,
       startWorker: true,
       startChild: ({
         required String executable,
