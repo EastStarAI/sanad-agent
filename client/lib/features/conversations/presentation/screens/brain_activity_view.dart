@@ -804,11 +804,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
     if (notification is! ScrollNotification) return false;
     if (notification.depth == 0) _scrollMetrics.record(notification.metrics);
-    if (notification is ScrollStartNotification &&
-        notification.depth == 0 &&
-        notification.dragDetails == null) {
-      _manualAnchorTracker.clearOnProgrammaticStart();
-    }
     if (notification is UserScrollNotification &&
         notification.depth == 0 &&
         notification.direction != ScrollDirection.idle) {
