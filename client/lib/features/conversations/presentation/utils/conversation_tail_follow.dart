@@ -30,10 +30,17 @@ class ConversationTailFollow {
   static const double maxFollowStepPx = 12;
 
   /// Time constant of the tail-growth velocity estimator.
-  static const Duration followGrowthSmoothingTimeConstant = Duration(milliseconds: 250);
+  ///
+  /// Ordinary streaming grows in discrete line-height steps. A longer time
+  /// constant spreads each measured line step into a nearly uniform velocity
+  /// instead of a velocity burst followed by a stall.
+  static const Duration followGrowthSmoothingTimeConstant = Duration(milliseconds: 1500);
 
   /// Bounded proportional correction gain toward the remaining residual.
-  static const double followResidualProportionalGainPerSecond = 8;
+  /// Kept low enough that a single line wrap does not turn into a multi-pixel
+  /// jump; convergence still finishes well within the follow bound after text
+  /// stops.
+  static const double followResidualProportionalGainPerSecond = 2.5;
 
   /// Nominal frame interval used only when callers do not provide timestamps,
   /// and the cap on any single elapsed correction interval.
