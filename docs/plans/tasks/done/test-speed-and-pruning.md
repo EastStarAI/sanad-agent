@@ -1,9 +1,9 @@
 ---
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
-status: active
-current_gate: G20
-remaining_estimate: "G20 review fixes (5 findings); follow-ups: C2 after 660c, D1b, coordinator diagnostic run"
+status: completed
+current_gate: complete
+remaining_estimate: "follow-ups only: C2 after 660c (G18), D1b conversation packs, coordinator diagnostic run"
 ---
 
 # Test Speed and Pruning
@@ -522,12 +522,11 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
 
 ## Current status
 
-G0–G19 complete; G20 review fixes in progress (five REQUEST-CHANGES findings
-from independent review-tests). C2/G18 deferred until after 660c; C3d blocked;
-remaining follow-ups: coordinator full-suite diagnostic run (not enqueued in
-LOCAL MODE), C2/G18 after 660c, and D1b conversation-area packs. Gate order:
-G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17 (D1 packs) → G18
-follow-up (after 660c, not this branch) → G19 → G20 review fixes. Each gate is
-verified against its focused files/pack and the owning package analyzer before
-commit; each gate-closing commit is backed up with
+G0–G20 complete (G20 review fixes 1–5 resolved; G7/C3d blocked). C2/G18 deferred
+until after 660c; remaining follow-ups: coordinator full-suite diagnostic run
+(not enqueued in LOCAL MODE), C2/G18 after 660c, and D1b conversation-area
+packs. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17 (D1
+packs) → G18 follow-up (after 660c, not this branch) → G19 → G20 review fixes.
+Each gate is verified against its focused files/pack and the owning package
+analyzer before commit; each gate-closing commit is backed up with
 `git push gitlab chore/test-speed-pruning` (warning on failure, not a stop).

@@ -477,10 +477,10 @@ after 660c lands) remains an explicit follow-up gate.
   timings were not recorded and are marked not claimed.
 - Remaining top cause against the historical G0 baseline (not a post-gate
   measurement): the historical job 4 shows Client compile/load dominated that
-  lane (1,501.8 s load, 88.0 % load share, median 3.18 s/file). D1 removed 22
-  files from the source tree (post-review 31 → 13 executable files in the moved
-  cohort), but the post-change full-suite load share was not measured and no
-  final share is claimed. Historical job 4 values for the largest focusable
+  lane (1,501.8 s load, 88.0 % load share, median 3.18 s/file). D1 reduced the
+  moved cohort from 31 source files to 13 executable files (9 packs + 4
+  restored originals), but the post-change full-suite load share was not
+  measured and no final share is claimed. Historical job 4 values for the largest focusable
   bodies — Client `test/unit/scripts/flutter_driver_cli_test.dart` (~30.4 s,
   C3d blocked at its loopback/Stopwatch boundary) and Agent real-subprocess
   files `test/cli/standalone_cli_process_test.dart` (~28.5 s) and
