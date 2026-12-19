@@ -291,9 +291,9 @@ branch); no setup/tag/timeout.
 | `client/test/unit/auth/user_display_name_test.dart` | `prefers the human-facing profile name`; `falls back to username for legacy or empty profiles` |
 | `client/test/unit/services/auth_popup_js_test.dart` | `Web auth popup enforces source, origin, type, and one-time delivery` |
 
-- [ ] Discovery before/after (2 files, 3 cases → 1 file, 3 cases; record Node
-  present/absent skip handling), run affected sources and pack, second order,
-  analyzer; commit.
+- [x] Discovery before/after (2 files, 3 cases → 1 file, 3 cases, all names/skips
+  equal; Node marked test ran without skip), ran affected sources and pack,
+  random-order seed 12345 pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P5 — home/platform pack (G13)
 Destination `client/test/widget/home_platform_pack_test.dart`; metadata:
