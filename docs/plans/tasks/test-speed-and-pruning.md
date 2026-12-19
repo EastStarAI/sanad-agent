@@ -256,8 +256,9 @@ import to `flutter_test`; no setup/skip/tag/timeout.
 | `client/test/release/android_signing_boundary_test.dart` | `Android signing guard is scoped to requested release tasks`; `repository does not contain local Android signing material` |
 | `client/test/tool/linux_release_compatibility_contract_test.dart` | `Linux release workflow enforces its compatibility gates`; `release contract publishes DEB as the primary Linux package` |
 
-- [ ] Discovery before/after (2 files, 4 cases → 1 file, 4 cases), run affected
-  sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (2 files, 4 cases → 1 file, 4 cases, all names/skips
+  equal), ran affected sources and pack, random-order seed 12345 pass,
+  `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P3 — core/shared pack (G11)
 Destination `client/test/core/core_shared_pack_test.dart`; metadata: core/theme,
