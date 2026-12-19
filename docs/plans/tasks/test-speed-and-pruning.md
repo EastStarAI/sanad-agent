@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G6
+current_gate: G7
 remaining_estimate: "G0-G19"
 ---
 
@@ -179,18 +179,21 @@ overlap and inflate under host load. Every recorded measurement in
   `fvm dart analyze` in `agent/` (No issues found!); committed.
 
 ### G6 — C3c `interfaces_test.dart` event-predicate waits
-- [ ] Replace the fixed 100 ms `Future.delayed` waits in
-  `agent/test/interfaces/interfaces_test.dart` with the file's existing
-  `_awaitUntil` event-predicate helper. At each changed site, name the awaited
-  boundary and wait for completion/drain before asserting absence or counts
-  (a first match can hide late duplicates). Keep ordering and payload checks
-  independent of readiness and preserve test timeout budgets.
-- [ ] Record the named boundary per changed site, matched focused before/after
-  body elapsed with spread, and run the touched file (one process, external
-  `TMPDIR`) plus `fvm dart analyze` in `agent/`; commit.
-- [ ] Overlap check: if `agent/test/interfaces/interfaces_test.dart` is proven
-  owned by the active 460b interfaces work, skip this gate and list it as a
-  follow-up.
+- [x] Replaced all 21 fixed 100 ms `Future.delayed` waits in
+  `agent/test/interfaces/interfaces_test.dart` with the file's `_awaitUntil`
+  event-predicate helper; named the awaited boundary per site in
+  `docs/qa_maintenance/test_suite_performance_qa.md` (owned work item ready,
+  complete response drained, or projector save-before-emit response); waited for
+  completion/drain before absence/count assertions; kept ordering, payload,
+  names, assertions, and timeout budgets unchanged (83 cases both sides).
+- [x] Recorded matched focused before/after body elapsed with spread (5.62–5.90 s
+  → 3.42–3.64 s; load within noise), ran the touched file (one process, external
+  `TMPDIR`) twice each side, and `fvm dart analyze` in `agent/` (No issues
+  found!); commit.
+- [x] Overlap check: `fix-460b` worktree is clean and its task plan does not
+  list `agent/test/interfaces/interfaces_test.dart` (it owns
+  `agent/lib/interfaces/**` and separate notice/runtime test files), so the
+  gate proceeded.
 
 ### G7 — C3d `flutter_driver_cli_test.dart` fake-time boundary
 - [ ] Requirement: the fake VM service uses real loopback I/O and the CLI
@@ -457,7 +460,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G5 complete; G6 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G6 complete; G7 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with

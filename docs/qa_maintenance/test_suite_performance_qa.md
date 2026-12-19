@@ -271,3 +271,49 @@ skip, and two-minute timeout; failed-setup cleanup is registered via
 Total cost (case body + compile) fell from 5.09–5.13 s to 2.90–3.58 s and
 process wall fell from 5.97–6.58 s to 3.72–4.58 s; the visible case body is
 0.31 s. `dart run` inside the case paid a fresh compile every run.
+
+### G6 — C3c `interfaces_test.dart` event-predicate waits
+
+All 21 fixed 100 ms `Future.delayed` waits in
+`agent/test/interfaces/interfaces_test.dart` were replaced with the file's
+`_awaitUntil` event-predicate helper (bounded 200 × 1 ms). No test name,
+assertion, timeout budget, or ordering/payload check changed; 83 cases both
+sides. A local `_captureResponses` helper records the emitted
+`GatewayResponse`s where the test previously asserted mock call counts.
+
+| Run | Load ms | Body ms | Max case ms | Cases |
+| --- | --- | --- | --- | --- |
+| Before 1 | 3,012 | 5,901 | 324 | 83 |
+| Before 2 | 810 | 5,621 | 313 | 83 |
+| After 1 | 2,023 | 3,417 | 310 | 83 |
+| After 2 | 848 | 3,643 | 319 | 83 |
+
+Body elapsed fell from 5.62–5.90 s to 3.42–3.64 s with load within noise. The
+max case remains ~310 ms because non-100 ms waits (150–300 ms) remain out of
+this gate's scope.
+
+Awaited boundaries per changed site (original anchors):
+
+| Site | Awaited boundary |
+| --- | --- |
+| Restart checkpoint (`:522`) | `providerStream.hasListener && repo.findActiveWorkItem('restart-owner-session') != null` — owned work item ready with the provider request in flight |
+| Route events to AgentRunner (`:615`) | captured responses contain assistant complete `Hello world` — full turn drained before counts/absence |
+| Late steer (`:753`) | captured responses contain complete `Adjusted answer` — continuation terminal before ordering/last checks |
+| Authoritative user echoes (`:867`) | captured responses contain assistant complete `Done` — turn drained before call counts |
+| Persist runtime-rich metadata (`:946`) | captured responses contain assistant complete `Hello` — turn progressed past metadata save |
+| Internet disconnection (`:1153`) | captured responses contain assistant complete error response — error terminator |
+| Platform-family routing (`:1224`) | mirror responses contain the `turn-Hi` user echo and assistant complete `Hello` — same-family turn drained before external `verifyNever` and counts |
+| Recover after error (`:1307`) | captured responses contain assistant complete `Recovered` — second turn drained before both verifies |
+| session_created new session (`:1392`) | `session_created` response plus assistant complete `Hello` — creation and turn drained before count |
+| create_session requested title (`:1442`) | `session_created` response with the requested title — projector saves before emitting |
+| Placeholder title (`:1516`) | `session_created` response for `placeholder-thread` — save precedes emit, pending status asserted |
+| Workspace execution root (`:1564`) | `session_created` response for `workspace-thread` — then captured-response assertions |
+| Delayed title (`:1752`) | captured responses contain assistant complete `A complete answer.` before completing the title completer |
+| Stale title (`:1859`) | captured responses contain assistant complete `Original answer` before completing the stale title completer |
+| Restored waiting auto-resume retry (`:5275`) | `work-c2-fail` completed and no suspended event |
+| FIFO restored item (`:5720`) | `work-old` completed |
+| Blocked retry (`:6110`) | `work-blocked-retry` completed |
+| Blocked change provider (`:6318`) | `work-blocked-change` completed |
+| Crash running re-queue (`:6569`) | `work-crash-run` completed |
+| Crashed shell resume (`:6676`) | `work-crashed-shell` completed before state assertions and `verifyNever(streamMessage)` |
+| Controlled restart resume (`:6778`) | `work-controlled-restart` completed before state, verify, and `verifyNever(streamMessage)` |
